@@ -46,6 +46,158 @@ beforeEach(async () => {
 });
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
+describe('frame navigation', () => {
+  const frames = Array.from({ length: 20 }, (_, i) => ({ path: `/owned/${i}.ARW`, name: `${i}.ARW`, size: 1, mtime_ms: 0 }));
+  const path = (i: number) => frames[i]!.path;
+  const state = () => session.sessionStore.getState();
+  const tick = () => vi.advanceTimersByTimeAsync(0);
+  function start(index = 0, methods = ['render_view']) {
+    const hello = { methods, thumbnail_options: ['embedded-only'] } as HelloResult;
+    const sidecar = newSidecar();
+    sidecar.params.filmEdge.seeded = true;
+    fake.sidecarLoad.mockResolvedValue(sidecar);
+    fake.thumbnail.mockReset().mockResolvedValue(frame(80));
+    fake.open.mockReset().mockResolvedValue({ session: 's2', width: 6000, height: 4000, kind: 'raw' });
+    session.sessionStore.setState({ frames, selection: path(index), picked: [path(index)], hello,
+      nativeSize: { width: 6000, height: 4000 }, hostState: { phase: 'ready', hello } });
+  }
+  function holdDraft() {
+    let release!: () => void;
+    fake.sidecarLoad.mockImplementationOnce(() => new Promise((resolve) => { release = () => resolve(null); }));
+    return () => release();
+  }
+  it.each([0, 7])('reverses relative to the pending target from %i', async (index) => {
+    start(index);
+    const release = holdDraft();
+    session.selectRelative(1); await tick();
+    session.selectRelative(-1); release();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(state().selection).toBe(path(index));
+    expect(state().picked).toEqual([path(index)]);
+    expect(fake.close).not.toHaveBeenCalled();
+  });
+  it('clicking the active editor cancels the pending draft', async () => {
+    start();
+    const release = holdDraft();
+    session.click(path(1)); await tick();
+    session.click(path(0)); release(); await tick();
+    expect(state().selection).toBe(path(0));
+    expect(fake.close).not.toHaveBeenCalled();
+  });
+  it('accumulates all 19 steps, committing only the last one', async () => {
+    start();
+    for (let i = 1; i < 20; i++) session.selectRelative(1);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(state().selection).toBe(path(19));
+    const { entries, dropped } = session.getNavigationTrace();
+    expect(dropped).toBe(0);
+    expect(entries.map((e) => e.index)).toEqual(Array.from({ length: 19 }, (_, i) => i + 1));
+    expect(entries.filter((e) => e.status === 'superseded')).toHaveLength(18);
+    expect(fake.open.mock.calls.map(([p]) => p)).toEqual([path(19)]);
+    expect(fake.thumbnail.mock.calls.map(([p]) => p)).toEqual([path(19)]);
+  });
+  it('binds early 100% to the destination without zooming the old editor', async () => {
+    start();
+    const release = holdDraft();
+    session.click(path(1)); await tick();
+    session.zoomTo(1); await tick();
+    expect(state().view.fit).toBe(true);
+    expect(fake.renderView).not.toHaveBeenCalled();
+    release(); await tick();
+    expect(state().view).toMatchObject({ fit: false, zoom: 1 });
+  });
+  it('does not count A live pixels or their draw on B while reading B', async () => {
+    start();
+    let finish!: (r: RenderReply) => void;
+    fake.renderView.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const live = session.requestPrint(); await tick();
+    const release = holdDraft();
+    session.click(path(1)); await tick();
+    finish(frame(5)); await live;
+    session.notePreviewDrawn();
+    expect(fake.logs.filter((s) => s.includes('preview_visible'))).toEqual([]);
+    release(); await tick();
+    session.notePreviewDrawn(false);
+    expect(fake.logs.filter((s) => s.includes('preview_visible'))).toHaveLength(2);
+  });
+  it('invalidates both a camera preview and an open when the roll empties', async () => {
+    start();
+    session.sessionStore.setState({ frames: [frames[1]!] });
+    let camera!: (r: RenderReply) => void, opened!: (r: unknown) => void;
+    fake.thumbnail.mockImplementationOnce(() => new Promise((resolve) => { camera = resolve; }));
+    fake.open.mockImplementationOnce(() => new Promise((resolve) => { opened = resolve; }));
+    const open = session.select(path(1)); await tick();
+    await session.removeFrames([path(1)]);
+    camera(frame(2)); await tick();
+    opened({ session: 'removed', width: 6000, height: 4000 }); await open;
+    expect(state().selection).toBeNull();
+    expect(fake.frames).toEqual({ print: null, original: null });
+    expect(state().engineSession).toBeNull();
+    expect(fake.close).toHaveBeenCalledWith('removed');
+  });
+  it('skips the fallback open for an obsolete rejected half decode', async () => {
+    start(0, ['render_view', 'redecode']);
+    let reject!: () => void;
+    fake.open.mockImplementationOnce(() => new Promise((_, fail) => { reject = () => fail(new Error('unsupported')); }));
+    const first = session.select(path(1)); await tick();
+    const second = session.select(path(2)); reject();
+    await Promise.all([first, second]);
+    expect(fake.open.mock.calls.map(([p]) => p)).toEqual([path(1), path(2)]);
+  });
+  it('discards pending zoom and restores picks after a failed draft', async () => {
+    start();
+    fake.sidecarLoad.mockRejectedValueOnce(new Error('bad sidecar'));
+    session.selectRelative(1);
+    session.zoomTo(1); await tick();
+    expect(state().picked).toEqual([path(0)]);
+    expect(session.getNavigationTrace().entries[0]?.status).toBe('failed');
+    session.selectRelative(1); await tick();
+    expect(state().selection).toBe(path(1));
+    expect(state().view.fit).toBe(true);
+  });
+  it('does not reopen a removed pending target after the draft resolves', async () => {
+    start();
+    const release = holdDraft();
+    session.selectRelative(1); await tick();
+    await session.removeFrames([path(1)]);
+    release(); await vi.advanceTimersByTimeAsync(200);
+    expect(state().selection).toBe(path(0));
+    expect(session.getNavigationTrace().pending).toBeNull();
+    expect(fake.open).not.toHaveBeenCalled();
+  });
+  it('resumes a committed editor still in dwell if its replacement fails', async () => {
+    start();
+    session.selectRelative(1); await tick();
+    expect(state().selection).toBe(path(1));
+    expect(state().engineSession).toBeNull();
+    fake.sidecarLoad.mockRejectedValueOnce(new Error('unreadable'));
+    session.selectRelative(1);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(fake.open.mock.calls.map(([p]) => p)).toEqual([path(1)]);
+    expect(state().engineSession).toBe('s2');
+    expect(state().picked).toEqual([path(1)]);
+  });
+  it('requires a full source and a native draw even after a zoom command', async () => {
+    start(0, ['render_view', 'redecode']);
+    let upgraded!: () => void;
+    fake.redecode.mockImplementationOnce(() => new Promise((resolve) => {
+      upgraded = () => resolve({ width: 12000, height: 8000 });
+    }));
+    const opening = session.select(path(1));
+    session.zoomTo(1); await opening; await tick();
+    const entry = () => session.getNavigationTrace().entries.at(-1)!;
+    expect(state().nativeSizePending).toBe(true);
+    session.notePreviewDrawn(true, true);
+    expect(entry().detailDrawMs).toBeUndefined();
+    upgraded(); await tick();
+    expect(state().nativeSizePending).toBe(false);
+    session.notePreviewDrawn(true, false);
+    expect(entry().detailDrawMs).toBeUndefined();
+    session.notePreviewDrawn(true, true);
+    expect(entry().detailDrawMs).toBeDefined();
+  });
+});
+
 describe('processed preview scheduling', () => {
   it('does not delay the live frame for a cold display-cache fingerprint', async () => {
     let finishKey!: (value: string | null) => void;

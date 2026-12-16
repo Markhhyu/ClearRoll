@@ -81,6 +81,7 @@ import { createSidecarPersistence, sidecarContent } from './sidecarPersistence';
 import { createSessionRuntime, effectiveNoFilm, profileRefKey, profileRefs, type PrintOptions, type RenderSyncState } from './sessionRuntime';
 export { effectiveNoFilm };
 import { createHostLifecycle } from './hostLifecycle';
+import { FrameNavigation, elapsed } from './frameNavigation';
 import { createFrameOpenLifecycle, readFrameDraft } from './frameOpen';
 import { createLatitudeActions, LATITUDE_INITIAL, type LatitudeState } from './latitude';
 import type { BuiltinPreset } from '@shared/presets';
@@ -137,6 +138,8 @@ export interface SessionState extends ViewSliceState, ClipboardState, PagesState
   pairPlacing: boolean;
   engineSession: string | null;
   nativeSize: { width: number; height: number } | null;
+  /** A camera preview or a staged RAW decode cannot define a 1:1 view. */
+  nativeSizePending: boolean;
   metadata: FileMetadata | null;
   /** The open frame's kind as the host decoded it (`raw`, `tiff`, …); null until it lands. */
   frameKind: string | null;
@@ -200,6 +203,7 @@ const INITIAL: SessionState = {
   pairPlacing: false,
   engineSession: null,
   nativeSize: null,
+  nativeSizePending: false,
   metadata: null,
   frameKind: null,
   inputProfile: null,
@@ -411,6 +415,21 @@ function historyActions(): HistoryActions {
 
 const pendingPairDecodes = new Map<string, DecodeSettings>();
 const frameOpen = createFrameOpenLifecycle();
+const navigation = new FrameNavigation();
+export const getNavigationTrace = () => ({
+  ...navigation.snapshot(), fullSource: !!get().engineSession && !get().nativeSizePending,
+});
+
+function clearNavigation() {
+  const gen = frameOpen.begin();
+  navigation.clear();
+  importPreviews.setCurrent(null);
+  return gen;
+}
+
+function currentFrame(path: string, generation: number) {
+  return generation === frameOpen.current && get().selection === path;
+}
 const cameraDescriptor = (path: string): DisplayCacheDescriptor => ({ kind: 'original', sources: [path],
   configuration: { version: 1, embeddedCameraPreview: true, longEdge: IMPORT_PREVIEW_LONG_EDGE, display: 'srgb', format: 'rgba8' } });
 
@@ -554,52 +573,15 @@ let originalInFlight = false;
 let lastOriginalKey: string | null = null;
 let neutralPairSide: PairSide | null = null;
 let neutralPreviousOriginal: boolean | null = null;
-interface OpenTrace {
-  generation: number; path: string; origin: 'select' | 'develop'; started: number;
-  developStarted?: number; openCallMs?: number; originalMs?: number;
-  saveMs?: number; draftMs?: number; prepareMs?: number;
-  closeMs?: number; queuedMs?: number;
-  session?: string; committedAt?: number; drawn?: boolean;
-  visibleAt?: number; visibleSource?: string; visibleDrawn?: boolean;
-}
-let openTrace: OpenTrace | null = null;
-const elapsed = (start: number) => Math.round((performance.now() - start) * 10) / 10;
-
-function noteVisible(source: string) {
-  const trace = openTrace;
-  if (!trace || trace.generation !== frameOpen.current || trace.visibleAt !== undefined) return;
-  trace.visibleAt = performance.now(); trace.visibleSource = source;
-  platform().log('info', `session: preview_visible ${JSON.stringify({ event: 'committed', source, total_ms: elapsed(trace.started) })}`);
-}
-
-function noteFirstViewCommitted(sid: string, width: number, height: number, renderMs: number) {
-  noteVisible('engine');
-  const trace = openTrace;
-  if (!trace || trace.generation !== frameOpen.current || trace.session !== sid || trace.committedAt !== undefined) return;
-  trace.committedAt = performance.now();
-  platform().log('info', `session: first_view ${JSON.stringify({ event: 'committed', origin: trace.origin,
-    total_ms: elapsed(trace.started), develop_ms: trace.developStarted === undefined ? null : elapsed(trace.developStarted),
-    open_call_ms: trace.openCallMs, render_call_ms: Math.round(renderMs * 10) / 10,
-    original_thumbnail_ms: trace.originalMs ?? null, original_thumbnail_pending: trace.originalMs === undefined,
-    width, height, display: get().displaySpace })}`);
-}
-
-/** Called after WebGL accepts the first draw. This is submission, not a
- * monitor presentation timestamp; it includes host/transport and UI delays.
- */
-export function notePreviewDrawn(showingPrint = true) {
-  if (showingPrint && frameImages.print) finishRender(frameImages.print, 'presented');
-  const trace = openTrace;
-  if (trace && trace.generation === frameOpen.current && trace.visibleAt !== undefined && !trace.visibleDrawn) {
-    trace.visibleDrawn = true;
-    platform().log('info', `session: preview_visible ${JSON.stringify({ event: 'draw_submitted', source: trace.visibleSource,
-      total_ms: elapsed(trace.started), commit_to_draw_ms: elapsed(trace.visibleAt) })}`);
-  }
-  if (!frameImages.print || !trace || trace.generation !== frameOpen.current || trace.session !== get().engineSession
-    || trace.committedAt === undefined || trace.drawn) return;
-  trace.drawn = true;
-  platform().log('info', `session: first_view ${JSON.stringify({ event: 'draw_submitted', origin: trace.origin,
-    total_ms: elapsed(trace.started), commit_to_draw_ms: elapsed(trace.committedAt) })}`);
+/** Record only the texture actually used by this draw, never the badge. */
+export function notePreviewDrawn(showingPrint = true, nativePrint = false) {
+  const image = showingPrint ? frameImages.print : frameImages.original;
+  if (!image) return;
+  if (showingPrint) finishRender(image, 'presented');
+  const s = get();
+  if (navigation.active?.path !== s.selection) return;
+  navigation.draw(image, nativePrint && showingPrint && !s.view.fit && s.view.zoom === 1
+    && navigation.active.session === s.engineSession && !s.redecoding && viewLongEdge(s) === 0);
 }
 
 function noteError(op: string, e: unknown) {
@@ -650,25 +632,30 @@ async function warmDisplayFromCache(path: string, generation: number, cameraPend
   await Promise.all((['print', 'original'] as const).map(async (kind) => {
     const descriptor = cachedDisplayDescriptor(kind, s); if (!descriptor) return;
     const stamp = JSON.stringify(descriptor);
-    let image = await readDisplayCache(await displayCacheKey(descriptor), { retain: kind === 'print' });
+    const read = async (d: DisplayCacheDescriptor, retain = true) => {
+      const key = await displayCacheKey(d);
+      return currentFrame(path, generation) ? readDisplayCache(key, { retain }) : null;
+    };
+    let image = await read(descriptor, kind === 'print');
+    if (!currentFrame(path, generation)) return;
     let tier: 'full' | 'live' = 'full';
     if (!image && kind === 'print') {
       const live = cachedDisplayDescriptor(kind, s, 'live');
-      if (live) image = await readDisplayCache(await displayCacheKey(live));
+      if (live) image = await read(live);
       tier = 'live';
     }
     if (!image && kind === 'original' && !s.pair && !cameraPending)
-      image = await readDisplayCache(await displayCacheKey(cameraDescriptor(path)), { retain: false });
+      image = await read(cameraDescriptor(path), false);
     if (!image || generation !== frameOpen.current || get().selection !== path || JSON.stringify(cachedDisplayDescriptor(kind, get())) !== stamp) return;
     if (kind === 'print') {
       if (frameImages.print) return;
       frameImages.print = { ...image, tier, reprinted: false, ms: 0 };
-      noteVisible('film-cache');
+      navigation.publish(frameImages.print, 'film-cache');
       const source = (image as typeof image & { cachedSourceSize?: SessionState['nativeSize'] }).cachedSourceSize;
       set({ imageVersion: get().imageVersion + 1, nativeSize: get().nativeSize ?? source ?? image.nativeSize ?? null,
         status: t('session.showingCachedPreviewWhileTheEngineOpens') });
     } else if (lastOriginalKey === null) {
-      if (!frameImages.print) noteVisible('source-cache');
+      if (!frameImages.print) navigation.publish(image, 'source-cache');
       frameImages.original = image; set({ imageVersion: get().imageVersion + 1 });
     }
   }));
@@ -747,7 +734,8 @@ const sessionRuntime = createSessionRuntime({
     lastOriginalKey = null;
     void refreshOriginal();
   },
-  noteFirstViewCommitted, notePairExposure, noteError, refreshExposureReading, resolvePendingPlacement,
+  notePrintCommitted: (sid, image) => navigation.engine(sid, image, image.ms, get().displaySpace, !get().nativeSizePending),
+  notePairExposure, noteError, refreshExposureReading, resolvePendingPlacement,
   upgradeDecode: () => { void redecodeNow('full-resolution'); },
   refreshThumb, scheduleLatitudeRefresh,
 });
@@ -981,7 +969,7 @@ export async function previewLiveGrade(adjustments: Adjustments) {
 
 async function refreshThumb() {
   const s = get();
-  if (!s.selection || !frameImages.print) return;
+  if (navigation.pending || !s.selection || !frameImages.print) return;
   const gen = renderScheduler.current;
   try {
     // The filmstrip expects the WHOLE photograph so it can apply orientation
@@ -1379,10 +1367,12 @@ async function redecodeNow(reason: 'white-balance' | 'full-resolution' = 'white-
       decode_ms: r.timings_ms?.decode, superseded: gen !== redecodeGen || get().engineSession !== sid })}`);
     if (gen !== redecodeGen || get().engineSession !== sid) return;
     recordDecode(r.timings_ms?.decode);
+    if (navigation.active?.session === sid && fullResolution) navigation.active.trace.upgradeMs = elapsed(started);
     sentDecode = key;
     sessionRuntime.clearSubjectCache();
     set({
       nativeSize: { width: r.width, height: r.height },
+      nativeSizePending: false,
       metadata: r.metadata ?? get().metadata,
       inputProfile: r.input_profile ?? null,
       status: '',
@@ -1676,10 +1666,10 @@ export async function removeFrames(paths: readonly string[]) {
   if (s.batchExporting || !gone.size) return;
   const frames = s.frames.filter((f) => !gone.has(f.path));
   if (frames.length === s.frames.length) return;
-  const picked = s.picked.filter((p) => !gone.has(p));
   if (!s.selection || !gone.has(s.selection)) {
+    if (navigation.pending && gone.has(navigation.pending.path)) abandonDraft('superseded');
     for (const path of gone) thumbs.invalidate(path);
-    set({ frames, picked, thumbVersion: s.thumbVersion + 1 });
+    set({ frames, picked: get().picked.filter((p) => !gone.has(p)), thumbVersion: s.thumbVersion + 1 });
     saveFrameOrder();
     return;
   }
@@ -1697,15 +1687,17 @@ export async function removeFrames(paths: readonly string[]) {
     }
     // The canvas moved on while the save ran: this command is stale.
     if (get().selection !== s.selection || get().frames !== s.frames) return;
+    const gen = clearNavigation();
     await closeEngineSession();
+    if (frameOpen.current !== gen) return;
     // Nothing of the frame outlives it: the uploaded pictures, its size and
     // metadata, the badge (the `openFolder` reset, minus the roll itself).
     frameImages.print = null;
     frameImages.original = null;
     for (const path of gone) thumbs.invalidate(path);
     set({
-      frames, picked, selection: null, pair: null, pairInfo: null, pairLayer: 'film', pairPlacing: false,
-      nativeSize: null, metadata: null, frameKind: null, inputProfile: null, badge: null, developing: false, redecoding: false,
+      frames, picked: s.picked.filter((p) => !gone.has(p)), selection: null, pair: null, pairInfo: null, pairLayer: 'film', pairPlacing: false,
+      nativeSize: null, nativeSizePending: false, metadata: null, frameKind: null, inputProfile: null, badge: null, developing: false, redecoding: false,
       undo: [], redo: [], showingOriginal: false, tool: 'select', cropSnapshot: null,
       layer2NeutralNote: '',
       imageVersion: get().imageVersion + 1, thumbVersion: get().thumbVersion + 1,
@@ -1874,11 +1866,13 @@ async function setLibrary(
       thumbVersion: cur.thumbVersion + 1,
     });
   } else {
+    clearNavigation();
     const closing = closeEngineSession();
     if (!sameSet) thumbs.reset();
     frameImages.print = null;
     frameImages.original = null;
-    set({ folder, frames: files, selection: null, picked: [], savedGeometry: {}, thumbVersion: get().thumbVersion + 1, imageVersion: get().imageVersion + 1, badge: null,
+    set({ folder, frames: files, selection: null, developing: false, nativeSize: null, nativeSizePending: false,
+      picked: [], savedGeometry: {}, thumbVersion: get().thumbVersion + 1, imageVersion: get().imageVersion + 1, badge: null,
       autoLevelStatus: { phase: 'idle' } });
     await closing;
   }
@@ -1993,6 +1987,30 @@ async function closeEngineSession() {
   if (sid) await hostPort().close(sid).catch(() => {});
 }
 
+function abandonDraft(reason: 'failed' | 'superseded') {
+  const target = navigation.pending?.path;
+  const { selection, picked, developing, engineSession, lastError } = get();
+  const gen = frameOpen.begin();
+  navigation.abort(reason);
+  importPreviews.setCurrent(selection);
+  if (picked.length === 1 && picked[0] === target && selection !== target)
+    set({ picked: selection ? [selection] : [] });
+  // A may already be committed, but its dwell/open was invalidated by B.
+  // Resume A with the intact editor document, behind any outstanding close.
+  if (selection && developing && !engineSession && navigation.active?.path === selection) {
+    void frameOpen.enqueue(async () => {
+      if (!currentFrame(selection, gen)) return;
+      await seedFilmEdge(selection, gen);
+      if (!currentFrame(selection, gen) || get().engineSession) return;
+      await develop(selection, gen);
+      if (currentFrame(selection, gen) && lastError && !get().lastError) set({ lastError });
+    });
+    return;
+  }
+  set({ developing: false });
+  resumePreviewsWhenIdle();
+}
+
 /** A plain click: picks exactly this frame and opens it (`Session.click`). */
 export function click(path: string, additive = false) {
   const s = get();
@@ -2021,8 +2039,9 @@ export function selectAllFrames() {
 
 export function selectRelative(delta: number) {
   const s = get();
-  if (s.batchExporting || !s.selection) return;
-  const i = s.frames.findIndex((f) => f.path === s.selection);
+  const target = navigation.pending?.path ?? s.selection;
+  if (s.batchExporting || !target) return;
+  const i = s.frames.findIndex((f) => f.path === target);
   const j = clamp(i + delta, 0, s.frames.length - 1);
   if (i >= 0 && j !== i) click(s.frames[j]!.path);
 }
@@ -2079,14 +2098,20 @@ function newEditorSidecar(path: string): Sidecar {
 export async function select(path: string, options: { externalReload?: boolean; deferDecode?: boolean; variantId?: string; snapshotId?: string } = {}): Promise<void> {
   const prior = get();
   const restoreDocument = options.variantId !== undefined || options.snapshotId !== undefined;
-  if (!restoreDocument && !options.externalReload && path === prior.selection && prior.engineSession) return;
+  if (!restoreDocument && !options.externalReload && path === prior.selection && prior.engineSession) {
+    if (navigation.pending) {
+      abandonDraft('superseded');
+      navigation.reuse(prior.frames.findIndex((f) => f.path === path), frameOpen.current, path);
+    }
+    return;
+  }
   const gen = frameOpen.begin();
+  const openTrace = navigation.begin(path, prior.frames.findIndex((f) => f.path === path), gen);
   foregroundWork();
   if (!options.externalReload) cancelActiveRetouchSync();
   cancelAdjacentPrefetch();
   importPreviews.setCurrent(path);
   thumbs.setPaused?.(true);
-  openTrace = { generation: gen, path, origin: 'select', started: performance.now() };
   try {
   // Read the embedded preview in parallel with the document, but keep the
   // previous photo visible until the new selection is safe to commit.
@@ -2102,12 +2127,6 @@ export async function select(path: string, options: { externalReload?: boolean; 
     current: () => gen === frameOpen.current,
   }).catch((error: unknown) => {
     if (gen !== frameOpen.current) return null;
-    // A filmstrip click highlights its target before the read completes.
-    // Don't leave batch actions pointing at a photo that failed to open.
-    const { selection, picked } = get();
-    if (picked.length === 1 && picked[0] === path && selection !== path) {
-      set({ picked: selection ? [selection] : [] });
-    }
     noteError(t('session.opening3', { value: baseName(path) }), error);
     return null;
   });
@@ -2139,7 +2158,7 @@ export async function select(path: string, options: { externalReload?: boolean; 
   }
   const closeStarted = performance.now();
   const closing = closeEngineSession().then(() => {
-    if (openTrace?.generation === gen) openTrace.closeMs = elapsed(closeStarted);
+    openTrace.closeMs = elapsed(closeStarted);
   });
   frameImages.print = null;
   frameImages.original = null;
@@ -2169,6 +2188,7 @@ export async function select(path: string, options: { externalReload?: boolean; 
     lastSavedAt: null, savingEdits: false,
     pair, pairInfo: null, pairLayer: 'film', pairPlacing: false,
     nativeSize: null,
+    nativeSizePending: isRawPath(path),
     metadata: null,
     frameKind: null,
     inputProfile: null,
@@ -2177,7 +2197,7 @@ export async function select(path: string, options: { externalReload?: boolean; 
     undo: [],
     redo: [],
     imageVersion: get().imageVersion + 1,
-    view: { fit: true, zoom: 1, cx: 0.5, cy: 0.5 },
+    view: navigation.commit(),
     showingOriginal: false,
     tool: 'select',
     layer2NeutralNote: '',
@@ -2188,10 +2208,10 @@ export async function select(path: string, options: { externalReload?: boolean; 
   });
   if (sidecar !== loaded) scheduleSave();
   if (camera) void camera.then((img) => {
-    if (gen !== frameOpen.current || frameImages.original || frameImages.print) return;
+    if (!currentFrame(path, gen) || frameImages.original || frameImages.print) return;
     if (!img) { void loadOriginal(path, gen); return; }
     frameImages.original = img;
-    noteVisible('camera-preview');
+    navigation.publish(img, 'camera-preview');
     set({ imageVersion: get().imageVersion + 1 });
   });
   await seedFilmEdge(path, gen);
@@ -2201,12 +2221,12 @@ export async function select(path: string, options: { externalReload?: boolean; 
   // Display cache I/O is independent of the old host job. Engine opens remain
   // serialized so a stale decode is closed before another RAW allocates.
   const dwell = options.deferDecode && !get().batchExporting
-    ? new Promise<void>((r) => setTimeout(r, 120)) : Promise.resolve();
+    ? frameOpen.dwell() : Promise.resolve();
   const queued = performance.now();
   await frameOpen.enqueue(async () => {
     await closing; await dwell;
-    if (gen !== frameOpen.current) return;
-    if (openTrace?.generation === gen) openTrace.queuedMs = elapsed(queued);
+    if (!currentFrame(path, gen)) return;
+    openTrace.queuedMs = elapsed(queued);
     // Do not hold engine work hostage to a slow disk cache. Cache warmup may
     // finish later; its generation/descriptor guards still protect the view.
     void warming;
@@ -2219,7 +2239,13 @@ export async function select(path: string, options: { externalReload?: boolean; 
     // host decodes while the first render_view is still on the wire, which is
     // exactly the multi-second first-paint delay. resumePreviewsWhenIdle owns
     // the unpause once the editor is idle (or back in the library).
-    if (gen === frameOpen.current) { set({ developing: false }); resumePreviewsWhenIdle(); }
+    if (gen === frameOpen.current) {
+      if (navigation.pending) abandonDraft('failed');
+      else {
+        set({ developing: false });
+        resumePreviewsWhenIdle();
+      }
+    }
   }
 }
 
@@ -2234,28 +2260,32 @@ export async function select(path: string, options: { externalReload?: boolean; 
  */
 async function readCameraPreview(path: string, gen: number) {
   const cached = await displayCacheKey(cameraDescriptor(path))
-    .then((key) => readDisplayCache(key, { retain: false })).catch(() => null);
+    .then((key) => gen === frameOpen.current ? readDisplayCache(key, { retain: false }) : null).catch(() => null);
   if (gen !== frameOpen.current || cached) return cached;
   return hostPort().thumbnail(path, 512, true);
 }
 
 async function loadOriginal(path: string, gen: number) {
+  const openTrace = navigation.active?.trace;
+  const needed = () => currentFrame(path, gen) && lastOriginalKey === null && !frameImages.original && !frameImages.print;
+  if (!needed()) return;
   const started = performance.now();
   const publish = (img: Parameters<typeof writeDisplayCache>[1]) => {
-    if (gen !== frameOpen.current || lastOriginalKey !== null || frameImages.original) return;
+    if (!needed()) return;
     if (openTrace?.generation === gen) openTrace.originalMs = elapsed(started);
     frameImages.original = img;
-    if (!frameImages.print) noteVisible('camera-preview');
+    navigation.publish(img, 'camera-preview');
     set({ imageVersion: get().imageVersion + 1 });
   };
   try {
     const key = await displayCacheKey(cameraDescriptor(path));
+    if (!needed()) return;
     const img = await readDisplayCache(key, { retain: false });
-    if (gen !== frameOpen.current || lastOriginalKey !== null || frameImages.original || frameImages.print) return;
+    if (!needed()) return;
     if (img) publish(img);
     else void hostPort().thumbnail(path, 2048, isRawPath(path) && !!get().hello?.thumbnail_options?.includes('embedded-only'))
       .then((image) => {
-        if (gen !== frameOpen.current) return;
+        if (!needed()) return;
         void writeDisplayCache(key, image, { retain: false, category: isRawPath(path) ? 'camera' : 'print' });
         publish(image);
       }).catch(() => {});
@@ -2452,13 +2482,16 @@ async function develop(path: string, gen: number) {
   if (missing.length) { reportStaleProfiles(missing); return; }
   if (get().stalePacks.length) set({ stalePacks: [] });
   await hostPort().setProfileRoots?.(roots);
+  if (!currentFrame(path, gen)) return;
   renderSync.configuredProfileRefKey = profileRefKey(refs);
-  if (gen !== frameOpen.current) return;
   set({ developing: true, lastError: null });
   try {
     const t0 = performance.now();
-    if (openTrace?.generation !== gen || openTrace.path !== path)
-      openTrace = { generation: gen, path, origin: 'develop', started: t0 };
+    if (navigation.active?.trace.generation !== gen || navigation.active.path !== path) {
+      navigation.begin(path, get().frames.findIndex((f) => f.path === path), gen, 'develop');
+      navigation.commit();
+    }
+    const openTrace = navigation.active!.trace;
     openTrace.developStarted = t0;
     // Also covers a frame selected before the catalog loaded, and host
     // restarts. Repair old sidecars before the very first open payload.
@@ -2488,6 +2521,7 @@ async function develop(path: string, gen: number) {
         r = await hostPort().openPair(path, wireParams(params), openingPair, processVersion);
       } else r = await hostPort().open(path, wireParams(params), halfDecode ?? decode, processVersion);
     } catch (e) {
+      if (!currentFrame(path, gen)) return;
       if (staged) {
         // No half-size decode in this host: open the usual way.
         staged = false;
@@ -2498,7 +2532,7 @@ async function develop(path: string, gen: number) {
         r = await hostPort().open(path, wireParams(params), undefined, processVersion);
       }
     }
-    if (gen !== frameOpen.current) {
+    if (!currentFrame(path, gen)) {
       await hostPort().close(r.session).catch(() => {});
       return;
     }
@@ -2516,7 +2550,7 @@ async function develop(path: string, gen: number) {
       } catch (err) {
         replayError = err instanceof Error ? err : new Error(String(err));
       }
-      if (gen !== frameOpen.current) {
+      if (!currentFrame(path, gen)) {
         await hostPort().close(r.session).catch(() => {});
         return;
       }
@@ -2531,16 +2565,19 @@ async function develop(path: string, gen: number) {
     set({
       engineSession: r.session,
       nativeSize: { width: r.width, height: r.height },
+      nativeSizePending: staged,
       metadata: r.metadata,
       pairInfo: r.pair_info ?? null,
       frameKind: r.kind ?? (isRawPath(path) ? 'raw' : null),
       inputProfile: r.input_profile ?? null,
     });
     if (openingPair) notePairExposure(get());
-    if (openTrace?.generation === gen) {
-      openTrace.session = r.session;
-      openTrace.openCallMs = openCallMs;
-    }
+    const active = navigation.active!;
+    active.session = r.session;
+    openTrace.openCallMs = openCallMs;
+    openTrace.staged = staged;
+    openTrace.decodeMs = r.timings_ms?.decode;
+    openTrace.prefetchHit = r.timings_ms?.prefetch_hit;
     noteAsShot();
     if (replayError) {
       // Keep the source session for disabling an unavailable operation,
@@ -2575,7 +2612,10 @@ async function develop(path: string, gen: number) {
       scheduleSave();
     }
   } catch (e) {
-    if (gen === frameOpen.current) noteError(t('session.opening3', { value: baseName(path) }), e);
+    if (currentFrame(path, gen)) {
+      if (navigation.active) navigation.active.trace.status = 'failed';
+      noteError(t('session.opening3', { value: baseName(path) }), e);
+    }
   } finally {
     if (gen === frameOpen.current) { set({ developing: false }); resumePreviewsWhenIdle(); }
   }
@@ -2669,6 +2709,7 @@ export function syncSettings(groups = get().clipboardGroups): Promise<void> {
 export { ZOOM_STEPS } from '@shared/zoom';
 
 export function setView(v: Partial<ViewState>, opts?: { deferDetail?: boolean }) {
+  if (navigation.viewChange(v)) return;
   const before = viewLongEdge(get());
   mergeView(set, get, v);
   const after = viewLongEdge(get());
@@ -2695,7 +2736,8 @@ export function zoomTo(zoom: number) {
 }
 /** `fitZoom` is the zoom the fit currently implies (the canvas knows it). */
 export function zoomStep(dir: 1 | -1, fitZoom: number) {
-  const cur = get().view.fit ? fitZoom : get().view.zoom;
+  const view = navigation.pending?.view ?? get().view;
+  const cur = view.fit ? fitZoom : view.zoom;
   const next = steppedZoom(cur, dir, fitZoom);
   if (next !== cur) setView({ fit: false, zoom: next });
 }
@@ -2783,6 +2825,7 @@ const hostLifecycle = createHostLifecycle({
       set({ engineSession: null });
       renderSync.sentParams = null;
     }
+    if (navigation.pending) return;
     const generation = frameOpen.begin();
     void develop(selection, generation);
   },

@@ -45,7 +45,7 @@ interface SessionRuntimeDeps {
   resolveCurrentFilmEdge(): void;
   adoptPairMeterReadings(pair: HalfFramePair, info: NonNullable<SessionState['pairInfo']> | undefined, method: FilmParams['autoExposureMethod']): void;
   refreshOriginal(): void;
-  noteFirstViewCommitted(session: string, width: number, height: number, ms: number): void;
+  notePrintCommitted(session: string, image: NonNullable<typeof frameImages.print>): void;
   notePairExposure(state: SessionState): void;
   noteError(operation: string, reason: unknown): void;
   refreshExposureReading(generation: number): Promise<void>;
@@ -68,7 +68,7 @@ export function createSessionRuntime({
   get, set, sync, hostViews, hostProcessVersions, viewLongEdge, viewFormatFor, previewEdge,
   cameraDescriptor, cachedDisplayDescriptor, cacheDisplay, wireParams, resolveProfileRoots, reportStaleProfiles,
   foregroundWork, resumePreviewsWhenIdle, flushSave, resolveCurrentFilmEdge, adoptPairMeterReadings, refreshOriginal,
-  noteFirstViewCommitted, notePairExposure, noteError, refreshExposureReading, resolvePendingPlacement, upgradeDecode,
+  notePrintCommitted, notePairExposure, noteError, refreshExposureReading, resolvePendingPlacement, upgradeDecode,
   refreshThumb, scheduleLatitudeRefresh,
 }: SessionRuntimeDeps) {
   // A single native render is in flight. New edits replace the pending view
@@ -293,7 +293,7 @@ export function createSessionRuntime({
           frameImages.print = r;
           if (detail) detailedGeneration = gen;
           set({ imageVersion: get().imageVersion + 1, badge: detail ? 'full' : 'preview', status: '', subjectDetecting: false });
-          noteFirstViewCommitted(sid, r.width, r.height, r.ms);
+          notePrintCommitted(sid, r);
           if (sync.pendingFullDecode === sid) {
             sync.pendingFullDecode = null;
             triggeredFullDecode = true;
@@ -389,6 +389,7 @@ export function createSessionRuntime({
         return;
       }
       frameImages.print = r;
+      notePrintCommitted(sid, r);
       platform().log('info', `session: full render ${r.width}x${r.height} landed in ${Math.round(performance.now() - t0)} ms`);
       set({ imageVersion: get().imageVersion + 1, badge: 'full' });
       await refreshThumb();
