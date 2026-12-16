@@ -76,3 +76,25 @@ if ($LASTEXITCODE) { throw '帧数据不一致或场景不全' }
 [复核器](audit_frames.py)核对场景顺序、画布提交、编辑次数、最低实时帧数、打开计数、重复编号、过时丢弃、分组与最近秩分位数。输出不含 trace ID 或输入路径。每个分组的键依次是档位、宽、高、像素格式和印相缓存状态。若客户端余量被截零，`clipped` 标记数量，该组不输出余量占优的比较次数。只复核已记录的数据，不恢复快照之间的历史。
 
 [本轮结果及限制](../../../../docs/imaging-next/ROUND-02.md)另列两种缓存的区别和显卡环境。
+
+### 请求到画布提交的计时边界
+
+在仓库根目录运行以下命令。`$py` 指向 Python 3.11 或更高版本，`$report` 指向已授权的完整六场景报告。离线复核只用标准库，无需启动宿主或占用 GPU。
+
+```powershell
+$t = 'engine/tools/imaging_next/timing'
+& $py -B "$t/test_trace_bounds.py" -v
+if ($LASTEXITCODE) { throw '计时边界测试失败' }
+& $py -B "$t/trace_bounds.py" $report
+if ($LASTEXITCODE) { throw '帧或计时边界不一致' }
+```
+
+[计时复核器](trace_bounds.py)先执行原有帧审计。每个已呈现帧还须包含非负整数 `requestMs`。缺失、非法或无法容纳客户端时长的读数会使整份报告被拒绝。成功时向标准输出写入聚合 JSON，不输出路径、trace ID 或单帧记录。原 `total` 仍按桌面四段之和计算，每组新增以下字段。
+
+| 字段 | 含义 |
+| --- | --- |
+| `outer_gap_ms` | 外层请求中未计入客户端 `ms` 的时长。客户端内部的等待不在此项 |
+| `to_submit_ms` | 同帧调度、外层请求、收到图像到画布提交三段合计 |
+| `positive_gap` | 计入毫秒取整后，仍能判定外层额外耗时大于零的帧数 |
+
+两个时长字段各有 `lower` 和 `upper`，分别列出 `p50_ms`、`p95_ms` 和 `max_ms`。下界包含端点，上界不含。不要再加上 `engine_ms` 或 `transport_ms`。区间算法、首轮报告复算结果和无法分摊的环节见[第五轮记录](../../../../docs/imaging-next/ROUND-05.md)。
