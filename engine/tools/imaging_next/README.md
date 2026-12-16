@@ -87,6 +87,33 @@ if ($LASTEXITCODE) { throw 'cross-build mismatch' }
 
 要求两份回执分别绑定自己的清单、原始日志与 JUnit，生产树、工具链、资源、用例名、实际调用及二进制清单一致。逐个二进制按各自清单验证。逐模式重读实际数组、探针打包值及报告，核对设备、API、配方、阶段与文件摘要。预期两档各 44 份。互换右侧两个 API 的路径、或给两边传入同一回执目录应当失败。独立编译的事实仍需结合构建记录复核。B1 同构建重复试验继续严格要求相同 DLL 和探针摘要。
 
+## B5 · 同一构建的跨设备诊断
+
+[离线工具](cross_device.py)复核 B1 的原始目录。只有一台设备时就能检查取样能否复用。拿到第二套独立取样后，按相同 Vulkan 档和印相路径定位数值差异。它只读文件、输出 JSON，不加载 DLL，不启动渲染。
+
+1. 在本地按 B0 核对构建、工具链、资源和 CTest 回执。两台设备必须使用同一套已核对的 DLL、探针及 B1 资源。不同编译产物另走[跨构建复核](#b5--跨构建复核)。沿用 [B1 采集命令](../../tests/imaging_next/baseline/README.md#固定和复验)的 `$common`（`--library`、`--resources`、`--probe`）。在每台设备上分别执行基准采集和同机复跑，保存完整目录。任一档失败或缺失都要保留原始记录，不能换档补齐。
+2. 在受控本地目录记录设备、驱动、操作系统、提交、构建清单摘要、负载、采集次序、进程退出码和原始报告摘要。两套取样分别用 `$work` 和 `$other` 表示。以下命令在仓库根目录执行，使用 Python 3.11+ 和 NumPy。
+
+```powershell
+$t = 'engine/tools/imaging_next'
+& $py -B "$t/test_cross_device.py" -v
+if ($LASTEXITCODE) { throw 'audit self-test failed' }
+$left = @("$work/base-1.2","$work/repeat-1.2","$work/base-1.0","$work/repeat-1.0")
+& $py -B "$t/cross_device.py" @common --left @left
+if ($LASTEXITCODE) { throw 'incomplete single-device evidence' }
+
+# 取得另一设备的完整取样后再执行
+$right = @("$other/base-1.2","$other/repeat-1.2","$other/base-1.0","$other/repeat-1.0")
+& $py -B "$t/cross_device.py" @common --left @left --right @right
+if ($LASTEXITCODE) { throw 'incomparable evidence' }
+```
+
+**先查同机。** 每侧每档需要独立的 `captured` 和 `matched`，后者须带空的 `differences`。两条路径每档共 44 份数组。逐份复算摘要、尺寸、有限性和取样值，对照固定场景、`dll.json`、`params.json`、实际节点、探针打包值和有效配方。同机复跑须逐位相同。可将两个 API 的目录对调或重复使用左侧目录作负例，预期非零退出且不输出比较结果。仅提供左侧时返回 `scope=single_device` 和四份报告摘要。
+
+**再看差异。** 两侧 GPU 名称须不同，且每侧两档须使用同一名称。双侧返回 `scope=cross_device_diagnostic`。在 `comparisons` 中按 API、模式查 `first_changed`（按 B1 文件顺序，含灰探针和成片）与 `first_changed_stage`（仅 50D + 2383 的 12 个阶段）。无差异时对应值为 `null`。各文件单列位模式变化的元素数、绝对差的最大值、均值和线性插值 P95。非零位差保留最大差位置、左右值，图像另附该点周围最多 3×3 的右减左差值，边界裁短。坐标为零起点的 [行, 列, 通道]，灰探针只有通道。RGBA16 先验证 alpha 全为 65535，仅统计 RGB，并列出绝对差大于 1 码的通道数。浮点正负零记为位差。
+
+**证据边界。** 退出 0 只说明完成复核，`equivalence` 始终为 `unassessed`。同名设备无法靠 B1 区分，异名也不能证明独立实跑。需独立核对原始运行记录和 B0 身份。没有预登记的跨设备容差，不套用上游对照阈值。缺第二台设备、旧作品或许可等证据时，按[逐路线签收规则](../../../docs/imaging-next/WORK.md#route-signoff)保留阻断。
+
 ## B1 · 本地实拍回放
 
 先完成上述无私人素材的检查。只用获准的本地 RAW 副本，按同一顺序把副本绝对路径放到 PowerShell 数组 `$copies`。让 `$private` 位于仓库、原片、输入副本和构建目录之外，禁止同步或上传。脚本为每份输入创建一次性副本及独立宿主，验证后清理临时照片与 TIFF，留下含样本摘要、时间和尺寸的本地报告。报告也须按私人资料管理。不要在共享日志打印命令行参数。
