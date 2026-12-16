@@ -69,15 +69,25 @@ foreach ($v in '3.15.3', '3.13.14', '3.14.11') {
 | Tauri | 2.13.0，tauri-build 2.8.0 | 升到 [2.13.1](https://github.com/tauri-apps/tauri/releases/tag/tauri-v2.13.1) 和 2.8.1。上游要求 tauri-runtime-wry 2.14.0。按[官方兼容要求](https://v2.tauri.app/develop/updating-dependencies/)保留已锁定的 JS API 2.13.0 和 CLI 2.13.1 |
 | 窗口 | Rust 插件 2.5.0，JS 插件 2.5.1 | Rust 端同步到 2.5.1。保留原权限。测试桥会关闭窗口状态插件，窗口复跑必须用独立桌面会话并关闭测试桥 |
 | 运行时和序列化 | Tokio 1.54.1、Chrono 0.4.45、Serde 1.0.229、serde_json 1.0.154 | 分别锁到 1.54.2、0.4.46、1.0.230 和 1.0.157。保留 JSON 顺序和浮点回读特性，复核旧配方、存档及 CLI/MCP 输出 |
-| 数据库 | rusqlite 0.43.0、libsqlite3-sys 0.40.0 | 保留。0.44.0 要求 0.41 系列绑定，需另做旧库副本升级、写回、原版重开、备份恢复和中断恢复验证。现有 v1/v2 迁移、v3 索引和一万条目读写测试不覆盖换库回退 |
+| 数据库 | rusqlite 0.43.0、libsqlite3-sys 0.40.0 | 单独升级到 0.44.0 和 0.41.0，内置 SQLite 从 3.54.1 到 3.55.0。Windows 和 Linux 的实际依赖图只替换这两个包。锁内另有未启用的 sqlite-wasm-rs 0.6.3 → 0.7.0 |
 
-[锁文件](../../desktop/src-tauri/Cargo.lock)更新采用指定包的 `cargo update -p`。以 `cargo metadata --locked --format-version 1 --filter-platform` 分别传入 `x86_64-pc-windows-msvc` 与 `x86_64-unknown-linux-gnu` 核对依赖。Cargo.lock 的 SHA-256 从 `0bbb2e70589b6a62206924773d1df0f1633d6af9501f54094c7c93498e4c9540` 变为 `291ef556bfcf57508f5319824898a0a152cfdbd914f5af281a2ece79fde1dfed`。npm 锁文件未改。
+[锁文件](../../desktop/src-tauri/Cargo.lock)更新采用指定包的 `cargo update -p`。以 `cargo metadata --locked --format-version 1 --filter-platform` 分别传入 `x86_64-pc-windows-msvc` 与 `x86_64-unknown-linux-gnu` 核对依赖。Cargo.lock 的 SHA-256 从 `0bbb2e70589b6a62206924773d1df0f1633d6af9501f54094c7c93498e4c9540` 变为 `291ef556bfcf57508f5319824898a0a152cfdbd914f5af281a2ece79fde1dfed`（`21a15b9`），再随数据库升级变为 `1b9ed888255229d6bd4ca1535edf854c4835a02805339344ade25a39f3a76ad3`。npm 锁文件未改。
+
+[RustSec RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543.html) 将 Chrono 标为停止维护，补丁升级后仍有此风险。替换为 time 或 jiff 前需对照本地日期跨日、带时区和无时区的导出命名、RFC 3339 创建时间与旧库时间戳。
 
 ### 核对方法与停止条件
 
 1. 在互相隔离的检出目录按[验证清单](../VERIFY-CHECKLIST.md)生成 Web 资源，运行 Clippy 和 `cargo test --locked`。[研究 CI](../../.github/workflows/imaging-foundation.yml)对两个系统分别使用最低版本和研究稳定版本。核对实际编译器、测试数量及每个忽略项。Linux 稳定版在私有 Xvfb 会话运行[窗口检查](../../.github/scripts/research-window-state.py)，改变窗口大小，正常退出，核实持久化文件和重启尺寸。该检查只验证 X11 窗口路径，不覆盖多屏热拔插。
-2. 使用同一份已验证的 B0 宿主、引擎和资源副本。先测原锁，再测 Tauri 及窗口插件，最后加基础库补丁。按[原生对照入口](../../.github/scripts/ci-native-parity.sh)生成合成 Bayer DNG，向 [native-parity.py](../../desktop/agent/native-parity.py) 传入本轮开发程序、Node 参考、宿主、资源和 DNG。核对 35 个工具、JPEG 字节、像素统计、旧配方、边车文件和源文件保护。显式指定 `CLEARROLL_HOST_DIR` 运行 `npm --prefix desktop run check`，确认 TIFF 和 DNG 两项导出没有跳过。
+2. 使用同一份已验证的 B0 宿主、引擎和资源副本。依次测原锁、Tauri 及窗口插件、追加基础库补丁、再升级数据库四种环境。按[原生对照入口](../../.github/scripts/ci-native-parity.sh)生成合成 Bayer DNG，向 [native-parity.py](../../desktop/agent/native-parity.py) 传入本轮开发程序、Node 参考、宿主、资源和 DNG。核对 35 个工具、JPEG 字节、像素统计、旧配方、边车文件和源文件保护。显式指定 `CLEARROLL_HOST_DIR` 运行 `npm --prefix desktop run check`，确认 TIFF 和 DNG 两项导出没有跳过。
 3. 复跑阶段 1 的 179 项测试及历史 B0/B1 复核。原清单的 161 项必须全过。锁文件漂移、命令或渲染结果出现未解释差异、原有测试消失或窗口状态未恢复均阻止采纳。先退回上一组清单与锁文件复跑，禁止用更新旧证据消除差异。
+
+### 图库升级与恢复
+
+生成 Web 资源后，在仓库根目录用 Python 3.15.3 执行 `python -B .github/scripts/catalog-compat.py`。首次运行需下载旧版依赖。使用独立的绝对路径作为 `CARGO_TARGET_DIR` 或留空让脚本创建临时目录。[对照脚本](../../.github/scripts/catalog-compat.py)在两份临时源码中编入[测试模块](../../.github/scripts/catalog_probe.rs)，只在旧版副本回退上述三个锁定包。只操作脚本生成的图库，无需传入个人文件。两个系统的 Rust 1.100.1 任务都执行此项。
+
+- 检查实际加载的 SQLite 版本。对合成的 v1、v2 和由旧版生成的 v3 各保留一份关闭后的原库。检查迁移、索引查询、新版写回、旧版重开并反向保存，以及从备份恢复。对照完整文档、未知字段、中文路径及原库摘要。
+- 每种格式分别中断旧版和新版写入进程。已提交修改和未提交的大事务均写入 WAL 后，进程直接退出。换另一版打开，再用原版复查。已提交修改必须保留，未提交的修改和临时表必须消失，完整性和外键检查必须通过。
+- 预期三组 `outcome` 均为 `passed`，每组都有双向 WAL 字节数。任一检查失败即停止升级并保留原锁。本机六次中断恢复通过。覆盖范围限合成库、离线副本和进程中断，真实图库、在线备份及硬件断电仍需另验。
 
 ### Vulkan 头文件单项试编译
 
