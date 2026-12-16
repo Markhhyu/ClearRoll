@@ -2,7 +2,7 @@
 
 更新于 2026-12-16。研究分支 `research/imaging-next`，第二版规划对照 [61776a8](https://github.com/Markhhyu/ClearRoll/commit/61776a8c2049288d97e30441e7193a42d06b73d8)。早期实验基线 [00f0923](https://github.com/Markhhyu/ClearRoll/commit/00f09234d802324111c38c8bd91f4b61dc4c76d6)。[工作包定义、文件范围和依赖](WORK.md)与[验收判据](VALIDATION.md)仍然有效。这里记录任务进度、派单及交接。编号中的 R 表示实验轮次，与[长期规划](README.md)的期数分开计。
 
-**本轮决定**　继续补验证。本表按实际派发、交回、复核和交付分别更新。B5 未签收，尚无产品候选。主线和其他开发会话优先。
+**本轮决定**　[技术栈五阶段已汇总](#技术栈采用决策)，建议先修正桌面 Rust 最低版本声明，同时补跨设备验证。B5 未签收，尚无成像产品候选。主线和其他开发会话优先。
 
 ## 1. 已完成哪些工作
 
@@ -69,19 +69,36 @@
 
 阶段 1 分支 `research/toolchain-next` 从 [7c93b26](https://github.com/Markhhyu/ClearRoll/commit/7c93b26a2ba3a29715628aa6022a7441174cecae) 开始，目标为 `research/imaging-next`。范围、复跑命令和停止条件见[技术栈计划](TOOLCHAIN.md)。阶段编号独立于成像工作包与实验轮次。
 
-| 阶段 | 状态 | 交付及下一步 |
+#### 技术栈采用决策
+
+截至研究线 [4aefdea](https://github.com/Markhhyu/ClearRoll/commit/4aefdeaa858ceec51c299143b195e64d094156ab)，五阶段均已合入。**研究环境采用 Python 3.15，辅助检查采用 TS 7 和编译诊断工具。产品端优先单独修正 Rust 最低版本声明，成像和推理默认值保持不变。** 对照 `main` 的 `a920f9c`，在 `desktop/` 和 `engine/` 下排除成像研究工具与测试后，差异仅有阶段 2 的 [Cargo.toml](../../desktop/src-tauri/Cargo.toml) 和 [Cargo.lock](../../desktop/src-tauri/Cargo.lock)。不建议将 [#314](https://github.com/Markhhyu/ClearRoll/pull/314) 整体并入主线。
+
+下表链接到各阶段合入前最后一轮检查。CI 成功表示该轮检查按预期完成。跳过项、拒绝升级的结果和真机缺口分别保留。
+
+| 阶段与证据 | 实际结果 | 采用范围与限制 |
 | --- | --- | --- |
-| 1 · 研究环境 | [#321](https://github.com/Markhhyu/ClearRoll/pull/321) 已合入研究线，7 项检查通过 | Codex 负责 `engine/tools/imaging_next/toolchain/`、研究文档及单独的研究测试工作流。默认用 Python 3.15，保留 3.13 对照和 3.14 兼容测试。用 CPU 核对锁文件、原 161 项清单及 B0/B1 历史证据，输出留在任务临时目录 |
-| 2 · 基础依赖 | [#322](https://github.com/Markhhyu/ClearRoll/pull/322) 已合入研究线，[四组检查通过](https://github.com/Markhhyu/ClearRoll/actions/runs/49779889140) | `research/toolchain-foundation` 从 `014f14c` 开始。Rust 最低版本 1.94，稳定版对照 1.100.1。更新 Tauri、窗口插件、Tokio、Chrono 和 Serde。Vulkan 头文件仅试编译。单独升级 rusqlite 到 0.44.0，保留图库格式 |
-| 3 · 编译与诊断 | [#323](https://github.com/Markhhyu/ClearRoll/pull/323) 已合入研究线，三项 CI 通过 | `research/toolchain-compiler` 从 `c83693a` 开始。TypeScript 7.0.2 独立验证，旧 API 保留 6.0.3。GCC 16.2 的 C++20/23 各过 9 项 CTest，88 个数组与历史 B1 一致。节点计时开销受噪声影响，暂不下性能结论。见[阶段 3 记录](TOOLCHAIN.md#阶段-3-编译与诊断) |
-| 4 · GPU | [#324](https://github.com/Markhhyu/ClearRoll/pull/324) 已合入研究线，待共享显存真机 | `research/toolchain-vulkan` 从 `34a5d31` 开始。B1 的 88 个数组与历史一致。1.2/1.3/1.4 的 FP32 探针逐位一致，双槽以两倍缓冲换取较短的批次耗时。半精度运算使 3,538 个对数输入非正。保留原设备门槛、精度与同步。见[阶段 4 记录](TOOLCHAIN.md#阶段-4-gpu) |
-| 5 · 推理 | 原生与浏览器对照完成，MediaPipe 1.4.0 未通过离线门禁 | `research/toolchain-inference` 从 `2ff7127` 开始。两组 DLL 的 ISNet 同后端结果逐位一致，异常设备与首轮错误回退到 CPU。WebGPU 读回未显示时延优势，保留 WASM。0.10.35 可继续评估，真实人像和 WebView2 尚待验证。见[阶段 5 记录](TOOLCHAIN.md#阶段-5-推理) |
+| [1 · 研究环境](https://github.com/Markhhyu/ClearRoll/pull/321) · [六组 Python](https://github.com/Markhhyu/ClearRoll/actions/runs/49767033969)、[Windows 构建](https://github.com/Markhhyu/ClearRoll/actions/runs/49767033981) | Windows、Linux 上的 3.13.14、3.14.11、3.15.3 每组均通过 179 项，含原 161 项。两套历史 B0 各 108 项回执已复核 | 独立研究环境用 3.15.3 和 uv 0.13.16，保留 3.13 对照、3.14 兼容测试。[整图参考](TOOLCHAIN.md#阶段-1-复跑)保留 3.13，待 lensfunpy、pyfftw、scikit-image 在两平台均有匹配的稳定版 wheel 后重跑原判据 |
+| [2 · 基础依赖](https://github.com/Markhhyu/ClearRoll/pull/322) · [四组 Rust](https://github.com/Markhhyu/ClearRoll/actions/runs/49779889140) | 原锁的 dialog、fs 已要求 Rust 1.94。1.94.0 和 1.100.1 下 Windows 各通过 170 项，Linux 各 162 项，每组忽略 3 项。35 个 CLI/MCP 工具四轮一致，X11 重启恢复尺寸 | 建议将 1.92 声明修正为 1.94，1.100.1 仅作对照。[桌面补丁](TOOLCHAIN.md#阶段-2-桌面基础依赖)和图库升级分开评审。Vulkan Headers 1.4.370.0 只核对了 Windows 两个对象，完成双平台构建与两类显存设备实测前保留 1.4.363.0 |
+| [3 · 编译与诊断](https://github.com/Markhhyu/ClearRoll/pull/323) · [三项检查](https://github.com/Markhhyu/ClearRoll/actions/runs/49785241542) | 本机三个项目无输出类型检查耗时中位数从 27.812 秒降至 1.329 秒。Windows GCC 16.2 两种标准各过 9 项 CTest，88 个数组与历史 B1 逐位一致。Linux 软件 Vulkan 上 GCC、Clang × C++20、23 四组各过 9 项，组间重放一致 | [TS 7.0.2](TOOLCHAIN.md#阶段-3-编译与诊断)仅并行跑 `--noEmit`，架构检查和 ESLint 保留 6.0.3。采用 GCC `-ftime-report`、Clang `-ftime-trace` 辅助诊断，节点计时只用于定位。保留 C++20，待双平台完整构建、真机回归和明确的迁移动机 |
+| [4 · GPU](https://github.com/Markhhyu/ClearRoll/pull/324) · [软件驱动](https://github.com/Markhhyu/ClearRoll/actions/runs/49794989642) | Windows 独显探针共 420 次提交，1.2/1.3/1.4 的 FP32 读回逐位一致。Linux 1.2/1.3 共 280 次，加载器不支持 1.4，跳过三组。双槽缩短探针批次耗时，缓冲占用翻倍 | 保留 Vulkan 1.0/1.2、已有缓存优先读回、FP32 与节点同步。[新同步和双槽](TOOLCHAIN.md#阶段-4-gpu)待整图验证。Windows FP16 存储仅省约 12.5% 单槽总分配，改变 239,616 个值中的 235,251 个。半精度运算另使 3,538 个对数输入非正，拒绝用于主链 |
+| [5 · 推理](https://github.com/Markhhyu/ClearRoll/pull/325) · [离线与 Windows CPU](https://github.com/Markhhyu/ClearRoll/actions/runs/49801266638) | 本机 Windows ML 2.6.93 随附 ORT 1.30.1 与原版在 CPU、DirectML 各自逐位一致，无效设备和首次输入错误可回退。WebGPU 含读回未见稳定优势。MediaPipe 1.4.0 两次尝试发送指标，均被拦截 | 保留 ORT 1.24.4 的 DirectML 优先与 CPU 回退、ORT Web 1.22.0 的 WASM 和 MediaPipe 0.10.32。[0.10.35](TOOLCHAIN.md#阶段-5-推理)可继续实测。1.4.0 未通过离线检查，直到能禁用外连且复测通过才重评 |
+
+阶段 5 的两个退出码 `2` 含义不同。浏览器采集拒绝了 1.4.0 的离线行为。另用相同合成输入比较本机和 Windows CI 的 CPU 输出，1,048,576 个值中有 412,500 个改变，最大绝对差约 5.66 × 10⁻⁷，在 0.5 处零翻转。跨机差异来源未定位，不能归因于运行库升级，也不计入 B1 或 B5。
+
+#### 建议的推进顺序
+
+1. **先提最小的桌面兼容性改动。** 从最新 `main` 核实插件要求，只改 Rust 最低版本声明，保持锁文件不变。两平台用最低版和稳定版运行 Clippy、`cargo test --locked`。随后单独验证 Tauri 2.13.1、tauri-build 2.8.1、窗口插件 2.5.1、Tokio 和 Serde 补丁。复跑 35 项工具对照和带宿主的前端检查，关闭测试桥验证 Windows 正常退出、多屏变化和重启。若有差异，退回上一组清单和锁重放。
+2. **与桌面工作并行，优先补 B5。** 先登记跨机差异判据，在第二台共享显存设备用同一份 DLL、探针和资源采集 1.0/1.2 两档的基准与独立复跑。默认查表和参考光学路径每档共 44 份数组，先核对同机逐位重放，再查跨机首差。设备到位前可复核[取样工具](#b5--跨设备取样预检2026-12-16)的拒绝用例。结合上列 B2 四项未关闭记录、B3 授权和 B4 资源基线，交独立复核者[逐路线签收](WORK.md#route-signoff)。
+3. **风险较高的改动分别取证。** [图库升级](https://github.com/Markhhyu/ClearRoll/commit/f1d507bb24c13be02ba1df275f3b6a026ae892cc)的 rusqlite 0.44.0 和 SQLite 3.55.0 仅有合成库恢复证据。用获准副本核对备份、WAL、中断恢复和旧版读回后再议。[Chrono 停止维护](https://rustsec.org/advisories/RUSTSEC-2026-0543.html)的风险在 0.4.46 仍存在，另测替代库的跨日、时区、导出命名和历史时间戳。
+4. **设备验证后再评估加速。** 对独显和共享显存分别用 B4 交错复跑真实整图，记录未插桩时延、峰值内存和丢失恢复。推理另测实际提供方、NPU 可用性、WebView2 离线加载、权重分发许可，以及获准的单人、多人、小主体和逆光样本。只有质量与回退满足原判据、收益可复现时才提单项移植。
+
+#### 前两阶段补充记录
 
 **阶段 1 本地记录。** Windows x64 的 Python 3.15.3、3.13.14 和 3.14.11 各通过 179 项（原 161 项、研究线 [#320](https://github.com/Markhhyu/ClearRoll/pull/320) 的 7 项及本次 11 项），无跳过。初版漏报收集阶段跳过的模块，修订版已用独立临时用例复现并拒绝。过期锁文件和错配的 B0 回执均拒绝。复核两套各 108 项的历史回执。三个隔离环境与原参考环境的 B1 单机预检输出完全一致，204 份输入文件的摘要未变。整图参考所需的部分依赖缺少 3.15 稳定版预编译包，该工作流保留 3.13。
 
 **跨平台复核。** [#321](https://github.com/Markhhyu/ClearRoll/pull/321) 首轮 Ubuntu 三组通过，Windows 三组在合成目录写入测试的 `lf`、`mixed`、`digit` 子用例失败。使用大小写不同的临时目录路径可复现。研究运行器改用解析后的目录，并验证退出后恢复环境。整合 `dd6cd0f` 后用相同复现条件重测，原断言保持不变。
 
-本地未重新编译或采集 GPU、实拍证据。B0 格式与历史清单、B1 数组、B2 四项失败、B3 用途和 B4 测量边界保留。B5 仍缺独立设备和分路线复核。
+阶段 1 本地未重新编译或采集 GPU、实拍证据。B0 格式与历史清单、B1 数组、B2 四项失败、B3 用途和 B4 测量边界保留。B5 仍缺独立设备和分路线复核。
 
 **阶段 2 本地记录。** Windows MSVC 在原锁、仅更新 Tauri 相关包、追加基础库补丁、再升级数据库四种环境各通过 170 项，3 项忽略。Clippy 规定的三类检查通过，仍有提示。原 B0 宿主与合成样本的 35 个 CLI/MCP 工具对照四次输出一致。合成 v1/v2/v3 图库通过升级、双向写回、离线恢复及六次中断恢复。前端首次缺宿主跳过两项，补齐后 1375 项全部通过。Python 3.15.3 通过 179 项，复核两套历史回执及数组。[升级数据库前的 CI](https://github.com/Markhhyu/ClearRoll/actions/runs/49774938516) 在两版编译器上通过 Windows 与 Linux 原生测试，Linux 稳定版另通过 X11 窗口恢复。含图库升级的结果见 [#322](https://github.com/Markhhyu/ClearRoll/pull/322)。未重跑引擎 CTest 或独立设备验收。详见[阶段 2 记录](TOOLCHAIN.md#阶段-2-桌面基础依赖)。
 
