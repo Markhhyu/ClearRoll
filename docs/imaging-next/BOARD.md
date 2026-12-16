@@ -72,8 +72,8 @@
 | 阶段 | 状态 | 交付及下一步 |
 | --- | --- | --- |
 | 1 · 研究环境 | [#321](https://github.com/Markhhyu/ClearRoll/pull/321) 已合入研究线，7 项检查通过 | Codex 负责 `engine/tools/imaging_next/toolchain/`、研究文档及单独的研究测试工作流。默认用 Python 3.15，保留 3.13 对照和 3.14 兼容测试。用 CPU 核对锁文件、原 161 项清单及 B0/B1 历史证据，输出留在任务临时目录 |
-| 2 · 基础依赖 | 基础库四组 CI 通过，图库升级随 #322 复核 | `research/toolchain-foundation` 从 `014f14c` 开始。Rust 最低版本 1.94，稳定版对照 1.100.1。更新 Tauri、窗口插件、Tokio、Chrono 和 Serde。Vulkan 头文件仅试编译。单独升级 rusqlite 到 0.44.0，保留图库格式 |
-| 3 · 编译与诊断 | 待评估 | TypeScript 7 保留旧 API 对照，C++23 与 Clang 单独验证，量化追踪工具开销 |
+| 2 · 基础依赖 | [#322](https://github.com/Markhhyu/ClearRoll/pull/322) 已合入研究线，[四组检查通过](https://github.com/Markhhyu/ClearRoll/actions/runs/49779889140) | `research/toolchain-foundation` 从 `014f14c` 开始。Rust 最低版本 1.94，稳定版对照 1.100.1。更新 Tauri、窗口插件、Tokio、Chrono 和 Serde。Vulkan 头文件仅试编译。单独升级 rusqlite 到 0.44.0，保留图库格式 |
+| 3 · 编译与诊断 | Windows 本地对照完成，跨编译器结果见研究 CI | `research/toolchain-compiler` 从 `c83693a` 开始。TypeScript 7.0.2 独立验证，旧 API 保留 6.0.3。GCC 16.2 的 C++20/23 各过 9 项 CTest，88 个数组与历史 B1 一致。节点计时开销受噪声影响，暂不下性能结论。见[阶段 3 记录](TOOLCHAIN.md#阶段-3-编译与诊断) |
 | 4 · GPU | 待评估 | Vulkan 1.3/1.4 单列能力试验，保留 1.0/1.2、float32 与真实设备复跑 |
 | 5 · 推理 | 待评估 | Windows ML 与 Web 推理分开研究，先核准离线加载、执行器和回退验证范围 |
 

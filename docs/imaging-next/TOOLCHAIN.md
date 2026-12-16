@@ -18,7 +18,7 @@
 | 4 · GPU | 保留 Vulkan 1.0/1.2，对比 1.3/1.4 的同步、时间戳、内存及调度能力。混合精度单独立项 | 独显与共享显存分别核对实际功能、驱动、逐阶段差异、设备丢失和回退。保留 float32 主链与节点同步，未实测不提高最低设备要求 |
 | 5 · 推理 | 分开验证 Windows ML、原生 DirectML/CPU 回退、WebGPU/WASM 与新版人像库 | 核实离线加载、模型和执行器，验证单人、多人、小主体、逆光、峰值内存、时延与失败恢复。需要授权的实拍和模型包另行核准 |
 
-阶段 1 已合入研究线，阶段 2 正在验证。阶段 3 至 5 的版本将在启动时重新核对。下一代成像的 29 个工作包继续按原编号管理。
+阶段 1、2 已合入研究线，阶段 3 正在验证。阶段 4 和 5 的版本将在启动时重新核对。下一代成像的 29 个工作包继续按原编号管理。
 
 ## 阶段 1 复跑
 
@@ -92,3 +92,44 @@ foreach ($v in '3.15.3', '3.13.14', '3.14.11') {
 ### Vulkan 头文件单项试编译
 
 保留生产锁定 `vulkan-sdk-1.4.363.0`。独立取 [1.4.370.0](https://github.com/KhronosGroup/Vulkan-Headers/commit/ca4ece43971296ea761ab4d80425b2bdc142db71)，核实 Git 树 `6641a90e15db8d21633e584c53d1136c4eefb6e2`。Windows MinGW GCC 16.2.0 使用同一份 B0 生成的 `vulkan_push_layout.inc` 和 Release 编译选项，仅替换头文件目录，分别编译 `volk.c` 与 `vulkan_gpu.cpp`。两版的对应对象文件 SHA-256 完全一致。这次没有链接或运行新版驱动，切换前仍需两平台完整构建、CTest 和独显、共享显存设备的 1.0/1.2 实测。
+
+## 阶段 3 编译与诊断
+
+研究分支 `research/toolchain-compiler` 从 [#322 的合并提交 c83693a](https://github.com/Markhhyu/ClearRoll/commit/c83693a4f153d059e9a525d6edb1b82d6403ee7a) 开始。[研究工作流](../../.github/workflows/imaging-compiler.yml)只由面向研究线的相关 PR 触发。未更改桌面依赖、生产 CMake、引擎、配方、基准或发布方式。
+
+### TypeScript
+
+[对照脚本](../../scripts/imaging-next/typescript.mjs)分别调用桌面锁定的 6.0.3 和[独立锁定的 7.0.2](../../scripts/imaging-next/package-lock.json)。[TypeScript 7.0 的接口说明](https://devblogs.microsoft.com/typescript/announcing-typescript-7-0/)指出它没有提供原编译器 API。[架构检查](../../desktop/scripts/arch-check.mjs)直接导入该 API，本轮安装的 @typescript-eslint/parser 要求 TypeScript 低于 6.1。保留 6 执行完整桌面检查，7 作为额外的无输出类型检查。
+
+在隔离工作树根目录使用 `.node-version` 指定的 Node，按[验证清单](../VERIFY-CHECKLIST.md)设置测试数据目录和宿主副本。
+
+```sh
+npm --prefix desktop ci --no-audit --no-fund
+npm --prefix scripts/imaging-next ci --ignore-scripts --no-audit --no-fund
+npm --prefix desktop run check
+node scripts/imaging-next/typescript.mjs
+```
+
+先用 `--listFiles --extendedDiagnostics` 预热，核实进入类型检查并逐项目比对非 node_modules 文件清单。Windows 上 Node、Web 和 Agent 各为 167、400、51 项，项目间有重叠。再按 6/7、7/6、6/7 顺序各运行三轮，每轮包含三个新进程和三个项目。一次本地记录中位数为 27.812 秒和 1.329 秒。只衡量这套项目的命令行耗时，不能据此推断 Vite 构建、编辑器或应用性能。任一项目失败、清单变化或旧 API 工具失效均停止替换。
+
+### 原生编译与像素
+
+用阶段 1 的 Python 3.15.3 环境和全新工作树外目录，串行独占设备。需要 x86-64、CMake、Ninja、GCC、Clang、Vulkan 加载器及支持 1.0/1.2 的设备。Linux 复跑命令见研究工作流，使用同一台运行器上的 Mesa lavapipe 软件实现。Windows MinGW 单独跑 GCC，两版语言标准仍须齐全。以下沿用 [B0 约定](../../engine/tools/imaging_next/README.md)的 `$py` 和 `$deps`，`$out` 必须不存在。
+
+```powershell
+& $py -B scripts/imaging-next/test_native.py -v
+if ($LASTEXITCODE) { throw 'controls' }
+& $py -B scripts/imaging-next/native.py --gcc-only --jobs 6 --out $out --headers "$deps/Vulkan-Headers/include" --glslang "$deps/glslang-16.7.0/bin/glslang.exe"
+if ($LASTEXITCODE) { throw 'study incomplete or pixel drift' }
+Get-Content "$out/study.json" -Raw | ConvertFrom-Json
+```
+
+- [独立 CMake 入口](../../scripts/imaging-next/CMakeLists.txt)引用现有引擎，在目标层设置 GNU C++20 或 C++23。生产子目录固定为 C++20，仅传全局缓存参数不能证明切换成功。[研究脚本](../../scripts/imaging-next/native.py)核对实际编译选项和关键对象。统一 Release、`-O3`、SSE4.2、关闭浮点收缩和 LTO，使用同一套头文件与着色器工具。检查九项指定 CTest 的名称、状态及 JUnit。缺项、重复、跳过或失败均拒绝。
+- 对每个构建与每档 API 独立运行 [B1](../../engine/tests/imaging_next/baseline/README.md) 的采集和同构建复跑。使用[已有审计器](../../engine/tools/imaging_next/cross_device.py)验证证据、实际设备、资源、参数、节点及默认查表和光学两种路径。每档 44 个数组。先在各编译器内部比较标准，再固定标准比较编译器。任一位变化在 `study.json` 中记为 `different` 并退出 2，未完成不能算通过。不得重写基准消除差异。
+- Windows GCC 16.2.0 两个构建各通过 9 项。两档 API 的 88 个数组在两个构建间及分别与本机历史 B1 对照时逐位一致。两次 Ninja 构建分别耗时 65.41 秒、53.52 秒，均为六路并行且不含配置时间。各只有一次，顺序与缓存未对消，不能判定哪种标准编译更快。这九项不代替 B0 完整 CTest、真实相机、跨设备或 B5 签收。
+
+### 诊断开关
+
+- 在独立对象上用 [GCC 的 `-ftime-report`](https://gcc.gnu.org/onlinedocs/gcc/Developer-Options.html) 记录编译阶段，用 [Clang 的 `-ftime-trace`](https://clang.llvm.org/docs/ClangCommandLineReference.html) 生成时间线。只编译同一个 `cam16.cpp`，输出不链接到成像库。前者可查阶段汇总，后者可在时间线中定位耗时事件。
+- [运行时对照](../../scripts/imaging-next/timings.py)使用 GCC C++20、Vulkan 1.2、64×48 的 50D + 2383 默认路径。开关 `SPEKTRAFILM_NODE_TIMINGS` 按关/开、开/关、关/开交错，每个进程预热一帧，再用三个新会话计时。每帧核对像素摘要及实际节点。记录进程内中位数，再取各组三个进程的中位数。时间包含 CPU 调用、GPU 执行与回读。
+- Windows 实测关闭时 0 个节点，开启时 9 个，所有帧逐位一致。两组分别为 4.475 和 3.169 毫秒，关闭组单帧范围 2.040 至 27.863 毫秒。差值小于本轮波动，无法可靠量化额外成本。节点计时会序列化执行，只用于定位问题。测吞吐时关闭该开关，保留节点边界同步，另按 B4 复测目标负载。
