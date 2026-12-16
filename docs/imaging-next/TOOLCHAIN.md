@@ -18,7 +18,7 @@
 | 4 · GPU | 保留 Vulkan 1.0/1.2，对比 1.3/1.4 的同步、时间戳、内存及调度能力。混合精度单独立项 | 独显与共享显存分别核对实际功能、驱动、逐阶段差异、设备丢失和回退。保留 float32 主链与节点同步，未实测不提高最低设备要求 |
 | 5 · 推理 | 分开验证 Windows ML、原生 DirectML/CPU 回退、WebGPU/WASM 与新版人像库 | 核实离线加载、模型和执行器，验证单人、多人、小主体、逆光、峰值内存、时延与失败恢复。需要授权的实拍和模型包另行核准 |
 
-阶段 1 至 3 已合入研究线，阶段 4 正在验证。阶段 5 的版本将在启动时重新核对。下一代成像的 29 个工作包继续按原编号管理。
+阶段 1 至 4 已合入研究线，阶段 5 正在验证。下一代成像的 29 个工作包继续按原编号管理。
 
 ## 阶段 1 复跑
 
@@ -193,3 +193,56 @@ Get-Content "$w/study/report.json" -Raw | ConvertFrom-Json | Select-Object statu
 ```
 
 [采集器](../../scripts/vulkan-study/measure.py)默认要求 1.2 和 1.3 的 FP32，1.2 对照始终必需。多卡机器用 `--device` 选与 B1 一致的设备序号，名称相同的设备须另行隔离。缺少可选能力时保留跳过原因。只有退出码为零、`status=measured` 且所需路径在 `completed` 中才算完成采集。按 `variants` 复核设备、计时、分配和逐数组误差。采集成功仍须单独判断数值是否可接受。Linux 命令和报告归档见[研究 CI](../../.github/workflows/imaging-vulkan.yml)。
+
+## 阶段 5 推理
+
+从 [#324](https://github.com/Markhhyu/ClearRoll/pull/324) 合入后的 `2ff7127` 分出 `research/toolchain-inference`。当前建议保留原生 DirectML 优先和 CPU 回退，桌面人像继续用原 WASM 与 MediaPipe 版本。Windows ML 可进入后续兼容性试验。人像库 0.10.35 可作为下一轮对照，1.4.0 未通过离线检查。
+
+### 原生运行库与回退
+
+- [独立程序](../../scripts/inference-study/native.cpp)直接编译已有 [OrtSessionWrapper](../../engine/host/ai/ort_session.cpp)。每个进程只加载一组 DLL，核对文件摘要、加载路径、运行库版本和每次推理后的提供方。比较仓库锁定的 ORT 1.24.4 + DirectML 1.15.4 和 [Windows ML 2.6.93](https://www.nuget.org/packages/Microsoft.Windows.AI.MachineLearning/2.6.93) 随附的 ORT 1.30.1 + DirectML。沿用现有 ORT API 24，保留[顺序执行和禁用内存模式](https://onnxruntime.ai/docs/execution-providers/DirectML-ExecutionProvider.html)。
+- 单独调用 [Windows ML 自包含运行库](https://learn.microsoft.com/en-us/windows/ai/new-windows-ml/distributing-your-app)的执行器目录，仅枚举，不注册或下载执行器。此机列出 OpenVINO、TensorRT RTX、WebGPU，均为 `NotPresent`。随包 CPU 和 DirectML 会话正常，目录列表不能证明实际运行路径。尚未验证自动选择、NPU、额外执行器安装与更新，也未做分发许可审查。新运行库仅用于外部试验。
+- [原生入口](../../scripts/inference-study/native.mjs)使用原仓库 LFS 中的 ISNet，输入为 1024 × 1024 的三通道合成张量，包含渐变、纹理和两个不同尺寸的圆。每次有效会话执行两遍。逐项比对原始输出、同后端摘要和相对 CPU 的误差，按 0.5 统计跨阈值的位置。此阈值仅用于检查实验灵敏度，不改生产判据。
+- Windows x64、GCC 16.2、四个 CPU 线程。本轮 16 个进程对照（另有一次目录查询），包括两次严格拒绝和 14 个有效会话。CPU 与 DirectML 各按原版、新版、原版、新版交错启动，自动模式两次均使用 DirectML。同后端在两套运行库上逐位一致，DirectML 相对 CPU 的最大绝对差为 0.0000036061。1,048,576 个位置中有 280,684 个前景点，跨阈值 0 个。只验证会话级提供方，未逐算子追踪。
+- 设备序号 65535 在严格模式下被拒绝，允许回退时由 CPU 完成。另在已打开的 DirectML 会话中把第一次输入的通道数设为 2，用现有宿主逻辑重建 CPU 会话。错误输入在重试中仍失败，恢复 3 通道后两次推理均与 CPU 对照一致。这覆盖了失败后的恢复，未诱发真实驱动故障。
+- 一轮测量中，正常 CPU 会话第二次推理为 860–880 毫秒，进程峰值工作集约 1,114 MiB。DirectML 分别为 30–36 毫秒和 470–476 MiB。错误输入后重建 CPU 的工作集峰值约 1,372 MiB。记录的是进程工作集，未计独立显存峰值。初始化和首次执行另列，不能据此判断 Windows ML 比原版更快。
+
+### WebGPU、WASM 与人像库
+
+[独立研究锁](../../scripts/inference-study/package-lock.json)包含两版 ORT Web、三版 MediaPipe 和 Playwright Core。用 [Web 入口](../../scripts/inference-study/web.mjs)启动独立 Chromium 159，每组新建离线上下文，只响应内存白名单里的本地文件，禁用 Service Worker，拦截其他请求。使用仓库[固定摘要](../../desktop/scripts/build-portrait-pack.py)的两份本地权重，输入是 640 × 640 的合成纹理。共 18 个上下文，每个推理两遍。
+
+| 路径 | 实测与决策 |
+| --- | --- |
+| YuNet + WASM | 保持单线程、未缩放的平面 BGR。按 3 个步长核对全部 12 个输出的名称、类型、形状、有限值与摘要。ORT Web 1.31.1 相对 1.22.0 134,400 个标量中有 270 个变化，最大绝对差 0.000000059605。模拟隐藏 WebGPU 时，探针在新上下文选 WASM，两版各自与直接 WASM 逐位一致。此选择逻辑仅在研究工具中。 |
+| YuNet + [WebGPU](https://onnxruntime.ai/docs/tutorials/web/ep-webgpu.html) | 核对实际请求设备的适配器、逐次计算派发与 12 个 `gpu-buffer` 的读回。两版第二次均有 72 次派发。相对各自 WASM 的最大绝对差分别为 0.0000028611 和 0.0000033379。单轮交错复跑第二次推理含读回约 36–47 毫秒，WASM 为 26–27 毫秒。两组都包含研究插桩，样本有限。旧版用 JSEP，新版用 Asyncify，现有[桌面资源脚本](../../desktop/scripts/portrait-assets.mjs)只复制 WASM 路径所需的 ORT 文件。 |
+| [Face Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker/web_js) | 沿用 CPU、IMAGE、最多三人、0.6/0.65 阈值。三个版本在无脸输入上均为零人脸。0.10.32 与 0.10.35 在观察期未见外连。1.4.0 在两次独立会话中各尝试一次向 `odml.pa.googleapis.com/v1/log` 发送 POST，均在离线环境被阻断。未保存请求体。在所测版本的公开接口中未找到关闭选项，另见[上游问题 #6407](https://github.com/google-ai-edge/mediapipe/issues/6407)。暂不接入。 |
+
+### 复跑与验收缺口
+
+Node 版本见 [仓库锁定值](../../.node-version)，另需 MinGW GCC、PowerShell 7 和可用硬件 WebGPU 的 Chromium。预先在仓库外备好官方 Windows ML 2.6.93 NuGet 文件、[原始 DLL](../../engine/setup-onnxruntime.ps1) 目录及已核准的原版人像权重目录，分别通过以下环境变量指定。安装依赖与执行模型分开，脚本不下载模型，不操作用户图库。先确认设备空闲。
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$s = 'scripts/inference-study'
+$w = Join-Path ([IO.Path]::GetTempPath()) ("inference-" + [guid]::NewGuid())
+New-Item -ItemType Directory -Path "$w/web","$w/weights" | Out-Null
+Copy-Item -LiteralPath "$s/package.json","$s/package-lock.json" -Destination "$w/web"
+$env:npm_config_cache = "$w/npm"
+npm ci --prefix "$w/web" --ignore-scripts --no-audit --no-fund
+if ($LASTEXITCODE) { throw 'npm ci' }
+$env:STUDY_MODULES = "$w/web/node_modules"
+node --test "$s/study.test.mjs"
+if ($LASTEXITCODE) { throw 'study checks' }
+& "$s/prepare.ps1" -StudyDir $w -WinMLPackage $env:STUDY_WINML -Runtime $env:STUDY_ORT
+node "$s/native.mjs" $w "$w/native"
+if ($LASTEXITCODE) { throw 'native' }
+Copy-Item -LiteralPath "$env:STUDY_WEIGHTS/yunet.onnx","$env:STUDY_WEIGHTS/face_landmarker.task" -Destination "$w/weights"
+node "$s/web.mjs" $w "$w/browser" $env:STUDY_CHROMIUM
+$webExit = $LASTEXITCODE
+if ($webExit -notin 0,2) { throw 'incomplete browser study' }
+Get-Content "$w/browser/report.json" -Raw | ConvertFrom-Json | Select-Object status,offline
+if ($webExit -eq 2) { Write-Warning 'Offline gate rejected. Inspect rows[].blocked.' }
+```
+
+- [研究 CI](../../.github/workflows/imaging-inference.yml)检查依赖文件、WASM 校验、拒绝用例和 Windows 的 `--cpu-only` 对照。无 GPU 的 CPU 模式只跑四个进程，不能推定 DirectML 或目录可用。完整复跑检查两份 `report.json` 的检出提交、输入身份、`status=measured` 和逐行证据。退出 1 或未完成均需调查。Web 退出 2 表示采集完整但离线门禁拒绝。观察期包括关闭检测器后的 300 毫秒，未观察到请求不保证长期无外连。
+- 沿用阶段 4 的原构建复跑 9 项 CTest 及 1 项丢失注入。两档 API、两种冲印路径的历史 B1 对照共 88 个数组逐位一致。B0 只复核历史回执。无真实人像或整幅 RAW 授权样本，本轮不评判画质。还须在实际 WebView2 和目标硬件核对单人、多人、小主体、逆光、误检漏检、脸部区域、长时内存、设备丢失及离线恢复。B5 与跨设备签收仍开放。
