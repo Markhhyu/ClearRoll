@@ -1,0 +1,82 @@
+name: Vulkan research
+
+on:
+  pull_request:
+    branches: [research/imaging-next]
+    paths:
+      - 'scripts/vulkan-study/**'
+      - 'scripts/imaging-next/native.py'
+      - 'scripts/imaging-next/CMakeLists.txt'
+      - 'engine/tests/imaging_next/baseline/**'
+      - 'engine/tools/imaging_next/cross_device.py'
+      - '.github/workflows/imaging-vulkan.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: Synchronization and precision (lavapipe)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      TOOLCHAIN: engine/tools/imaging_next/toolchain
+      UV_PYTHON_DOWNLOADS: never
+      UV_PYTHON: '3.15.3'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.15.3'
+      - name: Set up native tools and the pinned research environment
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build glslang-tools libvulkan1 mesa-vulkan-drivers vulkan-validationlayers
+          python -m pip install --only-binary=:all: --require-hashes -r "$TOOLCHAIN/uv-requirements.txt"
+          export UV_PROJECT_ENVIRONMENT="$RUNNER_TEMP/vulkan-python"
+          echo "UV_PROJECT_ENVIRONMENT=$UV_PROJECT_ENVIRONMENT" >> "$GITHUB_ENV"
+          uv sync --locked --no-build --project "$TOOLCHAIN"
+          # Only the header pin from engine/setup-deps.sh is needed for this build.
+          git clone -q --depth 1 --branch vulkan-sdk-1.4.363.0 https://github.com/KhronosGroup/Vulkan-Headers.git "$RUNNER_TEMP/headers"
+          test "$(git -C "$RUNNER_TEMP/headers" rev-parse HEAD)" = 6802bb4733b63ed5efd3adb308a6c885ef180ea1
+          test "$(git -C "$RUNNER_TEMP/headers" rev-parse 'HEAD^{tree}')" = a808531b8090c3c1b2d52c2b010c7f9f68bf169d
+      - name: Check rejection cases and compile isolated kernels
+        run: |
+          source "$UV_PROJECT_ENVIRONMENT/bin/activate"
+          src=scripts/vulkan-study
+          ruff check --config "$TOOLCHAIN/pyproject.toml" "$src"
+          ruff format --check --config "$TOOLCHAIN/pyproject.toml" "$src"
+          python -B "$src/test_measure.py" -v
+          cmake -S "$src" -B "$RUNNER_TEMP/probe" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DSTUDY_HEADERS="$RUNNER_TEMP/headers/include" \
+            "-DCMAKE_CXX_FLAGS=-Wall -Wextra -Wno-missing-field-initializers -Werror"
+          cmake --build "$RUNNER_TEMP/probe" --parallel 4
+          ctest --test-dir "$RUNNER_TEMP/probe" --no-tests=error --timeout 30 --output-on-failure
+      - name: Recheck C++20, the loss latch and both B1 reference APIs
+        run: |
+          source "$UV_PROJECT_ENVIRONMENT/bin/activate"
+          python -B -u scripts/vulkan-study/baseline.py --out "$RUNNER_TEMP/b1" \
+            --headers "$RUNNER_TEMP/headers/include" --glslang "$(command -v glslangValidator)"
+      - name: Audit output and record optional paths
+        shell: bash
+        env:
+          VK_INSTANCE_LAYERS: VK_LAYER_KHRONOS_validation
+          VK_LAYER_ENABLES: VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT
+        run: |
+          source "$UV_PROJECT_ENVIRONMENT/bin/activate"
+          python -B -u scripts/vulkan-study/measure.py --baseline "$RUNNER_TEMP/b1" \
+            --build "$RUNNER_TEMP/probe" --out "$RUNNER_TEMP/study" 2>&1 | tee "$RUNNER_TEMP/probe.log"
+          if grep -Ei 'validation error|sync-hazard|VUID-' "$RUNNER_TEMP/probe.log"; then exit 1; fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: vulkan-study
+          path: |
+            ${{ runner.temp }}/b1/baseline.json
+            ${{ runner.temp }}/b1/baseline/tests.xml
+            ${{ runner.temp }}/b1/baseline/loss.xml
+            ${{ runner.temp }}/study/report.json
+          if-no-files-found: warn
+          retention-days: 14

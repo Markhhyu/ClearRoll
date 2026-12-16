@@ -18,7 +18,7 @@
 | 4 · GPU | 保留 Vulkan 1.0/1.2，对比 1.3/1.4 的同步、时间戳、内存及调度能力。混合精度单独立项 | 独显与共享显存分别核对实际功能、驱动、逐阶段差异、设备丢失和回退。保留 float32 主链与节点同步，未实测不提高最低设备要求 |
 | 5 · 推理 | 分开验证 Windows ML、原生 DirectML/CPU 回退、WebGPU/WASM 与新版人像库 | 核实离线加载、模型和执行器，验证单人、多人、小主体、逆光、峰值内存、时延与失败恢复。需要授权的实拍和模型包另行核准 |
 
-阶段 1、2 已合入研究线，阶段 3 正在验证。阶段 4 和 5 的版本将在启动时重新核对。下一代成像的 29 个工作包继续按原编号管理。
+阶段 1 至 3 已合入研究线，阶段 4 正在验证。阶段 5 的版本将在启动时重新核对。下一代成像的 29 个工作包继续按原编号管理。
 
 ## 阶段 1 复跑
 
@@ -133,3 +133,63 @@ Get-Content "$out/study.json" -Raw | ConvertFrom-Json
 - 在独立对象上用 [GCC 的 `-ftime-report`](https://gcc.gnu.org/onlinedocs/gcc/Developer-Options.html) 记录编译阶段，用 [Clang 的 `-ftime-trace`](https://clang.llvm.org/docs/ClangCommandLineReference.html) 生成时间线。只编译同一个 `cam16.cpp`，输出不链接到成像库。前者可查阶段汇总，后者可在时间线中定位耗时事件。
 - [运行时对照](../../scripts/imaging-next/timings.py)使用 GCC C++20、Vulkan 1.2、64×48 的 50D + 2383 默认路径。开关 `SPEKTRAFILM_NODE_TIMINGS` 按关/开、开/关、关/开交错，每个进程预热一帧，再用三个新会话计时。每帧核对像素摘要及实际节点。记录进程内中位数，再取各组三个进程的中位数。时间包含 CPU 调用、GPU 执行与回读。
 - Windows 实测关闭时 0 个节点，开启时 9 个，所有帧逐位一致。两组分别为 4.475 和 3.169 毫秒，关闭组单帧范围 2.040 至 27.863 毫秒。差值小于本轮波动，无法可靠量化额外成本。节点计时会序列化执行，只用于定位问题。测吞吐时关闭该开关，保留节点边界同步，另按 B4 复测目标负载。
+
+## 阶段 4 GPU
+
+从 [#323](https://github.com/Markhhyu/ClearRoll/pull/323) 合入后的 `34a5d31` 分出 `research/toolchain-vulkan`。本轮保留 Vulkan 1.0/1.2、float32 和原节点同步。建议继续研究可缓存读回与双槽复用，暂不提高设备门槛，禁止直接将对数输入的下限计算改为半精度。
+
+### 试验设计
+
+- [基线入口](../../scripts/vulkan-study/baseline.py)复用阶段 3 的 GCC C++20 构建和 9 项 CTest，另跑设备丢失注入测试。按 B1 采集 Vulkan 1.2、1.0 的基准及独立复跑，覆盖 50D + 2383 的默认查表和光学路径。重新核对库、资源、探针摘要及采集回执。探针只取 1.2 的两条路径各 13 个浮点数组（场景和 12 个中间阶段），共 239,616 个标量，另加 8 个边界对照值。统计时排除对照值。
+- [独立探针](../../scripts/vulkan-study/study.cpp)只用一个计算队列。三档共用相同的 Vulkan 1.2 目标着色器。1.2 执行传统屏障、提交和时间戳，1.3 改用 [Synchronization 2](https://docs.vulkan.org/guide/latest/extensions/VK_KHR_synchronization2.html) 的三个入口，1.4 另用核心 [vkMapMemory2](https://docs.vulkan.org/refpages/latest/refpages/source/vkMapMemory2.html) 和对应的解映射。映射在计时区间外。每次提交两次派发，分别完成写入和读回，在计算之间及主机读取之前插入屏障。等时间线信号量达到槽位标记后检查序号与完整输出，再复用该槽。
+- 每槽使用一块主机可见且一致的输入输出缓冲及一块设备本地临时缓冲。对照首个匹配类型与优先使用主机缓存，若选到同一类型则不能判断缓存效应。存在 [VK_EXT_memory_budget](https://docs.vulkan.org/refpages/latest/refpages/source/VK_EXT_memory_budget.html) 时，用分配前快照按堆扣除使用量和本轮预留量。缓冲总分配另限 32 MiB。预算不足、超时、读回漂移或设备丢失均停止。预算会变动，快照不能保证后续分配成功。
+- [混合精度试验](../../scripts/vulkan-study/roundtrip.comp)分别检查 16 位存储与 [shaderFloat16](https://docs.vulkan.org/refpages/latest/refpages/source/VkPhysicalDeviceVulkan12Features.html)。对照全程 FP32、仅临时缓冲为 FP16、再将 `max(x, 0) + 1e-10` 改为 FP16 运算三种情况。逐数组记录位变化、最大绝对误差、非零转零及取对数前非正值数。此处不执行对数或整条胶片管线。
+
+### Windows 独显结果
+
+Windows x64，Python 3.15.3、GCC 16.2.0、原锁定头文件 1.4.363.0、glslang 16.7.0。加载器 1.4.341，设备报告 1.4.351。10 项引擎 CTest 均运行并通过，本机历史 B1 对照 88 个数组逐位一致。探针 9 种组合共 42 个进程、420 次提交，无跳过。三档 FP32 读回与输入逐位一致。
+
+每进程预热 2 次并排空，再测 8 次。缓存优先按单槽、双槽、双槽、单槽执行，在 FP32 组前后各加一次首选可用类型的单槽对照。表中为一次完整复跑的中位数，单位为微秒。批次摊到每次提交的时间包含主机拷贝、提交、等待、读回与校验。GPU 列取单槽缓存组的设备时间戳，设备不支持时记为空。
+
+| FP32 | 首个匹配单槽 | 缓存优先单槽 | 缓存优先双槽 | GPU 单槽 |
+| --- | ---: | ---: | ---: | ---: |
+| 1.2 | 21903 | 619 | 355 | 244 |
+| 1.3 | 21777 | 587 | 338 | 247 |
+| 1.4 | 22067 | 739 | 555 | 362 |
+
+- 首个匹配类型无主机缓存，优先缓存后读回开销明显下降，支持引擎已有的读回选择。双槽将 FP32 缓冲分配从 3,834,016 增至 7,668,032 字节。本负载可用额外内存换取较短的批次耗时。样本小且各 API 顺序固定，不能给版本排名或推算整图性能。
+- FP16 临时缓冲减半，含输入输出的单槽分配降至 3,354,768 字节，约省 12.5%。两种半精度路径均改变 235,251 个标量，最大绝对误差 0.0107384。实测数组非零转零数为 0。仅压缩存储时对数输入均为正，继续改用半精度运算后 `1e-10` 下溢，3,538 个输入非正。该数统计阶段值，不能换算为成片坏点数。
+- 真实共享显存设备、第二种驱动、内存压力、真实设备丢失与恢复、整幅 RAW 及 B4/B5 仍待验证。Windows 本次未启用验证层。注入测试只覆盖丢失标志，Linux 软件驱动用于接口及同步检查。1.3/1.4 尚无整条成像链验收。
+
+### 复跑与停止条件
+
+从仓库根目录使用阶段 1 的锁定环境、阶段 3 的 GCC、Ninja 和已核对的引擎依赖。将 `$deps` 指向已有依赖目录。先确认 GPU 空闲并独占测量，输出放在新的外部目录。以下示例要求三档 FP32 均可用。
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$src = 'scripts/vulkan-study'
+$t = 'engine/tools/imaging_next/toolchain'
+$w = Join-Path ([IO.Path]::GetTempPath()) ("vulkan-" + [guid]::NewGuid())
+$deps = (Resolve-Path 'build/deps').Path
+$headers = "$deps/Vulkan-Headers/include"
+$glslang = "$deps/glslang-16.7.0/bin/glslang.exe"
+$env:UV_PROJECT_ENVIRONMENT = "$w/py315"
+uv sync --locked --no-build --project $t --python 3.15.3
+if ($LASTEXITCODE) { throw 'uv' }
+$py = "$w/py315/Scripts/python.exe"
+& $py -B "$src/test_measure.py" -v
+if ($LASTEXITCODE) { throw 'controls' }
+cmake -S $src -B "$w/build" -G Ninja -DCMAKE_BUILD_TYPE=Release "-DSTUDY_HEADERS=$headers" "-DSTUDY_GLSLANG=$glslang"
+if ($LASTEXITCODE) { throw 'configure' }
+cmake --build "$w/build" --parallel 4
+if ($LASTEXITCODE) { throw 'build' }
+ctest --test-dir "$w/build" --no-tests=error --timeout 30 --output-on-failure
+if ($LASTEXITCODE) { throw 'ctest' }
+& $py -B "$src/baseline.py" --out "$w/b1" --headers $headers --glslang $glslang
+if ($LASTEXITCODE) { throw 'baseline' }
+& $py -B "$src/measure.py" --build "$w/build" --baseline "$w/b1" --out "$w/study" --require 1.2/float32 1.3/float32 1.4/float32
+if ($LASTEXITCODE) { throw 'study' }
+Get-Content "$w/study/report.json" -Raw | ConvertFrom-Json | Select-Object status, completed, skipped
+```
+
+[采集器](../../scripts/vulkan-study/measure.py)默认要求 1.2 和 1.3 的 FP32，1.2 对照始终必需。多卡机器用 `--device` 选与 B1 一致的设备序号，名称相同的设备须另行隔离。缺少可选能力时保留跳过原因。只有退出码为零、`status=measured` 且所需路径在 `completed` 中才算完成采集。按 `variants` 复核设备、计时、分配和逐数组误差。采集成功仍须单独判断数值是否可接受。Linux 命令和报告归档见[研究 CI](../../.github/workflows/imaging-vulkan.yml)。
