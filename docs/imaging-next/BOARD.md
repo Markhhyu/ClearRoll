@@ -73,8 +73,8 @@
 | --- | --- | --- |
 | 1 · 研究环境 | [#321](https://github.com/Markhhyu/ClearRoll/pull/321) 已合入研究线，7 项检查通过 | Codex 负责 `engine/tools/imaging_next/toolchain/`、研究文档及单独的研究测试工作流。默认用 Python 3.15，保留 3.13 对照和 3.14 兼容测试。用 CPU 核对锁文件、原 161 项清单及 B0/B1 历史证据，输出留在任务临时目录 |
 | 2 · 基础依赖 | [#322](https://github.com/Markhhyu/ClearRoll/pull/322) 已合入研究线，[四组检查通过](https://github.com/Markhhyu/ClearRoll/actions/runs/49779889140) | `research/toolchain-foundation` 从 `014f14c` 开始。Rust 最低版本 1.94，稳定版对照 1.100.1。更新 Tauri、窗口插件、Tokio、Chrono 和 Serde。Vulkan 头文件仅试编译。单独升级 rusqlite 到 0.44.0，保留图库格式 |
-| 3 · 编译与诊断 | Windows 本地对照完成，跨编译器结果见研究 CI | `research/toolchain-compiler` 从 `c83693a` 开始。TypeScript 7.0.2 独立验证，旧 API 保留 6.0.3。GCC 16.2 的 C++20/23 各过 9 项 CTest，88 个数组与历史 B1 一致。节点计时开销受噪声影响，暂不下性能结论。见[阶段 3 记录](TOOLCHAIN.md#阶段-3-编译与诊断) |
-| 4 · GPU | 待评估 | Vulkan 1.3/1.4 单列能力试验，保留 1.0/1.2、float32 与真实设备复跑 |
+| 3 · 编译与诊断 | [#323](https://github.com/Markhhyu/ClearRoll/pull/323) 已合入研究线，三项 CI 通过 | `research/toolchain-compiler` 从 `c83693a` 开始。TypeScript 7.0.2 独立验证，旧 API 保留 6.0.3。GCC 16.2 的 C++20/23 各过 9 项 CTest，88 个数组与历史 B1 一致。节点计时开销受噪声影响，暂不下性能结论。见[阶段 3 记录](TOOLCHAIN.md#阶段-3-编译与诊断) |
+| 4 · GPU | Windows 独显对照完成，待共享显存真机 | `research/toolchain-vulkan` 从 `34a5d31` 开始。B1 的 88 个数组与历史一致。1.2/1.3/1.4 的 FP32 探针逐位一致，双槽以两倍缓冲换取较短的批次耗时。半精度运算使 3,538 个对数输入非正。保留原设备门槛、精度与同步。见[阶段 4 记录](TOOLCHAIN.md#阶段-4-gpu) |
 | 5 · 推理 | 待评估 | Windows ML 与 Web 推理分开研究，先核准离线加载、执行器和回退验证范围 |
 
 **阶段 1 本地记录。** Windows x64 的 Python 3.15.3、3.13.14 和 3.14.11 各通过 179 项（原 161 项、研究线 [#320](https://github.com/Markhhyu/ClearRoll/pull/320) 的 7 项及本次 11 项），无跳过。初版漏报收集阶段跳过的模块，修订版已用独立临时用例复现并拒绝。过期锁文件和错配的 B0 回执均拒绝。复核两套各 108 项的历史回执。三个隔离环境与原参考环境的 B1 单机预检输出完全一致，204 份输入文件的摘要未变。整图参考所需的部分依赖缺少 3.15 稳定版预编译包，该工作流保留 3.13。
