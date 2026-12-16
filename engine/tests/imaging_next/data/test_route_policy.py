@@ -5,7 +5,7 @@ import hashlib
 import types
 import unittest
 
-from route_policy import ROUTES, assess
+from route_policy import MAX_REQUIRED, ROUTES, assess, validate_required
 
 
 def token(value):
@@ -295,21 +295,50 @@ class RoutePolicyTests(unittest.TestCase):
         self.assertEqual(ro_problems, {0: ("split_overlap", "prior_use", "grant_unknown")})
         self.assertEqual(ro_counts["D3"], {"required": 1, "independent": 1, "shortfall": 0})
 
-    def test_invalid_required_rejected(self):
+    def test_validate_required_bounds_and_rejections(self):
+        self.assertEqual(MAX_REQUIRED, 2**31 - 1)
+        valid_max = quotas(s3=2**31 - 1, c3_single=1, c3_combo=1, d3=1)
+        validate_required(valid_max)
+        validate_required(types.MappingProxyType(valid_max))
+
+        counts, problems = assess([current_row(1, "validation", "S3")], [(0,)], {}, valid_max)
+        self.assertEqual(problems, {})
+        self.assertEqual(
+            counts["S3"],
+            {"required": 2**31 - 1, "independent": 1, "shortfall": 2**31 - 2},
+        )
+
+        empty_counts, empty_problems = assess([], [], {}, valid_max)
+        self.assertEqual(empty_problems, {})
+        self.assertEqual(
+            empty_counts["S3"],
+            {"required": 2**31 - 1, "independent": 0, "shortfall": 2**31 - 1},
+        )
+
         bad_quotas = [
+            None,
+            [],
+            "PRIVATE",
             {"S3": 1, "C3_single": 1, "C3_combo": 1},
-            {"S3": 1, "C3_single": 1, "C3_combo": 1, "D3": 1, "extra": 1},
+            {"S3": 1, "C3_single": 1, "C3_combo": 1, "D3": 1, "PRIVATE": 1},
             quotas(s3=0),
             quotas(c3_single=-1),
+            quotas(s3=2**31),
+            quotas(d3=2**31 + 1),
+            quotas(c3_combo=2**63),
             quotas(c3_combo=True),
             quotas(d3=False),
             quotas(s3=1.5),
-            quotas(d3="1"),
+            quotas(d3="PRIVATE"),
         ]
         for bad in bad_quotas:
             with self.subTest(bad=bad):
-                with self.assertRaises(ValueError):
+                with self.assertRaises(ValueError) as direct_err:
+                    validate_required(bad)
+                self.assertNotIn("PRIVATE", str(direct_err.exception))
+                with self.assertRaises(ValueError) as assess_err:
                     assess([], [], {}, bad)
+                self.assertEqual(str(assess_err.exception), str(direct_err.exception))
 
 
 if __name__ == "__main__":

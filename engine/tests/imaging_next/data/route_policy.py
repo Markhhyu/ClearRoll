@@ -3,21 +3,23 @@
 from collections.abc import Mapping
 
 ROUTES = ("S3", "C3_single", "C3_combo", "D3")
+MAX_REQUIRED = 2**31 - 1
 _HOLDOUT_SPLITS = ("validation", "sealed")
 
 
-def _validate_required(required):
-    if not isinstance(required, Mapping) or set(required) != set(ROUTES):
-        raise ValueError("required must map every route")
+def validate_required(required):
+    """Validate that required maps all four routes to 32-bit positive integers."""
+    if not isinstance(required, Mapping) or required.keys() != set(ROUTES):
+        raise ValueError("required: wrong fields")
     for route in ROUTES:
         quota = required[route]
-        if isinstance(quota, bool) or not isinstance(quota, int) or quota <= 0:
-            raise ValueError("required quota must be a positive integer")
+        if type(quota) is not int or not 1 <= quota <= MAX_REQUIRED:
+            raise ValueError("required: expected positive 32-bit integer")
 
 
 def assess(rows, groups, conflicts, required):
     """Evaluate grouped B3 records and return (counts, problems) without mutating inputs."""
-    _validate_required(required)
+    validate_required(required)
     independent = dict.fromkeys(ROUTES, 0)
     problems = {}
 
