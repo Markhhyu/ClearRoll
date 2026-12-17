@@ -10,6 +10,7 @@ on:
       - 'engine/setup-onnxruntime.ps1'
       - 'engine/resources_product/segmentation/isnet-general-use.onnx'
       - 'desktop/package.json'
+      - 'desktop/package-lock.json'
       - 'desktop/scripts/portrait-assets.mjs'
 
 permissions:
@@ -33,6 +34,11 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
           for f in *.mjs; do node --check "$f"; done
           node --test study.test.mjs
+      - name: Check the desktop build against the independent browser study
+        run: |
+          npm --prefix desktop ci --no-audit --no-fund
+          npm --prefix desktop run build:web
+          node --test scripts/inference-study/desktop-assets.test.mjs
 
   cpu:
     name: Windows host loader and ISNet (CPU only)

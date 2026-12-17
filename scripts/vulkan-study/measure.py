@@ -85,6 +85,8 @@ def errors(planes, actual, floor):
 
 
 def validate(row, api, mode, depth, count, gpu):
+    # A stale binary can still produce plausible driver capability skips.
+    check(row.get("header_version") == 371, "unexpected Vulkan headers")
     if "skip" in row:
         check(row["skip"] in SKIPS and "frames" not in row, "unrecognized skip")
         version = (1 << 22) + (api << 12)

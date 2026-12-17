@@ -1,8 +1,8 @@
 # 下一代成像引擎 · 并行研发看板
 
-更新于 2026-12-16。研究分支 `research/imaging-next`，第二版规划对照 [61776a8](https://github.com/Markhhyu/ClearRoll/commit/61776a8c2049288d97e30441e7193a42d06b73d8)。早期实验基线 [00f0923](https://github.com/Markhhyu/ClearRoll/commit/00f09234d802324111c38c8bd91f4b61dc4c76d6)。[工作包定义、文件范围和依赖](WORK.md)与[验收判据](VALIDATION.md)仍然有效。这里记录任务进度、派单及交接。编号中的 R 表示实验轮次，与[长期规划](README.md)的期数分开计。
+更新于 2026-12-17。研究分支 `research/imaging-next`，第二版规划对照 [61776a8](https://github.com/Markhhyu/ClearRoll/commit/61776a8c2049288d97e30441e7193a42d06b73d8)。早期实验基线 [00f0923](https://github.com/Markhhyu/ClearRoll/commit/00f09234d802324111c38c8bd91f4b61dc4c76d6)。[工作包定义、文件范围和依赖](WORK.md)与[验收判据](VALIDATION.md)仍然有效。这里记录任务进度、派单及交接。编号中的 R 表示实验轮次，与[长期规划](README.md)的期数分开计。
 
-**本轮决定**　[技术栈五阶段已汇总](#技术栈采用决策)，建议先修正桌面 Rust 最低版本声明，同时补跨设备验证。B5 未签收，尚无成像产品候选。主线和其他开发会话优先。
+**本轮决定**　后续技术栈升级从 `research/imaging-next` 开独立分支，PR 回到同一研究线。[本轮升级记录](#技术栈采用决策)与产品采用分开。B5 跨设备验证继续，尚无成像产品候选。
 
 ## 1. 已完成哪些工作
 
@@ -83,13 +83,24 @@
 | D1–D3 | 等 B5 | D1、D2 按片种与工艺分别建显影和光学参考 | D3 等两项及独立实物对照，无实片只保留模拟结论 |
 | V1–V3 | 无已提名候选 | 逐个候选按 [V1 条件](WORK.md) 审核，V2 由独立复核者做回退与验收，V3 给单项移植建议 | 不整条合入产品。主线合并、发布和打包分别核对授权 |
 
-### 技术栈现代化 · 独立研究线（2026-12-16）
+### 技术栈现代化 · 独立研究线（2026-12-17）
 
 阶段 1 分支 `research/toolchain-next` 从 [7c93b26](https://github.com/Markhhyu/ClearRoll/commit/7c93b26a2ba3a29715628aa6022a7441174cecae) 开始，目标为 `research/imaging-next`。范围、复跑命令和停止条件见[技术栈计划](TOOLCHAIN.md)。阶段编号独立于成像工作包与实验轮次。
 
 #### 技术栈采用决策
 
-截至研究线 [4aefdea](https://github.com/Markhhyu/ClearRoll/commit/4aefdeaa858ceec51c299143b195e64d094156ab)，五阶段均已合入。**研究环境采用 Python 3.15，辅助检查采用 TS 7 和编译诊断工具。产品端优先单独修正 Rust 最低版本声明，成像和推理默认值保持不变。** 对照 `main` 的 `a920f9c`，在 `desktop/` 和 `engine/` 下排除成像研究工具与测试后，差异仅有阶段 2 的 [Cargo.toml](../../desktop/src-tauri/Cargo.toml) 和 [Cargo.lock](../../desktop/src-tauri/Cargo.lock)。不建议将 [#314](https://github.com/Markhhyu/ClearRoll/pull/314) 整体并入主线。
+**研究线升级记录 · 2026-12-17**
+
+从 [e83529e](https://github.com/Markhhyu/ClearRoll/commit/e83529e25130ce7ec4b63cd107229259e5c75294) 独立推进。后续依赖、编译器、GPU 与推理升级优先在研究线使用最新可验证的稳定版本。保留旧实现、输入、锁文件或历史回执作为对照。产品采用须另行决定，不将 [#314](https://github.com/Markhhyu/ClearRoll/pull/314) 整体合入主线。
+
+- 现有产品已合入 [Rust 最低版本](https://github.com/Markhhyu/ClearRoll/pull/327)、[Tauri 与基础库](https://github.com/Markhhyu/ClearRoll/pull/330) 及 [Windows 窗口修复](https://github.com/Markhhyu/ClearRoll/pull/332)。研究线单独带入窗口修复和原生测试，保留各自的 SQLite 版本。
+- 研究桌面默认用 TypeScript 7 原生程序检查三个项目，架构与静态检查仍用 6 的 API。升级 Node 类型、Radix、Knip、uv 和 Python 3.13 对照版本。Windows 三个 Python 环境各通过 222 项，包含原 161 项。
+- GPU 研究使用 Vulkan-Headers 1.4.371 与 C++23。Windows 独显 420 次提交，三档 FP32 逐位相同。存储半精度改变 235,251 个值，运算半精度另有 3,538 个非正对数输入。保留 C++20、FP32 与双档成像基准。
+- 研究桌面采用 ORT Web 1.31.1 和 MediaPipe 0.10.35，保留 WASM、CPU 和原阈值。1.4.0 在两次会话中均尝试外连，已拦截，禁止接入桌面。下一步需在 WebView2 和获准人像样本上验证检测结果及离线行为。详见[技术栈复跑](TOOLCHAIN.md)。
+
+#### 首次五阶段评估 · 2026-12-16
+
+截至研究线 [4aefdea](https://github.com/Markhhyu/ClearRoll/commit/4aefdeaa858ceec51c299143b195e64d094156ab)，五阶段均已合入。**研究环境采用 Python 3.15，辅助检查采用 TS 7 和编译诊断工具。当时建议产品端先修正 Rust 最低版本声明，成像和推理默认值保持不变。** 对照 `main` 的 `a920f9c`，在 `desktop/` 和 `engine/` 下排除成像研究工具与测试后，差异仅有阶段 2 的 [Cargo.toml](../../desktop/src-tauri/Cargo.toml) 和 [Cargo.lock](../../desktop/src-tauri/Cargo.lock)。不建议将 [#314](https://github.com/Markhhyu/ClearRoll/pull/314) 整体并入主线。
 
 下表链接到各阶段合入前最后一轮检查。CI 成功表示该轮检查按预期完成。跳过项、拒绝升级的结果和真机缺口分别保留。
 
@@ -103,9 +114,9 @@
 
 阶段 5 的两个退出码 `2` 含义不同。浏览器采集拒绝了 1.4.0 的离线行为。另用相同合成输入比较本机和 Windows CI 的 CPU 输出，1,048,576 个值中有 412,500 个改变，最大绝对差约 5.66 × 10⁻⁷，在 0.5 处零翻转。跨机差异来源未定位，不能归因于运行库升级，也不计入 B1 或 B5。
 
-#### 建议的推进顺序
+#### 后续验证顺序
 
-1. **先提最小的桌面兼容性改动。** 从最新 `main` 核实插件要求，只改 Rust 最低版本声明，保持锁文件不变。两平台用最低版和稳定版运行 Clippy、`cargo test --locked`。随后单独验证 Tauri 2.13.1、tauri-build 2.8.1、窗口插件 2.5.1、Tokio 和 Serde 补丁。复跑 35 项工具对照和带宿主的前端检查，关闭测试桥验证 Windows 正常退出、多屏变化和重启。若有差异，退回上一组清单和锁重放。
+1. **在研究线维护双平台回归。** Rust 1.94.0 与稳定版都要实际运行桌面测试。将窗口、离线推理资产和原生类型检查纳入回归。后续的技术升级只提研究 PR，保留各项独立回退路径。
 2. **与桌面工作并行，优先补 B5。** 先登记跨机差异判据，在第二台共享显存设备用同一份 DLL、探针和资源采集 1.0/1.2 两档的基准与独立复跑。默认查表和参考光学路径每档共 44 份数组，先核对同机逐位重放，再查跨机首差。设备到位前可复核[取样工具](#b5--跨设备取样预检2026-12-16)的拒绝用例。结合上列 B2 四项未关闭记录、B3 授权和 B4 资源基线，交独立复核者[逐路线签收](WORK.md#route-signoff)。
 3. **风险较高的改动分别取证。** [图库升级](https://github.com/Markhhyu/ClearRoll/commit/f1d507bb24c13be02ba1df275f3b6a026ae892cc)的 rusqlite 0.44.0 和 SQLite 3.55.0 仅有合成库恢复证据。用获准副本核对备份、WAL、中断恢复和旧版读回后再议。[Chrono 停止维护](https://rustsec.org/advisories/RUSTSEC-2026-0543.html)的风险在 0.4.46 仍存在，另测替代库的跨日、时区、导出命名和历史时间戳。
 4. **设备验证后再评估加速。** 对独显和共享显存分别用 B4 交错复跑真实整图，记录未插桩时延、峰值内存和丢失恢复。推理另测实际提供方、NPU 可用性、WebView2 离线加载、权重分发许可，以及获准的单人、多人、小主体和逆光样本。只有质量与回退满足原判据、收益可复现时才提单项移植。

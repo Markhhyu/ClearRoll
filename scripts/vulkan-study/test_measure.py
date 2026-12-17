@@ -51,6 +51,7 @@ class Evidence(unittest.TestCase):
     def setUp(self):
         version = (1 << 22) + (4 << 12)
         self.row = {
+            "header_version": 371,
             "api": 4,
             "mode": 2,
             "depth": 2,
@@ -76,6 +77,7 @@ class Evidence(unittest.TestCase):
     def test_bad_receipts(self):
         self.validate()
         for k, value in {
+            "header_version": 363,
             "api": 3,
             "mode": 1,
             "depth": 1,
@@ -109,6 +111,8 @@ class Evidence(unittest.TestCase):
     def test_skip_requires_missing_capability(self):
         row = self.row.copy()
         del row["frames"]
+        with self.assertRaisesRegex(ValueError, "headers"):
+            study.validate(dict(row, skip="loader", loader=0, header_version=363), 4, 2, 2, 8, "a gpu")
         for reason in (
             "loader",
             "device_api",
