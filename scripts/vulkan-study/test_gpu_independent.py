@@ -319,18 +319,34 @@ class GpuOverlayIndependentTests(unittest.TestCase):
             cls.baseline
         )
 
-    def test_no_host_vkResetQueryPool_without_hostQueryReset_feature(self):
-        # VUID-vkResetQueryPool-hostQueryReset-02661: calling host vkResetQueryPool
-        # without enabling VkPhysicalDeviceVulkan12Features::hostQueryReset is illegal.
-        # Arm B must also not enable new device features compared to Arm C; therefore
-        # query pools must be reset via vkCmdResetQueryPool inside the command buffer.
-        self.assertIn("vkCmdResetQueryPool(", self.inc)
-        self.assertNotIn("vkResetQueryPool(", self.inc)
+    def test_host_query_reset_requires_feature_gate_and_transfer_never_cmd_resets(self):
+        # VUID-vkCmdResetQueryPool-commandBuffer-cmdpool: transfer-only queues cannot
+        # execute vkCmdResetQueryPool.  Host-side vkResetQueryPool is allowed ONLY if
+        # VkPhysicalDeviceVulkan12Features::hostQueryReset is queried and explicitly
+        # enabled for the active trace (VUID-vkResetQueryPool-hostQueryReset-02661),
+        # degrading cleanly when the feature is unavailable.
+        xfer_begin = brace_block(self.inc, "void transfer_begin(")
+        self.assertNotIn("vkCmdResetQueryPool(", xfer_begin)
+        if "vkResetQueryPool(" in self.inc:
+            self.assertIn("hostQueryReset", self.cpp)
+            self.assertRegex(
+                self.cpp,
+                r"hostQueryReset\s*=\s*VK_TRUE",
+                "vkResetQueryPool requires explicitly enabling hostQueryReset = VK_TRUE",
+            )
+            init_fn = brace_block(self.inc, "void initialize(")
+            self.assertRegex(
+                init_fn,
+                r"host_query_reset|hostQueryReset",
+                "initialize() must check hostQueryReset availability and degrade when absent",
+            )
+        else:
+            self.assertIn("vkCmdResetQueryPool(", self.inc)
 
     def test_query_results_verify_availability_and_never_wait(self):
         # Every vkGetQueryPoolResults call must request 64-bit results WITH explicit
         # per-query availability verification, and must never add WAIT_BIT spin-wait.
-        calls = re.findall(r"vkGetQueryPoolResults\([^;]*\);", self.inc, flags=re.S)
+        calls = re.findall(r"vkGetQueryPoolResults\([^;]*\);", self.inc, flags=re.DOTALL)
         self.assertGreaterEqual(len(calls), 2)
         for call in calls:
             with self.subTest(call=call[:80]):
@@ -348,15 +364,40 @@ class GpuOverlayIndependentTests(unittest.TestCase):
             "initialize() must reject non-zero timestampValidBits below 36",
         )
 
-    def test_timestamp_stages_avoid_serializing_work_and_inc_has_no_sync_primitives(self):
-        # Writing COMPUTE_SHADER_BIT before a dispatch or TRANSFER_BIT before a copy
-        # waits on prior pipeline waves; begin timestamps must use TOP_OF_PIPE_BIT.
+    def test_timestamp_stages_valid_for_queue_and_no_sync_primitives(self):
+        # Per Vulkan vkCmdWriteTimestamp, the second synchronization scope is only the
+        # timestamp write itself, so same-stage (COMPUTE_SHADER_BIT / TRANSFER_BIT) or
+        # TOP_OF_PIPE_BIT begin stamps do not block subsequent work.  Verify legal
+        # per-queue stages and zero added barriers, waits, or submits.
         disp_begin = brace_block(self.inc, "void dispatch_begin(")
-        self.assertIn("VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT", disp_begin)
-        self.assertNotIn("VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT", disp_begin)
+        disp_end = brace_block(self.inc, "void dispatch_end(")
+        self.assertTrue(
+            "VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT" in disp_begin
+            or "VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT" in disp_begin,
+            "dispatch_begin must write timestamp at COMPUTE_SHADER_BIT or TOP_OF_PIPE_BIT",
+        )
+        self.assertTrue(
+            "VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT" in disp_end
+            or "VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT" in disp_end,
+            "dispatch_end must write timestamp at COMPUTE_SHADER_BIT or BOTTOM_OF_PIPE_BIT",
+        )
         xfer_begin = brace_block(self.inc, "void transfer_begin(")
-        self.assertIn("VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT", xfer_begin)
-        self.assertNotIn("VK_PIPELINE_STAGE_TRANSFER_BIT", xfer_begin)
+        xfer_end = brace_block(self.inc, "void transfer_end_command(")
+        valid_transfer_stages = (
+            "VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT",
+            "VK_PIPELINE_STAGE_TRANSFER_BIT",
+            "VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT",
+            "VK_PIPELINE_STAGE_ALL_COMMANDS_BIT",
+        )
+        for name, block in (("transfer_begin", xfer_begin), ("transfer_end_command", xfer_end)):
+            with self.subTest(fn=name):
+                self.assertTrue(
+                    any(stage in block for stage in valid_transfer_stages),
+                    f"{name} must use a transfer-queue-legal pipeline stage",
+                )
+                self.assertNotIn("VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT", block)
+                self.assertNotIn("VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT", block)
+                self.assertNotIn("VK_PIPELINE_STAGE_VERTEX_SHADER_BIT", block)
         for forbidden in (
             "vkCmdPipelineBarrier(",
             "vkQueueWaitIdle(",
@@ -364,9 +405,22 @@ class GpuOverlayIndependentTests(unittest.TestCase):
             "vkQueueSubmit(",
             "vkWaitSemaphores(",
             "vkWaitForFences(",
+            "VK_QUERY_RESULT_WAIT_BIT",
         ):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden, self.inc)
+        raw_text, _ = raw_overlay.build_overlay(self.baseline)
+        for token in (
+            "vkCmdPipelineBarrier(",
+            "vkQueueSubmit(",
+            "vkWaitSemaphores(",
+            "vkWaitForFences(",
+            "vkQueueWaitIdle(",
+            "vkDeviceWaitIdle(",
+            "finish_batch(",
+        ):
+            with self.subTest(unchanged_count=token):
+                self.assertEqual(self.cpp.count(token), raw_text.count(token))
 
     def test_unsubmitted_or_abandoned_work_not_counted_in_totals(self):
         # total_dispatches_ must be credited only when batch_commit succeeds, never at
@@ -651,9 +705,8 @@ class GpuTraceIndependentTests(unittest.TestCase):
                 res = gpu_trace.read_snapshot(empty, counters, counters, quiet_phase)
                 self.assertEqual(res["gpu"]["submits"]["count"], 0)
         for active_phase in ("open", "warm", "hit", "switch", "restore", "export"):
-            with self.subTest(empty_active_phase=active_phase):
-                with self.assertRaises(raw_pairs.Reject):
-                    gpu_trace.read_snapshot(empty, counters, counters, active_phase)
+            with self.subTest(empty_active_phase=active_phase), self.assertRaises(raw_pairs.Reject):
+                gpu_trace.read_snapshot(empty, counters, counters, active_phase)
 
         # Print-cache hit may reuse packed output (no spk_view_pack dispatch required).
         prev, cnt, rows = valid_render_case(valid_bits=64, phase_seq=3)
