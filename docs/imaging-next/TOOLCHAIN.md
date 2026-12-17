@@ -159,6 +159,9 @@ Get-Content "$out/study.json" -Raw | ConvertFrom-Json
 - [独立探针](../../scripts/vulkan-study/study.cpp)只用一个计算队列。三档共用相同的 Vulkan 1.2 目标着色器。1.2 执行传统屏障、提交和时间戳，1.3 改用 [Synchronization 2](https://docs.vulkan.org/guide/latest/extensions/VK_KHR_synchronization2.html) 的三个入口，1.4 另用核心 [vkMapMemory2](https://docs.vulkan.org/refpages/latest/refpages/source/vkMapMemory2.html) 和对应的解映射。映射在计时区间外。每次提交两次派发，分别完成写入和读回，在计算之间及主机读取之前插入屏障。等时间线信号量达到槽位标记后检查序号与完整输出，再复用该槽。
 - 每槽使用一块主机可见且一致的输入输出缓冲及一块设备本地临时缓冲。对照首个匹配类型与优先使用主机缓存，若选到同一类型则不能判断缓存效应。存在 [VK_EXT_memory_budget](https://docs.vulkan.org/refpages/latest/refpages/source/VK_EXT_memory_budget.html) 时，用分配前快照按堆扣除使用量和本轮预留量。缓冲总分配另限 32 MiB。预算不足、超时、读回漂移或设备丢失均停止。预算会变动，快照不能保证后续分配成功。
 - [混合精度试验](../../scripts/vulkan-study/roundtrip.comp)分别检查 16 位存储与 [shaderFloat16](https://docs.vulkan.org/refpages/latest/refpages/source/VkPhysicalDeviceVulkan12Features.html)。对照全程 FP32、仅临时缓冲为 FP16、再将 `max(x, 0) + 1e-10` 改为 FP16 运算三种情况。逐数组记录位变化、最大绝对误差、非零转零及取对数前非正值数。此处不执行对数或整条胶片管线。
+- 可选核心推送描述符实验仅用于 Vulkan 1.4 与 FP32，默认关闭。传 `--push` 时查询 [VkPhysicalDeviceVulkan14Features](https://docs.vulkan.org/refpages/latest/refpages/source/VkPhysicalDeviceVulkan14Features.html) 的 `pushDescriptor` 与 [VkPhysicalDeviceVulkan14Properties](https://docs.vulkan.org/refpages/latest/refpages/source/VkPhysicalDeviceVulkan14Properties.html) 的 `maxPushDescriptors`，只选择性启用该特性，以 [VkDescriptorSetLayoutCreateInfo](https://docs.vulkan.org/refpages/latest/refpages/source/VkDescriptorSetLayoutCreateInfo.html) 核心 `VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT` 建布局并直接调用核心入口 [vkCmdPushDescriptorSet](https://docs.vulkan.org/refpages/latest/refpages/source/vkCmdPushDescriptorSet.html)；不启用、不调用 `VK_KHR_push_descriptor` 别名。入口缺失、运行错误和非法组合非零退出，仅特性或上限不足记录 `push_feature`/`push_limit`。`--require-push` 仅强制推送路径及对应 1.4 FP32 对照，不强制其他可选混合精度等分支；推送路径内所有能力跳过均失败。
+- 成功与跳过回执均记录请求标识（`api`/`mode`/`depth`/`prefer_cached`/`map2`）和 `header_version`、`loader`。`loader` 跳过没有设备字段。`device_api` 跳过只有设备名、类型、驱动和报告 API（`supported`），没有 `vendor`、`device_id`、`device_uuid`、`driver_uuid` 与特性字段。通过设备 API 检查后的跳过和成功行再记录上述四项 ID 与特性字段；所有行的稳定身份核对同时包括设备名、驱动、类型、`supported` 与 `loader`。成功行另记 `binding`、池/集/绑定/推送计数与主机内存类型。跳过行按探针检查顺序、前置能力、请求标识和对照一致性校验，禁止携带测量字段并拒绝负 API 版本。采集器严格区分整数与布尔/浮点，核对 1.4 六对整批设备/驱动/加载器/推送上限一致、按 `prefer_cached` 分组的主机内存一致和回读文件精确字节数，并将完整输出位对位摘要与绑定/计数写入 `push_comparison`；`verify_push` 独立复核计划、绑定、计数和摘要。离线 [控制测试](../../scripts/vulkan-study/test_measure.py)覆盖正例及错标签、类型、整批混机、上限漂移、尾部字节、跳过与强制失败等反例。
+- 该实验只作单机合成接口与位对位诊断，不承诺提速、不改变产品默认或签收 B5。
 
 ### Windows 独显结果
 
@@ -175,6 +178,22 @@ Windows x64，Python 3.15.3、GCC 16.2.0、原锁定头文件 1.4.363.0、glslan
 - 首个匹配类型无主机缓存，优先缓存后读回开销明显下降，支持引擎已有的读回选择。双槽将 FP32 缓冲分配从 3,834,016 增至 7,668,032 字节。本负载可用额外内存换取较短的批次耗时。样本小且各 API 顺序固定，不能给版本排名或推算整图性能。
 - FP16 临时缓冲减半，含输入输出的单槽分配降至 3,354,768 字节，约省 12.5%。两种半精度路径均改变 235,251 个标量，最大绝对误差 0.0107384。实测数组非零转零数为 0。仅压缩存储时对数输入均为正，继续改用半精度运算后 `1e-10` 下溢，3,538 个输入非正。该数统计阶段值，不能换算为成片坏点数。
 - 真实共享显存设备、第二种驱动、内存压力、真实设备丢失与恢复、整幅 RAW 及 B4/B5 仍待验证。Windows 本次未启用验证层。注入测试只覆盖丢失标志，Linux 软件驱动用于接口及同步检查。1.3/1.4 尚无整条成像链验收。
+
+### 核心推送描述符结果（2026-12-17）
+
+研究分支基于 `a385411f`。2026-12-17 Windows x64 独显，Vulkan-Headers 1.4.371、C++23 GCC 16.2、Python 3.15.3；加载器 1.4.341，设备 1.4.351，`pushDescriptor=1`，`maxPushDescriptors=32`。复用既有 B1：26 组 239,616 个标量另附 8 个控制值，未重跑引擎。Windows 未启用校验层。
+
+| 路径 | 进程 | 提交 | 跳过 | 六对槽位 | 每进程提交/派发 |
+| --- | ---: | ---: | ---: | --- | --- |
+| 默认旧 9 组 | 42 | 420 | 0 | - | 10 / 20 |
+| `--push`（10 组） | 48 | 480 | 0 | 4 单槽、2 双槽 | 10 / 20 |
+| `--require-push`（10 组） | 48 | 480 | 0 | 4 单槽、2 双槽 | 10 / 20 |
+
+每种开启形式六对，每对两端各 10 次提交、20 次派发。每份完整 FP32 输出 1,916,992 字节，SHA-256 为 `50ec22adfb5308ec2a011e4306d0226d51556a051ff6215658682d6eff85f21a`，与原 1.2/1.3/1.4 三档一致。
+
+每个进程传统路径池 1、描述符集 1/2、绑定 10、推送 0。推送路径池 0、集 0、绑定 0，核心 `vkCmdPushDescriptorSet` 10 次。两端缓冲分配不变：单槽 3,834,016 字节，双槽 7,668,032 字节。
+
+机器证据入口为同次 `report.json` 的 `variants`、`push_comparison` 与 `input_sha256`。采集器核对六对整批设备/驱动/加载器/推送上限一致，并按缓存偏好分组核对主机内存类型。单机合成诊断不承诺提速，不代替未测硬件与 B5 签收。共享显存、第二驱动、内存压力、设备丢失恢复与整图仍未验证。
 
 ### 复跑与停止条件
 
@@ -211,6 +230,10 @@ Get-Content "$w/study/report.json" -Raw | ConvertFrom-Json | Select-Object statu
 ```
 
 [采集器](../../scripts/vulkan-study/measure.py)默认要求 1.2 和 1.3 的 FP32，1.2 对照始终必需。多卡机器用 `--device` 选与 B1 一致的设备序号，名称相同的设备须另行隔离。缺少可选能力时保留跳过原因。只有退出码为零、`status=measured` 且所需路径在 `completed` 中才算完成采集。按 `variants` 复核设备、计时、分配和逐数组误差。采集成功仍须单独判断数值是否可接受。Linux 命令和报告归档见[研究 CI](../../.github/workflows/imaging-vulkan.yml)。
+
+默认矩阵和旧命令保持不变。需要采集 1.4 核心推送描述符实验时，在原 `measure.py` 命令末尾追加 `--push`。要求推送路径必须成功时改用 `--require-push`：它把 `1.4/float32` 与 `1.4-push/float32` 加入必需项，并让探针把推送路径的能力跳过视为非零失败；不强制其他可选混合精度等分支。两种用法都要求新的外部输出目录。单独调用探针时在原有八个位置参数后追加同名标记，只接受 `MINOR 4`、`MODE 0`。
+
+验收要求退出码为零、`status=measured`。启用时 `push_comparison.status=compared`、`all_identical=true`，并核对 `variants` 的请求/设备/内存/绑定与计数、整批六对设备/驱动/加载器/推送上限一致、按缓存偏好分组的主机内存一致和每份回读的精确字节数。非零退出、`incomplete`、非法或伪造跳过、成对跳过或任一差异均不得记作通过。机器可读入口为 `report.json` 的 `variants`、`push_comparison` 和 `input_sha256`；实测数据见上节结果。
 
 ## 阶段 5 推理
 
