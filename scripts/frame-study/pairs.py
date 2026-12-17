@@ -26,9 +26,29 @@ def read(path):
         raise ValueError("invalid frame")
     if not math.isclose(data["total"], data["schedule"]+data["request"]+data["present"], abs_tol=1e-6):
         raise ValueError("wrong timing boundary")
-    if data["client"] >= data["request"] + .5:
+    if data["client"] >= data["request"] + .5 or data["engine"] > data["client"]:
         raise ValueError("inconsistent clocks")
     return data
+
+
+def routes(data):
+    inserts = {}
+    stores = []
+    for entry in data["events"]:
+        if entry[0] == "insert":
+            _, fid, size, shm, retain, trace, edge = entry
+            if fid in inserts:
+                raise ValueError("duplicate frame")
+            inserts[fid] = (size, shm, retain, trace != "0", edge)
+        if entry[0] == "store":
+            if entry[4] != "true" or entry[1] not in inserts or entry[1] in stores:
+                raise ValueError("unmatched cache store")
+            stores.append(entry[1])
+        if entry[0] == "fallback":
+            raise ValueError("unexpected cache resend")
+    if not inserts or (data["id"] in stores) != (data["retain"] == "true"):
+        raise ValueError("missing frame or store")
+    return sorted(inserts.values()), sorted(inserts[i] for i in stores)
 
 
 def summarize(paths):
@@ -42,6 +62,8 @@ def summarize(paths):
         a, b = map(read, group)
         if any(not p.name.startswith(label) for p,label in zip(group,"AB")):
             raise ValueError("expected AB then BA")
+        if routes(a) != routes(b):
+            raise ValueError("different frame traffic or cache stores")
         for obj in (a,b):
             if obj["retain"] == "true":
                 if obj["invalidations"] != 5 or len(obj["reads"]) != 2:

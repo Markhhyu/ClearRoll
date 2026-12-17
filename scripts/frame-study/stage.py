@@ -41,7 +41,15 @@ def stage(dest, candidate):
         shutil.copyfile(HERE / "candidate.rs", src / "candidate.rs")
         shutil.copyfile(HERE / "binding.rs", src / "binding.rs")
         edit("pub mod frame_transport;", "pub mod frame_transport;\nmod candidate;\nmod binding;")
-        edit("frame_transport::FrameTransport", "candidate::CandidateTransport", 3)
+        edit("frame_transport::FrameTransport", "binding::Transport", 3)
+        host = src / "host.rs"
+        marker = "    pub fn state(&self) -> Value {"
+        source = host.read_text(encoding="utf-8")
+        if source.count(marker) != 1:
+            raise ValueError("unexpected generation getter anchor")
+        host.write_text(source.replace(marker, """
+    pub fn study_ring(&self) -> u64 { self.generation.load(Ordering::SeqCst) }
+""" + marker), encoding="utf-8", newline="\n")
     edit("let id = frames.insert_with_policy(payload, retain);", """
                 let shm = payload.is_shm();
                 let len = payload.len();
@@ -70,13 +78,24 @@ def stage(dest, candidate):
                         bytes
                     })""")
     if candidate:
-        edit("let id = frames.insert_with_policy(payload, retain);", """
-                let Some(id) = binding::insert(frames, payload, retain, params, &header["result"]) else {
-                    let h = json!({"ok":false,"error":{"code":"internal","message":"invalid study frame"}});
-                    return Response::new(framing::encode(&h, &[]));
-                };""")
-        edit("state.frame_transport.take_retained(frame_id)",
-             "binding::consume(&state.frame_transport, frame_id, &metadata)")
+        edit("let id = frames.insert_with_policy(payload, retain);",
+             'let id = frames.insert(payload, retain, method, params, &header["result"]);')
+        edit(anchor, """
+    let mut req_params = req_params;
+    if method == "render_view" {
+        let ring = state.host.study_ring();
+        state.frame_transport.observe(ring, params["generation"].as_u64());
+        req_params["_study_ring"] = json!(ring);
+    }
+    """ + anchor + """
+    state.frame_transport.observe(state.host.study_ring(), None);""")
+        edit("let Some(payload) = state.frame_transport.take_retained(frame_id) else {", """
+    state.frame_transport.observe(state.host.study_ring(), None);
+    let Some(payload) = state.frame_transport.consume(frame_id, &metadata) else {""")
+        marker = "async fn frame_cache_clear(state: State<'_, AppState>) -> Result<(),String> {"
+        edit(marker, marker + "\n    state.frame_transport.clear();")
+    fallback = "let payload=payload.to_vec();let cache=Arc::clone(&state.frames);"
+    edit(fallback, 'eprintln!("F65 fallback {}", payload.len());\n    ' + fallback)
     leased = "payload.is_lease_backed()" if candidate else "false"
     edit("tauri::async_runtime::spawn_blocking(move || cache.store(&key, &metadata, &payload, &category))",
          """tauri::async_runtime::spawn_blocking(move || {

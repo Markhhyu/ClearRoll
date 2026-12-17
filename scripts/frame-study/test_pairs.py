@@ -11,7 +11,8 @@ import pairs
 
 class PairTests(unittest.TestCase):
     def test_controls(self):
-        case = dict(device={"api":"vulkan"}, renderer="webgpu", shm="true",
+        events = [["insert","1","34959360","true","true","3","2560"],["store","1","1","false","true"]]
+        case = dict(device={"api":"vulkan"}, renderer="webgpu", shm="true", id="1", events=events,
                     frame=dict(tier="full", format="rgba16", width=2560, height=1707,
                                bytes=34959360, colorSpace="sRGB", reprinted=False),
                     digest="12"*32, retain="true", reads=[1,2], invalidations=5,
@@ -25,7 +26,8 @@ class PairTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 pairs.summarize(files[::-1][1:3])
             for change in (dict(digest="11"*32), dict(lease="false"), dict(reads=[1]),
-                           dict(takeMs=float("nan")), dict(total=16), dict(shm="false"),
+                           dict(takeMs=float("nan")), dict(total=16), dict(shm="false"), dict(engine=11),
+                           dict(events=events[:1]),dict(events=events+[["fallback","100"]]),
                            dict(frame={**case["frame"], "format":"rgba8"}), dict(invalidations=0)):
                 files[1].write_text(json.dumps({**case,"lease":"true",**change}))
                 with self.assertRaises(ValueError):

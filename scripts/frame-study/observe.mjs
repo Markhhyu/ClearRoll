@@ -30,12 +30,12 @@ env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=' + port +
   ' --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows';
 const app = spawn(exe, [], { env, cwd: profile, windowsHide: true, stdio: ['ignore','ignore','pipe'] });
 const events = [];
-let partial = '', phase = 'connect', browser, page;
+let partial = '', phase = 'connect', browser, page, summary;
 app.stderr.setEncoding('utf8').on('data', s => {
   const lines = (partial + s).split(/\r?\n/);
   partial = lines.pop().slice(-200);
   for (const line of lines) {
-    if (/^F65 (open|rejected|(?:take|insert|store)(?: (?:true|false|\d+))+)$/.test(line))
+    if (/^F65 (open|rejected|(?:take|insert|store|fallback)(?: (?:true|false|\d+))+)$/.test(line))
       events.push(line.split(' ').slice(1));
   }
 });
@@ -46,6 +46,7 @@ function stop() {
   }
 }
 process.on('exit', stop);
+for (const signal of ['SIGINT','SIGTERM']) process.once(signal, () => process.exit(1));
 const deadline = setTimeout(() => { console.error('timeout', phase); stop(); process.exit(1); }, 150000);
 try {
   for (let n=0; n<100 && !browser && app.exitCode === null; ++n) {
@@ -170,10 +171,10 @@ try {
   }
   assert.equal(events.filter(e=>e[0]==='open').length,1);
   assert(!events.some(e=>e[0]==='rejected'));
-  console.log(JSON.stringify({device, renderer, frame, digest, longEdge:+longEdge, shm, retain,
+  summary = {device, renderer, frame, digest, longEdge:+longEdge, shm, retain, id,
     takeMs:+take[0][2]/1e6, lease:store?.[3], storeMs:store && +store[2]/1e6, reads:reads.map(x=>x[0]),
     engine:r.engine_ms, client:r.ms, request:r.requestMs, schedule:r.schedule_ms, present:r.present_ms,
-    total:r.schedule_ms+r.requestMs+r.present_ms, invalidations, events}));
+    total:r.schedule_ms+r.requestMs+r.present_ms, invalidations, events};
 } catch (error) {
   console.error('FAILED', phase, error.name, error.stack?.match(/observe\.mjs:(\d+)/)?.[1], JSON.stringify(events));
   process.exitCode = 1;
@@ -184,3 +185,6 @@ try {
   if (app.exitCode !== 0) { console.error('desktop exit',app.exitCode); process.exitCode=1; stop(); }
   clearTimeout(deadline);
 }
+if (!process.exitCode && summary && !events.some(e=>e[0]==='rejected'))
+  console.log(JSON.stringify(summary));
+else process.exitCode = 1;

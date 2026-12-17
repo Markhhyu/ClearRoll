@@ -1,0 +1,11 @@
+[package]
+name = "frame-study-check"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+path = "adapter.rs"
+
+[dependencies]
+serde_json = { version = "=1.0.157", features = ["preserve_order", "float_roundtrip"] }
