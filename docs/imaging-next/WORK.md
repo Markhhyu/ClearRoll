@@ -12,6 +12,8 @@
 
 **6.5C · CR-65C-80D7。** 基线 `d03b3b2`，分支 `research/raw-decode-65c-80d7`，仅回到 `research/imaging-next`。Codex 负责 [LibRaw 数据流、统计和集成](RAW-DECODE.md)，DeepSeek 负责隔离的 RawSpeed 原生对照。Antigravity 独立设计反例、交叉审查和复验。只允许主控用匿名副本串行做新进程单图验证。原 6.5B 停批不变。
 
+**6.5E · CR-65E-80D7。** `research/frames-65e-80d7` 从 `18ea65d` 起步，仅向 `research/imaging-next` 交付。[帧研究](FRAMES.md)限独立工具、研究 CI 和台账。开发者只写 `scripts/frame-study/candidate*.rs`，集成人独占其余工具与真机，评审者隔离运行。合成数据验证槽忙、切换及过期。实拍限每进程一图一次，遇异常即停，保留 [6.5B 停批](RAW-REOPEN.md)。
+
 ## 1. 工作分配表
 
 负责人是角色。启动时由集成人为每个任务登记一位实际负责人和另一位独立复核人。同一人可以在不同任务轮换角色，不得签收自己的实现。前置中的 B5 均指[与本阶段相关的签收记录](#route-signoff)，不得从单一路线推定其他路线获准。表中的“完成”只表示该工作包交付证据，产品决策另走 V1–V3。
