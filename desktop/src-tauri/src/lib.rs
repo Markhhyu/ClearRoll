@@ -24,6 +24,7 @@ mod display_profile;
 pub mod legacy_migration;
 mod source_revision;
 mod updates;
+mod window_state;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -639,7 +640,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init());
 
     if !test_bridge_enabled() {
-        builder = builder.plugin(tauri_plugin_window_state::Builder::default().build());
+        builder = window_state::install(builder, tauri_plugin_window_state::Builder::default());
     }
 
     builder
