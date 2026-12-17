@@ -1,0 +1,42 @@
+name: Native catalogue research
+
+on:
+  pull_request:
+    branches: [research/imaging-next]
+    paths:
+      - 'engine/tools/imaging_next/catalog_native/**'
+      - 'desktop/src-tauri/src/catalog_db.rs'
+      - 'desktop/src-tauri/src/catalog_db/projects.rs'
+      - 'desktop/src-tauri/Cargo.toml'
+      - 'desktop/src-tauri/Cargo.lock'
+      - '.github/workflows/imaging-catalog.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: engine/tools/imaging_next/catalog_native
+    env:
+      PYTHONUTF8: '1'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+      - run: rustup toolchain install 1.100.1 --profile minimal
+      - run: cargo +1.100.1 build --locked
+      - run: cargo +1.100.1 test --locked
+      - run: python -B test_study.py -v
+      - run: python -B study.py check
