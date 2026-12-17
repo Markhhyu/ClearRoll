@@ -265,7 +265,9 @@ class Controls(unittest.TestCase):
     def test_failed_sample_stops_before_next_launch(self):
         # In-memory transport classification only. No host is launched.
         with tempfile.TemporaryDirectory() as tmp:
-            out = Path(tmp) / "out"
+            # The mocked gpu.paths must return the same canonical parent as
+            # the real CLI, including on Windows runners with a short TEMP path.
+            out = Path(tmp).resolve(strict=True) / "out"
             files = [Path(tmp) / str(g) for g in GROUPS]
             for i, p in enumerate(files):
                 p.write_bytes(bytes([i]))
