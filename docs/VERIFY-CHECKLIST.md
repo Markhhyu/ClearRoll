@@ -171,6 +171,20 @@ Windows 上运行 Python 工具时使用 `py -3` 或已确认的虚拟环境解�
 - 用 `engine/tests/host_vulkan_profiles.py --host <new-host> --resources <engine> --raw <RAW>` 验证光学链、Minilab、两种 Vulkan 执行路径和多块传输。提供 `--baseline-host` 和 `--baseline-resources` 可同时对照原宿主，使用 `--long-edge 0` 检查原尺寸。像素比较使用 RGBA16。
 - 同一台机器沿用同一个桌面包和同一张 RAW。以 `CLEARROLL_HOST_DIR` 切换两份已完成构建的宿主目录，先分别预热，再用 `live-verify.mjs --suite perf` 按 A/B/A/B 交错运行。每个变体使用自己的 Vulkan 管线缓存。用 `SPEKTRAFILM_VULKAN_API=1.2` 要求候选宿主实际启用 1.2。
 
+### 连续切换 20 张 RAW
+
+在 Windows 上准备只含 20 张获准 RAW 副本的目录。使用包含本次前端改动的真实桌面程序，按需用 `CLEARROLL_HOST_DIR` 指向匹配的宿主。运行以下命令。
+
+```powershell
+node desktop/scripts/live-verify.mjs --suite raw-navigation --exe $appExe --raw-dir $copies --out build/raw-navigation
+```
+
+套件按文件名排序并复制到隔离目录，用序号命名。第一张通过打开卷进入，之后按 19 次右键，每次按 `.` 并等待 1:1。再用连续重复按键返回首张并向前扫到末张，在首张和第 10 张右、左折返。核对第 1、10、20 张回访时的中央区域统计。查看 `report.json` 第一项的 `detail`，对照 `host`、`stops`、`sweep`、`slowestPreview`、`slowestPrint`、`slowestDetail`、`prefetch` 和错误数。每条记录的 `index` 从 0 开始，最慢帧的 `frame` 从 1 开始。仅在本机保存报告，外发前去掉路径等机器信息。
+
+测试桥的 `clickFrame(path)` 和 `selectRelative(±1)` 复用浏览手势，`zoomTo(1)` 请求 100%。`getNavigationTrace()` 返回最近 128 次请求、溢出数，以及待提交目标、当前编辑器和最近绘制的代次。用 `drawMs` 观察首张预览，用 `engineDrawMs` 观察引擎首图，用 `detailDrawMs` 观察完整解码且纹理与 1:1 视图匹配的首次绘制提交。三者都从选图请求起算。单独计算按点号后的等待时用 `detailDrawMs - zoomMs`。被跳过的目标保留记录，缺失的阶段不计作零。驻留、关闭和排队有重叠，不能相加。
+
+独立复核时，先冷开再同卷热切，检查首张与中间张快速反向、点回原片、切换中放大、移除最后一张。用逐帧录屏核对旧帧回闪和物理呈现，另采集进程与显存峰值。针对同一台机器和样张交错运行基线与候选，再判断速度变化。纹理上限导致的缩小、半分辨图、仅有徽章或缓存命中均不能算原生判焦通过。
+
 ### WP-2A-1 场景化性能基线
 
 运行 `node desktop/scripts/live-verify.mjs --suite perf-scenes --exe $appExe --photo $raw --out build/render-scenes`。复用同一安装包与 RAW，按需通过 `CLEARROLL_HOST_DIR` 指定已构建的候选宿主。

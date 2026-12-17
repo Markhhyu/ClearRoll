@@ -103,6 +103,7 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--exe') opts.exe = argv[++i];
+    else if (a === '--raw-dir') opts.rawDir = argv[++i];
     else if (a === '--photo') opts.photo = argv[++i];
     else if (a === '--out') opts.out = argv[++i];
     else if (a === '--mock-web') opts.mockWeb = true;
@@ -129,6 +130,7 @@ function parseArgs(argv) {
   --suite display-profile Native Windows display ICC and proof isolation; requires --exe
   --suite projects     Project, grade, export and restart using an isolated photo copy (--exe and --photo)
   --suite full-view-transport Native 100% zoom and desktop RAM; requires --exe and --photo <33 MP RAW>
+  --suite raw-navigation Native keyboard, reverse and 100% draws; --exe and --raw-dir <20 RAW copies>
   --suite lens           Manual lens pick / independent sub-switches / DNG opcodes on the native host
                          (requires --exe and a real RAW/DNG; not available with --mock-web)
   --suite layer2-spike   Windows WebView2/Vulkan shader probe; requires --exe,
@@ -173,6 +175,11 @@ function parseArgs(argv) {
       throw new Error('The display-profile suite requires Windows and --exe.');
     }
     opts.suites = new Set(['display-profile']);
+  } else if (opts.suiteRaw === 'raw-navigation') {
+    if (opts.mockWeb || !opts.exe || !opts.rawDir || process.platform !== 'win32') {
+      throw new Error('The raw-navigation suite requires Windows, --exe and --raw-dir.');
+    }
+    opts.suites = new Set([opts.suiteRaw]);
   } else if (opts.suiteRaw === 'full-view-transport') {
     if (opts.mockWeb || !opts.exe || !opts.photo || process.platform !== 'win32') {
       throw new Error('The full-view-transport suite requires Windows, --exe and --photo <33 MP RAW>.');
@@ -540,6 +547,9 @@ async function main() {
       env: {
         ...env,
         CLEARROLL_TEST_BRIDGE: '1',
+        ...(opts.suites.has('raw-navigation') ? {
+          APPDATA: join(profileDir, 'roaming'), LOCALAPPDATA: join(profileDir, 'local'),
+        } : {}),
         CLEARROLL_TEST_DATA_DIR: join(profileDir, 'app'),
         WEBVIEW2_USER_DATA_FOLDER: join(profileDir, 'webview2'),
         WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: extraArgs,
@@ -661,6 +671,17 @@ async function main() {
         runLinearLayer2Probe(page, opts.layer2SpikeHost, opts.layer2SpikeDir, opts.timeoutMs));
       writeReports();
       console.log(`\nVerification complete: ${outDir}`);
+      return;
+    }
+
+    if (opts.suites.has('raw-navigation')) {
+      const { verifyRawNavigation } = await import('./raw-navigation.mjs');
+      await record('Verify 20 RAW destinations, reversal and native detail', opts.suiteRaw, async () => {
+        const result = await verifyRawNavigation(page, opts.rawDir, profileDir, opts.timeoutMs);
+        if (pageErrors.length) throw new Error(`WebView reported ${pageErrors.length} error(s)`);
+        return result;
+      });
+      writeReports();
       return;
     }
 

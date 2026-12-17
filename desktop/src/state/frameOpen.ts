@@ -66,9 +66,24 @@ export async function readFrameDraft(path: string, deps: DraftDeps): Promise<Fra
 export function createFrameOpenLifecycle() {
   let generation = 0;
   let running: Promise<void> = Promise.resolve();
+  let endDwell: (() => void) | undefined;
   return {
     get current() { return generation; },
-    begin: () => ++generation,
+    begin() {
+      endDwell?.();
+      return ++generation;
+    },
+    dwell() {
+      return new Promise<void>((resolve) => {
+        const finish = () => {
+          clearTimeout(timer);
+          endDwell = undefined;
+          resolve();
+        };
+        const timer = setTimeout(finish, 120);
+        endDwell = finish;
+      });
+    },
     enqueue(work: () => Promise<void>): Promise<void> {
       running = running.catch(() => {}).then(work);
       return running;

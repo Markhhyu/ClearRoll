@@ -3,6 +3,47 @@ import { expect, test, type Page } from '@playwright/test';
 const cameraColors = [[48, 48, 48, 255], [208, 80, 40, 255], [24, 176, 88, 255], [192, 160, 56, 255]];
 const printColors = [[168, 168, 168, 255], [40, 144, 208, 255], [128, 176, 24, 255], [56, 64, 192, 255]];
 
+test('repeat, reversal and early 100% follow the desired frame across blocked sidecars', async ({ page }) => {
+  await page.goto('/?open=&testBridge=1');
+  await expect(page.getByTestId('tier-badge')).toHaveText('full', { timeout: 25_000 });
+  await page.evaluate(async () => {
+    const url = performance.getEntriesByType('resource').find((r) => new URL(r.name).pathname === '/src/platform/index.ts')!.name;
+    const { platform } = await import(url);
+    const store = (window as unknown as { __spk: { sessionStore: {
+      getState(): { selection: string; view: { fit: boolean }; engineSession: string };
+      setState(s: unknown): void;
+    } } }).__spk.sessionStore;
+    const original = store.getState().selection;
+    store.setState({ frames: Array.from({ length: 20 }, (_, i) => ({
+      path: i ? `/mock/roll/${i}.ARW` : original, name: String(i), size: 1, mtime_ms: 0,
+    })) });
+    const held: Array<() => void> = [];
+    platform().sidecarLoad = () => new Promise((resolve) => held.push(() => resolve(null)));
+    Object.assign(window, { releaseDrafts: () => held.splice(0).forEach((release) => release()) });
+  });
+  const read = () => page.evaluate(() => {
+    const bridge = (window as unknown as { __CLEARROLL_TEST__: {
+      getState(): { selection: string; view: { fit: boolean; zoom: number }; engineSession: string };
+      getNavigationTrace(): { pending: number | null; entries: { index: number }[] };
+    } }).__CLEARROLL_TEST__;
+    const { selection, view, engineSession } = bridge.getState();
+    const { entries, pending } = bridge.getNavigationTrace();
+    return { selection, fit: view.fit, zoom: view.zoom, engineSession, pending, indices: entries.map((e) => e.index) };
+  });
+  const before = await read();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowLeft');
+  expect(await read()).toMatchObject({ selection: before.selection, engineSession: before.engineSession, pending: null });
+  for (let i = 1; i < 20; i++) await page.keyboard.down('ArrowRight');
+  await page.keyboard.up('ArrowRight');
+  await page.keyboard.press('.');
+  const pending = await read();
+  expect(pending.indices.slice(-19)).toEqual(Array.from({ length: 19 }, (_, i) => i + 1));
+  expect(pending).toMatchObject({ selection: before.selection, fit: true });
+  await page.evaluate(() => (window as unknown as { releaseDrafts(): void }).releaseDrafts());
+  await expect.poll(read).toMatchObject({ selection: '/mock/roll/19.ARW', pending: null, fit: false, zoom: 1 });
+});
+
 async function surfaces(page: Page) {
   return page.evaluate(() => {
     const canvas = document.querySelector<HTMLCanvasElement>('[data-testid="canvas"] > canvas')!;

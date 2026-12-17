@@ -124,6 +124,7 @@ class ThumbCache {
       void (async () => {
         try {
           const img = await hostPort().thumbnail(path, 320);
+          if (!current() || this.map.get(path)?.print) return;
           const url = await rgbaToURL(img);
           if (url && current() && !this.map.get(path)?.print) this.map.set(path, { url, print: false });
           else if (url) URL.revokeObjectURL(url);

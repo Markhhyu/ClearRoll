@@ -170,6 +170,7 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
   } = resolveCanvasMasks(adjustments, { shapeMaskId, brushMaskId: brushMaskId ?? null, selectedMaskId }, { dodgeBurnVisible });
   const retouchActive = useSession((s) => s.retouchActive);
   const nativeSize = useSession((s) => s.nativeSize);
+  const nativeSizePending = useSession((s) => s.nativeSizePending);
   const view = useSession((s) => s.view);
   const tool = useSession((s) => s.tool);
   const autoLevelRequest = useSession((s) => s.autoLevelRequest);
@@ -427,7 +428,9 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
       native,
       canvasGeometry,
       cropping,
-      view,
+      // Keep the intended zoom in the session for render scheduling. Do not
+      // magnify a 512px placeholder or a half-size decode as if it were native.
+      nativeSizePending && !view.fit && view.zoom >= 1 && !lastError ? { ...view, fit: true } : view,
       cropping ? 24 * size.dpr : 0,
       instantCard,
       cardPaper,
@@ -443,6 +446,8 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
     canvasGeometry,
     cropping,
     view,
+    nativeSizePending,
+    lastError,
     instantCard,
     cardPaper,
     originalFallback,
@@ -542,8 +547,12 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
     noteHdrPreview(false);
     recordDisplayDraw(displayProfile);
     recordCanvasDraw();
-    notePreviewDrawn(state.compare !== 2);
-  }, [rendererReady, hdrPreview, imageVersion, displaySpace, displayProfile, surround, clippingWarnings, size, geometry, adjustments, cropping, framing, comparing, comparePosition, showingOriginal, originalFallback, layout]);
+    // Count a detail submission only when the actual print covers the native
+    // output at one texel per device pixel. Fit, split and capped views don't qualify.
+    notePreviewDrawn(state.compare !== 2, !cropping && !comparing && !showingOriginal && !originalFallback
+      && layout.zoom === 1 && printFrame === frameImages.print
+      && printFrame?.width === layout.outSize.width && printFrame.height === layout.outSize.height);
+  }, [rendererReady, hdrPreview, imageVersion, printFrame, displaySpace, displayProfile, surround, clippingWarnings, size, geometry, adjustments, cropping, framing, comparing, comparePosition, showingOriginal, originalFallback, layout]);
 
   useEffect(() => {
     const renderer = rendererRef.current;

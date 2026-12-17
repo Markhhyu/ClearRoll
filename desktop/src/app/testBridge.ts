@@ -130,6 +130,10 @@ import {
   selectFilmStock,
   selectPrintStock,
   sessionStore,
+  getNavigationTrace,
+  selectRelative,
+  click,
+  zoomTo,
   setAdjustments,
   setComparePosition,
   setDecode,
@@ -403,6 +407,10 @@ export interface ClearRollTestBridge {
   openPaths(paths: string[]): Promise<void>;
   openFolder(dir: string): Promise<void>;
   selectFrame(path: string): Promise<void>;
+  clickFrame(path: string): void;
+  selectRelative(delta: 1 | -1): void;
+  zoomTo(zoom: number): void;
+  getNavigationTrace(): ReturnType<typeof getNavigationTrace>;
   makePair(): Promise<void>;
   updatePair(patch: {
     rightPath?: string | null;
@@ -924,6 +932,10 @@ export async function initTestBridge(): Promise<ClearRollTestBridge | null> {
     openPaths: (paths) => openPaths(paths),
     openFolder: (dir) => openFolder(dir),
     selectFrame: (path) => select(path),
+    clickFrame: (path) => click(path),
+    selectRelative,
+    zoomTo,
+    getNavigationTrace,
     makePair: () => makePair(false),
     updatePair: (patch) => {
       updatePair((pair) => ({
