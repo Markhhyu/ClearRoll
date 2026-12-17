@@ -147,11 +147,11 @@ class Host(raw.StudyHost):
 
 
 @contextmanager
-def process(build, folder, arm, deadline, audit):
+def process(build, folder, arm, deadline, audit, factory=Host):
     with (folder / "host.log").open("xb") as log:
         seconds = min(raw.TIMEOUT, deadline - monotonic())
         check(seconds > 0, "batch timeout")
-        host = Host(build, folder, arm, log, audit)
+        host = factory(build, folder, arm, log, audit)
 
         def expire():
             audit["timeout"] = True
@@ -165,6 +165,8 @@ def process(build, folder, arm, deadline, audit):
             yield host
             host.request("shutdown")
             check(host.p.wait(timeout=15) == 0, "bad shutdown")
+            if hasattr(host, "finish"):
+                host.finish()
             from ctypes import wintypes as w
 
             times = [ctypes.c_ulonglong() for _ in range(4)]
@@ -180,8 +182,9 @@ def process(build, folder, arm, deadline, audit):
             timer.join()
             try:
                 try:
-                    host.p.wait(timeout=1)
+                    host.p.wait(timeout=1 if factory is Host else 5)
                 except subprocess.TimeoutExpired:
+                    audit["forced"] = True
                     host.p.kill()
                     host.p.wait(timeout=15)
                 audit["exit_code"] = host.p.returncode
@@ -204,7 +207,9 @@ def verify_frame(frame, pixels, phase, generation, size):
     return dims, hashlib.sha256(pixels).digest()
 
 
-def exercise(host, photos):
+def exercise(host, photos, *, export=True, fresh=False, same=False):
+    check(len(photos) == (1 if fresh else 2), "wrong input count")
+    check(not same if fresh else (photos[0] == photos[1]) == same, "wrong photo path")
     times = host.metrics
     hello, _ = host.request("hello")
     backend, capabilities = hello["backend"], hello["capabilities"]["backend"]
@@ -269,17 +274,33 @@ def exercise(host, photos):
     check(switched[0] == first[0] and switched[1] != first[1], "unchanged switch")
     change(replay.FILM, "reset")
     check(view("restore", replay.FILM, 4) == first, "restore changed pixels")
-    target = photos[0].with_suffix(".tif")
+    rgb, profile = None, None
+    if export:
+        rgb, profile = export_photo(host, photos[0], session, params(replay.FILM), size)
+    host.request("close", session)
+    other = None
+    if not fresh:
+        session, size = open_photo(photos[1], "photo_open")
+        other = view("photo_first", replay.FILM, 5)
+        check((other == first) == same, "wrong photograph")
+        host.request("close", session)
+    times.update(host.peak)
+    return (first, switched, rgb, profile), other, backend["math_mode"]
+
+
+def export_photo(host, photo, session, effective, size):
+    times = host.metrics
+    target = photo.with_suffix(".tif")
     saved, payload = host.request(
         "export_frame",
         dict(
             session,
             path=str(target),
-            params=params(replay.FILM),
+            params=effective,
             process_version=2,
             format="tiff16",
             color_space="sRGB",
-            source_path=str(photos[0]),
+            source_path=str(photo),
             long_edge=0,
         ),
         times,
@@ -297,14 +318,7 @@ def exercise(host, photos):
     rgb, profile = replay.rgb_digest(target, *size)
     check(profile == sha(host.resources / "io/sRGB.icc"), "wrong ICC")
     times["encode_write"] = saved["timings_ms"]["encode_write"]
-    host.request("close", session)
-    # A different photograph in the same process, outside the crossover's primary endpoint.
-    session, size = open_photo(photos[1], "photo_open")
-    other = view("photo_first", replay.FILM, 5)
-    check(other != first, "wrong photograph")
-    host.request("close", session)
-    times.update(host.peak)
-    return (first, switched, rgb, profile), other, backend["math_mode"]
+    return rgb, profile
 
 
 METRICS = (*PHASES[1:], *STAGES, "render", "encode_write", "rss_mib", "heap_mib", "cpu_ms")

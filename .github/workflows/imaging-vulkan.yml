@@ -5,6 +5,19 @@ on:
     branches: [research/imaging-next]
     paths:
       - 'scripts/vulkan-study/**'
+      - 'CMakeLists.txt'
+      - 'engine/CMakeLists.txt'
+      - 'engine/cmake/**'
+      - 'engine/host/**'
+      - 'engine/src/io/**'
+      - 'engine/src/gpu/**'
+      - 'engine/src/pipeline/**'
+      - 'engine/third_party/libraw-arw6/**'
+      - 'engine/tests/raw*'
+      - 'engine/tests/host_smoke.py'
+      - 'engine/tools/imaging_next/raw_replay.py'
+      - 'engine/tools/imaging_next/freeze.py'
+      - '.github/workflows/cpp-sanitizers.yml'
       - 'scripts/imaging-next/native.py'
       - 'scripts/imaging-next/headers.sh'
       - 'scripts/imaging-next/CMakeLists.txt'
@@ -16,6 +29,40 @@ permissions:
   contents: read
 
 jobs:
+  reopen-linux:
+    uses: ./.github/workflows/cpp-sanitizers.yml
+    with:
+      raw_reopen: true
+
+  reopen-windows:
+    name: RAW decoder (Windows x64 MSVC ASan)
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.15.3'
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Offline failure cases and isolated decoder tests
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -B scripts/vulkan-study/test_reopen.py -v
+          $deps = Join-Path $env:RUNNER_TEMP 'raw-deps'
+          ./engine/setup-libraw.ps1 -DependencyDirectory $deps
+          git clone --quiet --depth 1 --branch v1.4.371 https://github.com/KhronosGroup/Vulkan-Headers.git "$deps/Vulkan-Headers"
+          if ((git -C "$deps/Vulkan-Headers" rev-parse HEAD) -ne '27673755cc88467e5d201001df7152475275a97f') { throw 'Vulkan headers drift' }
+          $zip = "$deps/glslang.zip"
+          Invoke-WebRequest 'https://github.com/KhronosGroup/glslang/releases/download/16.7.0/glslang-16.7.0-windows-x86_64-release.zip' -OutFile $zip
+          if ((Get-FileHash $zip).Hash -ne '33ac52645145fe2f31f4d7bd451d9b5b8843a38d43efb8945aab49cc9fe28ae1') { throw 'glslang drift' }
+          Expand-Archive $zip "$deps/glslang-16.7.0"
+          ./scripts/vulkan-study/reopen_asan.ps1 -Build "$env:RUNNER_TEMP/raw-asan" -Deps $deps
+
   probe:
     name: Synchronization and precision (lavapipe)
     runs-on: ubuntu-24.04
@@ -49,6 +96,7 @@ jobs:
           python -B "$src/test_measure.py" -v
           python -B "$src/test_raw_overlay.py" -v
           python -B "$src/test_raw_study.py" -v
+          python -B "$src/test_reopen.py" -v
           python -B -m unittest discover -s "$src" -p 'test_gpu_*.py' -v
           cmake -S "$src" -B "$RUNNER_TEMP/probe" -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DSTUDY_HEADERS="$RUNNER_TEMP/headers/include" \

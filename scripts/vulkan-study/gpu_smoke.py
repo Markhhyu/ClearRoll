@@ -6,11 +6,13 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import gpu_trace
 from raw_pairs import check
 from raw_study import unique_fields
+from reopen_smoke import validate_diagnostics, validation_log
 
 
 def parse(output, enabled):
@@ -33,13 +35,16 @@ def parse(output, enabled):
             check(active is not None, "logging during workload")
             kind, payload = line.split(" ", 1)
             active[kind].append(json.loads(payload, object_pairs_hook=unique_fields))
-    check(len(snapshots) == 3 and active is None, "incomplete snapshots")
+    check(len(snapshots) == 4 and active is None, "incomplete snapshots")
     for (prev, _), (curr, _) in itertools.pairwise(snapshots):
         check(curr["arm"] == "C" and curr["api"] == 0x402000 and curr["pushes"] == 0, "unexpected 1.2 path")
         check(
             curr["dispatches"] == prev["dispatches"] + 1 and curr["submits"] > prev["submits"],
             "missing work",
         )
+    # Last pass must keep upload, zero fill and dispatch together, followed
+    # by one small readback. Immediate mode would also return the right bytes.
+    check(snapshots[-1][0]["submits"] - snapshots[-2][0]["submits"] == 2, "split fill batch")
     return snapshots
 
 
@@ -84,30 +89,37 @@ def verify_queries(snapshots):
 
 def main(build):
     env = dict(os.environ, CLEARROLL_RESEARCH_ARM="C", SPEKTRAFILM_VULKAN_PIPELINE_CACHE="off")
+    env["SPEKTRAFILM_VULKAN_SYNC_DISPATCH"] = "0"
     env.pop("CLEARROLL_GPU_TRACE", None)
     runs = []
     for enabled in (False, True):
         if enabled:
             env["CLEARROLL_GPU_TRACE"] = "1"
-        result = subprocess.run(
-            [build / "trace_smoke", build / "study/engine/resources/vulkan"],
-            env=env,
-            cwd=build,
-            timeout=90,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            check=False,
-        )
-        if result.returncode or re.search(
-            r"validation error|sync-hazard|VUID-", result.stdout, re.IGNORECASE
-        ):
-            print(result.stdout, file=sys.stderr)
-            raise SystemExit(1)
+        with tempfile.TemporaryDirectory(dir=build) as tmp:
+            log = validation_log(Path(tmp)) if "VK_INSTANCE_LAYERS" in env else None
+            result = subprocess.run(
+                [build / "trace_smoke", build / "study/engine/resources/vulkan"],
+                env=env,
+                cwd=tmp,
+                timeout=90,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                check=False,
+            )
+            diagnostics = result.stdout
+            if log and log.is_file():
+                diagnostics += "\n" + log.read_text(encoding="utf8", errors="replace")
+        try:
+            check(result.returncode == 0, "probe exit")
+            validate_diagnostics(diagnostics, log is not None)
+        except ValueError:
+            print(diagnostics, file=sys.stderr)
+            raise
         runs.append(parse(result.stdout, enabled))
     check([s[0] for s in runs[0]] == [s[0] for s in runs[1]], "changed workload")
     verify_queries(runs[1])
-    print("Synthetic Vulkan uploads, dispatches and readbacks matched.")
+    print("Synthetic Vulkan uploads, zero fill, dispatches and readbacks matched.")
 
 
 if __name__ == "__main__":

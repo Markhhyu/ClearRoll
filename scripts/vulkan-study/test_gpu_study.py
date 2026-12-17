@@ -41,13 +41,21 @@ def example():
 
 class Cases(unittest.TestCase):
     def test_smoke_rejects_validation_and_hot_path_output(self):
-        stream = "".join(
-            "snapshot begin\nCRVK "
-            + json.dumps(gpu("C", n) | {"submits": n})
-            + "\nCRGPU {}\nsnapshot end\n"
-            for n in (3, 4, 5)
-        )
-        self.assertEqual(len(gpu_smoke.parse(stream, True)), 3)
+        def capture(last_submits):
+            return "".join(
+                "snapshot begin\nCRVK "
+                + json.dumps(gpu("C", n) | {"submits": count})
+                + "\nCRGPU {}\nsnapshot end\n"
+                for n, count in enumerate((3, 5, 7, last_submits), 3)
+            )
+
+        stream = capture(9)
+        self.assertEqual(len(gpu_smoke.parse(stream, True)), 4)
+        for count in (8, 10, 11):
+            with self.subTest(submits=count), self.assertRaisesRegex(Reject, "split fill batch"):
+                gpu_smoke.parse(capture(count), True)
+        with self.assertRaises(Reject):
+            gpu_smoke.parse(stream[: stream.rindex("snapshot begin")], True)
         for prefix in ("CRGPU {}\n", "SYNC-HAZARD\n", "VUID-foo\n", "validation error\n"):
             with self.subTest(prefix=prefix), self.assertRaises(Reject):
                 gpu_smoke.parse(prefix + stream, True)
