@@ -5,7 +5,7 @@ find_program(STUDY_GLSLANG NAMES glslangValidator glslang REQUIRED)
 
 set(volk "${CMAKE_CURRENT_SOURCE_DIR}/../../engine/third_party/volk")
 add_executable(vk_study study.cpp "${volk}/volk.c")
-target_compile_features(vk_study PRIVATE cxx_std_20)
+target_compile_features(vk_study PRIVATE cxx_std_23)
 target_include_directories(vk_study PRIVATE "${volk}" "${STUDY_HEADERS}")
 target_link_libraries(vk_study PRIVATE ${CMAKE_DL_LIBS})
 foreach(mode IN ITEMS 0 1 2)

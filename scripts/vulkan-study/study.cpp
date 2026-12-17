@@ -75,7 +75,10 @@ struct Study {
     VkPipeline pipeline{};
     VkSemaphore timeline{};
     VkQueryPool queries{};
-    std::vector<std::function<void()>> cleanup;
+    // Destruction actions own Vulkan handles and capture this instance.
+    std::vector<std::move_only_function<void()>> cleanup;
+    Study(const Study&) = delete;
+    Study& operator=(const Study&) = delete;
 
     Study(U version, U precision, U slots, bool cached)
         : api(version), mode(precision), depth(slots), modern(api >= 3), map2(api >= 4),
@@ -96,7 +99,7 @@ struct Study {
         VK(volkInitialize());
         const U version = VK_MAKE_API_VERSION(0, 1, api, 0);
         U loader = volkGetInstanceVersion();
-        std::cout << "{\"loader\":" << loader;
+        std::cout << "{\"header_version\":" << VK_HEADER_VERSION << ",\"loader\":" << loader;
         if (loader < version) return "loader";
         VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
         app.apiVersion = version;

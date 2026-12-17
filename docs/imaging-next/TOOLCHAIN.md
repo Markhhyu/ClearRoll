@@ -1,12 +1,24 @@
 # 下一代成像研究的技术栈现代化
 
-2026-12-16 · [研究计划](README.md) · [执行看板](BOARD.md) · [逐路线签收](WORK.md#route-signoff)
+2026-12-17 · [研究计划](README.md) · [执行看板](BOARD.md) · [逐路线签收](WORK.md#route-signoff)
 
 ## 目标与边界
 
 以 [7c93b26](https://github.com/Markhhyu/ClearRoll/commit/7c93b26a2ba3a29715628aa6022a7441174cecae) 为升级前的研究对照。保留 [B0 构建与 CTest 回执](../../engine/tools/imaging_next/README.md)、[B1 同机逐位重放](../../engine/tests/imaging_next/baseline/README.md)、B2 四项历史失败、B3 数据限制、B4 计时边界及 B5 逐路线签收。原始构建、历史回执、基准数组和原判据均不重写。技术栈试验与成像候选分开评审。
 
 每个阶段从当时的研究线另开分支。记录直接父提交、依赖锁、工具版本、输入和有效路径。一次改变一个因素，以原环境和候选环境复跑同一批用例。出现缺测或无法解释的差异就停在该范围，保留问题样本，切回原环境复核。产品移植、架构变更、推理方案及发布仍遵循[项目规则](../../AGENTS.md)。
+
+## 当前研究环境
+
+2026-12-17 在研究基线 `e83529e` 上核对 npm、PyPI、crates.io 和上游稳定标签。新技术从 `research/imaging-next` 派生并回到该分支。以下五阶段保留当时的对照与结论，复跑命令指向更新后的环境。
+
+| 范围 | 本轮采用及对照 |
+| --- | --- |
+| Python | 默认 3.15.3，uv 0.13.17，3.13 对照更新至 3.13.18。3.14.11 和科学计算锁不变。三套环境分别复核了同一份历史 B0 的 108 项回执。公开整图参考仍用 3.13。 |
+| 桌面 | Node 26.15.0、npm 12.2.3、Rust 1.100.1、Tauri 2.13.1 和 Rust 直接依赖已在核对到的稳定版本。保留 Rust 1.94 兼容检查。更新 @types/node 26.6.12、Knip 6.56.2 和四个 Radix 菜单、对话框与提示组件。 |
+| 原生类型检查 | 使用同一桌面锁中的 TS 7.0.2 和 6.0.3。Windows 上三个项目的输入各为 167、400、51 个文件，两版一致。六次交错检查的中位数分别为 1.631 和 11.742 秒，同机另有编译任务，仅供诊断。 |
+| Vulkan | 两条研究工作流共用 [Vulkan-Headers v1.4.371](../../scripts/imaging-next/headers.sh)，核对提交和树。仅独立 GPU 探针直接采用 C++23 的 `std::move_only_function`，避免复制持有原生句柄的清理操作。探针每次提交结果时报告编译头版本，读回时拒绝旧版，包括能力不足的跳过记录。 |
+| 人像 | 研究桌面使用 ORT Web 1.31.1 的 WASM 和 MediaPipe 0.10.35 的 CPU 路径，模型与阈值不变。[构建产物校验](../../scripts/inference-study/desktop-assets.test.mjs)核对独立锁与桌面锁的完整性字段及四个实际加载文件。旧版仍可用独立锁重放。 |
 
 ## 路线
 
@@ -22,11 +34,11 @@
 
 ## 阶段 1 复跑
 
-[工具目录](../../engine/tools/imaging_next/toolchain/)只供研究使用。Windows AMD64、Linux x86_64 默认使用[标准 CPython 3.15.3](../../engine/tools/imaging_next/toolchain/.python-version)，另测 3.13.14 和 3.14.11。未验证自由线程构建。NumPy、SciPy、Numba 和测试工具的版本及包摘要见 [uv.lock](../../engine/tools/imaging_next/toolchain/uv.lock)。这里不安装公开上游整图参考包，不切换系统 Python，不向桌面程序添加 Python 依赖。
+[工具目录](../../engine/tools/imaging_next/toolchain/)只供研究使用。Windows AMD64、Linux x86_64 默认使用[标准 CPython 3.15.3](../../engine/tools/imaging_next/toolchain/.python-version)，另测 3.13.18 和 3.14.11。未验证自由线程构建。NumPy、SciPy、Numba 和测试工具的版本及包摘要见 [uv.lock](../../engine/tools/imaging_next/toolchain/uv.lock)。这里不安装公开上游整图参考包，不切换系统 Python，不向桌面程序添加 Python 依赖。
 
 [整图参考工作流](../../.github/workflows/parity.yml)保留 Python 3.13。2026-12-16 用 uv 按该工作流的版本范围逐项解析，在上述两种平台上，`lensfunpy~=1.18.0`、`pyfftw~=0.15.0` 和 `scikit-image~=0.26` 均缺少匹配 CPython 3.15 的稳定版 wheel。复核时对各包分别运行 `uv pip install --dry-run --no-build --no-deps --prerelease disallow --python-version 3.15.3 --python-platform x86_64-manylinux_2_39 "lensfunpy~=1.18.0"`，Windows 使用 `x86_64-pc-windows-msvc`。即使后续具备安装条件，切换前仍须使用同一份上游参考和原判据复核整图结果。
 
-从仓库根目录执行。使用独立终端，准备好三个 Python 解释器和 uv 0.13.16。需要安装 uv 时可在一次性引导环境运行 `python -m pip install --only-binary=:all: --require-hashes -r engine/tools/imaging_next/toolchain/uv-requirements.txt`。下例把环境、下载缓存和回执隔离到新的临时目录。首次同步需要访问 PyPI，之后的检查启用离线模式。
+从仓库根目录执行。使用独立终端，准备好三个 Python 解释器和 uv 0.13.17。需要安装 uv 时可在一次性引导环境运行 `python -m pip install --only-binary=:all: --require-hashes -r engine/tools/imaging_next/toolchain/uv-requirements.txt`。下例把环境、下载缓存和回执隔离到新的临时目录。首次同步需要访问 PyPI，之后的检查启用离线模式。
 
 ```powershell
 $t = 'engine/tools/imaging_next/toolchain'
@@ -35,7 +47,7 @@ New-Item -ItemType Directory -Path $out -ErrorAction Stop | Out-Null
 $env:UV_CACHE_DIR = "$out/uv"
 $env:UV_PYTHON_DOWNLOADS = 'never'
 $env:RUFF_CACHE_DIR = "$out/ruff"
-foreach ($v in '3.15.3', '3.13.14', '3.14.11') {
+foreach ($v in '3.15.3', '3.13.18', '3.14.11') {
     $env:UV_PROJECT_ENVIRONMENT = "$out/$v"
     uv sync --locked --no-build --project $t --python $v
     if ($LASTEXITCODE) { throw "sync $v" }
@@ -99,13 +111,12 @@ foreach ($v in '3.15.3', '3.13.14', '3.14.11') {
 
 ### TypeScript
 
-[对照脚本](../../scripts/imaging-next/typescript.mjs)分别调用桌面锁定的 6.0.3 和[独立锁定的 7.0.2](../../scripts/imaging-next/package-lock.json)。[TypeScript 7.0 的接口说明](https://devblogs.microsoft.com/typescript/announcing-typescript-7-0/)指出它没有提供原编译器 API。[架构检查](../../desktop/scripts/arch-check.mjs)直接导入该 API，本轮安装的 @typescript-eslint/parser 要求 TypeScript 低于 6.1。保留 6 执行完整桌面检查，7 作为额外的无输出类型检查。
+[桌面锁](../../desktop/package-lock.json)用别名 `typescript-native` 安装 7.0.2。`npm run typecheck` 明确调用原生程序，不依赖同名的 `tsc` 命令解析顺序。[TypeScript 7 接口说明](https://devblogs.microsoft.com/typescript/announcing-typescript-7-0/)指出它没有提供原编译器 API。保留 `typescript` 6.0.3 供[架构检查](../../desktop/scripts/arch-check.mjs)、ESLint 与 Knip 使用。[对照脚本](../../scripts/imaging-next/typescript.mjs)检查实际版本、三个项目的输入和计时。
 
 在隔离工作树根目录使用 `.node-version` 指定的 Node，按[验证清单](../VERIFY-CHECKLIST.md)设置测试数据目录和宿主副本。
 
 ```sh
 npm --prefix desktop ci --no-audit --no-fund
-npm --prefix scripts/imaging-next ci --ignore-scripts --no-audit --no-fund
 npm --prefix desktop run check
 node scripts/imaging-next/typescript.mjs
 ```
@@ -119,7 +130,11 @@ node scripts/imaging-next/typescript.mjs
 ```powershell
 & $py -B scripts/imaging-next/test_native.py -v
 if ($LASTEXITCODE) { throw 'controls' }
-& $py -B scripts/imaging-next/native.py --gcc-only --jobs 6 --out $out --headers "$deps/Vulkan-Headers/include" --glslang "$deps/glslang-16.7.0/bin/glslang.exe"
+$headersRoot = Join-Path ([IO.Path]::GetTempPath()) ("vk-headers-" + [guid]::NewGuid())
+$bash = Join-Path (Split-Path (Split-Path (Get-Command git.exe).Source)) 'bin/bash.exe'
+& $bash scripts/imaging-next/headers.sh $headersRoot
+if ($LASTEXITCODE) { throw 'header pin' }
+& $py -B scripts/imaging-next/native.py --gcc-only --jobs 6 --out $out --headers "$headersRoot/include" --glslang "$deps/glslang-16.7.0/bin/glslang.exe"
 if ($LASTEXITCODE) { throw 'study incomplete or pixel drift' }
 Get-Content "$out/study.json" -Raw | ConvertFrom-Json
 ```
@@ -171,7 +186,10 @@ $src = 'scripts/vulkan-study'
 $t = 'engine/tools/imaging_next/toolchain'
 $w = Join-Path ([IO.Path]::GetTempPath()) ("vulkan-" + [guid]::NewGuid())
 $deps = (Resolve-Path 'build/deps').Path
-$headers = "$deps/Vulkan-Headers/include"
+$bash = Join-Path (Split-Path (Split-Path (Get-Command git.exe).Source)) 'bin/bash.exe'
+& $bash scripts/imaging-next/headers.sh "$w/headers"
+if ($LASTEXITCODE) { throw 'header pin' }
+$headers = "$w/headers/include"
 $glslang = "$deps/glslang-16.7.0/bin/glslang.exe"
 $env:UV_PROJECT_ENVIRONMENT = "$w/py315"
 uv sync --locked --no-build --project $t --python 3.15.3
@@ -196,7 +214,7 @@ Get-Content "$w/study/report.json" -Raw | ConvertFrom-Json | Select-Object statu
 
 ## 阶段 5 推理
 
-从 [#324](https://github.com/Markhhyu/ClearRoll/pull/324) 合入后的 `2ff7127` 分出 `research/toolchain-inference`。当前建议保留原生 DirectML 优先和 CPU 回退，桌面人像继续用原 WASM 与 MediaPipe 版本。Windows ML 可进入后续兼容性试验。人像库 0.10.35 可作为下一轮对照，1.4.0 未通过离线检查。
+从 [#324](https://github.com/Markhhyu/ClearRoll/pull/324) 合入后的 `2ff7127` 分出 `research/toolchain-inference`。初次评估建议保留原生 DirectML 优先和 CPU 回退，桌面人像继续用原 WASM 与 MediaPipe 版本。Windows ML 可进入后续兼容性试验。人像库 0.10.35 可作为下一轮对照，1.4.0 未通过离线检查。
 
 ### 原生运行库与回退
 
@@ -231,7 +249,11 @@ $env:npm_config_cache = "$w/npm"
 npm ci --prefix "$w/web" --ignore-scripts --no-audit --no-fund
 if ($LASTEXITCODE) { throw 'npm ci' }
 $env:STUDY_MODULES = "$w/web/node_modules"
-node --test "$s/study.test.mjs"
+npm --prefix desktop ci --no-audit --no-fund
+if ($LASTEXITCODE) { throw 'desktop ci' }
+npm --prefix desktop run build:web
+if ($LASTEXITCODE) { throw 'desktop build' }
+node --test "$s/study.test.mjs" "$s/desktop-assets.test.mjs"
 if ($LASTEXITCODE) { throw 'study checks' }
 & "$s/prepare.ps1" -StudyDir $w -WinMLPackage $env:STUDY_WINML -Runtime $env:STUDY_ORT
 node "$s/native.mjs" $w "$w/native"

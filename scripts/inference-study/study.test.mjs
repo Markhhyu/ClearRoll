@@ -19,13 +19,14 @@ import {
 
 const f32 = (...values) => new Float32Array(values);
 
-test('offline artifacts exist, compile and track both original desktop pins', () => {
+test('research desktop selects the offline candidates, keeping the original pair for replay', () => {
   const { versions, files, assets } = inventory(
     process.env.STUDY_MODULES || join(import.meta.dirname, 'node_modules'),
   );
   const desktop = JSON.parse(readFileSync(join(root, 'desktop/package.json'))).dependencies;
-  assert.equal(versions['mp-base'], desktop['@mediapipe/tasks-vision']);
-  assert.equal(versions['ort-base'], desktop['onnxruntime-web']);
+  assert.equal(versions['mp-patch'], desktop['@mediapipe/tasks-vision']);
+  assert.equal(versions['ort-next'], desktop['onnxruntime-web']);
+  assert.notEqual(versions['mp-next'], desktop['@mediapipe/tasks-vision']);
   assert.equal(Object.keys(assets).length, 21);
   assert(files['ort-next'].has('/ort-wasm-simd-threaded.asyncify.wasm'));
   assert(files['ort-base'].has('/ort-wasm-simd-threaded.jsep.wasm'));

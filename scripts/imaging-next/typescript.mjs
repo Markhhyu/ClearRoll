@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 const desktop = fileURLToPath(new URL('../../desktop/', import.meta.url));
 const api = createRequire(join(desktop, 'scripts/arch-check.mjs'))('typescript');
 assert.equal(typeof api.createSourceFile, 'function');
-const compilers = [desktop, import.meta.dirname].map(dir => join(dir, 'node_modules/typescript/bin/tsc'));
+const compilers = ['typescript', 'typescript-native'].map(pkg => join(desktop, 'node_modules', pkg, 'bin/tsc'));
 const projects = ['node', 'web', 'agent'];
 const hash = value => createHash('sha256').update(value).digest('hex');
 

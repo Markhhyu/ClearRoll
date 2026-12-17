@@ -6,6 +6,7 @@ on:
     paths:
       - 'scripts/vulkan-study/**'
       - 'scripts/imaging-next/native.py'
+      - 'scripts/imaging-next/headers.sh'
       - 'scripts/imaging-next/CMakeLists.txt'
       - 'engine/tests/imaging_next/baseline/**'
       - 'engine/tools/imaging_next/cross_device.py'
@@ -38,10 +39,7 @@ jobs:
           export UV_PROJECT_ENVIRONMENT="$RUNNER_TEMP/vulkan-python"
           echo "UV_PROJECT_ENVIRONMENT=$UV_PROJECT_ENVIRONMENT" >> "$GITHUB_ENV"
           uv sync --locked --no-build --project "$TOOLCHAIN"
-          # Only the header pin from engine/setup-deps.sh is needed for this build.
-          git clone -q --depth 1 --branch vulkan-sdk-1.4.363.0 https://github.com/KhronosGroup/Vulkan-Headers.git "$RUNNER_TEMP/headers"
-          test "$(git -C "$RUNNER_TEMP/headers" rev-parse HEAD)" = 6802bb4733b63ed5efd3adb308a6c885ef180ea1
-          test "$(git -C "$RUNNER_TEMP/headers" rev-parse 'HEAD^{tree}')" = a808531b8090c3c1b2d52c2b010c7f9f68bf169d
+          bash scripts/imaging-next/headers.sh "$RUNNER_TEMP/headers"
       - name: Check rejection cases and compile isolated kernels
         run: |
           source "$UV_PROJECT_ENVIRONMENT/bin/activate"

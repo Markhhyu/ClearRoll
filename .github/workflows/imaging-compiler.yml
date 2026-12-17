@@ -34,17 +34,18 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
-      - name: Install the two separate locks
-        run: |
-          npm --prefix desktop ci --no-audit --no-fund
-          npm --prefix scripts/imaging-next ci --ignore-scripts --no-audit --no-fund
-      - name: Verify desktop tools using the original compiler API
-        run: |
-          npm --prefix desktop run arch
-          npm --prefix desktop run lint
-          npm --prefix desktop run deadcode
+      - name: Install the desktop lock including both compilers
+        run: npm --prefix desktop ci --no-audit --no-fund
+      - name: Typecheck with native TS 7 and run desktop checks with the TS 6 API
+        run: npm --prefix desktop run check
       - name: Compare project coverage and record six complete runs
         run: node scripts/imaging-next/typescript.mjs
+      - name: Exercise menus, dialogs and tooltips with the in-page host
+        if: runner.os == 'Linux'
+        working-directory: desktop
+        run: |
+          npx playwright install --with-deps chromium
+          npm run test:e2e -- context-menus settings toolbar-feedback preview-controls --reporter=line
 
   native:
     name: GCC and Clang, C++20 and C++23 (lavapipe)
@@ -69,10 +70,7 @@ jobs:
           export UV_PROJECT_ENVIRONMENT="$RUNNER_TEMP/compiler-python"
           echo "UV_PROJECT_ENVIRONMENT=$UV_PROJECT_ENVIRONMENT" >> "$GITHUB_ENV"
           uv sync --locked --no-build --project "$TOOLCHAIN"
-          # Only the header pin from engine/setup-deps.sh is needed for this build.
-          git clone -q --depth 1 --branch vulkan-sdk-1.4.363.0 https://github.com/KhronosGroup/Vulkan-Headers.git "$RUNNER_TEMP/headers"
-          test "$(git -C "$RUNNER_TEMP/headers" rev-parse HEAD)" = 6802bb4733b63ed5efd3adb308a6c885ef180ea1
-          test "$(git -C "$RUNNER_TEMP/headers" rev-parse 'HEAD^{tree}')" = a808531b8090c3c1b2d52c2b010c7f9f68bf169d
+          bash scripts/imaging-next/headers.sh "$RUNNER_TEMP/headers"
       - name: Check scripts and rejection cases
         run: |
           source "$UV_PROJECT_ENVIRONMENT/bin/activate"
