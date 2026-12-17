@@ -50,6 +50,8 @@ import { packLabel } from '@shared/packRefs';
 import { packPort } from '../ports/packs';
 import { closeLibraryView, notifyLibraryOpened } from '../app/libraryActions';
 import { placementIntent } from '@shared/latitude';
+import { clearDetail, detailFor, needsDetail } from './viewportDetail';
+import { cancelNavigationRequests, navigationRequest, navigationV2 } from './navigationRequests';
 import { HostCallError, hostPort, type HostImage, type RenderViewOptions } from '../ports/host';
 import { type FileEntry, baseName, dirName, platform } from '../platform';
 import { forgetRecentFolder, instantAppearanceFor, rememberFolder, settingsStore, useSettings } from './settings';
@@ -415,13 +417,17 @@ function historyActions(): HistoryActions {
 
 const pendingPairDecodes = new Map<string, DecodeSettings>();
 const frameOpen = createFrameOpenLifecycle();
+function beginFrame() {
+  cancelNavigationRequests();
+  return frameOpen.begin();
+}
 const navigation = new FrameNavigation();
 export const getNavigationTrace = () => ({
   ...navigation.snapshot(), fullSource: !!get().engineSession && !get().nativeSizePending,
 });
 
 function clearNavigation() {
-  const gen = frameOpen.begin();
+  const gen = beginFrame();
   navigation.clear();
   importPreviews.setCurrent(null);
   return gen;
@@ -495,6 +501,7 @@ export function setPreviewLibraryVisible(visible: boolean) {
 }
 
 let prefetchGeneration = 0;
+let prefetchDirection = 1;
 let lastPrefetchSignature: string | null = null;
 
 function cancelAdjacentPrefetch() {
@@ -509,7 +516,8 @@ async function scheduleAdjacentPrefetch() {
   if (s.batchExporting || s.developing || s.redecoding || s.exportOpen || !s.selection || s.frames.length < 2) return;
   const idx = s.frames.findIndex((f) => f.path === s.selection);
   if (idx < 0) return;
-  const candidatePaths = [s.frames[idx + 1]?.path, s.frames[idx - 1]?.path]
+  const step = navigationV2(s.hello) ? prefetchDirection : 1;
+  const candidatePaths = [s.frames[idx + step]?.path, s.frames[idx - step]?.path]
     .filter((p): p is string => !!p && p !== s.selection && !isPairPath(p));
   const uniquePaths = Array.from(new Set(candidatePaths));
   if (!uniquePaths.length) return;
@@ -538,7 +546,7 @@ function resumePreviewsWhenIdle() {
       && !s.exportOpen && !originalInFlight && s.hostState.phase === 'ready';
   }, () => {
     thumbs.setPaused?.(false);
-    void scheduleAdjacentPrefetch();
+    if (!lastPrefetchSignature) void scheduleAdjacentPrefetch();
   }, () => previewLibraryVisible);
 }
 function queueImportPreviews() {
@@ -574,14 +582,14 @@ let lastOriginalKey: string | null = null;
 let neutralPairSide: PairSide | null = null;
 let neutralPreviousOriginal: boolean | null = null;
 /** Record only the texture actually used by this draw, never the badge. */
-export function notePreviewDrawn(showingPrint = true, nativePrint = false) {
-  const image = showingPrint ? frameImages.print : frameImages.original;
+export function notePreviewDrawn(showingPrint = true, nativePrint = false, drawn = frameImages.print) {
+  const image = showingPrint ? drawn : frameImages.original;
   if (!image) return;
   if (showingPrint) finishRender(image, 'presented');
   const s = get();
   if (navigation.active?.path !== s.selection) return;
   navigation.draw(image, nativePrint && showingPrint && !s.view.fit && s.view.zoom === 1
-    && navigation.active.session === s.engineSession && !s.redecoding && viewLongEdge(s) === 0);
+    && navigation.active.session === s.engineSession && !s.redecoding && (detailFor(frameImages.print)?.image === image || viewLongEdge(s) === 0));
 }
 
 function noteError(op: string, e: unknown) {
@@ -1362,10 +1370,12 @@ async function redecodeNow(reason: 'white-balance' | 'full-resolution' = 'white-
   clearLatitude();
   try {
     const started = performance.now();
-    const r = await hostPort().redecode(sid, wire, renderProcessVersion(get().sidecar, hostProcessVersions()));
+    const r = await navigationRequest(get().hello, sid, (...progress) =>
+      hostPort().redecode(sid, wire, renderProcessVersion(get().sidecar, hostProcessVersions()), ...progress));
     platform().log('info', `session: redecode ${JSON.stringify({ reason, call_ms: elapsed(started),
-      decode_ms: r.timings_ms?.decode, superseded: gen !== redecodeGen || get().engineSession !== sid })}`);
+      bayer_reused: r.bayer_reused, decode_ms: r.timings_ms?.decode, superseded: gen !== redecodeGen || get().engineSession !== sid })}`);
     if (gen !== redecodeGen || get().engineSession !== sid) return;
+    if (fullResolution && navigation.active?.session === sid) navigation.active.trace.bayerReused = r.bayer_reused;
     recordDecode(r.timings_ms?.decode);
     if (navigation.active?.session === sid && fullResolution) navigation.active.trace.upgradeMs = elapsed(started);
     sentDecode = key;
@@ -1407,7 +1417,8 @@ async function redecodeNow(reason: 'white-balance' | 'full-resolution' = 'white-
       if (isCurrent) {
         if (upgradeToFullGen !== null) void sessionRuntime.renderFull(upgradeToFullGen);
         else if (needsRequestPrint) void requestPrint();
-        void refreshOriginal();
+        if (!navigationV2(get().hello) || originalVisible(get())) void refreshOriginal();
+        if (navigationV2(get().hello) && !navigation.pending) void scheduleAdjacentPrefetch();
       }
       resumePreviewsWhenIdle();
     }
@@ -1952,8 +1963,10 @@ export function saveFrameOrder() {
 }
 
 async function closeEngineSession() {
+  clearDetail();
   const sid = get().engineSession;
   void cancelRetouch();
+  if (sid) cancelNavigationRequests(sid);
   sessionRuntime.discardPendingPreview();
   cancelAdjacentPrefetch();
   redecodeGen++;
@@ -1990,7 +2003,7 @@ async function closeEngineSession() {
 function abandonDraft(reason: 'failed' | 'superseded') {
   const target = navigation.pending?.path;
   const { selection, picked, developing, engineSession, lastError } = get();
-  const gen = frameOpen.begin();
+  const gen = beginFrame();
   navigation.abort(reason);
   importPreviews.setCurrent(selection);
   if (picked.length === 1 && picked[0] === target && selection !== target)
@@ -2105,8 +2118,10 @@ export async function select(path: string, options: { externalReload?: boolean; 
     }
     return;
   }
-  const gen = frameOpen.begin();
-  const openTrace = navigation.begin(path, prior.frames.findIndex((f) => f.path === path), gen);
+  const gen = beginFrame();
+  const index = prior.frames.findIndex((f) => f.path === path);
+  prefetchDirection = index < prior.frames.findIndex((f) => f.path === prior.selection) ? -1 : 1;
+  const openTrace = navigation.begin(path, index, gen);
   foregroundWork();
   if (!options.externalReload) cancelActiveRetouchSync();
   cancelAdjacentPrefetch();
@@ -2262,7 +2277,7 @@ async function readCameraPreview(path: string, gen: number) {
   const cached = await displayCacheKey(cameraDescriptor(path))
     .then((key) => gen === frameOpen.current ? readDisplayCache(key, { retain: false }) : null).catch(() => null);
   if (gen !== frameOpen.current || cached) return cached;
-  return hostPort().thumbnail(path, 512, true);
+  return navigationRequest(get().hello, '', (...progress) => hostPort().thumbnail(path, 512, true, ...progress));
 }
 
 async function loadOriginal(path: string, gen: number) {
@@ -2283,7 +2298,8 @@ async function loadOriginal(path: string, gen: number) {
     const img = await readDisplayCache(key, { retain: false });
     if (!needed()) return;
     if (img) publish(img);
-    else void hostPort().thumbnail(path, 2048, isRawPath(path) && !!get().hello?.thumbnail_options?.includes('embedded-only'))
+    else void navigationRequest(get().hello, '', (...progress) =>
+      hostPort().thumbnail(path, 2048, isRawPath(path) && !!get().hello?.thumbnail_options?.includes('embedded-only'), ...progress))
       .then((image) => {
         if (!needed()) return;
         void writeDisplayCache(key, image, { retain: false, category: isRawPath(path) ? 'camera' : 'print' });
@@ -2513,23 +2529,25 @@ async function develop(path: string, gen: number) {
       : null;
     let staged = !!halfDecode;
     renderSync.pendingFullDecode = null;
+    const openSource = (settings?: object | null) => navigationRequest(get().hello, '', (...progress) =>
+      hostPort().open(path, wireParams(params), settings, processVersion, ...progress));
     const openStarted = performance.now();
     let r;
     try {
       if (openingPair) {
         if (!get().hello?.methods?.includes('open_pair')) throw new Error(t('session.thisEngineDoesNotSupportHalfFrame'));
         r = await hostPort().openPair(path, wireParams(params), openingPair, processVersion);
-      } else r = await hostPort().open(path, wireParams(params), halfDecode ?? decode, processVersion);
+      } else r = await openSource(halfDecode ?? decode);
     } catch (e) {
       if (!currentFrame(path, gen)) return;
       if (staged) {
         // No half-size decode in this host: open the usual way.
         staged = false;
-        r = await hostPort().open(path, wireParams(params), decode, processVersion);
+        r = await openSource(decode);
       } else {
         // A host without R2 refuses the decode key: open with the camera's own.
         if (!(decode && e instanceof HostCallError && e.code === 'unsupported')) throw e;
-        r = await hostPort().open(path, wireParams(params), undefined, processVersion);
+        r = await openSource(undefined);
       }
     }
     if (!currentFrame(path, gen)) {
@@ -2578,6 +2596,7 @@ async function develop(path: string, gen: number) {
     openTrace.staged = staged;
     openTrace.decodeMs = r.timings_ms?.decode;
     openTrace.prefetchHit = r.timings_ms?.prefetch_hit;
+    openTrace.prefetchMs = r.prefetch_ms;
     noteAsShot();
     if (replayError) {
       // Keep the source session for disabling an unavailable operation,
@@ -2605,7 +2624,7 @@ async function develop(path: string, gen: number) {
     // `recomputeFilmFormat` may have queued a render already.
     if (!renderScheduler.inFlight) await requestPrint();
     if (gen !== frameOpen.current) return;
-    void refreshOriginal();
+    if (!navigationV2(get().hello) || originalVisible(get())) void refreshOriginal();
     const sc = get().sidecar;
     if (sc.state === 'unprocessed') {
       set({ sidecar: { ...sc, state: 'processed' } });
@@ -2617,7 +2636,11 @@ async function develop(path: string, gen: number) {
       noteError(t('session.opening3', { value: baseName(path) }), e);
     }
   } finally {
-    if (gen === frameOpen.current) { set({ developing: false }); resumePreviewsWhenIdle(); }
+    if (gen === frameOpen.current) {
+      set({ developing: false });
+      if (navigationV2(get().hello) && get().engineSession && !navigation.pending) void scheduleAdjacentPrefetch();
+      resumePreviewsWhenIdle();
+    }
   }
 }
 
@@ -2713,10 +2736,9 @@ export function setView(v: Partial<ViewState>, opts?: { deferDetail?: boolean })
   const before = viewLongEdge(get());
   mergeView(set, get, v);
   const after = viewLongEdge(get());
-  // Pan never changes detail; crossing a zoom/detail threshold requests a
-  // fresh cached view, coalescing rapid wheel ticks via zoomDetailTimer.
-  if (opts?.deferDetail) {
-    if (before !== after || renderScheduler.zoomDetailPending()) {
+  const pan = before === after && needsDetail(get());
+  if (opts?.deferDetail || pan) {
+    if (pan || before !== after || renderScheduler.zoomDetailPending()) {
       renderScheduler.scheduleZoomDetail(() => {
         if (hostViews() && !get().batchExporting) void requestPrint();
         if (originalVisible(get())) void refreshOriginal();
@@ -2747,7 +2769,7 @@ export function noteCanvasPx(width: number, height: number) {
   if (c.width === width && c.height === height) return;
   const before = viewLongEdge(get());
   resizeCanvas(set, get, width, height);
-  if (hostViews() && before !== viewLongEdge(get()) && !get().batchExporting) void requestPrint();
+  if (hostViews() && (before !== viewLongEdge(get()) || needsDetail(get())) && !get().batchExporting) void requestPrint();
   if (originalVisible(get())) void refreshOriginal();
 }
 export function noteFitZoom(z: number) {
@@ -2826,7 +2848,7 @@ const hostLifecycle = createHostLifecycle({
       renderSync.sentParams = null;
     }
     if (navigation.pending) return;
-    const generation = frameOpen.begin();
+    const generation = beginFrame();
     void develop(selection, generation);
   },
   invalidateRedecode() {

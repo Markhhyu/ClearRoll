@@ -30,7 +30,7 @@ import {
 import { newHole } from '@shared/pair';
 import { encodeSceneCurve, type FilmParams } from '@shared/params';
 import { BUILTIN_FILM_PRESETS } from '@shared/presets';
-import type { CameraProfileMetadata, ProofStats, TargetColorSpace } from '@shared/protocol';
+import type { CameraProfileMetadata, ProofStats, TargetColorSpace, ViewportROI } from '@shared/protocol';
 import type { CanvasSurround, ThemeId } from '@shared/theme';
 import {
   hasUnsupportedProcessVersion,
@@ -74,6 +74,7 @@ import { POOL_MAX_WORKERS, poolAvailable, poolEnsure, poolShutdown, poolTranspor
 import { platform, type TestBridgeLogs } from '../platform';
 import { packPort, type InstalledPack } from '../ports/packs';
 import { frameImages } from '../state/frames';
+import { detailFor, enableViewportForTest } from '../state/viewportDetail';
 import { cameraProfileOf, colorCalibrationOf, withCameraProfile, withColorCalibration } from '../state/calibration';
 import { effectiveLensEffects, lensOpcodesOf, lensSelectionOf, withLensEffects, withLensOpcodes, withLensSelection } from '../state/lens';
 import {
@@ -131,6 +132,7 @@ import {
   selectPrintStock,
   sessionStore,
   getNavigationTrace,
+  setView,
   selectRelative,
   click,
   zoomTo,
@@ -411,6 +413,9 @@ export interface ClearRollTestBridge {
   selectRelative(delta: 1 | -1): void;
   zoomTo(zoom: number): void;
   getNavigationTrace(): ReturnType<typeof getNavigationTrace>;
+  panTo(cx: number, cy: number): void;
+  enableViewportForTest(value: boolean): void;
+  viewportDetail(): { region: ViewportROI; stats: FramePixelStats } | null;
   makePair(): Promise<void>;
   updatePair(patch: {
     rightPath?: string | null;
@@ -936,6 +941,14 @@ export async function initTestBridge(): Promise<ClearRollTestBridge | null> {
     selectRelative,
     zoomTo,
     getNavigationTrace,
+    enableViewportForTest,
+    panTo: (cx, cy) => setView({ cx, cy }),
+    viewportDetail() {
+      const detail = detailFor(frameImages.print);
+      if (!detail) return null;
+      return { region: detail.region, stats: computeFramePixelStats(detail.image,
+        { x: 0.45, y: 0.45, width: 0.1, height: 0.1 }) };
+    },
     makePair: () => makePair(false),
     updatePair: (patch) => {
       updatePair((pair) => ({

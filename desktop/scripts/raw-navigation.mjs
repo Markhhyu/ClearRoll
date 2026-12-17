@@ -42,8 +42,16 @@ export async function verifyRawNavigation(page, rawDir, profile, timeout) {
       const bridge = globalThis.__CLEARROLL_TEST__;
       const s = bridge.getState();
       if (s.selection !== path || s.frameKind !== 'raw' || !s.engineSession || s.lastError ||
-          s.view.fit || s.view.zoom !== 1 || s.print?.width !== s.nativeSize?.width ||
-          s.print?.height !== s.nativeSize?.height) return null;
+          s.view.fit || s.view.zoom !== 1) return null;
+      const tile = bridge.viewportDetail?.();
+      if (tile) {
+        const { x, y, width, height } = tile.region;
+        if (x > s.nativeSize.width / 2 || y > s.nativeSize.height / 2 ||
+            x + width <= s.nativeSize.width / 2 || y + height <= s.nativeSize.height / 2 ||
+            width * height >= s.nativeSize.width * s.nativeSize.height) return null;
+        return tile;
+      }
+      if (s.print?.width !== s.nativeSize?.width || s.print?.height !== s.nativeSize?.height) return null;
       return bridge.sampleFrameStats({ x: 0.45, y: 0.45, width: 0.1, height: 0.1 });
     }, paths[index]);
     if (!pixels) throw new Error(`Wrong destination or incomplete pixels at frame ${index + 1}`);
@@ -55,6 +63,19 @@ export async function verifyRawNavigation(page, rawDir, profile, timeout) {
     reference.push(await settle(i));
   }
   const stops = (await trace()).entries;
+  // Cross the overscan boundary, then demand the exact initial region and pixels.
+  if (reference.at(-1).region) {
+    for (const cx of [0.75, 0.25, 0.5]) {
+      await page.evaluate(x => globalThis.__CLEARROLL_TEST__.panTo(x, 0.5), cx);
+      await page.waitForFunction(cx => {
+        const bridge = globalThis.__CLEARROLL_TEST__;
+        const tile = bridge.viewportDetail()?.region;
+        return tile && Math.abs(tile.x + tile.width / 2 - bridge.getState().nativeSize.width * cx) <= 1;
+      }, cx, { timeout });
+    }
+    const restored = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.viewportDetail());
+    if (JSON.stringify(reference.at(-1)) !== JSON.stringify(restored)) throw new Error('Changed pixels after pan');
+  }
   if (stops.length !== 20 || stops.some((e, i) => e.index !== i || e.drawMs === undefined ||
       e.engineDrawMs === undefined || e.detailDrawMs === undefined)) throw new Error('Incomplete stop records');
   const repeat = async (key, count) => {
@@ -85,15 +106,16 @@ export async function verifyRawNavigation(page, rawDir, profile, timeout) {
     ...Array.from({ length: 9 }, (_, i) => i + 1), 10, 9, ...Array.from({ length: 10 }, (_, i) => i + 10)];
   if (dropped || sweep.length !== expected.length || sweep.some((e, i) => e.index !== expected[i]))
     throw new Error('Dropped or misdirected repeat/reverse input');
-  const { errorCount, staleDrops, prefetch } = await page.evaluate(async () => {
+  const { errorCount, staleDrops, prefetch, memory } = await page.evaluate(async () => {
     const { telemetry, memoryReport } = await globalThis.__CLEARROLL_TEST__.getTelemetry();
-    return { errorCount: telemetry.errorCount, staleDrops: telemetry.staleDrops, prefetch: memoryReport?.prefetch };
+    return { errorCount: telemetry.errorCount, staleDrops: telemetry.staleDrops, prefetch: memoryReport?.prefetch,
+      memory: { hostPeakRssBytes: memoryReport?.process_peak_rss_bytes, peakVramBytes: memoryReport?.peak_vram_bytes } };
   });
   if (errorCount) throw new Error(`Runtime errors during navigation: ${errorCount}`);
   const slowest = (field) => {
     const worst = stops.reduce((a, b) => a[field] >= b[field] ? a : b);
     return { frame: worst.index + 1, ms: worst[field] };
   };
-  return { host, stops, sweep, errorCount, staleDrops, prefetch,
+  return { host, stops, sweep, errorCount, staleDrops, prefetch, memory,
     slowestPreview: slowest('drawMs'), slowestPrint: slowest('engineDrawMs'), slowestDetail: slowest('detailDrawMs') };
 }

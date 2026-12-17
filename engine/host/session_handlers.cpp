@@ -8,6 +8,7 @@
 #include <cstring>
 #include <deque>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <limits>
 #include <thread>
@@ -23,6 +24,11 @@
 #include "white_balance.hpp"
 
 namespace spkhost::app {
+
+bool raw_navigation_enabled() {
+    const char* value = std::getenv("CLEARROLL_DISABLE_RAW_NAVIGATION_V2");
+    return !value || std::string_view(value) != "1";
+}
 
 void remember_preview_long_edge(Session& session, const Json& params) {
     const uint32_t edge = spkhost::preview_long_edge_of(params);
@@ -550,7 +556,11 @@ bool gpu_lens_enabled() {
 #endif
 }
 
-StagedDecode decode_frame_staged_impl(const fs::path& path, const DecodeOptions& options, spk_engine* trim_engine) {
+// A probe is sufficient to reject an oversized speculative RGB allocation.
+// Foreground decoding uses the same boundaries for cooperative cancellation.
+using DecodeCheckpoint = std::function<void(const Probe*, bool)>;
+StagedDecode decode_frame_staged_impl(const fs::path& path, const DecodeOptions& options, spk_engine* trim_engine,
+                                      const DecodeCheckpoint& checkpoint = {}) {
     std::error_code ec;
     if (!fs::exists(path, ec)) throw HostError{"not_found", "not found: " + path_utf8(path)};
 
@@ -568,6 +578,7 @@ StagedDecode decode_frame_staged_impl(const fs::path& path, const DecodeOptions&
         Probe probe;
         std::string probe_err;
         const bool raw = probe_file(path, probe, probe_err) && probe.kind == FileKind::Raw;
+        if (checkpoint && raw) checkpoint(&probe, true);
         if (raw && options.camera_profile_requested) {
             // Decide with the actual white point. A no-op profile must preserve
             // the default demosaicer. Reuse this exact snapshot on CPU fallback.
@@ -607,6 +618,7 @@ StagedDecode decode_frame_staged_impl(const fs::path& path, const DecodeOptions&
             std::string unpack_err;
             spk::io::UnpackedBayerRaw bayer_raw;
             const bool headroom = (options.raw_mode == "headroom");
+            if (checkpoint) checkpoint(nullptr, true);
             if (spk::io::unpack_bayer_raw(path, have_mul ? &user_mul : nullptr,
                                           headroom, options.half_size, supported, bayer_raw, unpack_err)) {
                 staged.decoded.frame.width = bayer_raw.output_width;
@@ -636,6 +648,7 @@ StagedDecode decode_frame_staged_impl(const fs::path& path, const DecodeOptions&
         }
     }
 
+    if (checkpoint) checkpoint(nullptr, false);
     if (want_gpu_lens) {
         Probe probe;
         std::string err;
@@ -675,14 +688,19 @@ StagedDecode decode_frame_staged_impl(const fs::path& path, const DecodeOptions&
     return staged;
 }
 
-StagedDecode decode_frame_staged(const fs::path& path, const DecodeOptions& options, spk_engine* trim_engine) {
+static StagedDecode checked_decode(const fs::path& path, const DecodeOptions& options,
+                                   spk_engine* trim_engine, const DecodeCheckpoint& checkpoint) {
     auto revision = spkhost::source_file_revision(path);
-    auto staged = decode_frame_staged_impl(path, options, trim_engine);
+    auto staged = decode_frame_staged_impl(path, options, trim_engine, checkpoint);
     // Bind the identity to the decoded pixels. A replacement during the read
     // must never let one revision populate the next revision's patch cache.
     if (!revision.empty() && revision == spkhost::source_file_revision(path))
         staged.file_revision = std::move(revision);
     return staged;
+}
+
+StagedDecode decode_frame_staged(const fs::path& path, const DecodeOptions& options, spk_engine* trim_engine) {
+    return checked_decode(path, options, trim_engine, {});
 }
 
 // --- adjacent-photo background pre-decode -------------------------------------
@@ -740,7 +758,7 @@ public:
     size_t set_targets(std::vector<Target> targets) {
         std::lock_guard<std::mutex> lock(mu_);
         if (!enabled_) return 0;
-        ++generation_;
+        wanted_ = false;
         pending_.clear();
         if (targets.empty()) {
             clear_cache_locked();
@@ -768,7 +786,10 @@ public:
                 }
             }
             if (resident) continue;
-            if (has_in_flight_ && in_flight_key_ == key) continue;
+            if (has_in_flight_ && in_flight_key_ == key) {
+                wanted_ = true;
+                continue;
+            }
             pending_.push_back(std::move(t));
         }
         const size_t queued = pending_.size();
@@ -778,6 +799,8 @@ public:
 
     void clear_if_pressure() {
         std::lock_guard<std::mutex> lock(mu_);
+        wanted_ = false;
+        pending_.clear();
         if (!cache_.empty()) {
             clear_cache_locked();
             log_line(2, "prefetch cache cleared on memory pressure");
@@ -796,11 +819,16 @@ public:
         }
     };
 
-    TakeResult begin_open(const fs::path& path, const DecodeOptions& options, ForegroundGuard& guard) {
+    TakeResult begin_open(const fs::path& path, const DecodeOptions& options, ForegroundGuard& guard,
+                          const std::atomic<bool>& cancelled) {
         std::unique_lock<std::mutex> lock(mu_);
         if (!enabled_) return {};
         PrefetchKey key;
         const bool have_key = make_prefetch_key(path, options, key);
+        foreground_active_ = true;
+        guard.mgr = this;
+        pending_.clear();
+        wanted_ = false;
         if (have_key) {
             if (auto hit = pop_cache_locked(key)) {
                 ++hits_;
@@ -808,22 +836,47 @@ public:
             }
             if (has_in_flight_ && in_flight_key_ == key) {
                 // Join the in-flight background decode rather than starting a duplicate LibRaw unpack.
-                const uint64_t wait_gen = generation_;
-                done_cv_.wait(lock, [&] {
-                    return !has_in_flight_ || !(in_flight_key_ == key) || generation_ != wait_gen;
-                });
-                if (auto hit = pop_cache_locked(key)) {
+                const auto start = Clock::now();
+                ++joins_;
+                joining_ = true;
+                while (has_in_flight_ && !cancelled.load())
+                    done_cv_.wait_for(lock, std::chrono::milliseconds(8));
+                joining_ = false;
+                wait_ms_ += ms_since(start);
+                if (handoff_) {
+                    auto hit = std::move(handoff_);
+                    handoff_.reset();
                     ++hits_;
                     return {true, std::move(*hit)};
                 }
             }
         }
         ++misses_;
-        ++generation_;
-        pending_.clear();
-        foreground_active_ = true;
-        guard.mgr = this;
         return {};
+    }
+
+    // Retain the immutable unpack only, never an edited GPU session. It shares
+    // the same two-entry limit with speculative work and cannot outlive a
+    // file revision or a change to the requested decode.
+    void remember(const fs::path& path, const DecodeOptions& options, StagedDecode&& staged) {
+        if (!staged.bayer || staged.gpu_lens || options.camera_profile_requested || memory_pressure()) return;
+        PrefetchKey key;
+        if (!make_prefetch_key(path, options, key) || staged.file_revision != key.file_revision) return;
+        auto& raw = *staged.bayer;
+        if (raw.half_size) {
+            raw.output_width = raw.flip & 4 ? raw.height : raw.width;
+            raw.output_height = raw.flip & 4 ? raw.width : raw.height;
+            if (!spk::view::expand_bayer_clipping(raw.output_width, raw.output_height, raw.flip,
+                                                   raw.clipped_pixels)) return;
+            raw.half_size = false;
+            staged.decoded.frame.width = raw.output_width;
+            staged.decoded.frame.height = raw.output_height;
+        }
+        staged.decoded.frame.raw_metadata = raw.metadata;
+        const size_t bytes = estimate_bytes(staged);
+        std::lock_guard<std::mutex> lock(mu_);
+        if (!enabled_ || bytes + estimated_ > kMaxBytes) return;
+        store_locked(key, std::move(staged), bytes);
     }
 
     struct Stats {
@@ -831,11 +884,16 @@ public:
         size_t entries = 0;
         uint64_t hits = 0;
         uint64_t misses = 0;
+        size_t in_flight_bytes, pending;
+        bool in_flight;
+        uint64_t joins, rejected, discarded;
+        double wait_ms;
     };
 
     Stats stats() const {
         std::lock_guard<std::mutex> lock(mu_);
-        return {total_bytes_, cache_.size(), hits_, misses_};
+        return {total_bytes_, cache_.size(), hits_, misses_, estimated_, pending_.size(), has_in_flight_,
+                joins_, rejected_, discarded_, wait_ms_};
     }
 
 private:
@@ -877,11 +935,22 @@ private:
         return std::nullopt;
     }
 
+    void store_locked(const PrefetchKey& key, StagedDecode&& staged, size_t bytes) {
+        // Remove any duplicate before inserting as MRU back.
+        (void)pop_cache_locked(key);
+        while (!cache_.empty() &&
+               (cache_.size() >= kMaxEntries || total_bytes_ + bytes + estimated_ > kMaxBytes)) {
+            total_bytes_ -= cache_.front().bytes;
+            cache_.pop_front();
+        }
+        cache_.push_back(Entry{key, std::move(staged), bytes});
+        total_bytes_ += bytes;
+    }
+
     void worker_loop() {
         for (;;) {
             Target target;
             PrefetchKey key;
-            uint64_t job_gen = 0;
             {
                 std::unique_lock<std::mutex> lock(mu_);
                 cv_.wait(lock, [&] { return !foreground_active_ && !pending_.empty(); });
@@ -900,14 +969,38 @@ private:
                 if (already) continue;
                 has_in_flight_ = true;
                 in_flight_key_ = key;
-                job_gen = generation_;
+                wanted_ = true;
             }
 
             StagedDecode staged;
             bool ok = false;
             try {
-                staged = decode_frame_staged(target.path, target.decode);
+                const auto admission = [&](const Probe* known, bool bayer) {
+                    Probe probe;
+                    std::string err;
+                    if (!known && !bayer) {
+                        if (!probe_file(target.path, probe, err)) throw HostError{"decode_failed", err};
+                        known = &probe;
+                    }
+                    std::lock_guard<std::mutex> lock(mu_);
+                    if (!joining_ && (!wanted_ || memory_pressure())) throw Skip{};
+                    if (!known) return;
+                    const size_t pixels = size_t(known->width) * known->height;
+                    const size_t stride = bayer ? sizeof(uint16_t) : 3 * sizeof(float);
+                    if (!joining_ && (!pixels || pixels > kMaxBytes / stride ||
+                        pixels * stride + (pixels + 7)/8 > kMaxBytes)) {
+                        ++rejected_;
+                        throw Skip{};
+                    }
+                    estimated_ = pixels * stride + (pixels + 7)/8;
+                    while (!cache_.empty() && total_bytes_ + estimated_ > kMaxBytes) {
+                        total_bytes_ -= cache_.front().bytes;
+                        cache_.pop_front();
+                    }
+                };
+                staged = checked_decode(target.path, target.decode, nullptr, admission);
                 ok = staged.file_revision == key.file_revision;
+            } catch (const Skip&) {
             } catch (const std::exception& e) {
                 log_line(2, "prefetch skipped for " + key.path + ": " + e.what());
             } catch (...) {
@@ -916,19 +1009,15 @@ private:
             const size_t bytes = ok ? estimate_bytes(staged) : 0;
             {
                 std::lock_guard<std::mutex> lock(mu_);
-                if (ok && job_gen == generation_ && !memory_pressure() && bytes > 0 && bytes <= kMaxBytes) {
-                    // Remove any duplicate before inserting as MRU back.
-                    (void)pop_cache_locked(key);
-                    while (!cache_.empty() &&
-                           (cache_.size() >= kMaxEntries || total_bytes_ + bytes > kMaxBytes)) {
-                        total_bytes_ -= cache_.front().bytes;
-                        cache_.pop_front();
-                    }
-                    cache_.push_back(Entry{key, std::move(staged), bytes});
-                    total_bytes_ += bytes;
+                estimated_ = 0;
+                if (ok && joining_) {
+                    // A waiting open owns this allocation, even if it would not fit the cache.
+                    handoff_.emplace(std::move(staged));
+                } else if (ok && wanted_ && !memory_pressure() && bytes > 0 && bytes <= kMaxBytes) {
+                    store_locked(key, std::move(staged), bytes);
                     log_line(2, "prefetch cached " + key.path + " (" +
                                     std::to_string(bytes >> 20) + " MiB)");
-                }
+                } else ++discarded_;
                 has_in_flight_ = false;
                 done_cv_.notify_all();
             }
@@ -942,7 +1031,12 @@ private:
     bool foreground_active_ = false;
     bool has_in_flight_ = false;
     PrefetchKey in_flight_key_;
-    uint64_t generation_ = 0;
+    struct Skip {};
+    bool wanted_ = false, joining_ = false;
+    std::optional<StagedDecode> handoff_;
+    size_t estimated_ = 0;
+    uint64_t joins_ = 0, rejected_ = 0, discarded_ = 0;
+    double wait_ms_ = 0;
     std::deque<Target> pending_;
     std::deque<Entry> cache_;
     size_t total_bytes_ = 0;
@@ -978,6 +1072,13 @@ Json m_memory_report(HostContext& host, const Request&) {
     pf.set("cache_entries", number(double(st.entries)));
     pf.set("hits", number(double(st.hits)));
     pf.set("misses", number(double(st.misses)));
+    pf.set("in_flight", Json(st.in_flight));
+    pf.set("estimated_in_flight_bytes", number(double(st.in_flight_bytes)));
+    pf.set("pending", number(double(st.pending)));
+    pf.set("joins", number(double(st.joins)));
+    pf.set("wait_ms", number(st.wait_ms));
+    pf.set("rejected", number(double(st.rejected)));
+    pf.set("discarded", number(double(st.discarded)));
     r.set("prefetch", std::move(pf));
     r.set("ai", spkhost::ai::AiRuntime::instance().status_json());
     return r;
@@ -1111,6 +1212,7 @@ Json open_reply(const Session& s, const Decoded& d, const Json& opened, double o
 
 Json m_open(HostContext& host, const Request& q) {
     host.need_engine();
+    Running running(host, "", optional_string(q.params, "progress_id"));
     const auto process_version = host.request_process_version(q.params);
     // P0-3: make room before the decoder and the engine allocate the new
     // editor's device cache.
@@ -1119,7 +1221,10 @@ Json m_open(HostContext& host, const Request& q) {
     const DecodeOptions options = decode_options(q.params.at("decode"));
     const Json& params = q.params.at("params");
     PrefetchManager::ForegroundGuard fg_guard;
-    auto pre = g_prefetch.begin_open(path, options, fg_guard);
+    const auto before_prefetch = Clock::now();
+    auto pre = g_prefetch.begin_open(path, options, fg_guard, host.running_cancelled);
+    const double prefetch_ms = ms_since(before_prefetch);
+    host.check_cancelled();
     const bool prefetch_hit = pre.hit;
     DecodeOptions effective_options = options;
 
@@ -1156,9 +1261,10 @@ Json m_open(HostContext& host, const Request& q) {
             }
             ~JoinWarmer() { finish(); }
         } join_warmer{warmer};
-        staged = decode_frame_staged(path, options, host.engine);
+        staged = checked_decode(path, options, host.engine, [&](const Probe*, bool) { host.check_cancelled(); });
         join_warmer.finish();
     }
+    host.check_cancelled();
     Json opened;
     double open_ms = 0;
     std::string delta_with_hint = delta;
@@ -1175,14 +1281,16 @@ Json m_open(HostContext& host, const Request& q) {
             delta_with_hint = dj.dump();
         }
     }
-    spk_session* handle = engine_open_staged(host, staged, delta_with_hint, opened, open_ms, process_version);
+    std::unique_ptr<spk_session, decltype(&spk_session_release)> opened_handle(
+        engine_open_staged(host, staged, delta_with_hint, opened, open_ms, process_version), spk_session_release);
+    host.check_cancelled();
     Decoded& d = staged.decoded;
 
     auto s = std::make_shared<Session>();
-    s->handle = handle;
+    s->handle = opened_handle.get();
     s->process_version = process_version;
     s->path = path_utf8(path);
-    s->decoded_file_revision = std::move(staged.file_revision);
+    s->decoded_file_revision = staged.file_revision;
     s->width = d.frame.width;
     s->height = d.frame.height;
     s->metadata = d.probe.metadata;
@@ -1201,6 +1309,7 @@ Json m_open(HostContext& host, const Request& q) {
         std::lock_guard<std::mutex> lock(host.sessions_mutex);
         s->id = "s" + std::to_string(host.next_session++);
         host.sessions[s->id] = s;
+        opened_handle.release();
     }
     std::string raw_threads;
     if (!staged.bayer && d.frame.raw_timings)
@@ -1214,7 +1323,14 @@ Json m_open(HostContext& host, const Request& q) {
                     " ms, open " + std::to_string(int(open_ms)) + " ms" +
                     (prefetch_hit ? " (prefetch hit)" : "") + raw_threads);
     const bool full_resolution = staged.bayer ? !staged.bayer->half_size : !effective_options.half_size;
-    return open_reply(*s, d, opened, open_ms, prefetch_hit, full_resolution);
+    Json reply = open_reply(*s, d, opened, open_ms, prefetch_hit, full_resolution);
+    reply.set("prefetch_ms", number(prefetch_ms));
+    if (raw_navigation_enabled() && q.params.at("retain_for_reverse").as_bool(false)) {
+        // Retention is optional. Do not lose a successfully opened session on allocation failure.
+        try { g_prefetch.remember(path, options, std::move(staged)); }
+        catch (const std::exception&) { log_line(2, "reverse cache unavailable"); }
+    }
+    return reply;
 }
 
 
@@ -1300,6 +1416,55 @@ Json m_pair(HostContext& host, const Request& q, bool updating, bool parent_runn
 // negative); on any failure the old one is untouched.
 static Json redecode_session(HostContext& host, const std::shared_ptr<Session>& s,
                              const DecodeOptions& options, ProcessVersion process_version) {
+    // Reuse the sensor upload only for an unchanged, unedited source. Preserve
+    // the regular decode path for profiles, lens geometry, retouch and changes.
+    const auto path = utf8_path(s->path);
+    const bool promote = raw_navigation_enabled() && s->bayer_half_size && s->decode.half_size && !options.half_size &&
+        s->bayer_process_version == process_version && !s->source_revision && s->retouch_ops.empty() &&
+        !options.lens_correction && !s->decode.lens_correction && !options.requires_cpu_decode() &&
+        !options.camera_profile_requested && !s->decode.camera_profile_requested &&
+        s->decode.raw_mode == options.raw_mode && s->decode.temperature_k == options.temperature_k &&
+        s->decode.tint == options.tint && s->decode.input_color_space_override == options.input_color_space_override &&
+        sidecar_decode_key(s->decode) == sidecar_decode_key(options) && !s->decoded_file_revision.empty() &&
+        s->decoded_file_revision == spkhost::source_file_revision(path) && gpu_demosaic_enabled();
+    if (promote) {
+        const auto start = Clock::now();
+        char* current = nullptr;
+        const auto status = spk_get_params(s->handle, &current);
+        if (status != SPK_OK) host.engine_fail(status, "get_params");
+        Json opened = Json::object();
+        opened.set("params", take_json(current));
+        Json det = Json::object();
+        det.set("input_color_space", str("ProPhoto RGB"));
+        det.set("input_cctf_decoding", Json(false));
+        det.set("input_color_space_source", str("caller"));
+        opened.set("detected_input", std::move(det));
+        const bool keep_subject = std::max(s->width, s->height) >= 1024;
+        std::string error;
+        host.check_cancelled();
+        if (spk::view::promote_bayer(s->handle, s->width, s->height, error)) {
+            s->bayer_half_size = false;
+            s->decode = options;
+            ++s->source_revision;
+            clear_print_exposure_maps(*s);
+            if (!keep_subject) {
+                ++s->subject_source_revision;
+                std::lock_guard<std::mutex> lock(s->subject_source_mutex);
+                s->subject_source_key.clear();
+                s->subject_source_rgb.clear();
+                s->subject_source_width = s->subject_source_height = 0;
+            }
+            Decoded d;
+            d.probe.kind = FileKind::Raw;
+            d.probe.metadata = s->metadata;
+            d.frame.width = s->width;
+            d.frame.height = s->height;
+            d.decode_ms = 0;
+            Json reply = open_reply(*s, d, opened, ms_since(start));
+            reply.set("bayer_reused", Json(true));
+            return reply;
+        }
+    }
     // P2-2 + P3-1: Real-time GPU white balance / raw_mode / lens-correction switch
     // directly on the resident Bayer buffer without reopening LibRaw or CPU decode.
     if (spk::view::has_bayer(s->handle) && !spk::view::suspended(s->handle) &&
@@ -1425,7 +1590,9 @@ static Json redecode_session(HostContext& host, const std::shared_ptr<Session>& 
         return open_reply(*s, d, opened, rebalance_ms, false, !options.half_size);
     }
 
-    StagedDecode staged = decode_frame_staged(utf8_path(s->path), options, host.engine);
+    host.check_cancelled();
+    StagedDecode staged = checked_decode(path, options, host.engine, [&](const Probe*, bool) { host.check_cancelled(); });
+    host.check_cancelled();
     char* current = nullptr;
     const spk_status st = spk_get_params(s->handle, &current);
     if (st != SPK_OK) host.engine_fail(st, "get_params");
@@ -1499,6 +1666,7 @@ static Json redecode_session(HostContext& host, const std::shared_ptr<Session>& 
 
 Json m_redecode(HostContext& host, const Request& q) {
     auto session = host.find_session(q.params, false);
+    Running running(host, session->id, optional_string(q.params, "progress_id"));
     const auto process_version = host.request_process_version(q.params, session->process_version);
     auto reply = redecode_session(host, session, decode_options(q.params.at("decode")), process_version);
     reply.set("process_version", number(int(process_version)));

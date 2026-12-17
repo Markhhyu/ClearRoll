@@ -208,11 +208,12 @@ public:
     CpuWorkPool(const CpuWorkPool&) = delete;
     CpuWorkPool& operator=(const CpuWorkPool&) = delete;
 
-    void submit(uint32_t id, Task task) {
+    void submit(uint32_t id, Task task, bool foreground = false) {
         {
             std::lock_guard<std::mutex> lock(mu_);
             if (stop_) return;
-            queue_.push_back(Item{id, std::move(task)});
+            if (foreground) queue_.push_front(Item{id, std::move(task)});
+            else queue_.push_back(Item{id, std::move(task)});
         }
         cv_.notify_one();
     }

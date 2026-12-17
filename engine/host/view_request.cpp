@@ -58,6 +58,21 @@ spk::view::Request view_request(const HostContext& host, const Json& p, bool exp
 
 // The desktop resolves an exact repository pin before dispatch. Only the
 // resolved descriptor and little-endian RGB bytes cross the host boundary.
+void bind_viewport(spk::view::Request& view, const Json& params, bool pair) {
+    if (!params.has("viewport_roi")) return;
+    const auto& roi = params.at("viewport_roi");
+    if (view.tier != "full" || view.long_edge || view.export_intent || pair || !roi.is_object())
+        throw HostError{"bad_request", "viewport_roi requires a native full display view"};
+    auto coord = [&](const char* key, int lo) {
+        const auto& v = roi.at(key);
+        if (!v.is_number() || !(v.as_double() >= lo && v.as_double() <= 65536) ||
+            v.as_double() != std::floor(v.as_double()))
+            throw HostError{"bad_request", "invalid viewport_roi coordinate"};
+        return uint32_t(v.as_double());
+    };
+    view.viewport = {coord("x",0),coord("y",0),coord("width",1),coord("height",1)};
+}
+
 void bind_look_lut(spk::view::Request& view, const Json& params,
                    const std::vector<uint8_t>& payload) {
     if (!params.has("look_lut")) {

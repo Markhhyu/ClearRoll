@@ -11,7 +11,7 @@ import type { Geometry } from '@shared/geometry';
 import type { LinearPreviewInput } from '@shared/linearViewport';
 import type { HalfFramePair } from '@shared/pair';
 import type { LocalAdjustment } from '@shared/localAdjust';
-import type { AiRuntimeCapabilities, AiRuntimeConfigPatch, AiRuntimeStatus, AiUnloadResult, DisplaySpace, HelloResult, HostState, OpenResult, PrefetchItem, ProbeResult, ProofStats, RenderTrace, RetouchApplyResult, RetouchSyncResult, SampleLinearPrintResult, TargetColorSpace, Tier, WireParams } from '@shared/protocol';
+import type { AiRuntimeCapabilities, AiRuntimeConfigPatch, AiRuntimeStatus, AiUnloadResult, DisplaySpace, HelloResult, HostState, OpenResult, PrefetchItem, ProbeResult, ProofStats, RenderTrace, RetouchApplyResult, RetouchSyncResult, SampleLinearPrintResult, TargetColorSpace, Tier, WireParams, ViewportROI } from '@shared/protocol';
 
 /** The one error a port call throws: the host's code, for callers to branch on. */
 export class HostCallError extends Error {
@@ -34,6 +34,7 @@ export interface RenderOptions {
 }
 
 export interface RenderViewOptions {
+  readonly viewport_roi?: ViewportROI;
   readonly adjustments: Adjustments;
   readonly geometry: Geometry;
   readonly display: DisplaySpace;
@@ -93,7 +94,7 @@ export interface HostPort {
   configureAiRuntime?(patch: AiRuntimeConfigPatch): Promise<{ ai: AiRuntimeStatus; ai_runtime: AiRuntimeCapabilities }>;
   aiRuntimeStatus?(): Promise<AiRuntimeStatus>;
   aiUnload?(task?: string): Promise<AiUnloadResult>;
-  open(path: string, params: WireParams, decode?: object | null, processVersion?: number): Promise<OpenResult>;
+  open(path: string, params: WireParams, decode?: object | null, processVersion?: number, progressId?: string): Promise<OpenResult>;
   openPair(path: string, params: WireParams, pair: HalfFramePair, processVersion?: number): Promise<OpenResult>;
   close(session: string): Promise<void>;
   render(session: string, tier: Tier, opts?: RenderOptions): Promise<RenderReply>;
@@ -103,13 +104,13 @@ export interface HostPort {
   renderSource(session: string, opts: { long_edge: number; display: DisplaySpace; generation: number }): Promise<HostImage>;
   updatePair(session: string, pair: HalfFramePair, params: WireParams, processVersion?: number): Promise<OpenResult>;
   setParams(session: string, delta: WireParams): Promise<WireParams>;
-  redecode(session: string, decode: object, processVersion?: number): Promise<OpenResult>;
+  redecode(session: string, decode: object, processVersion?: number, progressId?: string): Promise<OpenResult>;
   sceneLatitude(session: string, request: Record<string, unknown>, snapshot?: { params?: WireParams; source_geometry?: Geometry }): Promise<Record<string, unknown>>;
   solve(session: string, target?: string): Promise<Record<string, unknown>>;
   pickNeutral(session: string, x: number, y: number, side?: 'left' | 'right'): Promise<{ temperature_k: number; tint: number }>;
   /** The PV2 linear print's pre-grade colour at one normalized source point. */
   sampleLinearPrint(session: string, x: number, y: number, radius?: number): Promise<SampleLinearPrintResult>;
-  thumbnail(path: string, longEdge: number, embeddedOnly?: boolean): Promise<HostImage>;
+  thumbnail(path: string, longEdge: number, embeddedOnly?: boolean, progressId?: string): Promise<HostImage>;
   probe(path: string): Promise<ProbeResult>;
   prefetch?(items: PrefetchItem[]): Promise<void>;
   retouchApply?(session: string, op: Record<string, unknown>, ops?: Record<string, unknown>[], progressId?: string): Promise<RetouchApplyResult>;

@@ -1,4 +1,5 @@
 #include "rpc_router.hpp"
+#include "host_context.hpp"
 
 #include <unordered_map>
 
@@ -32,7 +33,13 @@ const std::unordered_map<std::string_view, RpcMethod> methods{
     {"memory_report", {handle_context<m_memory_report>, RpcLane::Metadata}},
     {"warm_up", {handle<m_warm_up>}},
     {"probe", {handle<m_probe>, RpcLane::Probe}},
-    {"thumbnail", {handle_payload<m_thumbnail>, RpcLane::Thumbnail}},
+    {"thumbnail", {[](HostContext& host, const Request& q, RpcOutput& out) {
+        const auto id = optional_string(q.params, "progress_id");
+        host.check_progress_cancelled(id);
+        auto reply = m_thumbnail(q, out.payload);
+        host.check_progress_cancelled(id);
+        return reply;
+    }, RpcLane::Thumbnail}},
     {"open", {[](HostContext& host, const Request& q, RpcOutput&) {
         return pair_path(utf8_path(q.params.at("path").as_string())) ? m_pair(host, q, false, false) : m_open(host, q);
     }}},

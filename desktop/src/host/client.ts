@@ -125,13 +125,13 @@ export class Host {
   async prefetch(items: PrefetchItem[]): Promise<void> {
     await this.call('prefetch', { items }, 5_000);
   }
-  async thumbnail(path: string, longEdge: number, embeddedOnly = false): Promise<RgbaImage> {
+  async thumbnail(path: string, longEdge: number, embeddedOnly = false, progressId?: string): Promise<RgbaImage> {
     const r = await this.call<{ image: ImageInfo; orientation?: number }>('thumbnail',
-      { path, long_edge: longEdge, ...(embeddedOnly ? { embedded_only: true } : {}) }, 60_000);
+      { path, long_edge: longEdge, ...(progressId ? { progress_id: progressId } : {}), ...(embeddedOnly ? { embedded_only: true } : {}) }, 60_000);
     return displayImage(r.result.image, r.payload);
   }
-  async open(path: string, params: WireParams, decode?: object | null, processVersion?: number): Promise<OpenResult> {
-    return (await this.call<OpenResult>('open', { path, params, decode: decode ?? undefined, process_version: processVersion }, 300_000)).result;
+  async open(path: string, params: WireParams, decode?: object | null, processVersion?: number, progressId?: string): Promise<OpenResult> {
+    return (await this.call<OpenResult>('open', { path, params, decode: decode ?? undefined, process_version: processVersion, ...(progressId ? { progress_id: progressId, retain_for_reverse: true } : {}) }, 300_000)).result;
   }
   async openPair(path: string, params: WireParams, pair: HalfFramePair, processVersion?: number): Promise<OpenResult> {
     return (await this.call<OpenResult>('open_pair', { path, params, pair: structuredClone(pair), process_version: processVersion }, 600_000)).result;
@@ -140,8 +140,8 @@ export class Host {
     return (await this.call<OpenResult>('update_pair', { session, params, pair: structuredClone(pair), process_version: processVersion }, 600_000)).result;
   }
   /** Decode the session's file again with other decode settings; params are kept (R2). */
-  async redecode(session: string, decode: object, processVersion?: number): Promise<OpenResult> {
-    return (await this.call<OpenResult>('redecode', { session, decode, process_version: processVersion }, 300_000)).result;
+  async redecode(session: string, decode: object, processVersion?: number, progressId?: string): Promise<OpenResult> {
+    return (await this.call<OpenResult>('redecode', { session, decode, process_version: processVersion, ...(progressId ? { progress_id: progressId } : {}) }, 300_000)).result;
   }
   async renderSource(session: string, opts: { long_edge: number; display: 'srgb' | 'display-p3'; generation: number }): Promise<RgbaImage> {
     const r = await this.call<{ image: ImageInfo; generation: number }>('render_source', { session, ...opts }, 180_000);
@@ -266,6 +266,12 @@ export class Host {
     );
     if (r.result.generation !== snapshot.generation) throw new HostCallError('render_view', 'internal', 'view generation mismatch');
     const image = r.result.image;
+    const roi = snapshot.viewport_roi;
+    const returned = r.result.viewport_roi;
+    if (roi ? !returned || returned.x !== roi.x || returned.y !== roi.y ||
+      returned.width !== roi.width || returned.height !== roi.height ||
+      image.width !== roi.width || image.height !== roi.height : !!returned)
+      throw new HostCallError('render_view', 'internal', 'view region mismatch');
     const ms = performance.now() - t0;
     const engineMs = r.result.timings_ms?.total;
     const trace: RenderTrace | undefined = snapshot.trace_id && snapshot.trace_id === r.result.trace_id

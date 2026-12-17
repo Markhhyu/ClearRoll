@@ -1,5 +1,20 @@
 # API Spec — Callable Render Service (implementation reference)
 
+## Native detail and RAW navigation
+
+The desktop host exposes the [RAW navigation extensions](desktop/HOST-PROTOCOL.md#raw-navigation)
+through `hello.capabilities.raw_navigation_v2`, `hello.view_options` and
+`params_schema.navigation_options`. They add per-request cancellation, optional
+sensor retention, and native display regions to the host protocol. The C ABI
+and serialized image parameters are unchanged.
+
+The full-tier `render_view` request accepts `viewport_roi` in post-geometry
+display pixels. The film, geometry, local masks and display transform retain
+their full coordinate system. The final Vulkan pack reads a rectangle with the
+native source stride and returns only its contiguous bytes. First-print cost
+and full-size GPU intermediates still count. Measure the returned width,
+height and format alongside the time to submit the correct 1:1 draw.
+
 | | |
 |---|---|
 | **Status** | Reference for implementation. Not a rewrite of the engine — see `PRD-callable-render-api.md` for product rationale, this doc for exact call sequences. |

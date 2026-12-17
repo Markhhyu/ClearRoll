@@ -46,6 +46,7 @@ import { legacyProcessVersions, renderProcessVersion } from '@shared/sidecar';
 import { dodgeBurnCanvasVisible, patchMaskLayer, resolveCanvasMasks } from '../state/masks';
 import { useFramePaperStyle } from '../state/borders';
 import { frameImages } from '../state/frames';
+import { visibleDetail } from '../state/viewportDetail';
 import { libraryStore } from '../state/library';
 import {
   AUTO_LEVEL_LEVEL_DEG,
@@ -486,10 +487,17 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
   // output (navigator, histogram) need them; the output must not depend on the
   // draw having run first, which it has not while the canvas is unmeasured --
   // a histogram computed from no image then never came back.
-  const ensureUploaded = (r: CanvasRenderer) => {
-    if (uploaded.current.print !== frameImages.print) {
-      r.setImage(frameImages.print);
-      uploaded.current.print = frameImages.print;
+  const tile = useMemo(() => {
+    // A new detail can arrive without replacing the full preview.
+    void imageVersion;
+    return layout && !view.fit && !cropping && !comparing && !showingOriginal && !originalFallback &&
+      !framing && !filmCanvas ? visibleDetail(printFrame, layout) : null;
+  }, [imageVersion, layout, view.fit, cropping, comparing, showingOriginal, originalFallback, framing, filmCanvas, printFrame]);
+  const drawnPrint = useRef(frameImages.print);
+  const ensureUploaded = (r: CanvasRenderer, print = frameImages.print) => {
+    if (uploaded.current.print !== print) {
+      r.setImage(print);
+      uploaded.current.print = print;
     }
     if (uploaded.current.original !== frameImages.original) {
       r.setOriginal(frameImages.original);
@@ -508,7 +516,8 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
       c.width = vw;
       c.height = vh;
     }
-    ensureUploaded(r);
+    drawnPrint.current = tile?.image ?? frameImages.print;
+    ensureUploaded(r, drawnPrint.current);
     if (!layout) {
       drawState.current = null;
       r.clear(vw, vh, surround);
@@ -517,8 +526,8 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
     }
     const state: DrawState = {
       viewport: layout.viewport,
-      offset: layout.offset,
-      outSize: layout.outSize,
+      offset: tile?.offset ?? layout.offset,
+      outSize: tile?.outSize ?? layout.outSize,
       display: layout.display,
       editingCrop: cropping ? geometry : null,
       sourceSize: layout.native,
@@ -530,7 +539,7 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
     };
     const previous = drawState.current;
     drawState.current = state;
-    if (draftForFrame.current && draftForFrame.current === frameImages.print && state.compare === 0 && !cropping) {
+    if (!tile && draftForFrame.current && draftForFrame.current === frameImages.print && state.compare === 0 && !cropping) {
       const reviewChanged = previous?.surround !== state.surround || previous?.clippingWarnings !== state.clippingWarnings;
       if (!reviewChanged) return;
       if (redrawDraft.current?.(state)) {
@@ -539,7 +548,7 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
       }
     }
     draftForFrame.current = null;
-    if (hdrPreview && redrawHdr.current?.(state)) {
+    if (!tile && hdrPreview && redrawHdr.current?.(state)) {
       recordCanvasDraw();
       return;
     }
@@ -551,8 +560,8 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
     // output at one texel per device pixel. Fit, split and capped views don't qualify.
     notePreviewDrawn(state.compare !== 2, !cropping && !comparing && !showingOriginal && !originalFallback
       && layout.zoom === 1 && printFrame === frameImages.print
-      && printFrame?.width === layout.outSize.width && printFrame.height === layout.outSize.height);
-  }, [rendererReady, hdrPreview, imageVersion, printFrame, displaySpace, displayProfile, surround, clippingWarnings, size, geometry, adjustments, cropping, framing, comparing, comparePosition, showingOriginal, originalFallback, layout]);
+      && drawnPrint.current?.width === state.outSize.width && drawnPrint.current.height === state.outSize.height, drawnPrint.current);
+  }, [rendererReady, hdrPreview, imageVersion, printFrame, tile, displaySpace, displayProfile, surround, clippingWarnings, size, geometry, adjustments, cropping, framing, comparing, comparePosition, showingOriginal, originalFallback, layout]);
 
   useEffect(() => {
     const renderer = rendererRef.current;
@@ -679,6 +688,7 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
           publishHistogram(null);
         }
         // `renderOutput` in WebGL2 leaves its internal FBO state; redraw canvas viewport.
+        ensureUploaded(r, drawnPrint.current);
         if (r.backend === 'webgl2' && drawState.current) r.draw(drawState.current);
       };
       if (r.renderOutputWithHistogram) {
@@ -978,7 +988,7 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
   const cursor = cropping || tool === 'neutral' || tool === 'layer2-neutral' ? 'crosshair' : tool === 'hand' || pairPlacing ? 'grab' : 'default';
   const css = (v: number) => v / size.dpr;
   const maskViewport = layout ? { left: css(layout.offset.x), top: css(layout.offset.y), width: css(layout.outSize.width), height: css(layout.outSize.height) } : null;
-  const textureLimited = maxTextureSize !== null && layout && !view.fit && !cropping && view.zoom >= 1
+  const textureLimited = !tile && maxTextureSize !== null && layout && !view.fit && !cropping && view.zoom >= 1
     && Math.max(layout.out.width, layout.out.height) > maxTextureSize;
 
   const showSpots = spotPreview && retouchActive && !pair && !originalFallback && !showingOriginal && !comparing

@@ -73,6 +73,8 @@ struct Request {
     Json adjustments = Json::object();
     Json geometry = Json::object();
     Json pair; // optional frozen per-hole print/grade layers and normalized source gates
+    // Region of the final, native display grid. Never changes film or grade coordinates.
+    struct { uint32_t x=0, y=0, width=0, height=0; } viewport;
     uint32_t long_edge = 0;  // after crop; zero retains native output size
     std::string target_space = "sRGB";
     bool export_intent = false; // CAM16 for files; matrix-only for display
@@ -189,6 +191,10 @@ spk_session* open_bayer(spk_engine* engine, const BayerInput& input,
                         const uint32_t* clipped, uint32_t clipped_words,
                         const char* params_delta_json, char** out_json);
 bool has_bayer(spk_session* session);
+// Map complete clipped 2x2 blocks from an oriented half image to native coordinates.
+bool expand_bayer_clipping(uint32_t width, uint32_t height, int flip, std::vector<uint32_t>& mask);
+// Upgrade the original, unmodified half-size source. Failure leaves it usable.
+bool promote_bayer(spk_session* session, uint32_t& width, uint32_t& height, std::string& error);
 bool rebalance_bayer(spk_session* session, const std::array<float, 4>& scale,
                      float exposure_restore, bool headroom, std::string& error,
                      ProcessVersion process_version = ProcessVersion::Encoded);

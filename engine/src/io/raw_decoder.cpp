@@ -862,7 +862,10 @@ bool unpack_bayer_raw(const std::filesystem::path& source,
             return false;
         }
         auto raw = std::make_unique<detail::CameraLibRaw>();
-        configure_compatible(raw->imgdata.params, half_size);
+        // LibRaw can trim odd sensor dimensions during open_file in half-size
+        // mode. The GPU owns the downsample and may later promote this exact
+        // upload, so always unpack the untrimmed native Bayer grid here.
+        configure_compatible(raw->imgdata.params, false);
         if (user_mul) {
             for (unsigned c = 0; c < 4; ++c) {
                 if (!std::isfinite((*user_mul)[c]) || (*user_mul)[c] <= 0.0f) {
