@@ -4,6 +4,10 @@
 
 先完成 [B0 身份检查](../README.md)，从仓库根目录在一次性 PowerShell 进程运行。沿用已核准的 `$py`、`$b`、`$lock` 和构建外的 `$out`。三个实验串行，同机有其他任务时让出设备。输出只写入本地，保留所有批次，包括反例和中断。
 
+## P50 批数合成校准
+
+[校准工具](paired_calibration.py)、[回归测试](test_paired_calibration.py)和[说明](PAIRED-CALIBRATION.md)为 #317 补充离线合成批数校准。只使用固定种子、精确分数合成变化和标准的 `paired_latency.interval`，描述闭区间覆盖、按真值的错误支持或检出、退化次数及分母；不做自动放行或真实样本量声明。
+
 ## 宿主换片
 
 ```powershell
