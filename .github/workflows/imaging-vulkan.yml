@@ -154,8 +154,10 @@ jobs:
           cmake --build "$root/build" --target dir_smoke --parallel 4
           VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation \
             VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT \
-            timeout 90 "$root/build/dir_smoke" "$root/build/study/engine/resources/vulkan" 2>&1 | tee "$root/dir.log"
-          if grep -Ei 'validation error|sync-hazard|VUID-' "$root/dir.log"; then exit 1; fi
+            python -B "$src/dir_smoke.py" "$root/build"
+          python -B "$src/dir_overlay.py" "$root/chart" chart --candidate
+          cp -r "$root/chart/engine/." "$root/src/engine/"
+          cmake --build "$root/build" --target dir_smoke --parallel 4
       - uses: actions/upload-artifact@v7
         if: always()
         with:

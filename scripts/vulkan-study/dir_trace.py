@@ -1,5 +1,6 @@
 """Only consume snapshots after the #337 query, submit and queue checks."""
 
+import math
 from collections import defaultdict
 
 from gpu_timeline import Timeline, union
@@ -40,7 +41,16 @@ def classify(names, candidate, active):
 
 
 def windows(kernels, parents, cap, candidate, active):
-    check(cap["supported"] and 0 < cap["queue_valid_bits"] <= 64 and cap["period_ns"] > 0, "no timestamps")
+    bits, period = cap["queue_valid_bits"], cap["period_ns"]
+    check(
+        cap["supported"] is True
+        and type(bits) is int
+        and 36 <= bits <= 64
+        and type(period) in (int, float)
+        and math.isfinite(period)
+        and period > 0,
+        "invalid timestamp capability",
+    )
     mask = (1 << cap["queue_valid_bits"]) - 1
     target = classify([k["name"] for k in kernels], candidate, active)
     spans = defaultdict(lambda: defaultdict(list))
@@ -48,6 +58,10 @@ def windows(kernels, parents, cap, candidate, active):
         bid = event["bid"]
         stamp, base = event["gpu"], parents[bid]["gpu"]
         check(stamp and base and parents[bid]["queue"] == "compute", "missing device interval")
+        for window in (stamp, base):
+            for field in ("start_tick", "end_tick"):
+                tick = window.get(field)
+                check(type(tick) is int and 0 <= tick <= mask, "invalid tick")
         start = base["start_tick"]
         a, b = ((stamp[k] - start) & mask for k in ("start_tick", "end_tick"))
         check(a < b <= ((base["end_tick"] - start) & mask), "outside submission")
@@ -57,8 +71,8 @@ def windows(kernels, parents, cap, candidate, active):
         if index in ([18] if candidate else [18, 19]):
             check(key == (F if candidate else L), "wrong residual")
             spans["edge"][bid].append((a, b))
-        if key in (H, V, L):
-            spans["iir_lincomb"][bid].append((a, b))
+        if key in (H, V, L, F):
+            spans["iir_and_combinations"][bid].append((a, b))
     # Timeline has already rejected overlapping compute submits. Never sum medians.
     return {k: sum(union(v) for v in bids.values()) * cap["period_ns"] / 1e6 for k, bids in spans.items()}
 

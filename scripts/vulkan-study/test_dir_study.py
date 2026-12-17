@@ -59,6 +59,33 @@ class Contract(unittest.TestCase):
         with self.assertRaises(Reject):
             self.run_trace()
 
+    def test_fused_window(self):
+        names = (
+            self.prefix + [f"film__{scope}__{kernel}" for scope, kernel in trace.expected(True)] + self.tail
+        )
+        rows = [
+            {"name": name, "bid": 1, "gpu": {"start_tick": 2 * i, "end_tick": 2 * i + 1}}
+            for i, name in enumerate(names)
+        ]
+        result = trace.windows(rows, self.parents, self.cap, True, True)
+        self.assertEqual(result["iir_and_combinations"], 28 * 2 / 1e6)
+        self.assertEqual(result["edge"], result[trace.F])
+
+    def test_invalid_capability(self):
+        for key, value in (("period_ns", float("inf")), ("period_ns", True), ("queue_valid_bits", 35)):
+            with self.assertRaises(Reject):
+                trace.windows(self.rows, self.parents, {**self.cap, key: value}, False, True)
+        self.rows[7]["gpu"]["start_tick"] += 2**36
+        with self.assertRaises(Reject):
+            self.run_trace()
+
+    def test_late_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "overlay"
+            with self.assertRaises(Reject):
+                dir_overlay.generate(out, True, "bad")
+            self.assertFalse(out.exists())
+
     def test_pairing(self):
         self.assertEqual(len(dir_study.PLAN), 64)
         rows = [
@@ -72,7 +99,7 @@ class Contract(unittest.TestCase):
                     "heap_mib": 3,
                     "rss_mib": 4,
                     "edge": 1,
-                    "iir_lincomb": 1,
+                    "iir_and_combinations": 1,
                     "submits": 10,
                     "dispatches": 50 - int(k == "U"),
                 },
@@ -83,6 +110,10 @@ class Contract(unittest.TestCase):
             with self.assertRaises(Reject):
                 dir_study.summarize(broken)
         self.assertEqual(dir_study.summarize(rows)["AB"]["switch"]["paired"]["pct"]["interval"], [-50, -50])
+        for value in (-3, float("nan"), True, 0):
+            rows[0][3]["switch"] = value
+            with self.assertRaises(Reject):
+                dir_study.summarize(rows)
 
     def test_second_open(self):
         host = object.__new__(dir_study.Host)

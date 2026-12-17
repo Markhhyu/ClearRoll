@@ -1,6 +1,7 @@
 """Generate research overlays only. Apply to a disposable archive, never to a checkout."""
 
 import argparse
+import tempfile
 from pathlib import Path
 
 import gpu_nodes
@@ -76,13 +77,25 @@ def generate(out, candidate, mode):
     check(not any(p.is_symlink() or p.is_junction() for p in (out, *out.absolute().parents)), "redirected")
     out = out.resolve()
     check(not out.exists() and not out.is_relative_to(ROOT), "need fresh external output")
-    files = gpu_nodes.sources() if mode == "trace" else {}
-    for path in (BUILD, BIND, PIPE, GPU, *gpu_nodes.PINS.keys()):
-        if isinstance(path, str):
-            path = gpu_nodes.PIPELINE / path
-        if path not in files:
-            files[path] = (ROOT / path).read_text("utf8")
-    check(lf_sha256(files[PIPE]) == BASE, "unrecognized baseline")
+    with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
+        stage = Path(tmp) / "overlay"
+        assemble(stage, candidate, mode)
+        check(not out.exists() and not out.is_symlink(), "output occupied")
+        stage.rename(out)
+
+
+def assemble(out, candidate, mode):
+    pins = {
+        BUILD: "ac8dd2cb912394b9f137400b0710143c60418953a30cfd4fb2bd29a6ebcc6285",
+        BIND: "6e9bac856bc422b595947b468cbee9d78a4cd00cddc414581f21168ced4a7789",
+        GPU: "9da57377f61d987f6effee4c39ee1e5fccd746485aa1b99d005640ea790ffecd",
+        PIPE: BASE,
+        **{gpu_nodes.PIPELINE / k: v for k, v in gpu_nodes.PINS.items()},
+    }
+    files = {path: (ROOT / path).read_text("utf8") for path in pins}
+    check(all(lf_sha256(files[k]) == v for k, v in pins.items()), "source drift")
+    if mode == "trace":
+        files.update(gpu_nodes.sources())
     if candidate:
         import dir_candidate
 
@@ -100,6 +113,10 @@ def generate(out, candidate, mode):
             files[GPU], '    {"spk_lincomb3", 6, kWorkgroup},', '    {"spk_dir_eff", 5, kWorkgroup},'
         )
         files[SHADER] = (HERE / "dir_candidate.comp").read_text("utf8")
+        check(
+            lf_sha256(files[SHADER]) == "0a0247d00d37ed9d2248ca59bd384ec0a503c9d4468a0dac39056d93c30f9e63",
+            "shader drift",
+        )
     if mode == "trace":
         files[PIPE] = scoped(files[PIPE])
     elif mode == "chart":

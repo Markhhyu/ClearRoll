@@ -1,5 +1,6 @@
 """Windows research hosts only. Single open, synthetic first, anonymous copies only."""
 
+import math
 import shutil
 from pathlib import Path
 from time import monotonic
@@ -40,7 +41,7 @@ def capture(base, label, out, deadline, audit, source=None, digest=None, active=
     check(not chart or source is None, "synthetic taps only")
     audit.clear()
     audit.update(fresh=True, export=True, active=active)
-    gpu.raw.preflight(out, deadline)
+    audit["preflight"] = gpu.raw.preflight(out, deadline)
     with gpu.raw.scratch(out) as folder:
         if source is None:
             from host_smoke import write_dng_without_preview
@@ -97,6 +98,7 @@ def capture(base, label, out, deadline, audit, source=None, digest=None, active=
             audit["cap"] = {
                 k: host.timeline.capability[k] for k in ("period_ns", "queue_valid_bits", "supported")
             }
+            audit["cap"]["device"] = tuple(host.last[k] for k in gpu.DEVICE)
         if chart:
             audit["chart"] = chart_check(folder / "chart.f32")
         check(monotonic() < deadline, "batch timeout")
@@ -109,18 +111,25 @@ def chart_check(path):
     check(path.stat().st_size == 3 * 5 * 512 * 1536 * 3 * 4, "wrong chart shape")
     data = np.fromfile(path, np.float32).reshape(3, 5, 512, 1536, 3)
     check(np.isfinite(data).all() and np.array_equal(data[0], data[2]), "nonfinite or restore")
-    source, d1, flat, eff, result = data[1]
-    truth = source + (d1 - flat)
-    check(np.array_equal(eff, truth) and not np.array_equal(result, source), "incorrect residual")
-    check(
-        np.abs(truth - source).max() > 3e-5 and np.abs(truth - truth[..., ::-1]).max() > 3e-5,
-        "weak fixture",
-    )
+    for source, d1, flat, eff, result in data[:2]:
+        truth = source + (d1 - flat)
+        check(np.array_equal(eff, truth) and not np.array_equal(result, source), "incorrect residual")
+        check(np.any(truth != (source + d1) - flat), "no rounding witness")
+        check(
+            np.abs(truth - source).max() > 3e-5
+            and all(
+                np.ptp(truth[..., i]) > 3e-5 and np.abs(truth[..., i] - truth[..., i - 1]).max() > 3e-5
+                for i in range(3)
+            ),
+            "weak fixture",
+        )
+    check(not np.array_equal(data[0, 4], data[1, 4]), "unchanged film")
     return sha(path)
 
 
 def synthetic(base, out):
     deadline = monotonic() + 2700
+    ids = identity(base, charts=True)
     ref = None
     taps = None
     outside = None
@@ -155,7 +164,8 @@ def synthetic(base, out):
                 off = frames
             check(frames == off, "off path drift")
         rows[label if active else label + "off"] = m
-    return rows
+    check(ids == identity(base, charts=True), "synthetic build drift")
+    return {**rows, "hosts": ids}
 
 
 def summarize(rows):
@@ -169,9 +179,12 @@ def summarize(rows):
         ]
         keys = ["switch", "heap_mib", "rss_mib"]
         if labels == "TU":
-            keys += ["dir", "edge", "iir_lincomb", "submits", "dispatches"]
+            keys += ["dir", "edge", "iir_and_combinations", "submits", "dispatches"]
         table = {}
         for key in keys:
+            for row in selected:
+                value = row["metrics"].get(key)
+                check(type(value) in (int, float) and math.isfinite(value) and value > 0, "invalid metric")
             col = {a: describe([r["metrics"][key] for r in selected if r["arm"] == a]) for a in "AB"}
             if key in ("switch", "dir", "edge"):
                 col["paired"] = gpu.paired(selected, key)
@@ -180,14 +193,16 @@ def summarize(rows):
     return result
 
 
-def identity(base):
-    ids = {k: gpu.raw.identity(base / k) for k in "ABTU"}
-    check(len({v["host_sha256"] for v in ids.values()}) == 4, "duplicate hosts")
+def identity(base, charts=False):
+    ids = {k: gpu.raw.identity(base / k) for k in ("ABTUXY" if charts else "ABTU")}
+    check(len({v["host_sha256"] for v in ids.values()}) == len(ids), "duplicate hosts")
     files = {}
     for k in ids:
         root = base / k / "engine/resources"
         files[k] = {p.relative_to(root).as_posix(): sha(p) for p in root.rglob("*") if p.is_file()}
     check(files["A"] == files["T"] and files["B"] == files["U"], "trace resource drift")
+    if charts:
+        check(files["A"] == files["X"] and files["B"] == files["Y"], "chart resource drift")
     check(
         set(files["B"]) - set(files["A"]) == {"vulkan/spk_dir_eff.spv", "vulkan/spk_dir_eff_push.spv"}
         and files["A"].items() <= files["B"].items(),
@@ -209,18 +224,22 @@ def study(base, out, copies, audit):
     check(len(set(hashes)) == 8, "duplicate inputs")
     refs = {}
     rows = []
+    resources = []
     capabilities = None
     # First compare the same input with DIR disabled. Never use this pair for parity or speed.
     control = on = None
     for g, o, k in [(1, "on", "T"), (1, "off", "T"), *PLAN]:
         frame, m, other = capture(base, k, out, deadline, audit, photos[g - 1], hashes[g - 1], o != "off")
+        resources.append(audit["preflight"])
         if other:
             if capabilities is None:
                 capabilities = audit["cap"]
             check(capabilities == audit["cap"], "timing drift")
         if o == "off":
             check(frame[0][1] != control[0][1] and refs[g][1] == other, "attribution failed")
-            attribution = {"on": on, "off": m}
+            attribution = {
+                name: {key: values[key] for key in gpu.CALLS} for name, values in (("on", on), ("off", m))
+            }
             continue
         if o == "on":
             control, on = frame, m
@@ -229,7 +248,18 @@ def study(base, out, copies, audit):
         if o != "on":
             rows.append((g, o, k, m))
     check(ids == identity(base) and hashes == [sha(p) for p in photos], "identity drift")
-    report = {"stats": summarize(rows), "cap": capabilities, "attribution": attribution, "hosts": ids}
+    report = {
+        "stats": summarize(rows),
+        "cap": capabilities,
+        "attribution": attribution,
+        "hosts": ids,
+        "preflight": {
+            "count": len(resources),
+            "min_free": min(x["free_mib"] for x in resources),
+            "max_busy": max(x["busy_pct"] for x in resources),
+            "max_temp": max(x["temp_c"] for x in resources),
+        },
+    }
     check(monotonic() < deadline, "timeout")
     return report
 
