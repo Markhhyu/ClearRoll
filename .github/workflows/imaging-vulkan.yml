@@ -98,6 +98,7 @@ jobs:
           python -B "$src/test_raw_study.py" -v
           python -B "$src/test_reopen.py" -v
           python -B -m unittest discover -s "$src" -p 'test_gpu_*.py' -v
+          python -B -m unittest discover -s "$src" -p 'test_dir_*.py' -v
           cmake -S "$src" -B "$RUNNER_TEMP/probe" -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DSTUDY_HEADERS="$RUNNER_TEMP/headers/include" \
             "-DCMAKE_CXX_FLAGS=-Wall -Wextra -Wno-missing-field-initializers -Werror"
@@ -139,6 +140,22 @@ jobs:
           VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation \
             VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT \
             python -B "$src/gpu_smoke.py" "$root/build"
+      - name: Check DIR candidate on synthetic FP32 buffers
+        shell: bash
+        env:
+          SPEKTRAFILM_VULKAN_STRICT_LIMITS: '1'
+        run: |
+          source "$UV_PROJECT_ENVIRONMENT/bin/activate"
+          root="$RUNNER_TEMP/gpu-trace"
+          src=scripts/vulkan-study
+          python -B "$src/dir_overlay.py" "$root/dir" trace --candidate
+          cp -r "$root/dir/engine/." "$root/src/engine/"
+          cmake -S "$root/src/$src/smoke" -B "$root/build" -DSTUDY_DIR=ON
+          cmake --build "$root/build" --target dir_smoke --parallel 4
+          VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation \
+            VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT \
+            timeout 90 "$root/build/dir_smoke" "$root/build/study/engine/resources/vulkan" 2>&1 | tee "$root/dir.log"
+          if grep -Ei 'validation error|sync-hazard|VUID-' "$root/dir.log"; then exit 1; fi
       - uses: actions/upload-artifact@v7
         if: always()
         with:
