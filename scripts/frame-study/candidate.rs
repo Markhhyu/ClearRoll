@@ -29,6 +29,7 @@ pub const RETAINED_TTL: Duration = Duration::from_secs(15);
 pub const MAX_RETAINED_LEASES: usize = 1;
 pub const MAX_TOTAL_SHM_LEASES: usize = SLOT_COUNT.saturating_sub(1);
 pub const MAX_DIMENSION: u32 = 16384;
+pub const MAX_FRAME_KEY_BYTES: usize = 256;
 
 /// Injectable monotonic clock for deterministic TTL tests.
 pub type Clock = Arc<dyn Fn() -> Instant + Send + Sync>;
@@ -122,39 +123,63 @@ impl ColorSpace {
 
 /// Opaque caller-supplied key compared byte-for-byte.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct FrameKey(Vec<u8>);
+pub struct FrameKey(Box<[u8]>);
 
 impl FrameKey {
     pub fn new(bytes: impl Into<Vec<u8>>) -> Self {
-        Self(bytes.into())
+        Self(bytes.into().into_boxed_slice())
+    }
+
+    pub fn try_new(bytes: impl Into<Vec<u8>>) -> Result<Self, MetadataError> {
+        let key = Self::new(bytes);
+        key.validate()?;
+        Ok(key)
     }
 
     pub fn as_bytes(&self) -> &[u8] {
         &self.0
     }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn validate(&self) -> Result<(), MetadataError> {
+        if self.0.is_empty() {
+            return Err(MetadataError::EmptyFrameKey);
+        }
+        if self.0.len() > MAX_FRAME_KEY_BYTES {
+            return Err(MetadataError::FrameKeyTooLarge);
+        }
+        Ok(())
+    }
 }
 
 impl From<&str> for FrameKey {
     fn from(value: &str) -> Self {
-        Self(value.as_bytes().to_vec())
+        Self(value.as_bytes().into())
     }
 }
 
 impl From<String> for FrameKey {
     fn from(value: String) -> Self {
-        Self(value.into_bytes())
+        Self(value.into_bytes().into_boxed_slice())
     }
 }
 
 impl From<&[u8]> for FrameKey {
     fn from(value: &[u8]) -> Self {
-        Self(value.to_vec())
+        Self(value.into())
     }
 }
 
 impl From<Vec<u8>> for FrameKey {
     fn from(value: Vec<u8>) -> Self {
-        Self(value)
+        Self(value.into_boxed_slice())
     }
 }
 
@@ -172,6 +197,7 @@ pub struct FrameMeta {
 
 impl FrameMeta {
     pub fn validate(&self, byte_len: usize) -> Result<(), MetadataError> {
+        self.frame_key.validate()?;
         validate_metadata(self.width, self.height, self.format, byte_len)
     }
 
@@ -223,6 +249,7 @@ impl StrongIdentity {
     }
 
     pub fn validate_metadata(&self) -> Result<(), MetadataError> {
+        self.frame_key.validate()?;
         validate_metadata(self.width, self.height, self.format, self.byte_len)?;
         if let Some(slot) = self.slot {
             if slot >= SLOT_COUNT {
@@ -246,6 +273,9 @@ pub enum MetadataError {
     LengthExceedsSlot,
     PayloadTooLarge,
     StaleGeneration,
+    StaleEpoch,
+    EmptyFrameKey,
+    FrameKeyTooLarge,
 }
 
 impl fmt::Display for MetadataError {
@@ -259,6 +289,9 @@ impl fmt::Display for MetadataError {
             Self::LengthExceedsSlot => "payload exceeds shared-memory slot size",
             Self::PayloadTooLarge => "payload exceeds pending queue budget",
             Self::StaleGeneration => "ring generation is older than the restart generation",
+            Self::StaleEpoch => "epoch is older than the monotonic epoch floor",
+            Self::EmptyFrameKey => "frame key must not be empty",
+            Self::FrameKeyTooLarge => "frame key exceeds 256 bytes",
         };
         f.write_str(text)
     }
@@ -308,6 +341,8 @@ pub struct TransportStatus {
     pub held_shm_leases: usize,
     pub max_total_shm_leases: usize,
     pub max_retained_leases: usize,
+    pub min_ring_generation: u64,
+    pub min_epoch: u64,
     pub retain_clones: u64,
     pub retain_clone_bytes: u64,
     pub lease_backed_retains: u64,
@@ -436,6 +471,7 @@ struct State {
     slots: HashMap<u64, Slot>,
     retained: HashMap<u64, RetainedEntry>,
     min_ring_generation: u64,
+    min_epoch: u64,
     counters: Counters,
 }
 
@@ -471,6 +507,13 @@ impl Incoming {
         match self {
             Self::Owned(_) => None,
             Self::Shm { slot, .. } => Some(*slot),
+        }
+    }
+
+    fn into_payload(self) -> FramePayload {
+        match self {
+            Self::Owned(bytes) => FramePayload::Owned(bytes),
+            Self::Shm { lease, .. } => FramePayload::Shm(lease),
         }
     }
 }
@@ -597,6 +640,7 @@ impl CandidateTransport {
                 slots: HashMap::new(),
                 retained: HashMap::new(),
                 min_ring_generation: 0,
+                min_epoch: 0,
                 counters: Counters::default(),
             })),
             clock,
@@ -642,35 +686,55 @@ impl CandidateTransport {
         meta: FrameMeta,
         retain_for_cache: bool,
     ) -> Result<u64, MetadataError> {
-        let incoming = Incoming::from_payload(payload.into());
+        self.try_insert_identified(payload.into(), meta, retain_for_cache)
+            .map_err(|(error, payload)| {
+                drop(payload);
+                error
+            })
+    }
+
+    /// Failure-preserving insert for adapters: on any rejection the original
+    /// `FramePayload` (including its live SHM lease) is returned untouched and
+    /// no pending/retained state changes.
+    pub fn try_insert_identified(
+        &self,
+        payload: FramePayload,
+        meta: FrameMeta,
+        retain_for_cache: bool,
+    ) -> Result<u64, (MetadataError, FramePayload)> {
+        let incoming = Incoming::from_payload(payload);
         let byte_len = incoming.len();
-        let result = meta.validate(byte_len);
-        if result.is_err() {
+        if let Err(error) = meta.validate(byte_len) {
             self.rejected_insert();
-            return Err(result.unwrap_err());
+            return Err((error, incoming.into_payload()));
         }
-        match &incoming {
-            Incoming::Shm { slot, len, .. } => {
-                if *slot >= SLOT_COUNT {
-                    self.rejected_insert();
-                    return Err(MetadataError::InvalidSlot);
-                }
-                if *len > SLOT_BYTES {
-                    self.rejected_insert();
-                    return Err(MetadataError::LengthExceedsSlot);
-                }
+        let shm_bounds = match &incoming {
+            Incoming::Shm { slot, len, .. } => Some((*slot, *len)),
+            Incoming::Owned(_) => None,
+        };
+        if let Some((slot, len)) = shm_bounds {
+            if slot >= SLOT_COUNT {
+                self.rejected_insert();
+                return Err((MetadataError::InvalidSlot, incoming.into_payload()));
             }
-            Incoming::Owned(_) => {}
+            if len > SLOT_BYTES {
+                self.rejected_insert();
+                return Err((MetadataError::LengthExceedsSlot, incoming.into_payload()));
+            }
         }
         if byte_len > self.limits.max_total_bytes {
             self.rejected_insert();
-            return Err(MetadataError::PayloadTooLarge);
+            return Err((MetadataError::PayloadTooLarge, incoming.into_payload()));
         }
         let now = (self.clock)();
         let mut state = self.lock();
         if meta.ring_generation < state.min_ring_generation {
             state.counters.rejected_inserts += 1;
-            return Err(MetadataError::StaleGeneration);
+            return Err((MetadataError::StaleGeneration, incoming.into_payload()));
+        }
+        if meta.epoch < state.min_epoch {
+            state.counters.rejected_inserts += 1;
+            return Err((MetadataError::StaleEpoch, incoming.into_payload()));
         }
         let id = state.next_id;
         state.next_id = state.next_id.wrapping_add(1);
@@ -938,6 +1002,10 @@ impl CandidateTransport {
         let now = (self.clock)();
         let mut state = self.lock();
         self.purge_locked(&mut state, now);
+        if expected.validate_metadata().is_err() {
+            state.counters.rejected_reads += 1;
+            return None;
+        }
 
         let mut found = false;
         let mut active = false;
@@ -1060,6 +1128,48 @@ impl CandidateTransport {
         removed
     }
 
+    /// Single-foreground monotonic epoch advance: evict pending/retained
+    /// frames below `epoch` and reject late inserts below the floor. The exact
+    /// deletion `invalidate_epoch` keeps its separate semantics.
+    pub fn advance_epoch(&self, epoch: u64) -> usize {
+        let mut state = self.lock();
+        if epoch > state.min_epoch {
+            state.min_epoch = epoch;
+        }
+        let floor = state.min_epoch;
+        let slot_ids: Vec<u64> = state
+            .slots
+            .iter()
+            .filter(|(_, slot)| {
+                slot.identity
+                    .as_ref()
+                    .map_or(false, |identity| identity.epoch < floor)
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        let retained_ids: Vec<u64> = state
+            .retained
+            .iter()
+            .filter(|(_, entry)| entry.identity.epoch < floor)
+            .map(|(id, _)| *id)
+            .collect();
+        let mut removed = 0usize;
+        for id in slot_ids {
+            if let Some(slot) = state.slots.remove(&id) {
+                drop(slot.payload);
+                removed += 1;
+            }
+        }
+        for id in retained_ids {
+            if let Some(entry) = state.retained.remove(&id) {
+                drop(entry.lease);
+                removed += 1;
+            }
+        }
+        state.counters.invalidated_entries += removed as u64;
+        removed
+    }
+
     /// Drop all pending and retained entries with the exact ring generation.
     pub fn invalidate_generation(&self, generation: u64) -> usize {
         let mut state = self.lock();
@@ -1103,21 +1213,23 @@ impl CandidateTransport {
         let mut state = self.lock();
         if new_generation > state.min_ring_generation {
             state.min_ring_generation = new_generation;
+            state.min_epoch = 0;
         }
+        let floor = state.min_ring_generation;
         let slot_ids: Vec<u64> = state
             .slots
             .iter()
             .filter(|(_, slot)| {
                 slot.identity
                     .as_ref()
-                    .map_or(true, |identity| identity.ring_generation < new_generation)
+                    .map_or(true, |identity| identity.ring_generation < floor)
             })
             .map(|(id, _)| *id)
             .collect();
         let retained_ids: Vec<u64> = state
             .retained
             .iter()
-            .filter(|(_, entry)| entry.identity.ring_generation < new_generation)
+            .filter(|(_, entry)| entry.identity.ring_generation < floor)
             .map(|(id, _)| *id)
             .collect();
         let mut removed = 0usize;
@@ -1183,6 +1295,8 @@ impl CandidateTransport {
             held_shm_leases: self.held_shm.load(Ordering::Acquire),
             max_total_shm_leases: self.limits.max_total_shm_leases,
             max_retained_leases: self.limits.max_retained_leases,
+            min_ring_generation: state.min_ring_generation,
+            min_epoch: state.min_epoch,
             retain_clones: counters.retain_clones,
             retain_clone_bytes: counters.retain_clone_bytes,
             lease_backed_retains: counters.lease_backed_retains,
@@ -1282,8 +1396,15 @@ impl CandidateTransport {
             let old = std::mem::replace(&mut slot.payload, SlotPayload::Owned(Vec::new()));
             match old {
                 SlotPayload::Shm(shared) => {
+                    // F07 (accepted low risk): this bounded single-frame copy
+                    // stays under the state mutex; safely narrowing it needs
+                    // a placeholder state machine, so correctness stays
+                    // explicit here without widening the lock region.
                     let bytes = shared.as_slice().to_vec();
                     slot.payload = SlotPayload::Owned(bytes);
+                    if let Some(identity) = slot.identity.as_mut() {
+                        identity.slot = None;
+                    }
                     drop(shared);
                     done = true;
                 }
