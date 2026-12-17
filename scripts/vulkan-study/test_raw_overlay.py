@@ -25,8 +25,8 @@ import raw_overlay as overlay
 
 TARGET_REL = overlay.SOURCE_REL.as_posix()
 TREE_FILES = [TARGET_REL, "scripts/vulkan-study/raw_overlay.py"]
-OVERLAY_SHA256 = "85756f2e5ce61df25f15d29d0017ae5f74dbaf05f8c2298333f9a054e0617704"
-OVERLAY_BYTES = 155360
+OVERLAY_SHA256 = "2f8f5fe13511074499a4b594a4ca9c08cb0b742f1e1f015bc3950f76bc356e7c"
+OVERLAY_BYTES = 155644
 CRVK_KEYS = [
     "arm",
     "loader",

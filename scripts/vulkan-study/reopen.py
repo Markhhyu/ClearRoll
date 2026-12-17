@@ -10,7 +10,7 @@ from reopen_audit import Host, failure, labels_for, sequence, stages, valid, val
 
 raw = gpu.raw
 CELLS = ("same", "same_export", "different", "different_export")
-BASE = "015fa463d0dd9396c9626eb64393d87fb2e816a9"
+HISTORICAL_BASE = "015fa463d0dd9396c9626eb64393d87fb2e816a9"
 
 
 def schedule(block):
@@ -197,7 +197,7 @@ def run(args):
         raw.save(
             out / "plan.json",
             dict(
-                base=BASE,
+                historical_base=HISTORICAL_BASE,
                 block=block,
                 schedule=plan,
                 recipe=gpu.replay.RECIPE,

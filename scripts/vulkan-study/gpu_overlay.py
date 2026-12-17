@@ -32,9 +32,9 @@ INC_NAME = "gpu_trace.inc"
 OUTPUT_FILES = ("src/gpu/vulkan_gpu.cpp", "src/gpu/gpu_trace.inc")
 
 # Pinned SHA-256 of gpu_trace.inc (LF bytes) and of the arm C source produced
-# by the pinned raw_overlay.py for baseline 3b8fc0ab9e08047fb6621e52121fd17aa8484ff8.
+# by raw_overlay.py after the 6.5B transfer-fill barrier fix.
 INC_SHA256 = "e0b8581c3a12d5131c782c48244d20c1bb7b954fd1667bc7386b23b42ece3665"
-RAW_OVERLAY_SHA256 = "85756f2e5ce61df25f15d29d0017ae5f74dbaf05f8c2298333f9a054e0617704"
+RAW_OVERLAY_SHA256 = "2f8f5fe13511074499a4b594a4ca9c08cb0b742f1e1f015bc3950f76bc356e7c"
 
 FORBIDDEN_OUTPUT = (
     "VK_KHR_push_descriptor",

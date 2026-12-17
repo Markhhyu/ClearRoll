@@ -22,9 +22,9 @@ from pathlib import Path
 SOURCE_REL = Path("engine/src/gpu/vulkan_gpu.cpp")
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-# Pinned SHA-256 of engine/src/gpu/vulkan_gpu.cpp at baseline 765e717 with
-# CRLF/lone-CR normalised to LF (blob 39acc462eb479943b607b08ad50214530592a42a).
-SOURCE_LF_SHA256 = "5d4eed8e77ef9cccb46396f8a1e4a6b0a1fea690825ec79f345248d1518ae57b"
+# Pinned SHA-256 of vulkan_gpu.cpp after the 6.5B transfer-fill barrier fix,
+# with CRLF/lone-CR normalised to LF.
+SOURCE_LF_SHA256 = "9da57377f61d987f6effee4c39ee1e5fccd746485aa1b99d005640ea790ffecd"
 
 # Tokens that would mean the push path fell back to the KHR extension, a
 # second-generation entry or an update template instead of core 1.4.

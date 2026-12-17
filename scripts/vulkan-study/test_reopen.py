@@ -157,10 +157,13 @@ class Classify(unittest.TestCase):
     def test_layer_must_be_active_with_sync(self):
         enabled = "Khronos Validation Layer Active:\nCurrent Enables: VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT."
         reopen_smoke.validate_diagnostics(enabled, True)
+        reopen_smoke.validate_diagnostics(enabled.replace("_EXT.", "."), True)
         for line in (
             "WARNING layer VK_LAYER_KHRONOS_validation was requested but was not loaded",
             "VK_LAYER_KHRONOS_validation",
             "Khronos Validation Layer Active:\nCurrent Enables: None.",
+            enabled.replace("Enables:", "Enables:\nCurrent Disables:"),
+            enabled.replace("Enables:", "Enables: \r\nCurrent Disables:"),
             enabled + "\nSYNC-HAZARD",
             enabled + "\nVUID-error",
             enabled + "\nruntime error:",

@@ -42,11 +42,21 @@ Windows x64，RTX 4070 Laptop，Vulkan 1.2 原生路径，FP32、数学探针通
 | 构建 | SHA-256 |
 | --- | --- |
 | A 原版 | `c56ad2800abc9e9bf8290f97643d73e461847447df87f854f1eb0d1c0a005947` |
-| C 仅 [#336 计数覆盖](../../scripts/vulkan-study/raw_overlay.py)，未开 GPU 时间戳 | `2a776c2161b66ff8375ac3e229fda2ebf0da1e53703c76fb61297fb3ce58426f` |
+| C 仅 [#336 计数覆盖](https://github.com/Markhhyu/ClearRoll/blob/015fa463d0dd9396c9626eb64393d87fb2e816a9/scripts/vulkan-study/raw_overlay.py)，未开 GPU 时间戳 | `2a776c2161b66ff8375ac3e229fda2ebf0da1e53703c76fb61297fb3ce58426f` |
 | D 原版加主机分段，仅合成 | `2c7a57142788bdc487d2579899680054cbe67b1c48b60392e1c4f434385ce849` |
 | 共同资源 | `84d663ed56dd949d8aedbb6439c4a6224bdcdca8272199a1a62051190bf7149d` |
 
 初次生成 D 时复制的源时间早于构建对象，结果与 C 同摘要，弃用。重新生成并确认原版 GPU 源及四个计时翻译单元重编。构建应使用全新构建目录，或明确刷新所有替换文件的修改时间。成功采集要求不同宿主、相同资源和实际对应的诊断记录。
+
+## 独立同步问题
+
+新增 CI 在 `88f5512` 的 [Linux 合成宿主作业](https://github.com/Markhhyu/ClearRoll/actions/runs/50042462149/job/154267919927)实际运行 6 项 ASan + UBSan CTest 并通过。随后的正常 DNG 渲染被同步校验拦下。日志有 14 条 `SYNC-HAZARD-READ-AFTER-WRITE`，均为 `vkCmdFillBuffer` 写入后 `vkCmdDispatch` 读取，写屏障为 0。这是同一作业的消息数。**没有证据把它与 Windows 退出相连。** 更早的 Windows 离线测试曾因模拟路径分隔符失败，已只修正测试夹具。
+
+[Vulkan 后端](../../engine/src/gpu/vulkan_gpu.cpp)的 1.2 批处理按缓冲区跟踪访问，清零曾只更新全局状态。让清零与暂存上传共用传输写登记，后续计算按既有逻辑插入屏障。保留 1.0 的全局屏障、立即模式、提交策略、`flush`、着色器、成像数学、协议和宿主生命周期。两个覆盖生成器与测试同步更新固定摘要和长度，逐一对比原版和两层生成源码，增删内容相同。重现历史构建须取 `88f5512` 的源码和脚本。当前采集计划的 `historical_base` 仅标记历史起点，构建与资源按实际摘要区分。
+
+- [定向探针](../../scripts/vulkan-study/smoke/smoke.cpp)第三轮先给输出写非零值，同批清零输入并直接计算，核对全零回读。[检查器](../../scripts/vulkan-study/gpu_smoke.py)固定批处理，最后一轮须恰好一次批提交及一次回读提交。计时开关两次的工作量必须一致。Linux 作业同时核对同步验证的正向启用证据和错误日志。仅回读全零无法证明屏障有效。
+- Windows 重新构建无覆盖宿主，SHA-256 为 `573b1f612bf8d9eb933755f88d61186cc51e2d9ef3e9ed37dac384a850bf10db`。两版分别用下节相同的合成 DNG、独立参照及换图顺序运行，共 4 进程、8 帧视图、4 份 TIFF16。按位置比较 `reopen_smoke.run` 的视图和 RGB 摘要，全部相同，ICC 均匹配。修订后真实探针与宿主冒烟通过。本机串行 CTest 通过 103/103，未运行 2 项设备丢失、1 项强制数学门禁、1 项含工作进程异常恢复的测试。复核命令为 `ctest --test-dir $build --no-tests=error -j 1 --timeout 180 --output-on-failure -E 'device_lost|math_gate_forced|spk_host_inpaint_worker'`。
+- 以上仅验证合成工作负载。下节 A/D 矩阵、分段和上文全部实拍数据来自同步修订前，未重启受影响批次。最新 Linux 校验结果见 [PR #338 检查](https://github.com/Markhhyu/ClearRoll/pull/338/checks)。
 
 ## 可安全复核的路径
 

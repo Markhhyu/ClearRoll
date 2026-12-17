@@ -44,11 +44,24 @@ def validate_diagnostics(diagnostics, layer_required):
         check(
             "khronos validation layer active" in log
             and re.search(
-                r"current enables:\s*[^\n]*\b(?:vk_validation_feature_enable_)?synchronization[_ ]validation(?:_ext)?\b",
+                r"current enables:[^\r\n]*\b(?:vk_validation_feature_enable_)?synchronization[_ ]validation(?:_ext)?\b",
                 log,
             ),
             "no active synchronization validation evidence",
         )
+
+
+def validation_log(folder):
+    # Settings apply only to this synthetic child's temporary working directory.
+    # Keep layer diagnostics off the host's binary RPC stream.
+    validation = folder / "validation.log"
+    (folder / "vk_layer_settings.txt").write_text(
+        "khronos_validation.debug_action = VK_DBG_LAYER_ACTION_LOG_MSG\n"
+        "khronos_validation.report_flags = error,warn,info\n"
+        f"khronos_validation.log_filename = {validation}\n",
+        encoding="utf8",
+    )
+    return validation
 
 
 def run(build, folder, paths):
@@ -69,16 +82,7 @@ def run(build, folder, paths):
         if key in os.environ:
             env[key] = os.environ[key]
     log = folder / "synthetic.log"
-    validation = folder / "validation.log"
-    if "VK_INSTANCE_LAYERS" in env:
-        # Only this synthetic child's working directory. Keep the loader and
-        # layer diagnostics off the binary RPC stream.
-        (folder / "vk_layer_settings.txt").write_text(
-            "khronos_validation.debug_action = VK_DBG_LAYER_ACTION_LOG_MSG\n"
-            "khronos_validation.report_flags = error,warn,info\n"
-            f"khronos_validation.log_filename = {validation}\n",
-            encoding="utf8",
-        )
+    validation = validation_log(folder) if "VK_INSTANCE_LAYERS" in env else None
     with (
         log.open("xb") as err,
         subprocess.Popen(
@@ -172,7 +176,7 @@ def run(build, folder, paths):
                 ctypes.windll.kernel32.CloseHandle(job)
             err.flush()
             diagnostics = log.read_text(encoding="utf8", errors="replace")
-            if validation.is_file():
+            if validation and validation.is_file():
                 diagnostics += "\n" + validation.read_text(encoding="utf8", errors="replace")
             print(diagnostics, file=sys.stderr, flush=True)
     validate_diagnostics(diagnostics, "VK_INSTANCE_LAYERS" in env)

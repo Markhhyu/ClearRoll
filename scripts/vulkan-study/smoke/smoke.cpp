@@ -21,15 +21,21 @@ int main(int argc, char** argv) {
         std::cerr << "snapshot end\n";
     };
     checkpoint();
-    for (int i = 1; i <= 2; ++i) {
+    for (int i = 1; i <= 3; ++i) {
         std::array<float, 4> input{float(i), 3.f, -2.f, 0.5f}, output{};
-        auto src = gpu->upload(input.data(), sizeof(input), error);
-        auto dst = gpu->alloc(sizeof(output), error);
+        // Last pass reads a transfer fill directly in the same batch.
+        // Seed the destination so a skipped dispatch cannot pass as zeros.
+        const bool fill = i == 3;
+        auto seeded = gpu->upload(input.data(), sizeof(input), error);
+        if (!seeded) return 1;
+        auto src = fill ? gpu->alloc_zeroed(sizeof(input), error) : seeded;
+        auto dst = fill ? seeded : gpu->alloc(sizeof(output), error);
+        const auto expected = fill ? std::array<float, 4>{} : std::array<float, 4>{3.f * i, 0.f, -1.f, 0.f};
         if (!src || !dst ||
             !gpu->dispatch("spk_split_probe", {Arg::buf(src), Arg::buf(dst)}, 2, error) ||
             !gpu->flush(error) ||
             !gpu->read(dst.get(), 0, output.data(), sizeof(output), error) ||
-            output != std::array<float, 4>{3.f * i, 0.f, -1.f, 0.f}) {
+            output != expected) {
             std::cerr << "Synthetic dispatch or readback failed\n";
             return 1;
         }
