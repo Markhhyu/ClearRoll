@@ -70,6 +70,10 @@ CR-65C-80D7 从 [#338](https://github.com/Markhhyu/ClearRoll/pull/338) 的 `d03b
 
 本机完整构建的探针 SHA-256 为 `070363e0b06d990b487ee51c0756a7ca7116219e2c8fbbe0306e04161ee9d75f`，本地合成汇总为 `e214a163988a266f2914fb7f219d5b8114c41072eaa7e7f45bb4c61ccaa96689`。
 
+### 独立复验
+
+Antigravity 在 `916a49d` 复验原先六项问题，12 组 Flow 和 13 组专项对抗通过。Flow 复用评审人独立构建，RawSpeed 复用主控从零重建并核过摘要的二进制和相机表。小图完整进程配对中位变化 +44.85%，大图 −5.24%，后者区间 −6.47% 至 +5.40%，最慢单对 +64.55%。独立复跑仍见到大图解包下降（−84.53%），完整进程的收益未获确认。未把两次数据合并扩大样本数。实拍由主控保管，评审人只复核匿名汇总。
+
 ## 合成复核
 
 在仓库根目录用 PowerShell 设置全新仓外构建根目录 `$root`，使用 GCC、Ninja 和 Python 3.11 以上。Linux 对应 [研究 CI](../../.github/workflows/imaging-raw.yml)，使用 OpenSSL，Windows 用系统 BCrypt。
