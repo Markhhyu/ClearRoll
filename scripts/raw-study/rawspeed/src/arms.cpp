@@ -176,53 +176,55 @@ std::string rawspeed_version() { return "fbddb2f4ffdcd55096a70040924372dd3d0483a
 
 std::string libraw_version_string() { return LibRaw::version(); }
 
-NormalizedRaw run_rawspeed_arm(const char* path, const DngInfo& info,
+NormalizedRaw run_rawspeed_arm(const FileBytes& input, const DngInfo& info,
                                const std::string& cameras_xml,
-                               unsigned max_threads) {
+                               unsigned max_threads, double shared_read_ms,
+                               double shared_scan_ms) {
   NormalizedRaw out;
   const auto total_start = Clock::now();
   (void)max_threads;
   const StdioSilencer silence;
+  out.timings.read_ms = shared_read_ms;
+  out.timings.scan_ms = shared_scan_ms;
 
-  // 1. Read the file into memory (included in the arm total).
-  auto t = Clock::now();
-  FileBytes file = read_file_bytes(path);
-  out.timings.read_ms = elapsed_ms(t);
-  if (!file.ok()) {
-    out.error_code = file.read_error;
-    out.timings.total_ms = elapsed_ms(total_start);
+  // The immutable file buffer was read and guard-scanned once by main; this
+  // arm only borrows it (lifetime covers parser/decoder).
+  if (!input.ok()) {
+    out.error_code = input.read_error;
+    out.timings.total_ms = shared_read_ms + shared_scan_ms +
+                           elapsed_ms(total_start);
     return out;
   }
-  t = Clock::now();
-  // 2. Load the RawSpeed camera table (cameras.xml via pugixml).
+  auto t = Clock::now();
+  // 1. Load the RawSpeed camera table (cameras.xml via pugixml).
   std::unique_ptr<rawspeed::CameraMetaData> meta;
   try {
     if (cameras_xml.empty()) {
       out.error_code = "camera_table_unavailable";
       out.timings.table_ms = elapsed_ms(t);
-      out.timings.total_ms = elapsed_ms(total_start);
+      out.timings.total_ms = shared_read_ms + shared_scan_ms + elapsed_ms(total_start);
       return out;
     }
     meta = std::make_unique<rawspeed::CameraMetaData>(cameras_xml.c_str());
   } catch (...) {
     out.error_code = "camera_table_unavailable";
     out.timings.table_ms = elapsed_ms(t);
-    out.timings.total_ms = elapsed_ms(total_start);
+    out.timings.total_ms = shared_read_ms + shared_scan_ms + elapsed_ms(total_start);
     return out;
   }
   out.timings.table_ms = elapsed_ms(t);
 
   t = Clock::now();
-  // 3. Parse the container and check camera support.
+  // 2. Parse the container and check camera support.
   std::unique_ptr<rawspeed::RawDecoder> decoder;
   try {
-    rawspeed::Buffer buffer(file.data.data(), file.data.size());
+    rawspeed::Buffer buffer(input.data.data(), input.data.size());
     rawspeed::RawParser parser(buffer);
     decoder = parser.getDecoder(meta.get());
     if (!decoder) {
       out.error_code = "rawspeed_no_decoder";
       out.timings.parse_ms = elapsed_ms(t);
-      out.timings.total_ms = elapsed_ms(total_start);
+      out.timings.total_ms = shared_read_ms + shared_scan_ms + elapsed_ms(total_start);
       return out;
     }
     decoder->failOnUnknown = false;
@@ -233,36 +235,36 @@ NormalizedRaw run_rawspeed_arm(const char* path, const DngInfo& info,
   } catch (const rawspeed::RawspeedException& e) {
     out.error_code = classify_rawspeed_error(e.what());
     out.timings.parse_ms = elapsed_ms(t);
-    out.timings.total_ms = elapsed_ms(total_start);
+    out.timings.total_ms = shared_read_ms + shared_scan_ms + elapsed_ms(total_start);
     return out;
   } catch (...) {
     out.error_code = "rawspeed_error";
     out.timings.parse_ms = elapsed_ms(t);
-    out.timings.total_ms = elapsed_ms(total_start);
+    out.timings.total_ms = shared_read_ms + shared_scan_ms + elapsed_ms(total_start);
     return out;
   }
   out.timings.parse_ms = elapsed_ms(t);
 
   t = Clock::now();
-  // 4. Unpack / decode the raw sensor plane.
+  // 3. Unpack / decode the raw sensor plane.
   rawspeed::RawImage image = rawspeed::RawImage::create();
   try {
     image = decoder->decodeRaw();
   } catch (const rawspeed::RawspeedException& e) {
     out.error_code = classify_rawspeed_error(e.what());
     out.timings.unpack_ms = elapsed_ms(t);
-    out.timings.total_ms = elapsed_ms(total_start);
+    out.timings.total_ms = shared_read_ms + shared_scan_ms + elapsed_ms(total_start);
     return out;
   } catch (...) {
     out.error_code = "rawspeed_error";
     out.timings.unpack_ms = elapsed_ms(t);
-    out.timings.total_ms = elapsed_ms(total_start);
+    out.timings.total_ms = shared_read_ms + shared_scan_ms + elapsed_ms(total_start);
     return out;
   }
   out.timings.unpack_ms = elapsed_ms(t);
 
   t = Clock::now();
-  // 5. Adapter stage: metadata lookup, crop/CFA/black/white/WB capture and
+  // 4. Adapter stage: metadata lookup, crop/CFA/black/white/WB capture and
   //    pixel copy + digest.
   try {
     decoder->decodeMetaData(meta.get());
@@ -271,7 +273,7 @@ NormalizedRaw run_rawspeed_arm(const char* path, const DngInfo& info,
         raw->getCpp() != 1 || !raw->isCFA) {
       out.error_code = "rawspeed_unsupported_layout";
       out.timings.adapt_ms = elapsed_ms(t);
-      out.timings.total_ms = elapsed_ms(total_start);
+      out.timings.total_ms = shared_read_ms + shared_scan_ms + elapsed_ms(total_start);
       return out;
     }
     const auto dim = raw->dim;
@@ -282,7 +284,7 @@ NormalizedRaw run_rawspeed_arm(const char* path, const DngInfo& info,
         offset.x < 0 || offset.y < 0 || cfa_size.x != 2 || cfa_size.y != 2) {
       out.error_code = "rawspeed_unsupported_layout";
       out.timings.adapt_ms = elapsed_ms(t);
-      out.timings.total_ms = elapsed_ms(total_start);
+      out.timings.total_ms = shared_read_ms + shared_scan_ms + elapsed_ms(total_start);
       return out;
     }
     out.raw_width = static_cast<std::uint32_t>(uncropped.x);
@@ -368,7 +370,7 @@ NormalizedRaw run_rawspeed_arm(const char* path, const DngInfo& info,
     if (cropped.croppedWidth != dim.x || cropped.croppedHeight != dim.y) {
       out.error_code = "rawspeed_unsupported_layout";
       out.timings.adapt_ms = elapsed_ms(t);
-      out.timings.total_ms = elapsed_ms(total_start);
+      out.timings.total_ms = shared_read_ms + shared_scan_ms + elapsed_ms(total_start);
       return out;
     }
     const auto pixel_count =
@@ -376,7 +378,7 @@ NormalizedRaw run_rawspeed_arm(const char* path, const DngInfo& info,
     if (pixel_count > (256ull << 20)) {
       out.error_code = "rawspeed_image_too_large";
       out.timings.adapt_ms = elapsed_ms(t);
-      out.timings.total_ms = elapsed_ms(total_start);
+      out.timings.total_ms = shared_read_ms + shared_scan_ms + elapsed_ms(total_start);
       return out;
     }
     out.pixels.resize(static_cast<std::size_t>(pixel_count));
@@ -396,25 +398,28 @@ NormalizedRaw run_rawspeed_arm(const char* path, const DngInfo& info,
     out.error_code = "rawspeed_error";
   }
   out.timings.adapt_ms = elapsed_ms(t);
-  out.timings.total_ms = elapsed_ms(total_start);
+  out.timings.total_ms = shared_read_ms + shared_scan_ms + elapsed_ms(total_start);
   return out;
 }
 
-NormalizedRaw run_libraw_arm(const char* path, const DngInfo& info) {
+NormalizedRaw run_libraw_arm(const FileBytes& input, const DngInfo& info,
+                             double shared_read_ms, double shared_scan_ms) {
   NormalizedRaw out;
   const auto total_start = Clock::now();
   const StdioSilencer silence;
+  out.timings.read_ms = shared_read_ms;
+  out.timings.scan_ms = shared_scan_ms;
 
-  auto t = Clock::now();
-  FileBytes file = read_file_bytes(path);
-  out.timings.read_ms = elapsed_ms(t);
-  if (!file.ok()) {
-    out.error_code = file.read_error;
-    out.timings.total_ms = elapsed_ms(total_start);
+  // LibRaw's open_buffer takes const void* and only reads the caller-owned
+  // immutable buffer; the buffer outlives the LibRaw instance below.
+  if (!input.ok()) {
+    out.error_code = input.read_error;
+    out.timings.total_ms = shared_read_ms + shared_scan_ms +
+                           elapsed_ms(total_start);
     return out;
   }
 
-  t = Clock::now();
+  auto t = Clock::now();
   std::unique_ptr<LibRaw> raw;
   try {
     raw = std::make_unique<LibRaw>();
@@ -427,7 +432,7 @@ NormalizedRaw run_libraw_arm(const char* path, const DngInfo& info) {
   } catch (...) {
     out.error_code = "libraw_init_failed";
     out.timings.table_ms = elapsed_ms(t);
-    out.timings.total_ms = elapsed_ms(total_start);
+    out.timings.total_ms = shared_read_ms + shared_scan_ms + elapsed_ms(total_start);
     return out;
   }
   out.timings.table_ms = elapsed_ms(t);
@@ -435,15 +440,14 @@ NormalizedRaw run_libraw_arm(const char* path, const DngInfo& info) {
   t = Clock::now();
   int status = LIBRAW_SUCCESS;
   try {
-    status = raw->open_buffer(const_cast<std::uint8_t*>(file.data.data()),
-                              file.data.size());
+    status = raw->open_buffer(input.data.data(), input.data.size());
   } catch (...) {
     status = LIBRAW_DATA_ERROR;
   }
   if (status != LIBRAW_SUCCESS) {
     out.error_code = classify_libraw_status(status, "libraw_open");
     out.timings.parse_ms = elapsed_ms(t);
-    out.timings.total_ms = elapsed_ms(total_start);
+    out.timings.total_ms = shared_read_ms + shared_scan_ms + elapsed_ms(total_start);
     return out;
   }
   out.timings.parse_ms = elapsed_ms(t);
@@ -457,13 +461,13 @@ NormalizedRaw run_libraw_arm(const char* path, const DngInfo& info) {
   if (status != LIBRAW_SUCCESS) {
     out.error_code = classify_libraw_status(status, "libraw_unpack");
     out.timings.unpack_ms = elapsed_ms(t);
-    out.timings.total_ms = elapsed_ms(total_start);
+    out.timings.total_ms = shared_read_ms + shared_scan_ms + elapsed_ms(total_start);
     return out;
   }
   if (raw->error_count() != 0) {
     out.error_code = "libraw_unpack_data_error";
     out.timings.unpack_ms = elapsed_ms(t);
-    out.timings.total_ms = elapsed_ms(total_start);
+    out.timings.total_ms = shared_read_ms + shared_scan_ms + elapsed_ms(total_start);
     return out;
   }
   out.timings.unpack_ms = elapsed_ms(t);
@@ -480,7 +484,7 @@ NormalizedRaw run_libraw_arm(const char* path, const DngInfo& info) {
         sizes.raw_pitch % sizeof(std::uint16_t) != 0) {
       out.error_code = "libraw_unsupported_layout";
       out.timings.adapt_ms = elapsed_ms(t);
-      out.timings.total_ms = elapsed_ms(total_start);
+      out.timings.total_ms = shared_read_ms + shared_scan_ms + elapsed_ms(total_start);
       return out;
     }
     out.raw_width = sizes.raw_width;
@@ -505,7 +509,7 @@ NormalizedRaw run_libraw_arm(const char* path, const DngInfo& info) {
          sizes.height != exp_active_h)) {
       out.error_code = "libraw_active_mismatch";
       out.timings.adapt_ms = elapsed_ms(t);
-      out.timings.total_ms = elapsed_ms(total_start);
+      out.timings.total_ms = shared_read_ms + shared_scan_ms + elapsed_ms(total_start);
       return out;
     }
     const std::uint32_t crop_x =
@@ -520,7 +524,7 @@ NormalizedRaw run_libraw_arm(const char* path, const DngInfo& info) {
         crop_y + height > sizes.raw_height) {
       out.error_code = "libraw_crop_out_of_range";
       out.timings.adapt_ms = elapsed_ms(t);
-      out.timings.total_ms = elapsed_ms(total_start);
+      out.timings.total_ms = shared_read_ms + shared_scan_ms + elapsed_ms(total_start);
       return out;
     }
     out.crop_x = crop_x;
@@ -555,7 +559,7 @@ NormalizedRaw run_libraw_arm(const char* path, const DngInfo& info) {
     if (!out.conventional_bayer) {
       out.error_code = "libraw_non_bayer_cfa";
       out.timings.adapt_ms = elapsed_ms(t);
-      out.timings.total_ms = elapsed_ms(total_start);
+      out.timings.total_ms = shared_read_ms + shared_scan_ms + elapsed_ms(total_start);
       return out;
     }
 
@@ -629,7 +633,7 @@ NormalizedRaw run_libraw_arm(const char* path, const DngInfo& info) {
     if (stride < sizes.raw_width) {
       out.error_code = "libraw_unsupported_layout";
       out.timings.adapt_ms = elapsed_ms(t);
-      out.timings.total_ms = elapsed_ms(total_start);
+      out.timings.total_ms = shared_read_ms + shared_scan_ms + elapsed_ms(total_start);
       return out;
     }
     const auto pixel_count =
@@ -637,7 +641,7 @@ NormalizedRaw run_libraw_arm(const char* path, const DngInfo& info) {
     if (pixel_count > (256ull << 20)) {
       out.error_code = "libraw_image_too_large";
       out.timings.adapt_ms = elapsed_ms(t);
-      out.timings.total_ms = elapsed_ms(total_start);
+      out.timings.total_ms = shared_read_ms + shared_scan_ms + elapsed_ms(total_start);
       return out;
     }
     out.pixels.resize(static_cast<std::size_t>(pixel_count));
@@ -655,7 +659,7 @@ NormalizedRaw run_libraw_arm(const char* path, const DngInfo& info) {
     out.error_code = "libraw_error";
   }
   out.timings.adapt_ms = elapsed_ms(t);
-  out.timings.total_ms = elapsed_ms(total_start);
+  out.timings.total_ms = shared_read_ms + shared_scan_ms + elapsed_ms(total_start);
   return out;
 }
 

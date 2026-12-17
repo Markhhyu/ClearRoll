@@ -3,6 +3,7 @@
 #include "dng_scan.hpp"
 #include "probe_types.hpp"
 
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
@@ -14,6 +15,13 @@
 
 namespace rawprobe {
 namespace {
+
+using Clock = std::chrono::steady_clock;
+
+double elapsed_ms(Clock::time_point start) {
+  return std::chrono::duration<double, std::milli>(Clock::now() - start)
+      .count();
+}
 
 void emit(const ProbeResult& r) {
   std::cout << emit_result_json(r, rawspeed_version(), libraw_version_string())
@@ -102,20 +110,25 @@ int main(int argc, char** argv) {
   result.rawspeed.skipped = true;
   result.libraw.skipped = true;
 
-  // Guard/classification scan (never exposes path, camera name or EXIF).
-  FileBytes guard_bytes = read_file_bytes(file.c_str());
-  if (!guard_bytes.ok()) {
-    result.status = (guard_bytes.read_error == "empty_file") ? "rejected"
+  // Read the file exactly once into an immutable buffer reused by the guard
+  // scan and both decode arms (lifetime covers the whole process).
+  const auto read_start = Clock::now();
+  const FileBytes input_bytes = read_file_bytes(file.c_str());
+  const double read_ms = elapsed_ms(read_start);
+  if (!input_bytes.ok()) {
+    result.status = (input_bytes.read_error == "empty_file") ? "rejected"
                                                              : "error";
     result.decision = "reject";
-    result.reason = guard_bytes.read_error;
+    result.reason = input_bytes.read_error;
     result.guard.kind =
-        (guard_bytes.read_error == "empty_file") ? "empty_file" : "not_raw";
-    result.guard.wrong_image = guard_bytes.read_error == "empty_file";
+        (input_bytes.read_error == "empty_file") ? "empty_file" : "not_raw";
+    result.guard.wrong_image = input_bytes.read_error == "empty_file";
     emit(result);
-    return (guard_bytes.read_error == "empty_file") ? 2 : 1;
+    return (input_bytes.read_error == "empty_file") ? 2 : 1;
   }
-  const DngInfo info = scan_dng(guard_bytes.data);
+  const auto scan_start = Clock::now();
+  const DngInfo info = scan_dng(input_bytes.data);
+  const double scan_ms = elapsed_ms(scan_start);
 
   const bool wrong_input =
       info.kind == DngInfo::Kind::NotRaw ||
@@ -141,16 +154,27 @@ int main(int argc, char** argv) {
       result.rawspeed.ok = false;
       result.rawspeed.error_code = "arw6_unsupported";
       if (arm != "rawspeed") {
-        result.libraw = run_libraw_arm(file.c_str(), info);
+        result.libraw = run_libraw_arm(input_bytes, info, read_ms, scan_ms);
+        result.libraw.skipped = false;
+      }
+    } else if (!info.is_dng) {
+      // Guard protection for every non-DNG RAW (e.g. Sony 32767, ARW/NEF):
+      // never enter RawSpeed before the decision; keep LibRaw as the owner.
+      result.rawspeed.skipped = true;
+      result.rawspeed.ok = false;
+      result.rawspeed.error_code = "";
+      if (arm == "libraw" || arm == "compare") {
+        result.libraw = run_libraw_arm(input_bytes, info, read_ms, scan_ms);
         result.libraw.skipped = false;
       }
     } else {
       if (arm == "rawspeed" || arm == "compare") {
-        result.rawspeed = run_rawspeed_arm(file.c_str(), info, cameras, 4);
+        result.rawspeed = run_rawspeed_arm(input_bytes, info, cameras, 4,
+                                           read_ms, scan_ms);
         result.rawspeed.skipped = false;
       }
       if (arm == "libraw" || arm == "compare") {
-        result.libraw = run_libraw_arm(file.c_str(), info);
+        result.libraw = run_libraw_arm(input_bytes, info, read_ms, scan_ms);
         result.libraw.skipped = false;
       }
     }
