@@ -1,0 +1,55 @@
+name: Single-image RAW research
+
+on:
+  pull_request:
+    branches: [research/imaging-next]
+    paths:
+      - 'scripts/raw-study/**'
+      - 'engine/cmake/LibRaw.cmake'
+      - 'engine/src/io/raw*'
+      - 'engine/tests/raw*'
+      - 'engine/tests/host_smoke.py'
+      - 'engine/third_party/libraw-arw6/**'
+      - 'engine/setup-libraw.*'
+      - '.github/workflows/imaging-raw.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  rawspeed:
+    name: RawSpeed vs LibRaw (synthetic)
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.15.3'
+      - name: Build isolated native probe and test compatibility
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $root = Join-Path $env:RUNNER_TEMP 'raw-native'
+          ./scripts/raw-study/rawspeed/build.ps1 -OutDir $root -Jobs 4
+          python -B scripts/raw-study/native_pairs.py "$root/build/probe/rawspeed_probe.exe"
+
+  flow:
+    name: Bayer flow and reference (synthetic)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build pinned decoder and check flow
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/raw-study"
+          bash engine/setup-libraw.sh "$root/deps"
+          cmake -S scripts/raw-study -B "$root/build" -DCMAKE_BUILD_TYPE=Release \
+            -DSPEKTRALAB_DEPS_DIR="$root/deps"
+          cmake --build "$root/build" --parallel 4
+          ctest --test-dir "$root/build" -V --no-tests=error --timeout 180
