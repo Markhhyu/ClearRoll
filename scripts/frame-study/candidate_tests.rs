@@ -2140,6 +2140,449 @@ fn invalidate_during_take_copy_never_resurrects() {
     assert_eq!(Arc::strong_count(&ring), 1);
 }
 
+#[test]
+fn materialized_pending_identity_slot_becomes_none() {
+    let time = FakeTime::new();
+    let ring = Arc::new(ShmRing::create("cand-mat-id", 141).expect("create ring"));
+    let transport = CandidateTransport::with_clock(time.clock());
+    let data = synthetic(4, 1);
+    let meta_a = frame_meta("na", 141, 1, 1, 1, PixelFormat::Rgba8, ColorSpace::Srgb);
+    let (id_a, identity_a) =
+        insert_shm(&transport, &ring, 0, &data, meta_a, true).expect("insert A");
+    let meta_b = frame_meta("nb", 141, 2, 1, 1, PixelFormat::Rgba8, ColorSpace::Srgb);
+    let (id_b, identity_b) =
+        insert_shm(&transport, &ring, 1, &data, meta_b, true).expect("insert B");
+    let meta_c = frame_meta("nc", 141, 3, 1, 1, PixelFormat::Rgba8, ColorSpace::Srgb);
+    let (id_c, identity_c) =
+        insert_shm(&transport, &ring, 2, &data, meta_c, true).expect("insert C");
+    assert_slot_free(&ring, 0);
+    assert_eq!(slot_state(&ring, 1), STATE_LEASED);
+    assert_eq!(slot_state(&ring, 2), STATE_LEASED);
+
+    let materialized = transport.identity_of(id_a).expect("identity retained");
+    let mut expected = identity_a.clone();
+    expected.slot = None;
+    assert_eq!(materialized, expected);
+    assert_eq!(materialized.slot, None);
+    assert_eq!(transport.identity_of(id_b), Some(identity_b));
+    assert_eq!(transport.identity_of(id_c), Some(identity_c));
+    assert!(transport.take_retained(&identity_a).is_none());
+    assert_eq!(transport.take(id_a), Some(data));
+    let status = transport.status();
+    assert_eq!(status.materialized_pending, 1);
+    assert_eq!(status.held_shm_leases, 2);
+    assert_invariants(&transport, &ring);
+    drop(transport);
+    assert_all_free(&ring);
+    assert_eq!(Arc::strong_count(&ring), 1);
+}
+
+#[test]
+fn frame_key_bounds_and_metadata_validation() {
+    assert_eq!(MAX_FRAME_KEY_BYTES, 256);
+    let empty = FrameKey::new(Vec::<u8>::new());
+    assert_eq!(empty.len(), 0);
+    assert!(empty.is_empty());
+    assert_eq!(empty.validate(), Err(MetadataError::EmptyFrameKey));
+    assert_eq!(
+        FrameKey::try_new(Vec::<u8>::new()),
+        Err(MetadataError::EmptyFrameKey)
+    );
+    let key1 = FrameKey::new(vec![0xAB]);
+    assert_eq!(key1.validate(), Ok(()));
+    let key256 = FrameKey::from(vec![7u8; 256]);
+    assert_eq!(key256.validate(), Ok(()));
+    let key257 = FrameKey::from(vec![8u8; 257]);
+    assert_eq!(key257.validate(), Err(MetadataError::FrameKeyTooLarge));
+    let huge = FrameKey::from(vec![9u8; 1024 * 1024]);
+    assert_eq!(huge.len(), 1024 * 1024);
+    assert_eq!(huge.validate(), Err(MetadataError::FrameKeyTooLarge));
+
+    let mut big_cap = Vec::with_capacity(1024 * 1024);
+    big_cap.extend_from_slice(b"key!");
+    let short = FrameKey::new(big_cap);
+    assert_eq!(short.as_bytes(), b"key!");
+    assert_eq!(short.validate(), Ok(()));
+    assert_eq!(short.clone().as_bytes(), b"key!");
+
+    let make_meta = |frame_key: FrameKey| FrameMeta {
+        frame_key,
+        ring_generation: 1,
+        epoch: 1,
+        width: 1,
+        height: 1,
+        format: PixelFormat::Rgba8,
+        color_space: ColorSpace::Srgb,
+    };
+    assert_eq!(
+        make_meta(empty.clone()).validate(4),
+        Err(MetadataError::EmptyFrameKey)
+    );
+    assert_eq!(
+        make_meta(FrameKey::from(vec![1u8; 257])).validate(4),
+        Err(MetadataError::FrameKeyTooLarge)
+    );
+    assert_eq!(
+        make_meta(FrameKey::from(vec![1u8; 1024 * 1024])).validate(4),
+        Err(MetadataError::FrameKeyTooLarge)
+    );
+    assert_eq!(make_meta(key1.clone()).validate(4), Ok(()));
+    assert_eq!(make_meta(key256.clone()).validate(4), Ok(()));
+
+    let make_identity = |frame_key: FrameKey| StrongIdentity {
+        frame_id: 1,
+        frame_key,
+        ring_generation: 1,
+        epoch: 1,
+        slot: None,
+        width: 1,
+        height: 1,
+        format: PixelFormat::Rgba8,
+        color_space: ColorSpace::Srgb,
+        byte_len: 4,
+    };
+    assert_eq!(
+        make_identity(empty.clone()).validate_metadata(),
+        Err(MetadataError::EmptyFrameKey)
+    );
+    assert_eq!(
+        make_identity(FrameKey::from(vec![3u8; 257])).validate_metadata(),
+        Err(MetadataError::FrameKeyTooLarge)
+    );
+    assert_eq!(make_identity(key1.clone()).validate_metadata(), Ok(()));
+    assert_eq!(make_identity(key256.clone()).validate_metadata(), Ok(()));
+
+    let time = FakeTime::new();
+    let ring = Arc::new(ShmRing::create("cand-key", 142).expect("create ring"));
+    let transport = CandidateTransport::with_clock(time.clock());
+    let data = synthetic(4, 2);
+    assert_eq!(
+        insert_shm(&transport, &ring, 0, &data, make_meta(empty.clone()), true),
+        Err(MetadataError::EmptyFrameKey)
+    );
+    assert_slot_free(&ring, 0);
+    assert_eq!(
+        insert_shm(
+            &transport,
+            &ring,
+            0,
+            &data,
+            make_meta(FrameKey::from(vec![5u8; 1024 * 1024])),
+            true
+        ),
+        Err(MetadataError::FrameKeyTooLarge)
+    );
+    assert_slot_free(&ring, 0);
+
+    let (id1, idn1) = insert_shm(&transport, &ring, 0, &data, make_meta(key1), true)
+        .expect("1-byte key accepted");
+    assert_eq!(transport.identity_of(id1), Some(idn1));
+    assert_eq!(transport.take(id1), Some(data.clone()));
+    let (id256, idn256) =
+        insert_shm(&transport, &ring, 0, &data, make_meta(key256), true)
+            .expect("256-byte key accepted");
+    assert_eq!(transport.identity_of(id256), Some(idn256));
+    assert_eq!(transport.take(id256), Some(data.clone()));
+    let (id_short, _) = insert_shm(&transport, &ring, 0, &data, make_meta(short), true)
+        .expect("normalized short key accepted");
+    assert_eq!(transport.take(id_short), Some(data.clone()));
+    assert_slot_free(&ring, 0);
+
+    let big_data = synthetic(256 * 256 * 4, 3);
+    let (id_r, idn_r) = insert_shm(
+        &transport,
+        &ring,
+        0,
+        &big_data,
+        frame_meta(
+            "retain-valid",
+            142,
+            5,
+            256,
+            256,
+            PixelFormat::Rgba8,
+            ColorSpace::Srgb,
+        ),
+        true,
+    )
+    .expect("insert retainable");
+    let _ = transport.take(id_r).expect("take retainable");
+    assert_eq!(slot_state(&ring, 0), STATE_LEASED);
+    let mut wrong_empty = idn_r.clone();
+    wrong_empty.frame_key = empty;
+    assert!(transport.take_retained(&wrong_empty).is_none());
+    let mut wrong_long = idn_r.clone();
+    wrong_long.frame_key = FrameKey::from(vec![0u8; 257]);
+    assert!(transport.take_retained(&wrong_long).is_none());
+    assert_eq!(slot_state(&ring, 0), STATE_LEASED);
+    assert_eq!(transport.status().retained_entries, 1);
+    let guard = transport.take_retained(&idn_r).expect("valid key guard");
+    assert_bytes_equal(&big_data, guard.as_slice(), "valid key slice");
+    drop(guard);
+    assert_slot_free(&ring, 0);
+    assert_invariants(&transport, &ring);
+    drop(transport);
+    assert_all_free(&ring);
+    assert_eq!(Arc::strong_count(&ring), 1);
+}
+
+#[test]
+fn advance_epoch_monotonic_and_generation_resets_epoch() {
+    let time = FakeTime::new();
+    let data = synthetic(256 * 256 * 4, 20);
+
+    // Exact invalidate_epoch keeps exact deletion semantics: same epoch may
+    // still be inserted until a monotonic floor is explicitly advanced.
+    {
+        let ring = Arc::new(ShmRing::create("cand-epoch-exact", 151).expect("create ring"));
+        let transport = CandidateTransport::with_clock(time.clock());
+        let meta = frame_meta(
+            "exact",
+            151,
+            12,
+            256,
+            256,
+            PixelFormat::Rgba8,
+            ColorSpace::Srgb,
+        );
+        let (id, idn) = insert_shm(&transport, &ring, 0, &data, meta, true).expect("insert");
+        let _ = transport.take(id).expect("take");
+        assert_eq!(transport.invalidate_epoch(12), 1);
+        assert_slot_free(&ring, 0);
+        assert!(transport.take_retained(&idn).is_none());
+        let (id2, idn2) = insert_shm(
+            &transport,
+            &ring,
+            0,
+            &data,
+            frame_meta(
+                "exact2",
+                151,
+                12,
+                256,
+                256,
+                PixelFormat::Rgba8,
+                ColorSpace::Srgb,
+            ),
+            true,
+        )
+        .expect("same epoch allowed after exact invalidation");
+        let _ = transport.take(id2).expect("take exact2");
+        let guard = transport.take_retained(&idn2).expect("exact2 guard");
+        assert_bytes_equal(&data, guard.as_slice(), "exact2 bytes");
+        drop(guard);
+        assert_slot_free(&ring, 0);
+        drop(transport);
+        assert_all_free(&ring);
+        assert_eq!(Arc::strong_count(&ring), 1);
+    }
+
+    // advance_epoch is monotonic, evicts older epochs, rejects late inserts,
+    // and a ring generation advance resets the epoch floor for the new ring.
+    {
+        let old_ring = Arc::new(ShmRing::create("cand-epoch-old", 152).expect("create ring"));
+        let transport = CandidateTransport::with_clock(time.clock());
+        let meta_old = |key: &str, epoch: u64| {
+            frame_meta(
+                key,
+                152,
+                epoch,
+                256,
+                256,
+                PixelFormat::Rgba8,
+                ColorSpace::Srgb,
+            )
+        };
+
+        let (id_a, idn_a) =
+            insert_shm(&transport, &old_ring, 0, &data, meta_old("a", 11), true)
+                .expect("insert epoch11");
+        let _ = transport.take(id_a).expect("take A");
+        let (id_b, idn_b) =
+            insert_shm(&transport, &old_ring, 1, &data, meta_old("b", 12), true)
+                .expect("insert epoch12");
+        assert_eq!(slot_state(&old_ring, 0), STATE_LEASED);
+        assert_eq!(slot_state(&old_ring, 1), STATE_LEASED);
+        assert_eq!(transport.advance_epoch(12), 1);
+        assert_slot_free(&old_ring, 0);
+        assert_eq!(slot_state(&old_ring, 1), STATE_LEASED);
+        assert!(transport.take_retained(&idn_a).is_none());
+        assert_eq!(transport.identity_of(id_b), Some(idn_b));
+        let status = transport.status();
+        assert_eq!(status.min_epoch, 12);
+        assert_eq!(status.min_ring_generation, 0);
+        assert_eq!(status.held_shm_leases, 1);
+        assert_invariants(&transport, &old_ring);
+
+        assert_eq!(
+            insert_shm(&transport, &old_ring, 0, &data, meta_old("late11", 11), true),
+            Err(MetadataError::StaleEpoch)
+        );
+        assert_slot_free(&old_ring, 0);
+        let (id_c, idn_c) =
+            insert_shm(&transport, &old_ring, 0, &data, meta_old("c", 12), true)
+                .expect("epoch floor accepted");
+        let _ = transport.take(id_c).expect("take C");
+        assert_eq!(slot_state(&old_ring, 0), STATE_LEASED);
+        assert_eq!(transport.advance_epoch(11), 0);
+        assert_eq!(transport.status().min_epoch, 12);
+
+        assert_eq!(transport.advance_epoch(13), 2);
+        assert_slot_free(&old_ring, 0);
+        assert_slot_free(&old_ring, 1);
+        assert!(transport.take_retained(&idn_c).is_none());
+        assert!(transport.identity_of(id_b).is_none());
+        assert_eq!(transport.status().min_epoch, 13);
+        assert_eq!(
+            insert_shm(&transport, &old_ring, 0, &data, meta_old("late12", 12), true),
+            Err(MetadataError::StaleEpoch)
+        );
+        assert_slot_free(&old_ring, 0);
+
+        let (_id_old13, _) =
+            insert_shm(&transport, &old_ring, 0, &data, meta_old("old13", 13), true)
+                .expect("epoch13 accepted before ring restart");
+        assert_eq!(slot_state(&old_ring, 0), STATE_LEASED);
+        assert_eq!(transport.advance_ring_generation(153), 1);
+        assert_all_free(&old_ring);
+        assert_eq!(Arc::strong_count(&old_ring), 1);
+        let status = transport.status();
+        assert_eq!(status.min_ring_generation, 153);
+        assert_eq!(status.min_epoch, 0);
+        assert_eq!(status.held_shm_leases, 0);
+        assert_eq!(
+            insert_shm(&transport, &old_ring, 0, &data, meta_old("old15", 15), true),
+            Err(MetadataError::StaleGeneration)
+        );
+        assert_slot_free(&old_ring, 0);
+
+        let new_ring = Arc::new(ShmRing::create("cand-epoch-new", 153).expect("create ring"));
+        let meta_new = frame_meta(
+            "new",
+            153,
+            1,
+            256,
+            256,
+            PixelFormat::Rgba8,
+            ColorSpace::Srgb,
+        );
+        let (id_new, idn_new) = insert_shm(&transport, &new_ring, 0, &data, meta_new, true)
+            .expect("epoch reset allowed after generation advance");
+        let view = transport.take(id_new).expect("take new");
+        assert_bytes_equal(&data, &view, "new generation view");
+        let guard = transport.take_retained(&idn_new).expect("new guard");
+        assert_bytes_equal(&data, guard.as_slice(), "new generation guard");
+        drop(guard);
+        assert_slot_free(&new_ring, 0);
+        drop(transport);
+        assert_all_free(&old_ring);
+        assert_all_free(&new_ring);
+        assert_eq!(Arc::strong_count(&old_ring), 1);
+        assert_eq!(Arc::strong_count(&new_ring), 1);
+    }
+}
+
+#[test]
+fn try_insert_identified_returns_original_payload_on_failure() {
+    let transport = CandidateTransport::new();
+    let truth = synthetic(64, 30);
+    let expected = truth.clone();
+    let ptr = truth.as_ptr();
+    let bad_meta = frame_meta("", 0, 1, 4, 4, PixelFormat::Rgba8, ColorSpace::Srgb);
+    let result = transport.try_insert_identified(FramePayload::Owned(truth), bad_meta, true);
+    match result {
+        Err((MetadataError::EmptyFrameKey, FramePayload::Owned(returned))) => {
+            assert_eq!(returned.as_ptr(), ptr);
+            assert_bytes_equal(&expected, &returned, "returned owned payload");
+        }
+        other => panic!("unexpected result: {:?}", other),
+    }
+    let ok_meta = frame_meta("ok", 0, 1, 1, 1, PixelFormat::Rgba8, ColorSpace::Srgb);
+    let id = transport
+        .try_insert_identified(
+            FramePayload::Owned(vec![0x11, 0x22, 0x33, 0x44]),
+            ok_meta,
+            false,
+        )
+        .expect("valid try insert");
+    assert_eq!(transport.take(id), Some(vec![0x11, 0x22, 0x33, 0x44]));
+
+    let time = FakeTime::new();
+    let ring = Arc::new(ShmRing::create("cand-try", 161).expect("create ring"));
+    let shm_transport = CandidateTransport::with_clock(time.clock());
+    let data = synthetic(256 * 256 * 4, 31);
+    ring.write_slot_for_test(0, &data);
+    let lease = ring.take_lease(0, data.len()).expect("lease");
+    let mismatch_meta = frame_meta(
+        "try",
+        161,
+        1,
+        256,
+        255,
+        PixelFormat::Rgba8,
+        ColorSpace::Srgb,
+    );
+    let result =
+        shm_transport.try_insert_identified(FramePayload::Shm(lease), mismatch_meta, true);
+    match result {
+        Err((MetadataError::ByteLengthMismatch, FramePayload::Shm(returned))) => {
+            assert_eq!(returned.slot(), 0);
+            assert_eq!(returned.len(), data.len());
+            assert_bytes_equal(&data, returned.as_slice(), "returned shm payload");
+            assert_eq!(slot_state(&ring, 0), STATE_LEASED);
+            let valid_meta = frame_meta(
+                "try",
+                161,
+                1,
+                256,
+                256,
+                PixelFormat::Rgba8,
+                ColorSpace::Srgb,
+            );
+            let id = shm_transport
+                .try_insert_identified(FramePayload::Shm(returned), valid_meta.clone(), true)
+                .expect("retry with restored shm payload");
+            let identity = StrongIdentity::from_meta(id, valid_meta, Some(0), data.len());
+            let view = shm_transport.take(id).expect("take restored");
+            assert_bytes_equal(&data, &view, "restored webview");
+            let guard = shm_transport
+                .take_retained(&identity)
+                .expect("retry retained");
+            assert_bytes_equal(&data, guard.as_slice(), "retried retained slice");
+            drop(guard);
+            assert_slot_free(&ring, 0);
+        }
+        other => panic!("unexpected result: {:?}", other),
+    }
+
+    assert_eq!(shm_transport.advance_epoch(5), 0);
+    ring.write_slot_for_test(0, &data);
+    let lease = ring.take_lease(0, data.len()).expect("lease stale");
+    let stale_meta = frame_meta(
+        "stale-try",
+        161,
+        4,
+        256,
+        256,
+        PixelFormat::Rgba8,
+        ColorSpace::Srgb,
+    );
+    match shm_transport.try_insert_identified(FramePayload::Shm(lease), stale_meta, false) {
+        Err((MetadataError::StaleEpoch, FramePayload::Shm(returned))) => {
+            assert_eq!(slot_state(&ring, 0), STATE_LEASED);
+            assert_bytes_equal(&data, returned.as_slice(), "returned stale payload");
+            drop(returned);
+            assert_slot_free(&ring, 0);
+        }
+        other => panic!("unexpected result: {:?}", other),
+    }
+    assert_eq!(shm_transport.status().rejected_inserts, 2);
+    assert_invariants(&shm_transport, &ring);
+    drop(shm_transport);
+    assert_all_free(&ring);
+    assert_eq!(Arc::strong_count(&ring), 1);
+}
+
 #[allow(dead_code)]
 fn _type_checks() {
     fn assert_send_sync<T: Send + Sync>() {}
