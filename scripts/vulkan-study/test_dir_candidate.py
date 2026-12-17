@@ -130,17 +130,19 @@ class ApplyTests(unittest.TestCase):
         self.assertEqual(candidate.count("blur_.lincomb("), 22)
         self.assertEqual(candidate.count('gpu_->dispatch("spk_dir_eff",'), 1)
         self.assertIn(
-            '{gpu::Arg::buf(d_in.buf), gpu::Arg::buf(d1.buf),\n'
-            '                             gpu::Arg::buf(d1_flat.buf), gpu::Arg::inline_bytes(d_eff_n, 1),\n'
-            '                             gpu::Arg::buf(d_eff.buf)}',
+            "{gpu::Arg::buf(d_in.buf), gpu::Arg::buf(d1.buf),\n"
+            "                             gpu::Arg::buf(d1_flat.buf), gpu::Arg::inline_bytes(d_eff_n, 1),\n"
+            "                             gpu::Arg::buf(d_eff.buf)}",
             candidate,
         )
-        self.assertTrue(re.search(
-            r'(?s)if \(!gpu_->dispatch\("spk_dir_eff",.*?error\)\) return false;\n'
-            r'\s*d1_flat\.buf\.reset\(\);\n'
-            r'\s*if \(!gpu_->node_barrier\(error\)\) return false;',
-            candidate,
-        ))
+        self.assertTrue(
+            re.search(
+                r'(?s)if \(!gpu_->dispatch\("spk_dir_eff",.*?error\)\) return false;\n'
+                r"\s*d1_flat\.buf\.reset\(\);\n"
+                r"\s*if \(!gpu_->node_barrier\(error\)\) return false;",
+                candidate,
+            )
+        )
         base_text = baseline_text()
         for token in ("std::chrono", "Timestamp", "getenv", "vkCmdWriteTimestamp"):
             self.assertEqual(candidate.count(token), base_text.count(token), token)
@@ -189,14 +191,42 @@ class ApplyTests(unittest.TestCase):
     def test_apply_rejects_repository_root(self) -> None:
         root = make_tree(self.base)
         original = (root / TARGET_REL).read_bytes()
-        with mock.patch.object(dir_candidate, "REPO_ROOT", root):
-            with self.assertRaises(dir_candidate.CandidateError):
-                dir_candidate.apply(root)
+        with (
+            mock.patch.object(dir_candidate, "REPO_ROOT", root),
+            self.assertRaises(dir_candidate.CandidateError),
+        ):
+            dir_candidate.apply(root)
         self.assertEqual((root / TARGET_REL).read_bytes(), original)
-        with mock.patch.object(dir_candidate, "REPO_ROOT", self.base):
-            with self.assertRaises(dir_candidate.CandidateError):
-                dir_candidate.apply(root)
+        with (
+            mock.patch.object(dir_candidate, "REPO_ROOT", self.base),
+            self.assertRaises(dir_candidate.CandidateError),
+        ):
+            dir_candidate.apply(root)
         self.assertEqual((root / TARGET_REL).read_bytes(), original)
+
+    def test_apply_rejects_external_git_worktree(self) -> None:
+        git_dir = make_tree(self.base / "gitdir")
+        (git_dir / ".git").mkdir()
+        original = (git_dir / TARGET_REL).read_bytes()
+        with self.assertRaises(dir_candidate.CandidateError):
+            dir_candidate.apply(git_dir)
+        self.assertEqual((git_dir / TARGET_REL).read_bytes(), original)
+
+        git_file = make_tree(self.base / "gitfile")
+        (git_file / ".git").write_text("gitdir: ../real-worktree\n", encoding="utf-8")
+        original = (git_file / TARGET_REL).read_bytes()
+        with self.assertRaises(dir_candidate.CandidateError):
+            dir_candidate.apply(git_file)
+        self.assertEqual((git_file / TARGET_REL).read_bytes(), original)
+
+        outer = self.base / "outer"
+        outer.mkdir()
+        (outer / ".git").mkdir()
+        nested = make_tree(outer / "inner")
+        original = (nested / TARGET_REL).read_bytes()
+        with self.assertRaises(dir_candidate.CandidateError):
+            dir_candidate.apply(nested)
+        self.assertEqual((nested / TARGET_REL).read_bytes(), original)
 
     def test_apply_rejects_root_and_path_links(self) -> None:
         root = make_tree(self.base)
@@ -252,55 +282,114 @@ class ApplyTests(unittest.TestCase):
         duplicate = (base + "\n" + old_block + "\n").encode()
         root_dup = make_tree(self.base / "dup", source=duplicate)
         original = (root_dup / TARGET_REL).read_bytes()
-        with mock.patch.object(
-            dir_candidate, "BASELINE_LF_SHA256", dir_candidate.lf_sha256(duplicate.decode())
+        with (
+            mock.patch.object(
+                dir_candidate, "BASELINE_LF_SHA256", dir_candidate.lf_sha256(duplicate.decode())
+            ),
+            self.assertRaises(dir_candidate.CandidateError),
         ):
-            with self.assertRaises(dir_candidate.CandidateError):
-                dir_candidate.apply(root_dup)
+            dir_candidate.apply(root_dup)
         self.assertEqual((root_dup / TARGET_REL).read_bytes(), original)
 
         missing = base.replace(old_block, "", 1).encode()
         root_missing = make_tree(self.base / "missing-anchor", source=missing)
         original_missing = (root_missing / TARGET_REL).read_bytes()
-        with mock.patch.object(
-            dir_candidate, "BASELINE_LF_SHA256", dir_candidate.lf_sha256(missing.decode())
+        with (
+            mock.patch.object(
+                dir_candidate, "BASELINE_LF_SHA256", dir_candidate.lf_sha256(missing.decode())
+            ),
+            self.assertRaises(dir_candidate.CandidateError),
         ):
-            with self.assertRaises(dir_candidate.CandidateError):
-                dir_candidate.apply(root_missing)
+            dir_candidate.apply(root_missing)
         self.assertEqual((root_missing / TARGET_REL).read_bytes(), original_missing)
 
     def test_apply_rejects_node_boundary_and_barrier_drift(self) -> None:
         base = baseline_text()
         barrier = "gpu_->node_barrier(error)"
         idx = base.index(barrier)
-        mutated = (base[:idx] + "gpu_->node_barrier_removed" + base[idx + len(barrier):]).encode()
+        mutated = (base[:idx] + "gpu_->node_barrier_removed" + base[idx + len(barrier) :]).encode()
         root = make_tree(self.base / "barrier", source=mutated)
         original = (root / TARGET_REL).read_bytes()
-        with mock.patch.object(
-            dir_candidate, "BASELINE_LF_SHA256", dir_candidate.lf_sha256(mutated.decode())
+        with (
+            mock.patch.object(
+                dir_candidate, "BASELINE_LF_SHA256", dir_candidate.lf_sha256(mutated.decode())
+            ),
+            self.assertRaises(dir_candidate.CandidateError),
         ):
-            with self.assertRaises(dir_candidate.CandidateError):
-                dir_candidate.apply(root)
+            dir_candidate.apply(root)
         self.assertEqual((root / TARGET_REL).read_bytes(), original)
 
         node_macro = base.replace("#define SPK_NODE(call)", "#define SPK_NODE_DRIFTED(call)", 1).encode()
         root_node = make_tree(self.base / "node", source=node_macro)
         original_node = (root_node / TARGET_REL).read_bytes()
-        with mock.patch.object(
-            dir_candidate, "BASELINE_LF_SHA256", dir_candidate.lf_sha256(node_macro.decode())
+        with (
+            mock.patch.object(
+                dir_candidate, "BASELINE_LF_SHA256", dir_candidate.lf_sha256(node_macro.decode())
+            ),
+            self.assertRaises(dir_candidate.CandidateError),
         ):
-            with self.assertRaises(dir_candidate.CandidateError):
-                dir_candidate.apply(root_node)
+            dir_candidate.apply(root_node)
         self.assertEqual((root_node / TARGET_REL).read_bytes(), original_node)
 
     def test_atomic_write_failure_leaves_copy_unchanged(self) -> None:
         root = make_tree(self.base)
         original = (root / TARGET_REL).read_bytes()
-        with mock.patch.object(dir_candidate.os, "replace", side_effect=OSError("simulated")):
-            with self.assertRaises(dir_candidate.CandidateError):
-                dir_candidate.apply(root)
+        with (
+            mock.patch.object(dir_candidate.os, "replace", side_effect=OSError("simulated")),
+            self.assertRaises(dir_candidate.CandidateError),
+        ):
+            dir_candidate.apply(root)
         self.assertEqual((root / TARGET_REL).read_bytes(), original)
         self.assertFalse(list((root / TARGET_REL).parent.glob(".dir_candidate-*")))
+
+    def test_pre_replace_verification_failure_leaves_copy_unchanged(self) -> None:
+        root = make_tree(self.base)
+        original = (root / TARGET_REL).read_bytes()
+        with (
+            mock.patch.object(dir_candidate, "_verify_temp_file", side_effect=OSError("simulated")),
+            self.assertRaises(dir_candidate.CandidateError),
+        ):
+            dir_candidate.apply(root)
+        self.assertEqual((root / TARGET_REL).read_bytes(), original)
+        self.assertFalse(list((root / TARGET_REL).parent.glob(".dir_candidate-*")))
+
+    def test_temp_file_verification_rejects_mismatch(self) -> None:
+        temp = self.base / "verify.tmp"
+        temp.write_bytes(b"candidate")
+        dir_candidate._verify_temp_file(temp, b"candidate")
+        with self.assertRaises(dir_candidate.CandidateError):
+            dir_candidate._verify_temp_file(temp, b"different")
+
+    def test_apply_does_not_read_target_after_replace(self) -> None:
+        root = make_tree(self.base)
+        calls: list[str] = []
+        original_read = Path.read_bytes
+
+        def tracking(path: Path) -> bytes:
+            calls.append(path.name)
+            return original_read(path)
+
+        with mock.patch.object(Path, "read_bytes", tracking):
+            dir_candidate.apply(root)
+        self.assertEqual(calls.count("pipeline.cpp"), 1)
+        self.assertEqual(len(calls), 2)
+
+    def test_d4_documentation_explains_barrier_not_flush(self) -> None:
+        doc = dir_candidate.__doc__ or ""
+        self.assertNotIn("flushed above", doc)
+        self.assertNotIn("already been flushed", doc)
+        self.assertIn("not a guaranteed submit/flush", doc)
+        self.assertIn("dispatch order", doc)
+        self.assertIn("memory dependencies", doc)
+        self.assertIn("active references", doc)
+        self.assertIn("SPK_NODE", doc)
+        replacement = dir_candidate.REPLACEMENTS[1][2]
+        self.assertNotIn("flushed", replacement)
+        self.assertIn("adaptive node_barrier", replacement)
+        self.assertIn("not a guaranteed submit/flush", replacement)
+        self.assertIn("memory dependencies", replacement)
+        self.assertIn("live", replacement)
+        self.assertIn("The d_eff barrier below is kept.", replacement)
 
     def test_reapply_on_candidate_is_refused(self) -> None:
         root = make_tree(self.base)
@@ -412,8 +501,10 @@ class ShaderTests(unittest.TestCase):
 class TruthTests(unittest.TestCase):
     def test_baseline_and_candidate_are_bitwise_equal(self) -> None:
         for triple in (truth.ASSOC_TRAP_NORMAL, truth.ASSOC_TRAP_LARGE):
-            self.assertEqual(truth.f32_bits(truth.baseline_value(*triple)),
-                             truth.f32_bits(truth.candidate_value(*triple)))
+            self.assertEqual(
+                truth.f32_bits(truth.baseline_value(*triple)),
+                truth.f32_bits(truth.candidate_value(*triple)),
+            )
         # Deterministic finite sweep including signs, zeros and small values.
         state = 0x12345678
         for _ in range(600):
@@ -448,6 +539,26 @@ class TruthTests(unittest.TestCase):
         self.assertFalse(result["bitwise_equal"])
         self.assertGreater(result["max_abs_float"], truth.FLOAT_TOLERANCE)
 
+    def test_non_finite_values_rejected_by_both_comparators(self) -> None:
+        cases = [
+            ([0.0, float("nan"), 0.0], [0.0, 0.0, 0.0], 1, 0),
+            ([0.0, 0.0, 0.0], [0.0, float("nan"), 0.0], 0, 1),
+            ([0.0, float("inf"), 0.0], [0.0, float("inf"), 0.0], 1, 1),
+            ([0.0, float("-inf"), 0.0], [0.0, 0.0, 0.0], 1, 0),
+            ([0.0, 0.0, 0.0], [0.0, float("inf"), 0.0], 0, 1),
+            ([0.0, 1e39, 0.0], [0.0, 0.0, 0.0], 1, 0),
+        ]
+        for got, want, got_bad, want_bad in cases:
+            for compare in (truth.compare_raw, truth.parity_metrics):
+                result = compare(got, want)
+                self.assertFalse(result["ok"], (compare.__name__, got, want))
+                self.assertEqual(result["error"], "non_finite")
+                self.assertEqual(result["non_finite_got"], got_bad)
+                self.assertEqual(result["non_finite_want"], want_bad)
+        for bad in (float("nan"), float("inf"), float("-inf"), 1e39):
+            with self.assertRaises(ValueError):
+                truth.to_counts(bad)
+
     def test_color_edges_pass_all_truth_levels(self) -> None:
         fixture = truth.color_edge_fixture()
         d_in, d1, d1_flat = fixture["d_in"], fixture["d1"], fixture["d1_flat"]
@@ -457,16 +568,14 @@ class TruthTests(unittest.TestCase):
         self.assertNotEqual(d1[0::3], d1[2::3])
         want_d_eff = truth.baseline_dir_eff(d_in, d1, d1_flat)
         got_d_eff = truth.candidate_dir_eff(d_in, d1, d1_flat)
-        self.assertEqual([truth.f32_bits(x) for x in got_d_eff],
-                         [truth.f32_bits(x) for x in want_d_eff])
+        self.assertEqual([truth.f32_bits(x) for x in got_d_eff], [truth.f32_bits(x) for x in want_d_eff])
         raw_metrics = truth.compare_raw(got_d_eff, want_d_eff)
         self.assertTrue(raw_metrics["ok"])
         self.assertTrue(raw_metrics["bitwise_equal"])
 
         want_dir = truth.dir_stage_proxy(want_d_eff)
         got_dir = truth.dir_stage_proxy(got_d_eff)
-        self.assertEqual([truth.f32_bits(x) for x in got_dir],
-                         [truth.f32_bits(x) for x in want_dir])
+        self.assertEqual([truth.f32_bits(x) for x in got_dir], [truth.f32_bits(x) for x in want_dir])
 
         want_pixels = truth.pixel_proxy(want_dir)
         got_pixels = truth.pixel_proxy(got_dir)
@@ -484,8 +593,7 @@ class TruthTests(unittest.TestCase):
         want_d_eff = truth.baseline_dir_eff(neutral["d_in"], neutral["d1"], neutral["d1_flat"])
         wrong_d_eff = truth.wrong_channel_dir_eff(neutral["d_in"], neutral["d1"], neutral["d1_flat"])
         # Neutral R=G=B data hides a channel rotation; this is the masking trap.
-        self.assertEqual([truth.f32_bits(x) for x in wrong_d_eff],
-                         [truth.f32_bits(x) for x in want_d_eff])
+        self.assertEqual([truth.f32_bits(x) for x in wrong_d_eff], [truth.f32_bits(x) for x in want_d_eff])
         self.assertTrue(truth.compare_raw(wrong_d_eff, want_d_eff)["ok"])
 
         color = truth.color_edge_fixture()
@@ -559,8 +667,7 @@ class TruthTests(unittest.TestCase):
         fixture = truth.color_edge_fixture()
         first = truth.candidate_dir_eff(fixture["d_in"], fixture["d1"], fixture["d1_flat"])
         second = truth.candidate_dir_eff(fixture["d_in"], fixture["d1"], fixture["d1_flat"])
-        self.assertEqual([truth.f32_bits(x) for x in first],
-                         [truth.f32_bits(x) for x in second])
+        self.assertEqual([truth.f32_bits(x) for x in first], [truth.f32_bits(x) for x in second])
         perturbed = list(first)
         perturbed[0] = truth.f32(first[0] + 1e-6)
         metrics = truth.compare_raw(perturbed, first)

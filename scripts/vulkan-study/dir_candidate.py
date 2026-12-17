@@ -13,15 +13,24 @@ bindings (d_in, d1, d1_flat, inline element count, d_eff) with
 ``SPK_PUSH_spk_dir_eff 3:1``.
 
 The intermediate ``edge_delta`` plane and its internal barrier are removed
-because the fused elementwise kernel writes ``d_eff`` directly and the d1
-producer has already been flushed above; the ``d_eff`` binding/name and the
-barrier after ``d_eff`` are preserved, as are all node boundaries and flushes.
-``neg_one`` becomes unused and is removed.  No other kernel or node changes.
+because the fused elementwise kernel writes a fresh ``d_eff`` plane while the
+producer dispatches stay in normal command order with the engine's per-buffer
+access barriers and live ``BufferRef`` handles.  The adaptive ``node_barrier``
+is not a guaranteed submit/flush (``vulkan_gpu.cpp:1217``), so this removal
+relies on normal dispatch ordering, memory dependencies and active references,
+not on a barrier implying a flush.  The ``d_eff`` identifier and the barrier
+after ``d_eff`` are preserved, as are all ``SPK_NODE`` node boundaries and the
+remaining barriers.  ``neg_one`` becomes unused and is removed.  No other
+kernel or node changes.
 
 The baseline is pinned by LF-normalised SHA-256.  The repository checkout,
-symlinks/junctions, stale baselines, missing or duplicate anchors and partial
-writes are refused; failures leave the source copy byte-identical.  Rollback
-is discarding the external copy and rebuilding it from clean source.
+other git repositories/worktrees (a ``.git`` file or directory in the root or
+an ancestor), symlinks/junctions, stale baselines, missing or duplicate
+anchors and failed writes are refused.  Writes are staged in a temporary file,
+fsynced, verified byte-for-byte and atomically moved into place as the final
+step; a refusal or failure before that final replace leaves the target
+byte-identical.  Rollback is discarding the external copy and rebuilding it
+from clean source.
 """
 
 from __future__ import annotations
@@ -74,9 +83,11 @@ REPLACEMENTS = [
         """        // Step 2: iterate only the spatial residual `d1 - d1_flat` around `d_in`.
         // CR-65D-80D7 candidate: fuse `d_eff = d_in + (d1 - d1_flat)` into one
         // `spk_dir_eff` dispatch, preserving FP32 operand order (subtract then
-        // add).  The intermediate edge plane and its barrier are removed; the
-        // d1/d1_flat producers were already flushed above and the d_eff barrier
-        // below is kept.
+        // add).  The intermediate edge plane and its barrier are removed: the
+        // fused elementwise kernel writes a fresh `d_eff`, relying on normal
+        // dispatch order, the engine's buffer memory dependencies and live
+        // references for the d_in/d1/d1_flat producers; adaptive node_barrier
+        // is not a guaranteed submit/flush.  The d_eff barrier below is kept.
         Image d_eff;
         if (!alloc_like(d_in, d_eff, error)) return false;
         const uint32_t d_eff_n[1] = {uint32_t(d_in.elements())};
@@ -236,12 +247,12 @@ def _validate_candidate(baseline: str, candidate: str) -> dict:
     # immediately by the retained barrier on d_eff.
     dispatch = re.compile(
         r'gpu_->dispatch\("spk_dir_eff",\s*'
-        r'\{gpu::Arg::buf\(d_in\.buf\), gpu::Arg::buf\(d1\.buf\),\s*'
-        r'gpu::Arg::buf\(d1_flat\.buf\), gpu::Arg::inline_bytes\(d_eff_n, 1\),\s*'
-        r'gpu::Arg::buf\(d_eff\.buf\)\},\s*'
-        r'd_in\.elements\(\), error\)\) return false;\s*'
-        r'd1_flat\.buf\.reset\(\);\s*'
-        r'if \(!gpu_->node_barrier\(error\)\) return false;'
+        r"\{gpu::Arg::buf\(d_in\.buf\), gpu::Arg::buf\(d1\.buf\),\s*"
+        r"gpu::Arg::buf\(d1_flat\.buf\), gpu::Arg::inline_bytes\(d_eff_n, 1\),\s*"
+        r"gpu::Arg::buf\(d_eff\.buf\)\},\s*"
+        r"d_in\.elements\(\), error\)\) return false;\s*"
+        r"d1_flat\.buf\.reset\(\);\s*"
+        r"if \(!gpu_->node_barrier\(error\)\) return false;"
     )
     if len(dispatch.findall(candidate)) != 1:
         raise CandidateError("candidate dispatch/barrier shape drifted")
@@ -309,6 +320,15 @@ def _reject_link_components(path: Path, stop: Path | None = None) -> None:
         current = parent
 
 
+def _reject_git_repository(path: Path) -> None:
+    for folder in (path, *path.parents):
+        try:
+            if os.path.lexists(folder / ".git"):
+                raise CandidateError("source copy must not be in a git repository or worktree")
+        except OSError as exc:
+            raise CandidateError("cannot inspect source copy ancestry") from exc
+
+
 def _resolve_root(root: Path) -> Path:
     if not isinstance(root, Path):
         try:
@@ -329,6 +349,7 @@ def _resolve_root(root: Path) -> Path:
     _reject_link_components(raw)
     if not raw.is_dir():
         raise CandidateError("source copy root is not a directory")
+    _reject_git_repository(raw)
     try:
         resolved = raw.resolve(strict=True)
         real = os.path.normcase(os.path.realpath(str(raw)))
@@ -347,6 +368,15 @@ def _resolve_root(root: Path) -> Path:
     ):
         raise CandidateError("source copy must be outside the repository checkout")
     return resolved
+
+
+def _verify_temp_file(path: Path, data: bytes) -> None:
+    try:
+        actual = path.read_bytes()
+    except OSError as exc:
+        raise CandidateError("cannot verify temporary candidate source") from exc
+    if actual != data:
+        raise CandidateError("temporary candidate source verification failed")
 
 
 def _atomic_write(target: Path, data: bytes) -> None:
@@ -369,10 +399,13 @@ def _atomic_write(target: Path, data: bytes) -> None:
                 os.chmod(tmp, mode)
             except OSError:
                 pass
+        _verify_temp_file(tmp, data)
         os.replace(tmp, target)
         tmp = None
     except FileExistsError as exc:
         raise CandidateError("temporary candidate file already exists") from exc
+    except CandidateError:
+        raise
     except OSError as exc:
         raise CandidateError("cannot atomically write candidate source") from exc
     finally:
@@ -391,9 +424,11 @@ def _atomic_write(target: Path, data: bytes) -> None:
 def apply(root: Path) -> dict:
     """Apply the CR-65D-80D7 DIR fusion candidate to an out-of-repo source copy.
 
-    The copy is modified in place and atomically.  On any refusal or failure
-    the copy's target file is left byte-identical to its input.  Rollback is
-    discarding the copy and rebuilding it from clean source.
+    The copy is modified in place and atomically: candidate bytes are written
+    to a temporary file, fsynced, verified before replacement, and moved into
+    place as the final step.  A refusal or failure before that final replace
+    leaves the target byte-identical; no post-replace readback is performed.
+    Rollback is discarding the copy and rebuilding it from clean source.
     """
     resolved = _resolve_root(root)
     target = resolved / TARGET_REL
@@ -415,31 +450,22 @@ def apply(root: Path) -> dict:
         raise CandidateError(f"baseline source drifted: LF SHA-256 {digest} != pinned {BASELINE_LF_SHA256}")
 
     candidate, audit = build_candidate(baseline)
+    counts = _validate_candidate(baseline, candidate)
     data = candidate.encode("utf-8")
     if "\r" in candidate:
         raise CandidateError("generated candidate must use LF line endings only")
-    _atomic_write(target, data)
-    try:
-        readback = target.read_bytes()
-    except OSError as exc:
-        raise CandidateError("cannot read back candidate source") from exc
-    if readback != data:
-        try:
-            _atomic_write(target, raw)
-        except CandidateError:
-            pass
-        raise CandidateError("written candidate source does not match generated bytes")
-
-    return {
+    receipt = {
         "target": TARGET_REL.as_posix(),
         "baseline_lf_sha256": BASELINE_LF_SHA256,
         "candidate_lf_sha256": lf_sha256(candidate),
         "output_sha256": hashlib.sha256(data).hexdigest(),
         "output_bytes": len(data),
         "replacements": audit,
-        "counts": _validate_candidate(baseline, candidate),
+        "counts": counts,
         "rollback": "discard the external copy and rebuild it from clean source",
     }
+    _atomic_write(target, data)
+    return receipt
 
 
 class _ArgumentParser(argparse.ArgumentParser):

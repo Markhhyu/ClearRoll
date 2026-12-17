@@ -12,7 +12,9 @@ Reassociating to ``(d_in + d1) - d1_flat`` is a different FP32 value.
 
 The fixtures and ``dir_stage_proxy`` / ``pixel_proxy`` are offline synthetic
 truth aids for tests; real GPU readback of d_eff, DIR output and final pixels
-is performed by the research measurement owner.
+is performed by the research measurement owner.  The comparisons validate
+finiteness here independently of any GPU readback ``isfinite`` path and reject
+NaN, +/-Inf and non-finite float32 conversions on either side.
 """
 
 from __future__ import annotations
@@ -50,6 +52,21 @@ def f32(value: float) -> float:
 def f32_bits(value: float) -> bytes:
     """Return the four little-endian IEEE-754 binary32 bytes of value."""
     return struct.pack("<f", float(value))
+
+
+def _finite_f32(value: float) -> float | None:
+    """Return a finite binary32 value, or None for NaN/Inf/out-of-range input."""
+    try:
+        raw = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(raw):
+        return None
+    try:
+        rounded = f32(raw)
+    except (OverflowError, struct.error):
+        return None
+    return rounded if math.isfinite(rounded) else None
 
 
 def baseline_value(d_in: float, d1: float, d1_flat: float) -> float:
@@ -123,7 +140,8 @@ def compare_raw(
     """Compare raw float values against the frozen float/outlier thresholds.
 
     ``max_abs_float`` and the >1-code fraction are reported globally and per
-    RGB channel; ``bitwise_equal`` compares binary32 bit patterns.
+    RGB channel; ``bitwise_equal`` compares binary32 bit patterns.  Any
+    non-finite value on either side rejects the comparison.
     """
     if len(got) != len(want):
         return {
@@ -132,8 +150,21 @@ def compare_raw(
             "length_got": len(got),
             "length_want": len(want),
         }
-    g = [f32(x) for x in got]
-    w = [f32(x) for x in want]
+    rounded_got = [_finite_f32(x) for x in got]
+    rounded_want = [_finite_f32(x) for x in want]
+    non_finite_got = sum(v is None for v in rounded_got)
+    non_finite_want = sum(v is None for v in rounded_want)
+    if non_finite_got or non_finite_want:
+        return {
+            "ok": False,
+            "error": "non_finite",
+            "non_finite_got": non_finite_got,
+            "non_finite_want": non_finite_want,
+            "length_got": len(got),
+            "length_want": len(want),
+        }
+    g = [v for v in rounded_got if v is not None]
+    w = [v for v in rounded_want if v is not None]
     diffs = [abs(x - y) for x, y in zip(g, w)]
     limit = count_tol * ONE_CODE
     overs = [d > limit for d in diffs]
@@ -163,12 +194,15 @@ def compare_raw(
 
 
 def to_counts(value: float) -> int:
-    """parity_upstream.py's 16-bit conversion: clip to [0,1], multiply, round half up."""
-    v = f32(value)
-    if math.isnan(v):
-        return 0
+    """parity_upstream.py's 16-bit conversion: clip to [0,1], multiply, round half up.
+
+    Raises ValueError instead of silently masking NaN/Inf/out-of-range values.
+    """
+    v = _finite_f32(value)
+    if v is None:
+        raise ValueError("to_counts requires a finite float32 value")
     clamped = min(max(v, 0.0), 1.0)
-    return int(math.floor(clamped * UINT16_MAX + 0.5))
+    return math.floor(clamped * UINT16_MAX + 0.5)
 
 
 def parity_metrics(
@@ -183,6 +217,7 @@ def parity_metrics(
 
     Both are quantized to 16-bit counts for the >1-code outlier fraction; the
     worst float error is ``|got_count / 65535 - clip(want, 0, 1)|``.
+    Non-finite values on either side reject the comparison.
     """
     if len(got) != len(want):
         return {
@@ -191,15 +226,29 @@ def parity_metrics(
             "length_got": len(got),
             "length_want": len(want),
         }
-    a = [to_counts(x) for x in got]
-    b = [to_counts(x) for x in want]
+    rounded_got = [_finite_f32(x) for x in got]
+    rounded_want = [_finite_f32(x) for x in want]
+    non_finite_got = sum(v is None for v in rounded_got)
+    non_finite_want = sum(v is None for v in rounded_want)
+    if non_finite_got or non_finite_want:
+        return {
+            "ok": False,
+            "error": "non_finite",
+            "non_finite_got": non_finite_got,
+            "non_finite_want": non_finite_want,
+            "length_got": len(got),
+            "length_want": len(want),
+        }
+    g = [v for v in rounded_got if v is not None]
+    w = [v for v in rounded_want if v is not None]
+    a = [to_counts(x) for x in g]
+    b = [to_counts(x) for x in w]
     deltas = [abs(x - y) for x, y in zip(a, b)]
     overs = [d > count_tol for d in deltas]
     count_over = sum(overs)
     fraction = count_over / len(deltas) if deltas else 0.0
     float_deltas = [
-        abs(f32(count / UINT16_MAX) - min(max(f32(value), 0.0), 1.0))
-        for count, value in zip(a, want)
+        abs(f32(count / UINT16_MAX) - min(max(f32(value), 0.0), 1.0)) for count, value in zip(a, w)
     ]
     worst_float = max(float_deltas) if float_deltas else 0.0
     per_channel = {}
@@ -207,8 +256,10 @@ def parity_metrics(
         c_over = sum(1 for d in values if d > count_tol)
         c_frac = c_over / len(values) if values else 0.0
         c_float = max(
-            (abs(f32(a[i] / UINT16_MAX) - min(max(f32(want[i]), 0.0), 1.0))
-             for i in range("RGB".index(name), len(a), 3)),
+            (
+                abs(f32(a[i] / UINT16_MAX) - min(max(f32(w[i]), 0.0), 1.0))
+                for i in range("RGB".index(name), len(a), 3)
+            ),
             default=0.0,
         )
         per_channel[name] = {
@@ -223,7 +274,7 @@ def parity_metrics(
         "max_count_delta": max(deltas) if deltas else 0,
         "outlier_count": count_over,
         "outlier_fraction": fraction,
-        "bitwise_equal": all(f32_bits(x) == f32_bits(y) for x, y in zip(got, want)),
+        "bitwise_equal": all(f32_bits(x) == f32_bits(y) for x, y in zip(g, w)),
         "per_channel": per_channel,
     }
 
