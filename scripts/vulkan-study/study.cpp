@@ -17,6 +17,7 @@ namespace {
 using U = uint32_t;
 constexpr uint64_t timeout = 10'000'000'000;
 constexpr U rounds = 10;
+constexpr U bindingCount = 2;
 
 void require(bool condition, const char* what) {
     if (!condition) throw std::runtime_error(what);
@@ -36,6 +37,26 @@ uint64_t ticks(uint64_t a, uint64_t b, U bits) {
 
 bool fits(uint64_t budget, uint64_t used, uint64_t bytes) { return used < budget && bytes <= budget - used; }
 
+bool pushVariant(U version, U precision) { return version == 4 && precision == 0; }
+
+// Resolve the only two capability skips that belong to the core push path.
+const char* pushReason(bool feature, U maxDescriptors) {
+    if (!feature) return "push_feature";
+    if (maxDescriptors < bindingCount) return "push_limit";
+    return nullptr;
+}
+
+std::string uuidText(const uint8_t* id) {
+    static constexpr char digits[] = "0123456789abcdef";
+    std::string out;
+    out.reserve(2 * VK_UUID_SIZE);
+    for (U i = 0; i < VK_UUID_SIZE; ++i) {
+        out += digits[id[i] >> 4];
+        out += digits[id[i] & 0x0f];
+    }
+    return out;
+}
+
 std::vector<U> words(const std::string& name, size_t limit) {
     std::ifstream f(name, std::ios::binary | std::ios::ate);
     auto n = f.tellg();
@@ -49,6 +70,7 @@ std::vector<U> words(const std::string& name, size_t limit) {
 struct Slot {
     VkCommandBuffer cmd{};
     VkDescriptorSet set{};
+    VkDescriptorBufferInfo info[bindingCount]{};
     float* mapped{};
     uint64_t signal{};
     U frame{};
@@ -56,7 +78,9 @@ struct Slot {
 
 struct Study {
     U api, mode, depth;
-    bool modern, map2, preferCached;
+    bool modern, map2, preferCached, push, requirePush;
+    bool pushFeature{};
+    U maxPushDescriptors{}, descriptorPools{}, descriptorSets{}, pushCalls{}, bindCalls{};
     U hostType{};
     VkInstance instance{};
     VkPhysicalDevice gpu{};
@@ -80,9 +104,9 @@ struct Study {
     Study(const Study&) = delete;
     Study& operator=(const Study&) = delete;
 
-    Study(U version, U precision, U slots, bool cached)
+    Study(U version, U precision, U slots, bool cached, bool pushPath, bool requirePushPath)
         : api(version), mode(precision), depth(slots), modern(api >= 3), map2(api >= 4),
-          preferCached(cached) {}
+          preferCached(cached), push(pushPath), requirePush(requirePushPath) {}
 
     ~Study() {
         if (device) {
@@ -94,13 +118,21 @@ struct Study {
         if (instance) vkDestroyInstance(instance, nullptr);
     }
 
+    // Forced runs must never turn an unavailable path into a successful skip.
+    const char* unavailable(const char* reason) const {
+        if (requirePush) throw std::runtime_error(std::string("required push path unavailable: ") + reason);
+        return reason;
+    }
+
     // Only unsupported capabilities may be skipped. Never recast a runtime error as a fallback.
     const char* open(U index) {
         VK(volkInitialize());
         const U version = VK_MAKE_API_VERSION(0, 1, api, 0);
         U loader = volkGetInstanceVersion();
-        std::cout << "{\"header_version\":" << VK_HEADER_VERSION << ",\"loader\":" << loader;
-        if (loader < version) return "loader";
+        std::cout << "{\"header_version\":" << VK_HEADER_VERSION << ",\"loader\":" << loader
+                  << ",\"api\":" << api << ",\"mode\":" << mode << ",\"depth\":" << depth
+                  << ",\"prefer_cached\":" << preferCached << ",\"map2\":" << map2;
+        if (loader < version) return unavailable("loader");
         VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
         app.apiVersion = version;
         VkInstanceCreateInfo ci{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
@@ -116,8 +148,18 @@ struct Study {
         vkGetPhysicalDeviceProperties(gpu, &props);
         std::cout << ",\"device\":" << std::quoted(props.deviceName) << ",\"type\":" << props.deviceType
                   << ",\"driver\":" << props.driverVersion << ",\"supported\":" << props.apiVersion;
-        if (props.apiVersion < version) return "device_api";
+        if (props.apiVersion < version) return unavailable("device_api");
 
+        VkPhysicalDeviceIDProperties ids{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
+        VkPhysicalDeviceProperties2 identified{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+        identified.pNext = &ids;
+        vkGetPhysicalDeviceProperties2(gpu, &identified);
+        std::cout << ",\"vendor\":" << props.vendorID << ",\"device_id\":" << props.deviceID
+                  << ",\"device_uuid\":" << std::quoted(uuidText(ids.deviceUUID))
+                  << ",\"driver_uuid\":" << std::quoted(uuidText(ids.driverUUID));
+
+        VkPhysicalDeviceVulkan14Features f14{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_4_FEATURES};
+        VkPhysicalDeviceVulkan14Properties p14{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_4_PROPERTIES};
         VkPhysicalDeviceVulkan13Features f13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
         VkPhysicalDeviceVulkan12Features f12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
         VkPhysicalDeviceVulkan11Features f11{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
@@ -125,21 +167,35 @@ struct Study {
         features.pNext = &f11;
         f11.pNext = &f12;
         if (modern) f12.pNext = &f13;
+        if (push) f13.pNext = &f14;
         vkGetPhysicalDeviceFeatures2(gpu, &features);
+        if (push) {
+            VkPhysicalDeviceProperties2 detailed{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+            detailed.pNext = &p14;
+            vkGetPhysicalDeviceProperties2(gpu, &detailed);
+            pushFeature = f14.pushDescriptor != VK_FALSE;
+            maxPushDescriptors = p14.maxPushDescriptors;
+        }
         std::cout << ",\"timeline\":" << f12.timelineSemaphore << ",\"sync2\":" << f13.synchronization2
                   << ",\"storage16\":" << f11.storageBuffer16BitAccess
                   << ",\"arithmetic16\":" << f12.shaderFloat16;
-        if (!f12.timelineSemaphore) return "timeline";
-        if (modern && !f13.synchronization2) return "sync2";
-        if (mode && !f11.storageBuffer16BitAccess) return "storage16";
-        if (mode == 2 && !f12.shaderFloat16) return "arithmetic16";
+        if (push)
+            std::cout << ",\"push_feature\":" << (pushFeature ? 1 : 0)
+                      << ",\"max_push_descriptors\":" << maxPushDescriptors;
+        if (!f12.timelineSemaphore) return unavailable("timeline");
+        if (modern && !f13.synchronization2) return unavailable("sync2");
+        if (mode && !f11.storageBuffer16BitAccess) return unavailable("storage16");
+        if (mode == 2 && !f12.shaderFloat16) return unavailable("arithmetic16");
+        if (push) {
+            if (auto reason = pushReason(pushFeature, maxPushDescriptors)) return unavailable(reason);
+        }
 
         vkGetPhysicalDeviceQueueFamilyProperties(gpu, &n, nullptr);
         std::vector<VkQueueFamilyProperties> families(n);
         vkGetPhysicalDeviceQueueFamilyProperties(gpu, &n, families.data());
         while (family < n && !(families[family].queueFlags & VK_QUEUE_COMPUTE_BIT))
             ++family;
-        if (family == n) return "compute";
+        if (family == n) return unavailable("compute");
         validBits = families[family].timestampValidBits;
 
         VK(vkEnumerateDeviceExtensionProperties(gpu, nullptr, &n, nullptr));
@@ -164,6 +220,12 @@ struct Study {
             f12.pNext = &f13;
             f13.synchronization2 = VK_TRUE;
         }
+        if (push) {
+            // Selectively enable only the 1.4 feature that this experiment needs.
+            f14 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_4_FEATURES};
+            f14.pushDescriptor = VK_TRUE;
+            f13.pNext = &f14;
+        }
         float priority = 1;
         VkDeviceQueueCreateInfo q{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
         q.queueFamilyIndex = family;
@@ -183,6 +245,11 @@ struct Study {
         require(!modern || (vkQueueSubmit2 && vkCmdPipelineBarrier2 && vkCmdWriteTimestamp2),
                 "missing sync2");
         require(!map2 || (vkMapMemory2 && vkUnmapMemory2), "missing core map2");
+        if (push) {
+            require(vkCmdPushDescriptorSet && vkGetDeviceProcAddr(device, "vkCmdPushDescriptorSet"),
+                    "missing core vkCmdPushDescriptorSet");
+            std::cout << ",\"push_entry\":1";
+        }
         return nullptr;
     }
 
@@ -255,11 +322,12 @@ struct Study {
     }
 
     void setup(std::vector<Slot>& slots, U count, const std::string& shader) {
-        VkDescriptorSetLayoutBinding bindings[2]{};
-        for (U i = 0; i < 2; ++i)
+        VkDescriptorSetLayoutBinding bindings[bindingCount]{};
+        for (U i = 0; i < bindingCount; ++i)
             bindings[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
         VkDescriptorSetLayoutCreateInfo si{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-        si.bindingCount = 2;
+        if (push) si.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT;
+        si.bindingCount = bindingCount;
         si.pBindings = bindings;
         VkDescriptorSetLayout sets{};
         VK(vkCreateDescriptorSetLayout(device, &si, nullptr, &sets));
@@ -302,14 +370,17 @@ struct Study {
             cleanup.emplace_back([this] { vkDestroyQueryPool(device, queries, nullptr); });
         }
 
-        VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, depth * 2};
-        VkDescriptorPoolCreateInfo dp{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-        dp.maxSets = depth;
-        dp.poolSizeCount = 1;
-        dp.pPoolSizes = &size;
         VkDescriptorPool pool{};
-        VK(vkCreateDescriptorPool(device, &dp, nullptr, &pool));
-        cleanup.emplace_back([this, pool] { vkDestroyDescriptorPool(device, pool, nullptr); });
+        if (!push) {
+            VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, depth * bindingCount};
+            VkDescriptorPoolCreateInfo dp{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+            dp.maxSets = depth;
+            dp.poolSizeCount = 1;
+            dp.pPoolSizes = &size;
+            VK(vkCreateDescriptorPool(device, &dp, nullptr, &pool));
+            ++descriptorPools;
+            cleanup.emplace_back([this, pool] { vkDestroyDescriptorPool(device, pool, nullptr); });
+        }
         VkCommandPoolCreateInfo cp{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
         cp.queueFamilyIndex = family;
         cp.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
@@ -321,21 +392,26 @@ struct Study {
             ca.commandPool = commands;
             ca.commandBufferCount = 1;
             VK(vkAllocateCommandBuffers(device, &ca, &s.cmd));
-            VkDescriptorSetAllocateInfo da{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-            da.descriptorPool = pool;
-            da.descriptorSetCount = 1;
-            da.pSetLayouts = &sets;
-            VK(vkAllocateDescriptorSets(device, &da, &s.set));
-            VkDescriptorBufferInfo info[] = {{buffer(count * 12, &s.mapped), 0, VK_WHOLE_SIZE},
-                                             {buffer(count * (mode ? 2 : 4), nullptr), 0, VK_WHOLE_SIZE}};
-            for (U i = 0; i < 2; ++i) {
-                VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-                write.dstSet = s.set;
-                write.dstBinding = i;
-                write.descriptorCount = 1;
-                write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-                write.pBufferInfo = &info[i];
-                vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+            if (!push) {
+                VkDescriptorSetAllocateInfo da{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+                da.descriptorPool = pool;
+                da.descriptorSetCount = 1;
+                da.pSetLayouts = &sets;
+                VK(vkAllocateDescriptorSets(device, &da, &s.set));
+                ++descriptorSets;
+            }
+            s.info[0] = {buffer(count * 12, &s.mapped), 0, VK_WHOLE_SIZE};
+            s.info[1] = {buffer(count * (mode ? 2 : 4), nullptr), 0, VK_WHOLE_SIZE};
+            if (!push) {
+                for (U i = 0; i < bindingCount; ++i) {
+                    VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+                    write.dstSet = s.set;
+                    write.dstBinding = i;
+                    write.descriptorCount = 1;
+                    write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+                    write.pBufferInfo = &s.info[i];
+                    vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+                }
             }
         }
     }
@@ -381,7 +457,23 @@ struct Study {
         if (queries) vkCmdResetQueryPool(s.cmd, queries, s.frame * 2, 2);
         stamp(s, 0);
         vkCmdBindPipeline(s.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
-        vkCmdBindDescriptorSets(s.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, &s.set, 0, nullptr);
+        if (push) {
+            VkWriteDescriptorSet writes[bindingCount]{};
+            for (U i = 0; i < bindingCount; ++i) {
+                writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+                writes[i].dstBinding = i;
+                writes[i].descriptorCount = 1;
+                writes[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+                writes[i].pBufferInfo = &s.info[i];
+            }
+            vkCmdPushDescriptorSet(s.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, bindingCount,
+                                   writes);
+            ++pushCalls;
+        } else {
+            vkCmdBindDescriptorSets(s.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, &s.set, 0,
+                                    nullptr);
+            ++bindCalls;
+        }
         for (U pass = 0; pass < 2; ++pass) {
             U pc[] = {n, pass};
             vkCmdPushConstants(s.cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), pc);
@@ -466,9 +558,13 @@ struct Study {
         VK(vkDeviceWaitIdle(device));
         std::cout << ",\"host_type\":" << hostType
                   << ",\"host_flags\":" << memory.memoryTypes[hostType].propertyFlags
-                  << ",\"prefer_cached\":" << preferCached << ",\"frames\":" << rounds
+                  << ",\"frames\":" << rounds
                   << ",\"allocated\":" << allocated << ",\"scratch_bytes\":" << depth * n * (mode ? 2 : 4)
-                  << ",\"heap\":" << scratchHeap << ",\"heap_size\":" << memory.memoryHeaps[scratchHeap].size;
+                  << ",\"heap\":" << scratchHeap << ",\"heap_size\":" << memory.memoryHeaps[scratchHeap].size
+                  << ",\"binding\":" << (push ? "\"push\"" : "\"descriptor_set\"")
+                  << ",\"descriptor_pools\":" << descriptorPools
+                  << ",\"descriptor_sets\":" << descriptorSets
+                  << ",\"push_calls\":" << pushCalls << ",\"bind_calls\":" << bindCalls;
         if (hasBudget)
             std::cout << ",\"budget\":" << budget.heapBudget[scratchHeap]
                       << ",\"usage\":" << budget.heapUsage[scratchHeap];
@@ -504,20 +600,36 @@ int main(int argc, char** argv) try {
     if (argc == 2 && !std::strcmp(argv[1], "--controls")) {
         require(ticks(0xfffffffe, 3, 32) == 5 && ticks(UINT64_MAX, 1, 64) == 2, "timestamp wrap");
         require(fits(20, 15, 5) && !fits(20, 15, 6) && !fits(20, 21, 1), "budget guard");
+        require(pushVariant(4, 0) && !pushVariant(3, 0) && !pushVariant(4, 1), "push variant guard");
+        require(!pushReason(true, bindingCount) &&
+                    !std::strcmp(pushReason(true, 1), "push_limit") &&
+                    !std::strcmp(pushReason(false, 8), "push_feature"),
+                "push capability guard");
         return 0;
     }
-    require(argc == 9, "usage: vk_study MINOR MODE SLOTS DEVICE INPUT SHADER OUTPUT PREFER_CACHED");
+    require(argc >= 9,
+            "usage: vk_study MINOR MODE SLOTS DEVICE INPUT SHADER OUTPUT PREFER_CACHED "
+            "[--push | --require-push]");
     U api = number(argv[1]), mode = number(argv[2]), depth = number(argv[3]);
     require(api >= 2 && api <= 4 && mode <= 2 && (depth == 1 || depth == 2), "invalid experiment");
     require(number(argv[8]) <= 1, "invalid cache preference");
-    Study test(api, mode, depth, number(argv[8]) != 0);
+    bool push = false, requirePush = false;
+    for (int i = 9; i < argc; ++i) {
+        if (!std::strcmp(argv[i], "--push"))
+            push = true;
+        else if (!std::strcmp(argv[i], "--require-push"))
+            push = requirePush = true;
+        else
+            require(false, "invalid option");
+    }
+    require(!push || pushVariant(api, mode), "push descriptor requires Vulkan 1.4 FP32");
+    Study test(api, mode, depth, number(argv[8]) != 0, push, requirePush);
     if (auto reason = test.open(number(argv[4]))) {
         std::cout << ",\"skip\":\"" << reason << "\"}\n";
         return 0;
     }
     test.execute(words(argv[5], 1 << 20), argv[6], argv[7]);
-    std::cout << ",\"api\":" << api << ",\"mode\":" << mode << ",\"depth\":" << depth
-              << ",\"map2\":" << test.map2 << "}\n";
+    std::cout << "}\n";
     return 0;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';

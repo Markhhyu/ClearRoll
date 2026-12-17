@@ -96,6 +96,7 @@
 - 现有产品已合入 [Rust 最低版本](https://github.com/Markhhyu/ClearRoll/pull/327)、[Tauri 与基础库](https://github.com/Markhhyu/ClearRoll/pull/330) 及 [Windows 窗口修复](https://github.com/Markhhyu/ClearRoll/pull/332)。研究线单独带入窗口修复和原生测试，保留各自的 SQLite 版本。
 - 研究桌面默认用 TypeScript 7 原生程序检查三个项目，架构与静态检查仍用 6 的 API。升级 Node 类型、Radix、Knip、uv 和 Python 3.13 对照版本。Windows 三个 Python 环境各通过 222 项，包含原 161 项。
 - GPU 研究使用 Vulkan-Headers 1.4.371 与 C++23。Windows 独显 420 次提交，三档 FP32 逐位相同。存储半精度改变 235,251 个值，运算半精度另有 3,538 个非正对数输入。保留 C++20、FP32 与双档成像基准。
+- `research/vk14-push-80d7` 研究树新增可选 Vulkan 1.4 核心 push descriptor 探针，仅 FP32。默认矩阵和 CI 入口不变；`--push` 显式开启，`--require-push` 强制推送路径及对应 1.4 FP32 对照，不强制其他可选混合精度等分支。作者 DeepSeek、复核 Antigravity、集成 Codex；经首轮编译与证据返修后，2026-12-17 Windows x64 独显完成默认 9 组 42 进程/420 次提交，两种开启形式各 10 组 48 进程/480 次提交，均无跳过。每份完整 FP32 输出 1,916,992 字节，SHA-256 与原三档一致。单机合成诊断不承诺提速，不代替未测硬件与 B5，未启用 Windows 校验层。机器证据索引同次 `report.json` 的 `variants`、`push_comparison` 与 `input_sha256`；分配/绑定计数和复跑方式见[阶段 4 结果](TOOLCHAIN.md#核心推送描述符结果2026-12-17)。
 - 研究桌面采用 ORT Web 1.31.1 和 MediaPipe 0.10.35，保留 WASM、CPU 和原阈值。1.4.0 在两次会话中均尝试外连，已拦截，禁止接入桌面。下一步需在 WebView2 和获准人像样本上验证检测结果及离线行为。详见[技术栈复跑](TOOLCHAIN.md)。
 
 #### 首次五阶段评估 · 2026-12-16
