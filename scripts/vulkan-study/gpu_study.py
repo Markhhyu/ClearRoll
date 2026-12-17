@@ -13,7 +13,7 @@ from fractions import Fraction
 from pathlib import Path
 from statistics import median
 from threading import Timer
-from time import monotonic
+from time import monotonic, sleep
 
 import gpu_timeline
 import raw_study as raw
@@ -398,6 +398,10 @@ def summarize(rows):
 
 
 def paths(args):
+    check(
+        all(not p.is_symlink() and not p.is_junction() for p in (args.out, *args.out.absolute().parents)),
+        "redirected output",
+    )
     builds = {
         k: p.resolve(strict=True) for k, p in zip("ABC", (getattr(args, n) for n in ARMS), strict=True)
     }
@@ -414,6 +418,30 @@ def paths(args):
         "expected eight private copies",
     )
     return builds, files, out
+
+
+@contextmanager
+def scratch(out):
+    # Remove the second input before raw.scratch retries any locked cache files.
+    with raw.scratch(out) as folder:
+        try:
+            yield folder
+        finally:
+            for attempt in range(11):
+                check(
+                    folder.resolve() == folder
+                    and not folder.is_symlink()
+                    and not folder.is_junction()
+                    and folder.parent == out,
+                    "scratch directory changed",
+                )
+                try:
+                    (folder / "other.arw").unlink(missing_ok=True)
+                    break
+                except PermissionError:
+                    if attempt == 10:
+                        raise
+                    sleep(0.25)
 
 
 def identity(builds):
@@ -459,7 +487,7 @@ def run(args):
             audit = {"phase": "preflight", "arm": arm, "exit_code": None}
             state = raw.preflight(out, deadline)
             check(raw.binary(build) == frozen["builds"][arm]["host_sha256"], "host changed")
-            with raw.scratch(out) as folder:
+            with scratch(out) as folder:
                 audit["phase"] = "copy"
                 photos = [folder / "frame.arw", folder / "other.arw"]
                 indices = (group - 1, group % 8)

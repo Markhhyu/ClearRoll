@@ -161,6 +161,26 @@ class Cases(unittest.TestCase):
                 with self.assertRaises(Reject):
                     study.paths(args)
 
+    def test_redirected_output_parent(self):
+        out = Path("redirected") / "run"
+        with (
+            patch.object(Path, "is_junction", autospec=True, side_effect=lambda p: p.name == "redirected"),
+            self.assertRaisesRegex(Reject, "redirected output"),
+        ):
+            study.paths(SimpleNamespace(out=out))
+
+    def test_second_copy_removed_before_cache_cleanup_after_error(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve()
+            folder = root / "run"
+            folder.mkdir()
+            with patch.object(study.raw, "scratch") as fake, self.assertRaises(Reject):
+                fake.return_value.__enter__.return_value = folder
+                with study.scratch(root) as tmp:
+                    (tmp / "other.arw").touch()
+                    raise Reject("injected failure")
+            self.assertFalse((folder / "other.arw").exists())
+
     def test_failure_does_not_disclose_path(self):
         with tempfile.TemporaryDirectory() as d:
             out = Path(d) / "run"

@@ -154,7 +154,7 @@ def _fail(message: str):
 
 
 def _int(value, message: str, minimum: int = 0) -> int:
-    if type(value) is not int or value < minimum:
+    if type(value) is not int or not minimum <= value < (1 << 64):
         _fail(message)
     return value
 
@@ -166,7 +166,7 @@ def _bool(value, message: str) -> bool:
 
 
 def _number(value, message: str):
-    if type(value) not in (int, float) or not math.isfinite(value):
+    if type(value) not in (int, float) or abs(value) > 1e308 or not math.isfinite(value):
         _fail(message)
     return float(value)
 
@@ -220,7 +220,7 @@ def _parse_capability(raw) -> tuple[dict, bool]:
     if status == "unsupported":
         if compute_supported or transfer_supported or not reason:
             _fail("invalid trace capability")
-        if period < 0.0 or capacity < 0:
+        if period <= 0.0:
             _fail("invalid trace capability")
         if queue_family == transfer_family and transfer_bits != queue_bits:
             _fail("invalid trace capability")
@@ -238,13 +238,12 @@ def _parse_capability(raw) -> tuple[dict, bool]:
         elif reason == "timestamp_entry_missing":
             if queue_bits < 36:
                 _fail("invalid trace capability")
-            expected = "queue_timestamp_bits_zero" if transfer_bits == 0 else "timestamp_entry_missing"
-            if transfer_reason != expected:
+            if transfer_reason != "timestamp_entry_missing":
                 _fail("invalid trace capability")
-        elif reason == "queue_family_query_missing":
-            expected = "queue_timestamp_bits_zero" if transfer_bits == 0 else "queue_family_query_missing"
-            if transfer_reason != expected:
-                _fail("invalid trace capability")
+        elif reason == "queue_family_query_missing" and (
+            queue_bits or transfer_bits or transfer_reason != "queue_family_query_missing"
+        ):
+            _fail("invalid trace capability")
         parsed = {
             "supported": False,
             "status": status,
@@ -540,7 +539,7 @@ def read_snapshot(rows, counters, previous, phase):
             if _int(event["i"], "invalid trace event", 0) != index:
                 _fail("trace event index mismatch")
             name = _string(event["name"], "invalid kernel row")
-            if not KERNEL_NAME.match(name):
+            if not KERNEL_NAME.fullmatch(name):
                 _fail("invalid kernel name")
             kernels.append(
                 {
@@ -599,6 +598,8 @@ def read_snapshot(rows, counters, previous, phase):
         else:
             if submit["kind"] not in ("fill", "copy", "readback", "upload", "batch") or xfer_ops == 0:
                 _fail("workload mismatch")
+            if kinds == 1 and submit["kind"] != "batch" and not submit["xfer"][submit["kind"]]["ops"]:
+                _fail("transfer direction mismatch")
 
     # Capability-dependent timestamp presence and query layout.
     for submit in submits:
@@ -660,7 +661,11 @@ def read_snapshot(rows, counters, previous, phase):
         entry["calls"] += 1
         entry["threads"] += kernel["threads"]
     query_total = sum(submit["gpu"]["queries"] for submit in submits if submit["gpu"] is not None)
-    if total_queries < query_total:
+    if (
+        not query_total <= total_queries <= 2 * (total_dispatches + total_submits)
+        or (previous is None and total_queries != query_total)
+        or (not supported and total_queries != 0)
+    ):
         _fail("trace query total mismatch")
 
     if not supported:

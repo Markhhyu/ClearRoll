@@ -7,7 +7,7 @@ from pathlib import Path
 import gpu_nodes
 import gpu_timeline as timeline
 from raw_pairs import Reject
-from test_gpu_trace import make_cal, make_cap, make_counters, make_ker, make_sub, snapshot
+from test_gpu_trace import make_cal, make_cap, make_counters, make_ker, make_sub, make_xfer, snapshot
 
 
 class Controls(unittest.TestCase):
@@ -31,6 +31,57 @@ class Controls(unittest.TestCase):
         self.assertEqual(timeline.union([(3, 8), (1, 4), (2, 3), (10, 16), (16, 16)]), 13)
         with self.assertRaises(Reject):
             timeline.union([(4, 3)])
+
+    def test_copy_drain_shares_the_event_lock_and_logs_after_unlock(self):
+        inc = gpu_nodes.sources()[Path("engine/src/gpu/gpu_trace.inc")]
+        record = inc.split("void copy_to_host(", 1)[1].split("copies_[copy_count_++]", 1)[0]
+        self.assertLess(record.index("std::memcpy"), record.index("lock(pending_mutex_)"))
+        drain = inc.split("void emit_snapshot()", 1)[1].split("lock(pending_mutex_)", 1)[1]
+        locked, unlocked = drain.split("\n        }", 1)
+        for marker in ("kernels.swap", "reads.assign", "copy_count_ = 0"):
+            self.assertIn(marker, locked)
+        self.assertNotIn("fprintf", locked)
+        self.assertIn("CRREAD", unlocked)
+
+    def test_calibration_jitter_can_precede_device_anchor(self):
+        aligned = timeline.correlate(
+            [999, 10, 1001, 10_000_000],
+            make_cal(device_time=1000, host_time=10, available=True),
+            make_cap(queue_valid_bits=64),
+            [make_sub(gpu={"start_tick": 995, "end_tick": 1010})],
+        )
+        self.assertEqual(aligned["status"], "estimated")
+        self.assertEqual(aligned["outside_ns"], 5)
+
+    def test_hit_rejects_unassigned_kernel_and_malformed_copy(self):
+        def run(stages, reads):
+            n = len(stages)
+            before = make_counters(dispatches=1, submits=1)
+            after = make_counters(dispatches=1 + n, submits=2)
+            submit = make_sub(
+                bid=1,
+                dispatches=n,
+                threads=128 * n,
+                mixed=True,
+                xfer=make_xfer(readback={"ops": 1, "bytes": 32}),
+            )
+            events = [
+                submit,
+                *[make_ker(bid=1, name=s + "__spk_mul", qstart=2 * i + 2) for i, s in enumerate(stages)],
+            ]
+            t = timeline.Timeline()
+            t.seq = 1
+            return t.read(
+                snapshot(after, events), after, before, "hit", [3000, 30, 3000, 10_000_000], reads
+            )
+
+        copies = [[2010, 2030, 32]]
+        self.assertEqual(run(["view", "pack"], copies)["cpu"]["copy_ns"], 20)
+        with self.assertRaisesRegex(Reject, "unexpected stage"):
+            run(["view", "pack", "other"], copies)
+        for malformed in ([[1, 2]], [True], [[3, 4, 32, 1]], [[1, 2, True]]):
+            with self.assertRaisesRegex(Reject, "invalid readback record"):
+                run(["view", "pack"], malformed)
 
     def test_scope_follows_recording_not_reused_kernel_name(self):
         cap = {"queue_valid_bits": 36, "period_ns": 2, "supported": True}

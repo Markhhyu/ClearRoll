@@ -23,7 +23,12 @@ def union(intervals):
 def correlate(clock, cal, cap, submits, copies=()):
     # Only compare synchronous compute submits. The end of a transfer's host
     # window is its retirement, which can be much later than GPU completion.
-    check(len(clock) == 4 and all(type(x) is int and x > 0 for x in clock), "invalid clock sample")
+    check(
+        isinstance(clock, (list, tuple))
+        and len(clock) == 4
+        and all(type(x) is int and x > 0 for x in clock),
+        "invalid clock sample",
+    )
     before, counter, after, hz = clock
     check(before <= after, "reversed clock bracket")
     if not cal["available"]:
@@ -51,7 +56,9 @@ def correlate(clock, cal, cap, submits, copies=()):
                 continue
         else:
             modulus = 1 << cap["queue_valid_bits"]
-        start = anchor + (ticks["start_tick"] - cal["device_time"]) % modulus * period
+        half = modulus // 2
+        delta = (ticks["start_tick"] - cal["device_time"] + half) % modulus - half
+        start = anchor + delta * period
         end = start + (ticks["end_tick"] - ticks["start_tick"]) % modulus * period
         outside = max(outside, cpu["start_ns"] - start, end - cpu["end_ns"])
         if s["queue"] == "transfer":
@@ -124,6 +131,7 @@ class Timeline:
         self.seq = 0
         self.queries = 0
         self.capability = None
+        self.calibration = None
         self.end = 0
 
     def read(self, events, counters, previous, phase, clock, reads=()):
@@ -132,7 +140,9 @@ class Timeline:
         check(header["seq"] == self.seq, "snapshot sequence gap")
         if self.capability is None:
             self.capability = trace["capability"]
+            self.calibration = trace["calibration"]
         check(trace["capability"] == self.capability, "capability drift")
+        check(trace["calibration"] == self.calibration, "calibration drift")
         submits = [e for e in events if e["t"] == "sub"]
         check(
             sorted(e["bid"] for e in submits)
@@ -146,6 +156,10 @@ class Timeline:
             self.end = max(e["cpu"]["end_ns"] for e in submits)
         xfers = [s["xfer"]["readback"] for s in submits]
         check(
+            all(type(r) is list and len(r) == 3 and all(type(x) is int for x in r) for r in reads),
+            "invalid readback record",
+        )
+        check(
             len(reads) == sum(x["ops"] for x in xfers)
             and sum(r[2] for r in reads) == sum(x["bytes"] for x in xfers),
             "CPU readback mismatch",
@@ -153,7 +167,7 @@ class Timeline:
         copies = []
         for a, b, n in reads:
             check(
-                all(type(x) is int for x in (a, b, n)) and 0 < a <= b <= clock[0] and n > 0,
+                0 < a <= b <= clock[0] and n > 0,
                 "invalid readback copy",
             )
             copies.append((a, b))
@@ -163,7 +177,7 @@ class Timeline:
             required = {"view", "pack"}
             if phase in ("warm", "switch", "restore"):
                 required |= {"film", "print"}
-            check(set(trace["nodes"]) - {"other"} == required, "unexpected stage path")
+            check(set(trace["nodes"]) == required, "unexpected stage path")
             check(sum(s["xfer"]["readback"]["bytes"] for s in submits) > 0, "no readback")
         if self.capability["supported"]:
             trace["alignment"] = correlate(clock, trace["calibration"], self.capability, submits, copies)

@@ -37,7 +37,11 @@ COPY = """
         std::memcpy(destination, mapped, bytes);
         if (!active_) return;
         const auto end = now_ns();
-        if (copy_count_ == copies_.size()) { set_error("read_capacity"); return; }
+        std::lock_guard<std::mutex> lock(pending_mutex_);
+        if (copy_count_ == copies_.size()) {
+            if (error_.empty()) error_ = "read_capacity";
+            return;
+        }
         copies_[copy_count_++] = {start, end, bytes};
     }
 """
@@ -55,16 +59,14 @@ CLOCK = r"""
             std::fprintf(stderr, "CRCLK [%llu,%lld,%llu,%lld]\n",
                 static_cast<unsigned long long>(before), counter.QuadPart,
                 static_cast<unsigned long long>(after), freq.QuadPart);
-            for (size_t i = 0; i < copy_count_; ++i) {
-                const auto& c = copies_[i];
-                std::fprintf(stderr, "CRREAD [%llu,%llu,%llu]\n",
-                    static_cast<unsigned long long>(c.start),
-                    static_cast<unsigned long long>(c.end),
-                    static_cast<unsigned long long>(c.bytes));
-            }
-            copy_count_ = 0;
         }
-#endif"""
+#endif
+        for (const auto& c : reads) {
+            std::fprintf(stderr, "CRREAD [%llu,%llu,%llu]\n",
+                static_cast<unsigned long long>(c.start),
+                static_cast<unsigned long long>(c.end),
+                static_cast<unsigned long long>(c.bytes));
+        }"""
 
 
 def after(text, anchor, statement):
@@ -110,7 +112,14 @@ def sources():
     inc = inc.replace(
         anchor, 'pending.name = std::string(cr_study::stage) + "__" + trace_safe_name(kernel);'
     )
-    inc = after(inc, "    void emit_snapshot() {", CLOCK)
+    inc = after(inc, "    void emit_snapshot() {", "        std::vector<ReadCopy> reads;")
+    inc = after(
+        inc,
+        "            kernels.swap(pending_kernels_);",
+        "            reads.assign(copies_.begin(), copies_.begin() + copy_count_);\n"
+        "            copy_count_ = 0;",
+    )
+    inc = after(inc, "        const double period = trace_finite(period_ns_);", CLOCK)
     gpu = raw_overlay.SOURCE_REL.parent
     output = {
         raw_overlay.SOURCE_REL: cpp,

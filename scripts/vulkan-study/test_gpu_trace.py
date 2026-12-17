@@ -188,6 +188,43 @@ def base_case():
 
 
 class SnapshotParsingTests(unittest.TestCase):
+    def test_initial_and_unsupported_do_not_allow_phantom_queries(self):
+        counters = make_counters(dispatches=1, submits=1)
+        rows = snapshot(counters, [make_sub(), make_ker()], seq=0)
+        gpu_trace.read_snapshot(rows, counters, None, "initial")
+        rows[0]["totals"]["queries"] += 1
+        with self.assertRaises(raw_pairs.Reject):
+            gpu_trace.read_snapshot(rows, counters, None, "initial")
+        cap = make_cap(
+            status="unsupported",
+            reason="queue_family_query_missing",
+            queue_valid_bits=0,
+            transfer_valid_bits=0,
+            compute_supported=False,
+            transfer_supported=False,
+            transfer_reason="queue_family_query_missing",
+        )
+        previous = make_counters(dispatches=1, submits=1)
+        counters = make_counters(dispatches=2, submits=2)
+        rows = snapshot(counters, [make_sub(gpu=None), make_ker(gpu=None)], cap=cap)
+        gpu_trace.read_snapshot(rows, counters, previous, "warm")
+        rows[0]["totals"]["queries"] = 2
+        with self.assertRaises(raw_pairs.Reject):
+            gpu_trace.read_snapshot(rows, counters, previous, "warm")
+        rows[0]["totals"]["queries"] = 0
+        rows[0]["cap"]["period_ns"] = 0
+        with self.assertRaises(raw_pairs.Reject):
+            gpu_trace.read_snapshot(rows, counters, previous, "warm")
+
+    def test_pure_transfer_direction_must_match_bytes(self):
+        before = make_counters(dispatches=1, submits=1)
+        after = make_counters(dispatches=1, submits=2)
+        sub = make_sub(
+            kind="upload", dispatches=0, threads=0, xfer=make_xfer(readback={"ops": 1, "bytes": 32})
+        )
+        with self.assertRaisesRegex(raw_pairs.Reject, "direction"):
+            gpu_trace.read_snapshot(snapshot(after, [sub]), after, before, "set")
+
     def test_supported_snapshot_reports_separate_domains_and_units(self):
         previous, counters, rows = base_case()
         result = gpu_trace.read_snapshot(rows, counters, previous, "switch")
