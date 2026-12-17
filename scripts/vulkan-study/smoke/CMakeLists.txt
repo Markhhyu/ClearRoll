@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.22)
+project(trace_smoke LANGUAGES C CXX)
+set(STUDY_STANDARD 20)
+add_subdirectory(../../imaging-next study EXCLUDE_FROM_ALL)
+add_executable(trace_smoke smoke.cpp)
+target_compile_features(trace_smoke PRIVATE cxx_std_20)
+target_include_directories(trace_smoke PRIVATE ../../../engine/src ../../../engine/include)
+target_link_libraries(trace_smoke PRIVATE spektralab_engine)
