@@ -534,7 +534,7 @@ class GpuOverlayIndependentTests(unittest.TestCase):
 
     def test_gating_and_raw_overlay_invariants_preserved(self):
         self.assertIn(
-            'research_trace_active_ = research_arm_ == \'C\' && gpu_trace &&\n'
+            "research_trace_active_ = research_arm_ == 'C' && gpu_trace &&\n"
             '                                     std::strcmp(gpu_trace, "1") == 0;',
             self.cpp,
         )

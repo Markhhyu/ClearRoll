@@ -28,7 +28,7 @@ import raw_overlay
 TARGET_REL = raw_overlay.SOURCE_REL.as_posix()
 FINAL_CPP_SHA256 = "10b2e36d664f353a5945ae8a593ad0ecdd3c5ea8d3c99bad861832d710560164"
 FINAL_CPP_BYTES = 163950
-INC_BYTES = 41954
+INC_BYTES = 41775
 
 
 def baseline_text() -> str:
@@ -122,9 +122,7 @@ def make_fixture(base: Path, source: bytes | None = None, inc_bytes: bytes | Non
         (script_dir / "gpu_trace.inc").write_bytes(inc_bytes)
     target = tree / raw_overlay.SOURCE_REL
     target.parent.mkdir(parents=True)
-    target.write_bytes(
-        (ROOT / raw_overlay.SOURCE_REL).read_bytes() if source is None else source
-    )
+    target.write_bytes((ROOT / raw_overlay.SOURCE_REL).read_bytes() if source is None else source)
     return tree
 
 
@@ -221,8 +219,7 @@ class OverlaySourceTests(unittest.TestCase):
         )
         self.assertIn('std::strcmp(gpu_trace, "1") == 0;', self.text)
         self.assertIn("research_trace_.configure(research_trace_active_);", self.text)
-        self.assertIn("if (research_trace_active_) {\n            research_trace_.initialize(",
-                      self.text)
+        self.assertIn("if (research_trace_active_) {\n            research_trace_.initialize(", self.text)
         self.assertIn("bool research_trace_active_ = false;", self.text)
         # Inactive instrument calls are all guarded; query pool creation lives
         # behind GpuTrace::initialize's active check.
@@ -329,8 +326,9 @@ class OverlaySourceTests(unittest.TestCase):
         self.assertIn("query_capacity_exceeded", self.inc)
         self.assertIn("query_results_failed", self.inc)
         self.assertIn("query_unavailable", self.inc)
-        self.assertIn("query_availability_invalid", self.inc)
-        self.assertIn("note_transfer(\"upload\", uint64_t(lut->bytes))", self.text)
+        self.assertIn("if (availability == 0)", self.inc)
+        self.assertNotIn("availability != 1", self.inc)
+        self.assertIn('note_transfer("upload", uint64_t(lut->bytes))', self.text)
         for forbidden in (
             "VK_KHR_push_descriptor",
             "vkCmdPushDescriptorSetKHR",
@@ -380,7 +378,7 @@ class OverlaySourceTests(unittest.TestCase):
         self.assertEqual(self.text[start:end], self.raw[raw_start:raw_end])
         after = self.text.index("std::fflush(stderr);", end - 100)
         self.assertLess(after, self.text.index("research_trace_.emit_snapshot();", after))
-        self.assertIn("std::fflush(stderr);", self.inc[self.inc.index("void emit_snapshot"):])
+        self.assertIn("std::fflush(stderr);", self.inc[self.inc.index("void emit_snapshot") :])
 
     def test_capture_abandon_publish_keeps_adaptation_timing(self):
         finish = brace_block(self.text, "    bool finish_batch(std::string& error) {")
@@ -416,21 +414,35 @@ class OverlaySourceTests(unittest.TestCase):
         with self.assertRaises(gpu_overlay.OverlayError):
             gpu_overlay.validate_output(self.text.replace("emit_snapshot", "x"), self.raw, self.inc)
         with self.assertRaises(gpu_overlay.OverlayError):
-            gpu_overlay.validate_output(self.text, self.raw, self.inc.replace(
-                'std::fprintf(stderr,\n            "CRGPU {\\"t\\":\\"snap\\"', 'std::fprintf(stderr,\n            "X"'))
+            gpu_overlay.validate_output(
+                self.text,
+                self.raw,
+                self.inc.replace(
+                    'std::fprintf(stderr,\n            "CRGPU {\\"t\\":\\"snap\\"',
+                    'std::fprintf(stderr,\n            "X"',
+                ),
+            )
         # An extra queue submit or barrier in the cpp is refused.
         with self.assertRaises(gpu_overlay.OverlayError):
             gpu_overlay.validate_output(
-                self.text.replace("research_trace_.emit_snapshot();",
-                                  "research_trace_.emit_snapshot(); vkQueueWaitIdle(queue_);", 1),
+                self.text.replace(
+                    "research_trace_.emit_snapshot();",
+                    "research_trace_.emit_snapshot(); vkQueueWaitIdle(queue_);",
+                    1,
+                ),
                 self.raw,
                 self.inc,
             )
         # Moving the snapshot call into pool_stats is refused.
         with self.assertRaises(gpu_overlay.OverlayError):
             gpu_overlay.validate_output(
-                self.text.replace("if (research_trace_.active()) research_trace_.emit_snapshot();", "", 1)
-                .replace("        PoolStats out;\n", "        PoolStats out; research_trace_.emit_snapshot();\n", 1),
+                self.text.replace(
+                    "if (research_trace_.active()) research_trace_.emit_snapshot();", "", 1
+                ).replace(
+                    "        PoolStats out;\n",
+                    "        PoolStats out; research_trace_.emit_snapshot();\n",
+                    1,
+                ),
                 self.raw,
                 self.inc,
             )
@@ -472,9 +484,7 @@ class OverlayCliTests(unittest.TestCase):
             inc = (out1 / "src/gpu/gpu_trace.inc").read_bytes()
             self.assertEqual(hashlib.sha256(cpp).hexdigest(), FINAL_CPP_SHA256)
             self.assertEqual(report["files"][0]["sha256"], FINAL_CPP_SHA256)
-            self.assertEqual(
-                report["files"][1]["sha256"], hashlib.sha256(inc).hexdigest()
-            )
+            self.assertEqual(report["files"][1]["sha256"], hashlib.sha256(inc).hexdigest())
             self.assertEqual(inc, (HERE / "gpu_trace.inc").read_bytes())
             # Second run in a new directory produces identical bytes/report.
             out2 = base / "out2"

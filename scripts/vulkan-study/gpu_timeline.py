@@ -20,7 +20,7 @@ def union(intervals):
     return total
 
 
-def correlate(clock, cal, cap, submits):
+def correlate(clock, cal, cap, submits, copies=()):
     # Only compare synchronous compute submits. The end of a transfer's host
     # window is its retirement, which can be much later than GPU completion.
     check(len(clock) == 4 and all(type(x) is int and x > 0 for x in clock), "invalid clock sample")
@@ -35,17 +35,31 @@ def correlate(clock, cal, cap, submits):
     uncertainty = cal["max_deviation_ns"] + (after - before) / 2 + 1e9 / hz + period
     if after - anchor + uncertainty >= modulus * period / 2:
         return {"status": "unavailable", "reason": "ambiguous_epoch"}
-    windows, waits = [], []
+    windows, waits, transfers = [], [], []
+    transfer_complete = True
     outside = 0
     for s in submits:
-        if s["queue"] != "compute" or not s["gpu"]:
+        if s["queue"] == "transfer" and not s["gpu"]:
+            transfer_complete = False
+        if not s["gpu"]:
             continue
         cpu, ticks = s["cpu"], s["gpu"]
+        if s["queue"] == "transfer":
+            modulus = 1 << cap["transfer_valid_bits"]
+            if after - anchor + uncertainty >= modulus * period / 2:
+                transfer_complete = False
+                continue
+        else:
+            modulus = 1 << cap["queue_valid_bits"]
         start = anchor + (ticks["start_tick"] - cal["device_time"]) % modulus * period
         end = start + (ticks["end_tick"] - ticks["start_tick"]) % modulus * period
+        outside = max(outside, cpu["start_ns"] - start, end - cpu["end_ns"])
+        if s["queue"] == "transfer":
+            if s["kind"] == "readback":
+                transfers.append((start, end))
+            continue
         windows.append((start, end))
         waits.append((cpu["end_ns"] - cpu["wait_ns"], cpu["end_ns"]))
-        outside = max(outside, cpu["start_ns"] - start, end - cpu["end_ns"])
     # The calibrated mapping is descriptive. Clock drift beyond the advertised
     # calibration sample and call-boundary jitter remain visible as excursions.
     if outside > uncertainty + 100_000:
@@ -57,6 +71,9 @@ def correlate(clock, cal, cap, submits):
         "compute_ns": union(windows),
         "compute_wait_ns": union(waits),
         "intersection_ns": max(0, union(windows) + union(waits) - union(windows + waits)),
+        "copy_overlap_ns": max(0, union(transfers) + union(copies) - union([*transfers, *copies]))
+        if transfer_complete
+        else None,
         "offset_ns": anchor,
         "age_ns": after - anchor,
     }
@@ -109,7 +126,7 @@ class Timeline:
         self.capability = None
         self.end = 0
 
-    def read(self, events, counters, previous, phase, clock):
+    def read(self, events, counters, previous, phase, clock, reads=()):
         trace = read_snapshot(events, counters, previous, phase)
         header = events[0]
         check(header["seq"] == self.seq, "snapshot sequence gap")
@@ -127,6 +144,20 @@ class Timeline:
         check(all(e["cpu"]["start_ns"] >= self.end for e in submits), "stale CPU window")
         if submits:
             self.end = max(e["cpu"]["end_ns"] for e in submits)
+        xfers = [s["xfer"]["readback"] for s in submits]
+        check(
+            len(reads) == sum(x["ops"] for x in xfers)
+            and sum(r[2] for r in reads) == sum(x["bytes"] for x in xfers),
+            "CPU readback mismatch",
+        )
+        copies = []
+        for a, b, n in reads:
+            check(
+                all(type(x) is int for x in (a, b, n)) and 0 < a <= b <= clock[0] and n > 0,
+                "invalid readback copy",
+            )
+            copies.append((a, b))
+        trace["cpu"]["copy_ns"] = union(copies)
         trace["nodes"] = node_windows(events, self.capability)
         if phase in ("warm", "switch", "restore", "hit", "export"):
             required = {"view", "pack"}
@@ -135,7 +166,7 @@ class Timeline:
             check(set(trace["nodes"]) - {"other"} == required, "unexpected stage path")
             check(sum(s["xfer"]["readback"]["bytes"] for s in submits) > 0, "no readback")
         if self.capability["supported"]:
-            trace["alignment"] = correlate(clock, trace["calibration"], self.capability, submits)
+            trace["alignment"] = correlate(clock, trace["calibration"], self.capability, submits, copies)
         self.seq += 1
         return trace
 
@@ -152,7 +183,10 @@ def report(traces):
     for phase in traces[0]:
         runs = [t[phase] for t in traces]
         entry = result["phases"][phase] = {
-            "cpu": {k: describe([r["cpu"][k] for r in runs]) for k in ("submit_ns", "wait_ns", "span_ns")},
+            "cpu": {
+                k: describe([r["cpu"][k] for r in runs])
+                for k in ("submit_ns", "wait_ns", "span_ns", "copy_ns")
+            },
             "counts": {
                 k: sum(r["counts"]["trace"][k] for r in runs)
                 for k in ("dispatches", "submits", "queries", "threads")
@@ -168,8 +202,11 @@ def report(traces):
                 "gpu_ns": describe([v["gpu_ns"] for v in values]),
                 **{k: sum(v[k] for v in values) for k in ("dispatches", "threads", "groups")},
             }
-        entry["submit_ns"] = describe([r["gpu"]["submits"]["gpu_ns"] for r in runs])
+        for key, field in (("submit_ns", "gpu_ns"), ("overlap_ns", "overlap_ns")):
+            times = [r["gpu"]["submits"][field] for r in runs]
+            entry[key] = describe(times) if None not in times else None
         entry["untimed"] = sum(r["gpu"]["submits"]["untimed"] for r in runs)
+        entry["transfer_submits"] = sum(r["gpu"]["submits"]["transfer"] for r in runs)
         entry["kernels_ns"] = describe([r["gpu"]["kernels"]["total"]["gpu_ns"] for r in runs])
         entry["transfers"] = {}
         for label in ("readback", "upload", "copy", "fill"):
@@ -177,15 +214,21 @@ def report(traces):
             entry["transfers"][label] = {
                 **{k: sum(v[k] for v in values) for k in ("ops", "bytes", "timed_submits")},
                 "pure_ns": describe([v["gpu_ns"] for v in values])
-                if all(v["timed_submits"] for v in values)
+                if all(v["timed_submits"] and v["gpu_ns"] is not None for v in values)
                 else None,
             }
         entry["mixed_submits"] = sum(r["gpu"]["submits"]["mixed"] for r in runs)
         entry["mixed_bytes"] = sum(r["gpu"]["transfers"]["mixed_bytes"] for r in runs)
         aligned = [r["alignment"] for r in runs if r["alignment"]["status"] == "estimated"]
+        entry["alignment_unavailable"] = sorted(
+            {r["alignment"]["reason"] for r in runs if r["alignment"]["status"] != "estimated"}
+        )
         if aligned:
             entry["alignment"] = {
                 "runs": len(aligned),
+                "copy_overlap_ns": describe([v["copy_overlap_ns"] for v in aligned])
+                if all(v["copy_overlap_ns"] is not None for v in aligned)
+                else None,
                 **{
                     k: describe([v[k] for v in aligned])
                     for k in (

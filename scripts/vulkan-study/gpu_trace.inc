@@ -291,7 +291,6 @@ public:
             vkCmdResetQueryPool(command, batch_pool_, 0, kBatchQueryCapacity);
             vkCmdWriteTimestamp(command, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, batch_pool_, 0);
             batch_ts_ = true;
-            total_queries_.fetch_add(1, std::memory_order_relaxed);
         }
     }
 
@@ -306,7 +305,6 @@ public:
                                     batch_pool_, batch_qnext_);
                 pending_has_ts_ = true;
                 pending_q_ = batch_qnext_;
-                total_queries_.fetch_add(1, std::memory_order_relaxed);
             } else {
                 set_error("query_capacity_exceeded");
             }
@@ -323,14 +321,12 @@ public:
         if (pending_started_ && pending_has_ts_) {
             vkCmdWriteTimestamp(command, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                                 batch_pool_, pending_q_ + 1);
-            total_queries_.fetch_add(1, std::memory_order_relaxed);
             pending.has_ts = true;
             pending.q_start = pending_q_;
             pending.q_end = pending_q_ + 1;
             batch_qnext_ += 2;
         }
         batch_kernels_.push_back(std::move(pending));
-        total_dispatches_.fetch_add(1, std::memory_order_relaxed);
         pending_started_ = false;
         pending_has_ts_ = false;
     }
@@ -354,7 +350,6 @@ public:
         if (!active_ || !batch_open_) return;
         if (batch_ts_ && batch_pool_ != VK_NULL_HANDLE) {
             vkCmdWriteTimestamp(command, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, batch_pool_, 1);
-            total_queries_.fetch_add(1, std::memory_order_relaxed);
             batch_query_count_ = batch_qnext_;
         } else {
             batch_query_count_ = 0;
@@ -363,7 +358,8 @@ public:
 
     void batch_abandon() {
         if (!active_) return;
-        if (batch_open_ && !batch_kernels_.empty()) set_error("batch_abandoned");
+        if (batch_open_ && (!batch_kernels_.empty() || batch_xfer_.total_ops()))
+            set_error("batch_abandoned");
         clear_batch();
     }
 
@@ -394,8 +390,7 @@ public:
         event.xfer = batch_xfer_;
         const bool has_xfer = event.xfer.total_ops() > 0;
         event.mixed = (event.dispatches > 0 && has_xfer) ||
-                      (event.xfer.kinds() > 1) ||
-                      (event.dispatches > 0 && batch_xfer_.kinds() > 0);
+                      (event.xfer.kinds() > 1);
         if (event.dispatches > 0) {
             event.kind = "compute";
         } else if (batch_label_ != "batch" && batch_label_ != "compute") {
@@ -453,6 +448,8 @@ public:
 
         {
             std::lock_guard<std::mutex> lock(pending_mutex_);
+            total_dispatches_.fetch_add(event.dispatches, std::memory_order_relaxed);
+            total_queries_.fetch_add(event.queries, std::memory_order_relaxed);
             pending_submits_.push_back(std::move(event));
             for (auto& kernel : kernels) pending_kernels_.push_back(std::move(kernel));
             total_submits_.fetch_add(1, std::memory_order_relaxed);
@@ -484,7 +481,6 @@ public:
             pending.has_ts = true;
             pending.q_start = query;
             pending.q_end = query + 1;
-            total_queries_.fetch_add(1, std::memory_order_relaxed);
         }
     }
 
@@ -494,7 +490,6 @@ public:
         if (!pending.pending || !pending.has_ts) return;
         vkCmdWriteTimestamp(command, VK_PIPELINE_STAGE_TRANSFER_BIT,
                             transfer_pool_, pending.q_end);
-        total_queries_.fetch_add(1, std::memory_order_relaxed);
     }
 
     void transfer_submitted(size_t slot, uint64_t submit_ns, uint64_t start_ns) {
@@ -551,6 +546,8 @@ public:
         }
         {
             std::lock_guard<std::mutex> lock(pending_mutex_);
+            total_dispatches_.fetch_add(event.dispatches, std::memory_order_relaxed);
+            total_queries_.fetch_add(event.queries, std::memory_order_relaxed);
             pending_submits_.push_back(std::move(event));
             total_submits_.fetch_add(1, std::memory_order_relaxed);
         }
@@ -561,6 +558,8 @@ public:
 
     void emit_snapshot() {
         if (!active_) return;
+        if (batch_open_ || deferred_ || transfers_[0].pending || transfers_[1].pending)
+            set_error("unfinished_submission");
         std::vector<SubmitRecord> submits;
         std::vector<KernelRecord> kernels;
         std::string error;
@@ -718,10 +717,6 @@ private:
             const uint64_t availability = packed[size_t(i) * 2 + 1];
             if (availability == 0) {
                 set_error("query_unavailable");
-                return false;
-            }
-            if (availability != 1) {
-                set_error("query_availability_invalid");
                 return false;
             }
             values[i] = packed[size_t(i) * 2];

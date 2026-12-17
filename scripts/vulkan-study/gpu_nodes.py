@@ -28,6 +28,20 @@ struct Scope {
 }
 """
 
+COPY = """
+    struct ReadCopy { uint64_t start, end, bytes; };
+    std::array<ReadCopy, 512> copies_{};
+    size_t copy_count_ = 0;
+    void copy_to_host(void* destination, const void* mapped, size_t bytes) {
+        const auto start = active_ ? now_ns() : 0;
+        std::memcpy(destination, mapped, bytes);
+        if (!active_) return;
+        const auto end = now_ns();
+        if (copy_count_ == copies_.size()) { set_error("read_capacity"); return; }
+        copies_[copy_count_++] = {start, end, bytes};
+    }
+"""
+
 # Bracket the QPC sample with the very same CPU clock used at queue submission.
 # This executes during memory_report and never inside a measured request.
 CLOCK = r"""
@@ -41,6 +55,14 @@ CLOCK = r"""
             std::fprintf(stderr, "CRCLK [%llu,%lld,%llu,%lld]\n",
                 static_cast<unsigned long long>(before), counter.QuadPart,
                 static_cast<unsigned long long>(after), freq.QuadPart);
+            for (size_t i = 0; i < copy_count_; ++i) {
+                const auto& c = copies_[i];
+                std::fprintf(stderr, "CRREAD [%llu,%llu,%llu]\n",
+                    static_cast<unsigned long long>(c.start),
+                    static_cast<unsigned long long>(c.end),
+                    static_cast<unsigned long long>(c.bytes));
+            }
+            copy_count_ = 0;
         }
 #endif"""
 
@@ -78,6 +100,11 @@ def annotate(name, text):
 def sources():
     baseline = raw_overlay.normalize_lf((ROOT / raw_overlay.SOURCE_REL).read_bytes())
     cpp, inc, *_ = gpu_overlay.build_overlay(baseline)
+    for target in ("readback", "dst"):
+        source = f"std::memcpy(static_cast<unsigned char*>({target}) + "
+        check(cpp.count(source) == 1, "readback copy changed")
+        cpp = cpp.replace(source, source.replace("std::memcpy", "research_trace_.copy_to_host"))
+    inc = after(inc, "class GpuTrace {\npublic:", COPY)
     anchor = "pending.name = trace_safe_name(kernel);"
     check(inc.count(anchor) == 1, "kernel recording changed")
     inc = inc.replace(

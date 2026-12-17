@@ -33,7 +33,7 @@ OUTPUT_FILES = ("src/gpu/vulkan_gpu.cpp", "src/gpu/gpu_trace.inc")
 
 # Pinned SHA-256 of gpu_trace.inc (LF bytes) and of the arm C source produced
 # by the pinned raw_overlay.py for baseline 3b8fc0ab9e08047fb6621e52121fd17aa8484ff8.
-INC_SHA256 = "5f424217a7beb1e8ddf50f6a791f43d3eb7d44ebdb43fab653de2e50db3a9be6"
+INC_SHA256 = "e0b8581c3a12d5131c782c48244d20c1bb7b954fd1667bc7386b23b42ece3665"
 RAW_OVERLAY_SHA256 = "85756f2e5ce61df25f15d29d0017ae5f74dbaf05f8c2298333f9a054e0617704"
 
 FORBIDDEN_OUTPUT = (
@@ -704,8 +704,8 @@ def apply_gpu_replacements(raw_text: str) -> tuple[str, list[str]]:
     return _apply_replacements(raw_text)
 
 
-def _read_inc() -> tuple[str, bytes]:
-    path = HERE / INC_NAME
+def _read_inc(root: Path | None = None) -> tuple[str, bytes]:
+    path = (root / "scripts" / "vulkan-study" / INC_NAME) if root is not None else (HERE / INC_NAME)
     try:
         data = path.read_bytes()
     except OSError as exc:
@@ -714,14 +714,14 @@ def _read_inc() -> tuple[str, bytes]:
         text = data.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise OverlayError(f"{INC_NAME} is not valid UTF-8") from exc
-    if "\r" in text:
-        raise OverlayError(f"{INC_NAME} must use LF line endings only")
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
     if not text.endswith("\n"):
         raise OverlayError(f"{INC_NAME} must end with a newline")
-    digest = hashlib.sha256(data).hexdigest()
+    normalized = text.encode("utf-8")
+    digest = hashlib.sha256(normalized).hexdigest()
     if digest != INC_SHA256:
         raise OverlayError(f"{INC_NAME} drifted: SHA-256 {digest} != pinned {INC_SHA256}")
-    return text, data
+    return text, normalized
 
 
 def validate_output(text: str, raw_text: str, inc_text: str) -> None:
@@ -765,13 +765,13 @@ def validate_output(text: str, raw_text: str, inc_text: str) -> None:
     required_inc = (
         "namespace spk::gpu::research {",
         "class GpuTrace {",
-        'vkCmdWriteTimestamp(command, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, batch_pool_, 0);',
-        'vkCmdWriteTimestamp(command, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, batch_pool_, 1);',
+        "vkCmdWriteTimestamp(command, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, batch_pool_, 0);",
+        "vkCmdWriteTimestamp(command, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, batch_pool_, 1);",
         "vkCmdResetQueryPool(command, batch_pool_, 0, kBatchQueryCapacity);",
         "VK_QUERY_RESULT_WITH_AVAILABILITY_BIT",
         "VkDeviceSize(2) * sizeof(uint64_t)",
         "query_unavailable",
-        "query_availability_invalid",
+        "if (availability == 0)",
         "valid_bits_ < 36",
         "transfer_queue_command_reset_unsupported",
         "transfer_host_reset_",
@@ -785,7 +785,7 @@ def validate_output(text: str, raw_text: str, inc_text: str) -> None:
         '"CRGPU {\\"t\\":\\"snap\\"',
         '"CRGPU {\\"t\\":\\"sub\\"',
         '"CRGPU {\\"t\\":\\"ker\\"',
-        'std::fflush(stderr);',
+        "std::fflush(stderr);",
     )
     for token in required_inc:
         if token not in inc_text:
@@ -843,8 +843,9 @@ def validate_output(text: str, raw_text: str, inc_text: str) -> None:
         if forbidden in inc_text:
             raise OverlayError(f"gpu_trace.inc must not perform file or log I/O: {forbidden!r}")
     finish_start = text.index("    bool finish_batch(std::string& error) {")
-    finish_end = text.index("    void adapt_batch_budget(double submit_ms, uint32_t dispatches) {",
-                            finish_start)
+    finish_end = text.index(
+        "    void adapt_batch_budget(double submit_ms, uint32_t dispatches) {", finish_start
+    )
     finish = text[finish_start:finish_end]
     capture_at = finish.index("research_trace_.batch_capture(")
     abandon_at = finish.index("abandon();", capture_at)
@@ -860,7 +861,9 @@ def validate_output(text: str, raw_text: str, inc_text: str) -> None:
     raw_overlay._check_preprocessor_balance(inc_text)
 
 
-def build_overlay(baseline: str) -> tuple[str, str, str, list[str], list[str]]:
+def build_overlay(
+    baseline: str, inc_root: Path | None = None
+) -> tuple[str, str, str, list[str], list[str]]:
     digest = raw_overlay.lf_sha256(baseline)
     if digest != raw_overlay.SOURCE_LF_SHA256:
         raise OverlayError(
@@ -872,7 +875,7 @@ def build_overlay(baseline: str) -> tuple[str, str, str, list[str], list[str]]:
         raise OverlayError(
             f"raw_overlay output drifted: LF SHA-256 {raw_digest} != pinned {RAW_OVERLAY_SHA256}"
         )
-    inc_text, _ = _read_inc()
+    inc_text, _ = _read_inc(inc_root)
     text, audit = apply_gpu_replacements(raw_text)
     validate_output(text, raw_text, inc_text)
     return text, inc_text, raw_digest, raw_audit, audit
@@ -899,6 +902,21 @@ def _inside(path: Path, root: Path) -> bool:
         return False
 
 
+def _has_link_component(path: Path) -> bool:
+    lexical = Path(os.path.abspath(str(path)))
+    current = Path(lexical.anchor)
+    for part in lexical.parts[1:]:
+        current = current / part
+        try:
+            if current.is_symlink():
+                return True
+            if hasattr(current, "is_junction") and current.is_junction():
+                return True
+        except OSError:
+            return True
+    return False
+
+
 def write_overlay(root: Path, output: Path) -> dict:
     root = root.resolve()
     source = root / SOURCE_REL
@@ -908,12 +926,15 @@ def write_overlay(root: Path, output: Path) -> dict:
         baseline = raw_overlay.normalize_lf(source.read_bytes())
     except OSError as exc:
         raise OverlayError("cannot read the baseline source") from exc
-    text, inc_text, raw_digest, raw_audit, audit = build_overlay(baseline)
+    text, inc_text, raw_digest, raw_audit, audit = build_overlay(baseline, inc_root=root)
     cpp_bytes = text.encode("utf-8")
     inc_bytes = inc_text.encode("utf-8")
 
     try:
-        out = output.expanduser().resolve()
+        raw_out = output.expanduser()
+        if _has_link_component(raw_out):
+            raise OverlayError("output path must not traverse directory links")
+        out = raw_out.resolve()
     except OSError as exc:
         raise OverlayError("invalid output directory") from exc
     if _inside(out, root):
@@ -974,16 +995,23 @@ def write_overlay(root: Path, output: Path) -> dict:
             },
         ],
     }
+
+
+class _ArgumentParser(argparse.ArgumentParser):
+    def error(self, message):
+        raise OverlayError("invalid arguments")
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="gpu_overlay.py", description=__doc__)
+    parser = _ArgumentParser(prog="gpu_overlay.py", description=__doc__)
     parser.add_argument(
         "--output",
         required=True,
         type=Path,
         help="new unoccupied external output directory",
     )
-    args = parser.parse_args(argv)
     try:
+        args = parser.parse_args(argv)
         report = write_overlay(REPO_ROOT, args.output)
     except OverlayError as exc:
         print(f"gpu_overlay: {exc}", file=sys.stderr)

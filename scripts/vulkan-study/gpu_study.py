@@ -116,7 +116,7 @@ class Host(raw.StudyHost):
             f.seek(self.log_offset)
             check(
                 not any(
-                    line.startswith((b"CRVK ", b"CRGPU ", b"CRCLK "))
+                    line.startswith((b"CRVK ", b"CRGPU ", b"CRCLK ", b"CRREAD "))
                     for line in f.read(start - self.log_offset).splitlines()
                 ),
                 "hot path logging",
@@ -126,10 +126,14 @@ class Host(raw.StudyHost):
             check(not f.read(1), "oversized snapshot")
         counters, events = markers(data, self.arm)
         clocks = [json.loads(line[6:]) for line in data.splitlines() if line.startswith(b"CRCLK ")]
-        check(len(clocks) == int(self.arm == "B"), "unexpected clock sample")
+        reads = [json.loads(line[7:]) for line in data.splitlines() if line.startswith(b"CRREAD ")]
+        check(
+            len(clocks) == int(self.arm == "B") and (not reads or self.arm == "B"),
+            "unexpected clock sample",
+        )
         if self.arm == "B":
             key = {"photo_open": "open", "photo_first": "warm"}.get(phase, phase)
-            self.traces[phase] = self.timeline.read(events, counters, self.last, key, clocks[0])
+            self.traces[phase] = self.timeline.read(events, counters, self.last, key, clocks[0], reads)
         if counters:
             if self.last:
                 check(all(counters[k] == self.last[k] for k in DEVICE), "changed device")
