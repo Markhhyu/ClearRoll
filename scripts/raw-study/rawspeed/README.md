@@ -144,6 +144,11 @@ rawspeed_probe compare  <file> [--cameras <cameras.xml>] [--threads 1..4]
 
 Python 校验与运行封装见 [probe.py](probe.py)：`validate(row, arm=None)` 在 schema/字段/状态/计时/摘要约束错误时抛 `ValueError`；`run_probe(...)` 强制单行 JSON、schema、无 stderr、输出不含输入路径/文件名。
 
+`validate` 按 C++ 真实状态机收紧语义（不再只查表面字段）：
+
+- 可接受的真实状态：常规匹配；已执行比较的回退（`blockers` 非空且 `reason == blockers[0]`）；未执行比较的回退（`reason` 为 guard 代码如 `non_dng_unconfirmed`，或为 RawSpeed 臂错误如 `camera_table_unavailable` 且该臂确实运行并失败、LibRaw 成功）；非 DNG 单臂 `libraw` 回退与 `rawspeed`/`compare` 拒绝；两臂尺寸不同时 `compare.performed=true`、`pixels_compared=0`、`pixels_equal=false`、`blockers` 含 `pixel_mismatch` 与尺寸差、`reason=pixel_mismatch` 的回退；`libraw_reference_failed` 拒绝并保留 RawSpeed 图像；错图/空文件、硬不支持、ARW6、损坏 DNG、`io_error` 拒绝与 `usage` 错误。
+- 明确拒绝伪造：`match` 必须 `pixels_compared == width*height > 0`、两臂摘要相等且为非全零 64 位小写十六进制并与 `metadata` 的 `bayer_sha256` 一致、`metadata_match=true`、`metadata_mismatches`/`unconfirmed`/`blockers` 全空、guard 为干净 `dng_bayer` 且无 ARW6/错图/硬代码；`fallback` 必须 LibRaw 成功并提供 blocker 或 guard/arm 错误证据；`blockers` 必须恰好等于 `pixel_mismatch`（若像素不等）+ `metadata_mismatches` + `unconfirmed`；错图只能 `rejected/reject` 且不调用库；ARW6 只能 `rejected/fallback_libraw` 且跳过 RawSpeed；硬不支持代码只能不调用库直接 `rejected/reject`；两臂不同尺寸允许 `pixels_compared=0` 但禁止伪造 `pixels_equal=true`；计时、跳过臂、尺寸/方向/元数据摘要和零宽默认值须自洽。
+
 ## 4. 守卫、适配、校验与回退
 
 独立 TIFF/DNG 扫描器（`src/dng_scan.cpp`，全部边界检查）在调用任何库前完成分类：
@@ -165,6 +170,7 @@ Python 校验与运行封装见 [probe.py](probe.py)：`validate(row, arm=None)`
    - `rejected` / `decision=reject`：错图、硬不支持代码（包括 lossy JPEG DNG、非常规 CFA、非法裁切/黑白标签、不支持的 DNG 布局/压缩）在调用任何库前直接拒绝；
    - `failed` / `decision=reject`：双方解码均失败（例如损坏 DNG）；
    - `rejected` / `decision=fallback_libraw`：ARW6 保护、或 RawSpeed 成功但 LibRaw 参考失败（`libraw_reference_failed`，不可确认故不采纳）。
+   - 单臂模式：只有 DNG 常规输入在所选库成功后返回 `ok`；非 DNG RAW 的 `libraw` 单臂返回 `fallback_libraw`（`non_dng_unconfirmed`），`rawspeed` 单臂或 `compare` 两臂均失败时返回 `rejected/reject`（`non_dng_unconfirmed`）。
 7. **原生自检**（`selftest`）：覆盖方向映射、常规/非常规 CFA 判定、CFA 位移、基线一致、像素失配、尺寸/CFA/黑电平/白电平/WB/标定矩阵/方向失配检测、双光源回退、错图拒绝、ARW6 保护与 JSON 契约。
 
 ## 5. 合成测试与实测结果
@@ -172,7 +178,7 @@ Python 校验与运行封装见 [probe.py](probe.py)：`validate(row, arm=None)`
 夹具生成器 [tests/make_fixtures.py](tests/make_fixtures.py)：
 
 - `base_a.dng` / `base_b.dng`：直接调用 `engine/tests/host_smoke.py:write_dng_without_preview`（即 `scripts/vulkan-study/reopen_smoke.py` 的同一生成器、同一 1200×192 尺寸与两组采样：默认 `8000+32x+16y` 与 `45000-28x-12y`）。
-- 其余为本目录本地构造的合成 DNG/TIFF/PNG：Orientation 6；BGGR + BlackLevel 512 + WhiteLevel 4000 + AsShotNeutral(1/2,1,1/4)；ActiveArea(2,2,94,126) + 奇数 DefaultCropOrigin(3,5) + DefaultCropSize(100,72)；2×2 BlackLevel [100,200,300,400] 及其奇数裁切原点变体；双光源 ColorMatrix2；Compression=7 lossy DNG；CFA 非常规布局（0,0,1,2）；PNG；16-bit RGB TIFF；StripOffset 越界损坏 DNG；Sony ARW6 标记（`Make=SONY`, `Model=ILCE-7M5`, Compression=32766, BitsPerSample=14）非 DNG TIFF。
+- 其余为本目录本地构造的合成 DNG/TIFF/PNG：Orientation 6；BGGR + BlackLevel 512 + WhiteLevel 4000 + AsShotNeutral(1/2,1,1/4)；ActiveArea(2,2,94,126) + 奇数 DefaultCropOrigin(3,5) + DefaultCropSize(100,72)；2×2 BlackLevel [100,200,300,400] 及其奇数裁切原点变体；双光源 ColorMatrix2；Compression=7 lossy DNG；CFA 非常规布局（0,0,1,2）；PNG；16-bit RGB TIFF；StripOffset 越界损坏 DNG；空文件（`empty.bin`）；非 DNG 合成 Bayer TIFF（`non_dng.tiff`，带 Make/Model 供 LibRaw 解码以覆盖非 DNG 单臂/对照回退与拒绝）；Sony ARW6 标记（`Make=SONY`, `Model=ILCE-7M5`, Compression=32766, BitsPerSample=14）非 DNG TIFF。
 
 复跑：
 
@@ -189,15 +195,16 @@ python -B scripts/raw-study/rawspeed/tests/test_guards.py ^
 
 输出目录保护与反例（[tests/test_guards.py](tests/test_guards.py)）：`make_fixtures`/`run_tests` 只接受全新或空的工作目录，文件一律独占创建，拒绝非空目录与链接/联接点且不删除旧数据；`build.ps1` 拒绝缺失/位于仓库内/已存在/含 `.rawspeed-out-sentinel`/链接或联接点的 `OutDir`，无默认共享目录，不含 `Remove-Item`，并静态检查 README 无本地绝对路径、Python 脚本无删除调用；同时验证被拒绝目录中的旧文件与哨兵字节保持不变。`build.ps1` 端到端会自动在 `<OutDir>/tests/guards` 运行该套件。
 
-本机实测（2026-12-17 北京时间约 21:11–21:15，证据位于本次显式指定的全新外部 `<OutDir>` 下的 `logs/run_tests.log`、`logs/test_guards.log`、`logs/build-manifest.json`、`logs/selftest.json` 与各阶段日志）：
+本机实测（2026-12-17 北京时间：约 21:11–21:15 在全新外部 `<OutDir>` 从零构建；随后仅收紧 `probe.py`/测试/文档，使用既有 v2 二进制在新建外部输出目录做轻量合成复跑，未重新编译）：
 
-- 全新外部 `OutDir` 从零构建（先写入 `.rawspeed-out-sentinel`；四个上游 clone 均强制检出并校验 533/225/191/257 个跟踪文件、工作区干净；LibRaw 参考副本为全新复制并逐文件校验 12 个 ARW6 叠加文件 SHA）退出 0；`run_tests.py` 87 项 `ok`、0 项 `FAIL`（`PASS synthetic rawspeed probe suite`），`test_guards.py` 27 项 `ok`、0 项 `FAIL`（`PASS build/test guard suite`）。
+- 全新外部 `OutDir` 从零构建（先写入 `.rawspeed-out-sentinel`；四个上游 clone 均强制检出并校验 533/225/191/257 个跟踪文件、工作区干净；LibRaw 参考副本为全新复制并逐文件校验 12 个 ARW6 叠加文件 SHA）退出 0；当前 `run_tests.py`（含收紧校验的新增正反例）在新建外部输出目录复跑 187 项 `ok`、0 项 `FAIL`（`PASS synthetic rawspeed probe suite`），`test_guards.py` 27 项 `ok`、0 项 `FAIL`（`PASS build/test guard suite`）。
 - 构建产物身份：`rawspeed_probe.exe` SHA-256 `3ccfd43008d5416e1dfd95688b4b591d1f655857486f9e5ef1ef75af949c6549`，`cameras.xml` SHA-256 `1c5a6bb79f53160f53d042b8ec6de12b4411e087b3b21fbeaabdc54ca21f88f6`；上游提交与 LibRaw ARW6 叠加文件 SHA 全量见 `<OutDir>/logs/build-manifest.json`（`built_at_utc=2026-12-17T13:15:24Z`）。
 - 1200×192 基线 DNG：RawSpeed 与 LibRaw 有效 Bayer 230,400 像素逐像素零失配、SHA-256 一致、元数据全项一致；`decision=adopt_rawspeed`。`base_a` 摘要 `f2f0056ca6f2691c3fa3c0f30925f8879461f02dab4cbaf8f83e76a557ce02a3`，`base_b` 摘要 `9142570eaad817aaeb80dd256533183efa52a49d20f3b0770b057f3d79e6eda5`。
 - 单臂独立进程（基线段）：RawSpeed `table_ms≈5.4–6.0 ms`（加载 `cameras.xml`），`total_ms≈7.4–8.2 ms`（一次基线对照实例：read 0.160 / table 5.350 / parse 0.032 / unpack 0.144 / adapt 1.686 / total 7.389）；LibRaw `table_ms≈0.07 ms`、`parse_ms≈0.15 ms`、`unpack_ms≈0.45 ms`、`adapt_ms≈1.51 ms`、`total_ms≈2.41 ms`。仅窗口烟测单次，不作统计/性能结论。
 - 适配正例：Orientation 6（128×96→输出 96×128）；黑电平 512/白电平 4000/WB(2,1,4)/BGGR/Orientation 6；ActiveArea+奇数 DefaultCropOrigin 得 `crop=5,7`、100×72、CFA 同步位移；2×2 黑电平 [100,200,300,400] 均 `match/adopt_rawspeed`。
 - 显式回退：奇数裁切原点配 2×2 黑电平 → `fallback_libraw`（`blockers=['black_levels','black_scanner','rawspeed_black_pattern_unaligned']`）。
 - 回退/拒绝正负例：双光源 → `fallback_libraw`（像素一致但 `dng_dual_illuminant_unconfirmed`）；lossy JPEG DNG 与非常规 CFA → 未调用任何库即 `rejected/reject`（`dng_lossy_jpeg_unsupported` / `non_bayer_cfa`）；PNG/RGB TIFF → 未调用任何库即 `rejected/reject`；损坏 DNG → `failed/reject`（两臂错误均代码化）；ARW6 标记 → 跳过 RawSpeed、`rejected/fallback_libraw`、`arw6_unsupported`。
+- 语义校验对齐与反例：`compare a.dng --cameras <缺失文件>` 真实输出 `fallback/fallback_libraw`、`reason=camera_table_unavailable`、`compare.performed=false` 且 RawSpeed 臂失败、LibRaw 成功，`validate` 接受并拒绝清空臂错误/伪造 blocker/缺少 LibRaw 成功的变体；非 DNG `libraw` 单臂返回 `fallback_libraw`（`non_dng_unconfirmed`），`rawspeed` 单臂与 `compare` 返回 `rejected/reject`；两臂尺寸不同形状（`pixels_compared=0`、`pixels_equal=false`、`blockers` 含 `pixel_mismatch` 与尺寸差）通过，伪造 `pixels_equal=true`、缺少 `pixel_mismatch`、`reason` 非首 blocker 被拒；真实 `match` 行把 `pixels_compared` 改为 0、把 `rawspeed_sha256` 改为 64 个 0、使 `unconfirmed` 非空均被 `validate` 抛出 `ValueError`；ARW6 采纳/错图回退/硬不接受/缺失回退证据/非法 `io_error` 与 `usage` 变体均被拒。
 - 输出脱敏：全部运行 stdout/stderr 均不含夹具路径、文件名、`SONY`、`ILCE-7M5`、`SpektraLab test Bayer`、`EXIF` 或像素负载。
 - 输出目录反例：`build.ps1` 拒绝缺失/仓库内/已有哨兵/已有空目录/链接（junction）的 `OutDir` 且旧数据与哨兵字节不变；`make_fixtures.py`/`run_tests.py` 拒绝非空目录与链接/联接点、旧文件保持不变、无删除调用；静态检查 `build.ps1` 无 `Remove-Item` 且无默认 `OutDir`、README 无本地绝对路径。
 
