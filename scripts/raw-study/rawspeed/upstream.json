@@ -1,0 +1,63 @@
+{
+  "schema": 1,
+  "description": "Pinned upstream sources for scripts/raw-study/rawspeed. All temporary clones, builds, caches, logs and outputs live under an explicitly supplied brand-new out directory outside the worktree; build.ps1 never reuses or overwrites an existing one.",
+  "sources": {
+    "rawspeed": {
+      "url": "https://github.com/darktable-org/rawspeed.git",
+      "commit": "fbddb2f4ffdcd55096a70040924372dd3d0483a0",
+      "branch_at_pin": "develop",
+      "license": "LGPL-2.1-or-later (LICENSE)",
+      "role": "native RawSpeed unpack arm",
+      "required_asset": "data/cameras.xml"
+    },
+    "libraw": {
+      "url": "https://github.com/LibRaw/LibRaw.git",
+      "commit": "cf02d66eb5c19d4e46df7aee0582e47a4918509a",
+      "tag": "0.22.3",
+      "license": "LGPL-2.1 / CDDL-1.0 dual (COPYRIGHT, LICENSE.LGPL, LICENSE.CDDL)",
+      "role": "LibRaw reference arm",
+      "product_overlay": {
+        "path": "engine/third_party/libraw-arw6/files",
+        "license": "LGPL-2.1 / CDDL-1.0 (same as LibRaw)",
+        "note": "Tracked third-party ARW6 backport applied to a fresh copy in <OutDir>/deps/libraw-ref so the reference matches the product's fixed LibRaw 0.22.3 tree; no product source is modified."
+      }
+    },
+    "pugixml": {
+      "url": "https://github.com/zeux/pugixml.git",
+      "commit": "c8033ce9d039e7f9d134877c363397b3cfe20816",
+      "tag": "v1.16",
+      "license": "MIT (LICENSE.md)",
+      "role": "required by RawSpeed for cameras.xml parsing",
+      "optional_in_rawspeed": false,
+      "build_choice": "bundled in-tree build via RawSpeed USE_BUNDLED_PUGIXML=ON and PUGIXML_PATH"
+    },
+    "zlib": {
+      "url": "https://github.com/madler/zlib.git",
+      "commit": "51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf",
+      "tag": "v1.3.1",
+      "license": "zlib (LICENSE)",
+      "role": "RawSpeed DNG Deflate decoding (optional)",
+      "optional_in_rawspeed": true,
+      "build_choice": "built standalone as static libzlibstatic.a under <OutDir>/prefix/zlib; RawSpeed built with WITH_ZLIB=ON USE_BUNDLED_ZLIB=OFF"
+    },
+    "libjpeg-turbo": {
+      "url": "https://github.com/libjpeg-turbo/libjpeg-turbo.git",
+      "commit": "7b4993786d856cbccabfc0ed2f923ba000e326cc",
+      "tag": "3.2.1",
+      "license": "IJG License / Modified BSD-3-Clause; SIMD and zlib under zlib License (LICENSE.md, README.ijg)",
+      "role": "RawSpeed option WITH_JPEG for DNG lossy JPEG (compression 7 / 0x884c)",
+      "optional_in_rawspeed": true,
+      "build_choice": "cloned shallow into a separate external directory for license verification only, not built: RawSpeed uses WITH_JPEG=OFF; lossy JPEG DNG is rejected by the DNG guard before libraries run. License is GPL-3.0-compatible (permissive BSD-style/IJG/zlib).",
+      "upstream_pin": "7b4993786d856cbccabfc0ed2f923ba000e326cc"
+    }
+  },
+  "toolchain_observed": {
+    "os": "Windows x64 (MinGW-w64 UCRT POSIX SEH)",
+    "compiler": "g++ (MinGW-W64 x86_64-ucrt-posix-seh) 16.2.0",
+    "cmake": "4.4.4",
+    "ninja": "bundled with WinLibs",
+    "python": "3.15.3",
+    "openmp": "5.2 (libgomp)",
+    "threads_cap": 4
+  }
+}
