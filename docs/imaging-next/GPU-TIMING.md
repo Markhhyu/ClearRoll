@@ -117,6 +117,8 @@ B 的原生计时。单位 ms，每列独立计算 P50 / P95。派发与提交�
 | Windows 本机 | A 和最终 B 各 107 项 CTest 通过，均无跳过。原探针 CTest 1 项、B1 两档回执与 9 项 CTest、设备丢失锁存注入通过。原 1.2/1.3/1.4 × 三档精度 9 组全测，FP32 逐位一致。合成 DNG 强制 8 MiB 暂存分块，三组结果吻合，B/C 换片 50 次派发、12 次提交，导出 4 次派发、7 次提交。实拍采用默认暂存上限 |
 | [Linux 研究 CI](../../.github/workflows/imaging-vulkan.yml) | 自动跑离线套件、原 B1 和 Vulkan 矩阵，保留原强制路径和校验层失败条件。另编译外部 [C++ 合成探针](../../scripts/vulkan-study/smoke/smoke.cpp)，在 lavapipe 核对开关、查询可用性、输出和提交。能力不足时标明跳过，未测路径不能记作通过。CI 不取用实拍、实拍宿主或私有记录 |
 
+[首次 CI](https://github.com/Markhhyu/ClearRoll/actions/runs/50012270701) 的新增合成步骤在未启用时间戳的对照进程即触发 `VUID-VkWriteDescriptorSet-descriptorType-00333`。引擎的 CPU 设备容量探针主动越过 lavapipe 声明的 128 MiB 储存缓冲范围。仅给新增步骤设置已有的 `SPEKTRAFILM_VULKAN_STRICT_LIMITS=1`，遵守声明上限。两次合成派发、数学探针、读回比对和校验层失败判据仍须执行。原矩阵、B1、本机实拍均不改。
+
 未在 Windows 使用 Vulkan 校验层。未触发真实设备丢失，未验证长时压力、取消恢复、桌面画布、Linux 实拍、共享显存或第二设备。没有逐节点中间浮点数组对照和主观画质盲评。
 
 ## 离线复跑
@@ -198,7 +200,7 @@ ctest --test-dir "$run/build" --no-tests=error -j 1 --timeout 180 --output-on-fa
 | 组 | 每组进程 | 构建和开关 | 可以验证的内容 |
 | --- | ---: | --- | --- |
 | A 原版 | 16 | 干净源码，`SPEKTRAFILM_VULKAN_API=1.2` | 无新增计数或查询。验证后端、结果和原始宿主计时，没有派发计数 |
-| B 诊断 | 16 | [诊断覆盖](../../scripts/vulkan-study/gpu_overlay.py)，`CLEARROLL_RESEARCH_ARM=C` 与 `CLEARROLL_GPU_TRACE=1` | 1.2 计数、GPU 查询与 CPU 时间线，B−A 含全部新增测量成本 |
+| B 诊断 | 16 | [节点生成器](../../scripts/vulkan-study/gpu_nodes.py)调用[诊断覆盖](../../scripts/vulkan-study/gpu_overlay.py)，`CLEARROLL_RESEARCH_ARM=C` 与 `CLEARROLL_GPU_TRACE=1` | 1.2 计数、GPU 查询与 CPU 时间线，B−A 含全部新增测量成本 |
 | C 仅计数 | 8 | [上次覆盖](../../scripts/vulkan-study/raw_overlay.py)，仅 `CLEARROLL_RESEARCH_ARM=C` | 每图追加一次，交叉检查 B 的派发、描述符及提交量，无权充当配平的开销对照 |
 
 ## 固定采集方法

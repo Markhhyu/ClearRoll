@@ -72,6 +72,10 @@ jobs:
           if grep -Ei 'validation error|sync-hazard|VUID-' "$RUNNER_TEMP/probe.log"; then exit 1; fi
       - name: Verify isolated GPU timestamps on synthetic Vulkan work
         shell: bash
+        env:
+          # Keep lavapipe inside its advertised SSBO range. The CPU-only
+          # over-limit experiment is unrelated to the timestamp workload.
+          SPEKTRAFILM_VULKAN_STRICT_LIMITS: '1'
         run: |
           source "$UV_PROJECT_ENVIRONMENT/bin/activate"
           root="$RUNNER_TEMP/gpu-trace"
