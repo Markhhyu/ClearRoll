@@ -9,6 +9,15 @@ function desktopMemory(pid) {
 }
 
 export async function measureFullViewTransport(page, photo, pid, timeout, waitForIdle) {
+  await page.evaluate(() => globalThis.__CLEARROLL_TEST__.enableViewportForTest?.(false));
+  try {
+    return await measureWholeFrames(page, photo, pid, timeout, waitForIdle);
+  } finally {
+    await page.evaluate(() => globalThis.__CLEARROLL_TEST__.enableViewportForTest?.(true));
+  }
+}
+
+async function measureWholeFrames(page, photo, pid, timeout, waitForIdle) {
   await page.evaluate(async ({ photo, timeout }) => {
     const bridge = globalThis.__CLEARROLL_TEST__;
     await bridge.waitForHostReady(timeout);

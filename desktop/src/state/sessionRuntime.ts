@@ -9,6 +9,8 @@ import { platform } from '../platform';
 import { t } from '../i18n';
 import { displayCacheKey, forgetDisplayMemoryCache, peekDisplayCache, type DisplayCacheDescriptor } from './displayCache';
 import { frameImages } from './frames';
+import { markRegion, planViewport, publishPrint } from './viewportDetail';
+import { navigationV2 } from './navigationRequests';
 import { renderScheduler } from './renderScheduler';
 import { finishRender, nextRenderTraceId, recordRender } from './telemetry';
 import type { SessionState } from './session';
@@ -75,12 +77,12 @@ export function createSessionRuntime({
   // request, and a compatible full-resolution render follows the live frame.
   let liveDisplayKey: { session: string; key: string } | null = null;
   let pendingLive: { traceId: string; image: HostImage; size: SessionState['nativeSize'] } | null = null;
-  let activeFull: { sid: string; id: string } | null = null;
+  let activeRender: { sid: string; id: string } | null = null;
   function discardPendingPreview(): void {
     pendingLive = null;
-    const token = activeFull;
+    const token = activeRender;
     if (!token) return;
-    activeFull = null;
+    activeRender = null;
     void Promise.resolve(hostPort().cancel?.(token.sid, token.id)).catch(() => {});
   }
 
@@ -106,26 +108,38 @@ export function createSessionRuntime({
     const edge = longEdgeOverride ?? viewLongEdge(s);
     const softProofActive = s.softProof.enabled && !!s.hello?.view_options?.includes('export_intent');
     const renderStarted = performance.now();
-    const token = tier === 'full' ? { sid, id: `preview-${traceId}` } : null;
+    const region = tier === 'full' && frameImages.print &&
+      !sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, bypassFilm) ? planViewport(s) : null;
+    const token = tier === 'full' || navigationV2(s.hello) ? { sid, id: `preview-${traceId}` } : null;
     let image;
     try {
-      activeFull = token;
-      image = await hostPort().renderView(sid, tier, { adjustments: s.sidecar.adjustments, trace_id: traceId,
+      activeRender = token;
+      const render = (tile: typeof region) => hostPort().renderView(sid, tier, { adjustments: s.sidecar.adjustments, trace_id: traceId,
         ...(token ? { progress_id: token.id } : {}),
         process_version: renderProcessVersion(s.sidecar, hostProcessVersions(s)),
-        cache_display_frame: tier === 'full' && cacheKey !== null,
+        cache_display_frame: !tile && tier === 'full' && cacheKey !== null,
+        ...(tile ? { viewport_roi: tile } : {}),
         ...(bypassFilm ? { no_film: true } : {}),
         ...(softProofActive ? { export_intent: true, color_space: s.softProof.targetColorSpace } : {}),
         geometry: s.tool === 'crop' ? GEOMETRY_DEFAULT : canvasGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, bypassFilm),
         source_geometry: sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, bypassFilm) ?? GEOMETRY_DEFAULT,
-        display: s.displaySpace, generation: gen, long_edge: edge,
-        format: softProofActive ? 'rgba8' : viewFormatFor(s, tier, edge) });
+        display: s.displaySpace, generation: gen, long_edge: tile ? 0 : edge,
+        format: tile || softProofActive ? 'rgba8' : viewFormatFor(s, tier, edge) });
+      try {
+        image = await render(region);
+        if (region) markRegion(image, region);
+      } catch (error) {
+        if (!region || activeRender !== token || gen !== renderScheduler.current || get().engineSession !== sid ||
+            (error instanceof Error && 'code' in error && error.code === 'cancelled')) throw error;
+        platform().log('info', 'session: retrying without viewport_roi');
+        image = await render(null);
+      }
     } catch (error) {
-      if (token && activeFull !== token)
-        platform().log('info', `session: full render superseded after ${Math.round(performance.now() - renderStarted)} ms`);
+      if (token && activeRender !== token)
+        platform().log('info', `session: ${tier} render superseded after ${Math.round(performance.now() - renderStarted)} ms`);
       throw error;
     } finally {
-      if (activeFull === token) activeFull = null;
+      if (activeRender === token) activeRender = null;
     }
     const received = performance.now();
     const requestMs = Math.round(received - renderStarted);
@@ -156,7 +170,7 @@ export function createSessionRuntime({
         pendingLive = null;
         if (liveDisplayKey?.session === sid) { forgetDisplayMemoryCache(liveDisplayKey.key); liveDisplayKey = null; }
         forgetDisplayMemoryCache(cameraKey);
-        cacheDisplay(cacheKey, image, s.nativeSize, true);
+        if (!region) cacheDisplay(cacheKey, image, s.nativeSize, true);
       } else {
         // Hold at most one live image during slow I/O. Never repopulate RAM
         // after a full frame replaced it, or after switching photos.
@@ -290,7 +304,7 @@ export function createSessionRuntime({
             detectedSubjectKeys.add(subjectKey);
             if (detectedSubjectKeys.size > 64) detectedSubjectKeys.clear();
           }
-          frameImages.print = r;
+          publishPrint(r, get());
           if (detail) detailedGeneration = gen;
           set({ imageVersion: get().imageVersion + 1, badge: detail ? 'full' : 'preview', status: '', subjectDetecting: false });
           notePrintCommitted(sid, r);
@@ -388,7 +402,7 @@ export function createSessionRuntime({
         finishRender(r, 'stale');
         return;
       }
-      frameImages.print = r;
+      publishPrint(r, get());
       notePrintCommitted(sid, r);
       platform().log('info', `session: full render ${r.width}x${r.height} landed in ${Math.round(performance.now() - t0)} ms`);
       set({ imageVersion: get().imageVersion + 1, badge: 'full' });

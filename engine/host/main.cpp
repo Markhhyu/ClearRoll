@@ -240,6 +240,7 @@ Json m_hello(const Request&) {
     backend.set("math_mode", str(b.at("math_mode").as_string()));
     backend.set("render_core", str(b.at("render_core").as_string()));
     r.set("backend", std::move(backend));
+    caps.set("raw_navigation_v2", Json(raw_navigation_enabled()));
     r.set("capabilities", std::move(caps));
     Json methods = Json::array();
     for (const char* m : {"hello", "ping", "shutdown", "params_schema", "print_lut_catalog", "memory_report",
@@ -262,6 +263,7 @@ Json m_hello(const Request&) {
     // on an older host, the desktop hides the control and keeps the sidecar.
     Json view_options = Json::array(); view_options.push(str("no_film")); view_options.push(str("export_intent"));
     view_options.push(str("optical_dodge_burn"));
+    if (raw_navigation_enabled()) view_options.push(str("viewport_roi"));
     r.set("view_options", std::move(view_options));
     Json frame_options = Json::array(); frame_options.push(str("no-film"));
     frame_options.push(str("instant-card"));
@@ -282,7 +284,18 @@ Json m_hello(const Request&) {
     return r;
 }
 
-Json m_params_schema(const Request&) { g.need_engine(); return parse_json(spk_params_schema(g.engine)); }
+Json m_params_schema(const Request&) {
+    g.need_engine();
+    Json schema = parse_json(spk_params_schema(g.engine));
+    // Transport options are never editable or persisted as film parameters.
+    if (raw_navigation_enabled()) {
+        Json options = Json::object();
+        options.set("viewport_roi", str("render_view.full: {x,y,width,height} native display pixels"));
+        options.set("progress_id", str("open, redecode, thumbnail, render_view: unique string"));
+        schema.set("navigation_options", std::move(options));
+    }
+    return schema;
+}
 Json m_print_lut_catalog(const Request&) { g.need_engine(); return parse_json(spk_print_lut_catalog(g.engine)); }
 
 // RFC-013 §3: pay the per-stock-pair setup (tc_lut contraction, C_max
@@ -570,6 +583,7 @@ Json m_render_view(const Request& q, std::vector<uint8_t>& payload,
     const std::string format = req.proof_long_edge ? "rgba8" : requested_format;
     req.rgba16 = format == "rgba16";
     const std::vector<spkhost::LocalLayer> local_layers = local_layers_or_throw(q.params);
+    bind_viewport(req, q.params, bool(s->pair_source));
     if (req.no_film && (s->pair_source || q.params.has("pair") || q.params.at("params").at("overscan_pair").as_bool()))
         throw HostError{"bad_request", "no_film is unavailable for a half-frame pair"};
     if (s->pair_source) {
@@ -583,6 +597,8 @@ Json m_render_view(const Request& q, std::vector<uint8_t>& payload,
     apply_snapshot(g, s, q.params, req.no_film);
     LocalPassTiming local;
     const auto [subject_layout, subject_source, gpu_local] = prepare_view_local(s, q.params, local_layers, req, local);
+    if (req.viewport.width && (!raw_navigation_enabled() || (!local_layers.empty() && !gpu_local)))
+        throw HostError{"bad_request", "viewport_roi requires GPU display processing"};
     // Check cancellation after subject segmentation so a cancel that arrived
     // during BiRefNet/ISNet aborts immediately before starting Vulkan render.
     g.check_cancelled();
@@ -612,6 +628,7 @@ Json m_render_view(const Request& q, std::vector<uint8_t>& payload,
     img.set("color_space", str(output_space)); img.set("processed", Json(true));
     img.set("geometry", req.geometry);
     Json r = Json::object(); r.set("image", std::move(img));
+    if (req.viewport.width) r.set("viewport_roi", q.params.at("viewport_roi"));
     r.set("tier", str(req.tier)); r.set("print_cached", Json(v.print_cached));
     r.set("process_version", number(int(req.process_version)));
     r.set("generation", q.params.at("generation"));
@@ -1145,7 +1162,8 @@ void reader() {
         }
         if (lane == RpcLane::Probe || lane == RpcLane::Thumbnail) {
             const uint32_t id = q.id;
-            g_cpu_pool->submit(id, std::move(q));
+            const bool priority = lane == RpcLane::Thumbnail && q.params.has("progress_id");
+            g_cpu_pool->submit(id, std::move(q), priority);
             continue;
         }
         {

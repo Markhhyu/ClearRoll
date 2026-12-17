@@ -243,6 +243,13 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
         }
         const auto geometry = prepare_geometry(print.w, print.h, req);
         uint32_t w = geometry.width, h = geometry.height;
+        const auto& roi = req.viewport;
+        if (roi.width && (device_output || req.export_intent || req.proof_long_edge || req.long_edge ||
+                          req.tier != "full" || !roi.height || roi.x >= w || roi.y >= h ||
+                          roi.width > w-roi.x || roi.height > h-roi.y)) {
+            error = "view: viewport outside native display grid";
+            return false;
+        }
         // All request validation precedes any GPU operation.
         Image current=allocate(gpu,print.w,print.h,error);if(!current.valid())return false;
         {
@@ -333,8 +340,8 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
             return true;
         };
         auto quantize_proof = [&](bool count_clipping) -> bool {
-            uint32_t qm[]={w*h,encode_mode,req.proof_bit_depth?req.proof_bit_depth:bits,0,count_clipping?1u:0u};
-            return gpu->dispatch("spk_view_pack",{Arg::buf(current.buf),Arg::inline_bytes(qm,5),Arg::buf(current.buf),Arg::buf(stats)},current.pixels(),error)&&gpu->node_barrier(error);
+            uint32_t qm[7]={w*h,encode_mode,req.proof_bit_depth?req.proof_bit_depth:bits,0,count_clipping?1u:0u};
+            return gpu->dispatch("spk_view_pack",{Arg::buf(current.buf),Arg::inline_bytes(qm,7),Arg::buf(current.buf),Arg::buf(stats)},current.pixels(),error)&&gpu->node_barrier(error);
         };
         auto apply_local = [&]() -> bool {
             if(req.local_layers.empty()||device_output)return true;
@@ -432,6 +439,12 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
             result.moved_pixels=counts[0];result.clipped_pixels=counts[1];result.outside_pixels=counts[2];
             output_channels=4;bits=8;
         }
+        const uint32_t stride = w;
+        if (roi.width) {
+            if (bits == 32 || output_channels != 4) { error="view: viewport requires RGBA"; return false; }
+            w = roi.width;
+            h = roi.height;
+        }
         const auto pack_started = Clock::now();
         result.view_ms += ms(started);
         const size_t bytes=size_t(w)*h*output_channels*(bits/8);
@@ -443,9 +456,9 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
             packed=current.buf;
         }else{
             packed=gpu->alloc(padded_bytes,error);if(!packed)return false;
-            uint32_t pm[]={w*h,encode_mode,bits,output_channels,0};
+            uint32_t pm[]={w*h,encode_mode,bits,output_channels,roi.width,stride,roi.y*stride+roi.x};
             const size_t jobs=output_channels==3?padded_bytes/4:size_t(w)*h;
-            if(!gpu->dispatch("spk_view_pack",{Arg::buf(current.buf),Arg::inline_bytes(pm,5),Arg::buf(packed),Arg::buf(stats)},jobs,error))return false;
+            if(!gpu->dispatch("spk_view_pack",{Arg::buf(current.buf),Arg::inline_bytes(pm,7),Arg::buf(packed),Arg::buf(stats)},jobs,error))return false;
         }
         if(!gpu->flush(error))return false;
         // Only the packed result is needed from here. Drop the final float

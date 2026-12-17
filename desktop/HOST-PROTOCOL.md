@@ -239,6 +239,39 @@ sub-keys are forwarded and rejected by the same validation (`bad_request`), neve
 a pair whose settings omit the keys keeps the pre-WP-3I wire and pixels.
 
 ### Sessions (one per open frame)
+
+#### RAW navigation
+
+Check `hello.capabilities.raw_navigation_v2` before sending the navigation
+extensions. `params_schema.navigation_options` describes the transport fields.
+They stay outside the editable parameter tree and sidecars. Set
+`CLEARROLL_DISABLE_RAW_NAVIGATION_V2=1` before starting the host to suppress
+advertising, disable sensor promotion, and use whole display frames.
+
+- `open`, `thumbnail`, `redecode` and live or full `render_view` accept a unique
+  string `progress_id`. Cancel an open or thumbnail with an empty session and
+  that ID. For editor work use the owning session and ID. The worker rejects
+  queued cancellations and checks running jobs at safe boundaries. Native
+  decoding may finish before a cancellation takes effect. Tagged thumbnails
+  take priority over queued background work.
+- `open` accepts `retain_for_reverse?: boolean`. The host may retain the
+  immutable unpacked Bayer source under its file revision and decode key.
+  It shares the two-entry, 220 MiB prefetch budget. The response includes
+  `prefetch_ms` for lookup and any wait. A hit can report zero decode time
+  even after waiting for the background worker. `redecode` reports
+  `bayer_reused: true` when it promotes the original sensor upload in place.
+- `memory_report.prefetch` adds `in_flight`, `estimated_in_flight_bytes`,
+  `pending`, cumulative `joins`, `wait_ms`, `rejected` and `discarded`.
+  The estimate covers decoded pixels and a clipping mask. Transient decoder
+  allocations, active editor storage and GPU memory are separate.
+- When `hello.view_options` includes `viewport_roi`, a single-image
+  `render_view` with `tier: "full"` and `long_edge: 0` accepts
+  `viewport_roi: {x,y,width,height}`. Coordinates are integers in the final
+  oriented, cropped display grid, with a top-left origin and exclusive end.
+  The region must be nonempty and wholly within the image. The reply echoes
+  the region. Its tightly packed rgba8/rgba16 payload has the region dimensions.
+  A viewport cannot be used for proof, pairs, or CPU local grading. Retry a
+  rejected region as a whole view. Never cache a region as a whole frame.
 | method | params | result |
 |---|---|---|
 | `open` | `{path, decode?: {raw_mode?: "compatible16"\|"headroom", white_balance?: {mode: "as_shot"\|"custom", temperature_k?, tint?}, lens_correction?: boolean, lens_effects?: {distortion?, tca?, vignetting?}, lens_selection?: {camera?, lens, focal_mm?, aperture?}, lens_opcodes?: "ignore"\|"apply", camera_profile?: {source: "embedded"}\|{source: "file", path}, color_calibration?: "decoder"\|"dng-dual", half_size?: boolean, input_color_space_override?: "auto"\|"srgb"\|"display-p3"\|"adobe-rgb"\|"linear-prophoto"}, params?: <full or partial params JSON>}` | `{session: "<sid>", width, height, kind, metadata, params, detected_input, input_profile?: {source: "embedded-icc"\|"assumed-linear-prophoto"\|"assumed-srgb"\|"user-override", profile_name?}, output_color_space, timings_ms: {decode, open}, coupler_scale?: 0…1}` — any other `decode` key is `unsupported`; `input_color_space_override` applies to non-RAW TIFF/PNG/JPEG inputs (default `"auto"` preserves legacy untagged 16-bit TIFF -> linear ProPhoto); `coupler_scale` is the DIR amount the build applied (1 = untrimmed, <1 = the monotone guard trimmed it; see the DIR note below) |

@@ -282,6 +282,10 @@ struct spk_session {
         std::array<float, 4> white{};
         std::array<float, 9> camera_to_output{};
         bool half_size = false;
+        std::array<float, 4> initial_scale{};
+        float initial_exposure = 1;
+        bool initial_headroom = false;
+        bool promotable = false;
         view::ProcessVersion process_version = view::ProcessVersion::Encoded;
         view::BayerChromaMode chroma_mode = view::BayerChromaMode::Off;
         std::vector<uint32_t> clipped_pixels;
@@ -1310,6 +1314,10 @@ spk_session* open_frame(spk_engine* engine, const FrameIn& frame, const char* pa
                 bs.white = bi.white;
                 bs.camera_to_output = bi.camera_to_output;
                 bs.half_size = bi.half_size;
+                bs.initial_scale = bi.scale;
+                bs.initial_exposure = bi.exposure_restore;
+                bs.initial_headroom = bi.headroom;
+                bs.promotable = bi.half_size;
                 bs.process_version = bi.process_version;
                 bs.chroma_mode = bi.chroma_mode;
                 bs.clipped_pixels = session->clipped_pixels;
@@ -2146,8 +2154,8 @@ bool spk::view::render_source(spk_session* session, uint32_t long_edge, const st
     auto packed = gpu->alloc(source.pixels() * 4, error);
     auto stats = gpu->alloc_zeroed(12, error);
     if (!packed || !stats) return false;
-    uint32_t packing[] = {uint32_t(source.pixels()), 4, 8, 4, 0};
-    if (!gpu->dispatch("spk_view_pack", {gpu::Arg::buf(encoded), gpu::Arg::inline_bytes(packing, 5),
+    uint32_t packing[7] = {uint32_t(source.pixels()), 4, 8, 4, 0};
+    if (!gpu->dispatch("spk_view_pack", {gpu::Arg::buf(encoded), gpu::Arg::inline_bytes(packing, 7),
             gpu::Arg::buf(packed), gpu::Arg::buf(stats)}, source.pixels(), error) || !gpu->flush(error)) return false;
     Result next;
     next.post_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
@@ -3982,6 +3990,73 @@ bool spk::view::has_bayer(spk_session* session) {
 #endif
 }
 
+bool spk::view::expand_bayer_clipping(uint32_t width, uint32_t height, int flip, std::vector<uint32_t>& mask) {
+    if (!width || !height) return false;
+    const uint32_t half_width = (width+1)/2;
+    const bool swap = (flip & 4) != 0;
+    std::vector<uint32_t> expanded;
+    if (!mask.empty()) {
+        // collect_clipped_pixels marks complete 2x2 blocks before orientation.
+        // A flipped odd edge leaves the unpaired column/row at the beginning.
+        expanded.assign((size_t(width)*height + 31)/32, 0);
+        const unsigned dx = (flip & (swap ? 2 : 1)) ? width % 2 : 0;
+        const unsigned dy = (flip & (swap ? 1 : 2)) ? height % 2 : 0;
+        for (size_t word = 0; word < mask.size(); ++word) {
+            uint32_t bits = mask[word];
+            for (unsigned bit = 0; bits; ++bit, bits >>= 1) {
+                if (!(bits & 1u)) continue;
+                const size_t i = word*32 + bit;
+                if (2*(i%half_width) < dx || 2*(i/half_width) < dy) return false;
+                const size_t x = 2*(i%half_width)-dx, y = 2*(i/half_width)-dy;
+                if (x+1 >= width || y+1 >= height) return false;
+                for (size_t j : {y*width+x, (y+1)*width+x}) {
+                    expanded[j/32] |= 1u << (j%32);
+                    expanded[(j+1)/32] |= 1u << ((j+1)%32);
+                }
+            }
+        }
+    }
+    mask.swap(expanded);
+    return true;
+}
+
+bool spk::view::promote_bayer(spk_session* session, uint32_t& width, uint32_t& height, std::string& error) {
+#if defined(SPK_VULKAN_BACKEND)
+    if (!session) return false;
+    std::lock_guard<std::mutex> guard(session->lock);
+    const auto& half = session->bayer;
+    if (!half.valid || !half.half_size || !half.promotable || session->residency ||
+        !session->retouch_patches.empty()) return false;
+    auto full = half; // Share the full sensor buffer until the replacement succeeds.
+    full.half_size = full.promotable = false;
+    const bool swap = (half.flip & 4) != 0;
+    full.out_w = swap ? half.src_h : half.src_w;
+    full.out_h = swap ? half.src_w : half.src_h;
+    if (!expand_bayer_clipping(full.out_w, full.out_h, half.flip, full.clipped_pixels)) return false;
+    auto clipped = full.clipped_pixels;
+    auto* gpu = session->engine->gpu;
+    Image replacement;
+    gpu->begin_frame();
+    const bool ok = dispatch_bayer_demosaic(gpu, full, full.initial_scale, full.initial_exposure,
+                                            full.initial_headroom, full.process_version, replacement, error);
+    gpu->end_frame();
+    if (!ok) return false;
+    width = full.out_w;
+    height = full.out_h;
+    session->bayer = std::move(full);
+    session->clipped_pixels = std::move(clipped);
+    session->source = std::move(replacement);
+    session->tiers.clear();
+    session->meter.valid = false;
+    session->scene_latitude.scene_key.clear();
+    session->mask_field.clear();
+    return true;
+#else
+    (void)session; (void)width; (void)height; (void)error;
+    return false;
+#endif
+}
+
 bool spk::view::rebalance_bayer(spk_session* session, const std::array<float, 4>& scale,
                                 float exposure_restore, bool headroom, std::string& error,
                                 ProcessVersion process_version) {
@@ -4005,6 +4080,7 @@ bool spk::view::rebalance_bayer(spk_session* session, const std::array<float, 4>
     gpu->end_frame();
     if (!ok) return false;
     if (replace_source) session->source = std::move(replacement);
+    session->bayer.promotable = false;
     session->bayer.process_version = process_version;
     session->clipped_pixels = session->bayer.clipped_pixels;
     session->tiers.clear();

@@ -88,6 +88,7 @@ export interface ImageInfo {
 }
 
 export interface Capabilities {
+  raw_navigation_v2?: boolean;
   version?: string;
   engine?: string;
   max_mp?: number;
@@ -117,6 +118,7 @@ export interface Capabilities {
  * `render_linear_print`, `export_frame` and `render_proof`.
  */
 export type ViewOption =
+  | 'viewport_roi'
   | 'no_film'
   | 'export_intent'
   | 'optical_dodge_burn'
@@ -260,6 +262,7 @@ export interface SchemaField {
   range?: [number, number];
 }
 export interface ParamsSchema {
+  navigation_options?: { viewport_roi: string; progress_id: string };
   schema_version: number;
   fields: SchemaField[];
 }
@@ -412,6 +415,8 @@ export interface InputProfileInfo {
 }
 
 export interface OpenResult {
+  bayer_reused?: boolean;
+  prefetch_ms?: number;
   session: string;
   /** Photograph process version selected for this session. */
   process_version?: number;
@@ -454,7 +459,9 @@ export interface RenderTrace {
 }
 
 /** Display pixels from the cached print, recipe adjustments and geometry. */
+export interface ViewportROI { x: number; y: number; width: number; height: number }
 export interface RenderViewResult {
+  viewport_roi?: ViewportROI;
   image: ImageInfo;
   tier: Tier;
   generation: number;

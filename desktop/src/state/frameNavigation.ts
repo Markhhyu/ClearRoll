@@ -9,7 +9,7 @@ type Trace = {
   status: 'pending' | 'superseded' | 'selected' | 'failed' | 'reused' | 'cleared';
   selectedMs?: number; developStarted?: number; openCallMs?: number; originalMs?: number;
   saveMs?: number; draftMs?: number; prepareMs?: number; closeMs?: number; queuedMs?: number;
-  staged?: boolean; prefetchHit?: boolean; decodeMs?: number; upgradeMs?: number;
+  staged?: boolean; prefetchHit?: boolean; prefetchMs?: number; bayerReused?: boolean; decodeMs?: number; upgradeMs?: number;
   visibleMs?: number; drawMs?: number; drawSource?: Source;
   engineMs?: number; engineDrawMs?: number;
   zoomMs?: number; detailDrawMs?: number; detailWidth?: number; detailHeight?: number;

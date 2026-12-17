@@ -177,7 +177,10 @@ Windows 上运行 Python 工具时使用 `py -3` 或已确认的虚拟环境解�
 
 ```powershell
 node desktop/scripts/live-verify.mjs --suite raw-navigation --exe $appExe --raw-dir $copies --out build/raw-navigation
+python engine/tests/host_navigation.py --host $hostExe --resources $resources --photo $approvedBayerCopy
 ```
+
+第二阶段用 `getNavigationTrace()` 对照 `prefetchMs`、`bayerReused` 和实际绘制尺寸。测试桥的 `viewportDetail()` 单独读取局部图的坐标和中央统计，`sampleFrameStats()` 仍读取整图预览。套件用 `panTo()` 跨过预读边界再回到中心，要求回访统计相同。整图传输专项用 `enableViewportForTest(false)` 关闭局部读取。宿主脚本省略 `--photo` 时生成旋转且宽高为奇数的 DNG，检查排队取消、预取重定向、Bayer 升级和两种位深的逐字节对照。实拍用支持 GPU Bayer 的独立副本复测。
 
 套件按文件名排序并复制到隔离目录，用序号命名。第一张通过打开卷进入，之后按 19 次右键，每次按 `.` 并等待 1:1。再用连续重复按键返回首张并向前扫到末张，在首张和第 10 张右、左折返。核对第 1、10、20 张回访时的中央区域统计。查看 `report.json` 第一项的 `detail`，对照 `host`、`stops`、`sweep`、`slowestPreview`、`slowestPrint`、`slowestDetail`、`prefetch` 和错误数。每条记录的 `index` 从 0 开始，最慢帧的 `frame` 从 1 开始。仅在本机保存报告，外发前去掉路径等机器信息。
 

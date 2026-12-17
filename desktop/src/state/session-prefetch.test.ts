@@ -6,6 +6,7 @@ import type * as SessionModule from './session';
 
 const fake = vi.hoisted(() => ({
   open: vi.fn(),
+  cancel: vi.fn(async () => true),
   close: vi.fn(async () => {}),
   redecode: vi.fn(),
   renderView: vi.fn(),
@@ -20,6 +21,7 @@ vi.mock('../ports/host', () => ({
   HostCallError: class extends Error { code = 'err'; },
   hostPort: () => ({
     open: fake.open,
+    cancel: fake.cancel,
     close: fake.close,
     redecode: fake.redecode,
     renderView: fake.renderView,
@@ -127,6 +129,45 @@ describe('adjacent photo background prefetch', () => {
     vi.clearAllTimers();
     vi.useRealTimers();
     vi.unstubAllGlobals();
+  });
+
+  function enableNavigation() {
+    const v2 = { ...hello, capabilities: { raw_navigation_v2: true } } as HelloResult;
+    session.sessionStore.setState({ hello: v2, hostState: { phase: 'ready', hello: v2 } });
+  }
+
+  it('warms the reverse neighbour first without waiting for the filmstrip idle delay', async () => {
+    enableNavigation();
+    await session.select('/roll/03.ARW');
+    await vi.advanceTimersByTimeAsync(10);
+    fake.prefetch.mockClear();
+    await session.select('/roll/02.ARW');
+    await vi.advanceTimersByTimeAsync(10);
+    expect(fake.prefetch).toHaveBeenCalledWith([
+      expect.objectContaining({ path: '/roll/01.ARW' }),
+      expect.objectContaining({ path: '/roll/03.ARW' }),
+    ]);
+    expect(fake.renderSource).not.toHaveBeenCalled();
+    expect(fake.renderView).toHaveBeenCalledWith('s1', 'live', expect.objectContaining({ progress_id: expect.any(String) }));
+  });
+
+  it('targets only the superseded open and still releases a late session', async () => {
+    enableNavigation();
+    let finish!: () => void;
+    fake.open.mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({ session: 'late', width: 12, height: 8, metadata: {}, params: {} });
+    }));
+    const first = session.select('/roll/01.ARW');
+    await vi.advanceTimersByTimeAsync(10);
+    const token = fake.open.mock.calls[0]?.[4];
+    expect(token).toMatch(/^navigation-/);
+    const second = session.select('/roll/02.ARW');
+    expect(fake.cancel).toHaveBeenCalledWith('', token);
+    finish();
+    await Promise.all([first, second]);
+    expect(fake.close).toHaveBeenCalledWith('late');
+    expect(session.sessionStore.getState().selection).toBe('/roll/02.ARW');
+    expect(fake.open.mock.calls[1]?.[4]).not.toBe(token);
   });
 
   it('prefetches adjacent N+1 and N-1 neighbors with their sidecar decode options when idle', async () => {

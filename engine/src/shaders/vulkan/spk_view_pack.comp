@@ -53,7 +53,10 @@ void main(){
    return;
  }
  if(i>=m.v[0])return;
- uvec3 v=uvec3(encoded16(3u*i),encoded16(3u*i+1u),encoded16(3u*i+2u));
+ // Keep the output contiguous and address the fully graded source in native pixels.
+ uint srcIndex=i;
+ if(m.v[4]!=0u)srcIndex=m.v[6]+(i/m.v[4])*m.v[5]+i%m.v[4];
+ uvec3 v=uvec3(encoded16(3u*srcIndex),encoded16(3u*srcIndex+1u),encoded16(3u*srcIndex+2u));
  if(m.v[2]==16u){dst.v[2u*i]=v.r|(v.g<<16u);dst.v[2u*i+1u]=v.b|0xffff0000u;}
  else{v=uvec3(to8(v.r),to8(v.g),to8(v.b));dst.v[i]=v.r|(v.g<<8u)|(v.b<<16u)|0xff000000u;}
 }

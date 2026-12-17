@@ -6,6 +6,8 @@
 
 namespace spkhost::app {
 
+bool raw_navigation_enabled();
+
 struct Decoded {
     FloatImage frame;
     Probe probe;
