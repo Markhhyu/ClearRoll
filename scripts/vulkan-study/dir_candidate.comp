@@ -1,0 +1,28 @@
+#version 450
+
+// CR-65D-80D7 research candidate: fused dual-radius DIR residual injection.
+// d_eff = d_in + (d1 - d1_flat), FP32 with fixed operand order (subtract
+// first, then add).  The research wiring copies this file to spk_dir_eff.comp
+// and registers SPK_PUSH_spk_dir_eff 3:1 (5 bindings, binding 3 inline).
+layout(local_size_x = 256) in;
+layout(set = 0, binding = 0, std430) readonly buffer DIn { float value[]; } d_in_data;
+layout(set = 0, binding = 1, std430) readonly buffer D1 { float value[]; } d1_data;
+layout(set = 0, binding = 2, std430) readonly buffer D1Flat { float value[]; } d1_flat_data;
+layout(set = 0, binding = 3, std430) readonly buffer Count { uint value[]; } count_data;
+layout(set = 0, binding = 4, std430) writeonly buffer Output { float value[]; } output_data;
+
+// vulkan_gpu.cpp folds a dispatch past maxComputeWorkGroupCount[0] (65535 on
+// lavapipe and Intel) into rows of workgroups; this is the 1D index it means.
+uint spk_global_index() {
+    return gl_GlobalInvocationID.y * (gl_NumWorkGroups.x * gl_WorkGroupSize.x) + gl_GlobalInvocationID.x;
+}
+
+void main() {
+    uint i = spk_global_index();
+    if (i >= count_data.value[0]) return;
+    // Keep the baseline's two-step arithmetic order: round the difference,
+    // then round the sum.  `precise` forbids reassociation/contraction.
+    precise float delta = d1_data.value[i] - d1_flat_data.value[i];
+    precise float result = d_in_data.value[i] + delta;
+    output_data.value[i] = result;
+}
