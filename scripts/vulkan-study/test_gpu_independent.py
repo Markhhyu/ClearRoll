@@ -319,14 +319,33 @@ class GpuOverlayIndependentTests(unittest.TestCase):
             cls.baseline
         )
 
-    def test_host_query_reset_requires_feature_gate_and_transfer_never_cmd_resets(self):
-        # VUID-vkCmdResetQueryPool-commandBuffer-cmdpool: transfer-only queues cannot
-        # execute vkCmdResetQueryPool.  Host-side vkResetQueryPool is allowed ONLY if
-        # VkPhysicalDeviceVulkan12Features::hostQueryReset is queried and explicitly
-        # enabled for the active trace (VUID-vkResetQueryPool-hostQueryReset-02661),
-        # degrading cleanly when the feature is unavailable.
+    def test_host_query_reset_requires_feature_gate_and_dedicated_transfer_branches(self):
+        # VUID-vkCmdResetQueryPool-commandBuffer-cmdpool: vkCmdResetQueryPool is legal
+        # on compute/graphics queue families (including when transfer_family_ supports
+        # compute/graphics), but ILLEGAL on dedicated transfer-only families.
+        # VUID-vkResetQueryPool-hostQueryReset-02661: host vkResetQueryPool is legal
+        # ONLY after querying and explicitly enabling hostQueryReset = VK_TRUE for the
+        # active trace; otherwise dedicated transfer timestamps must degrade cleanly.
+        batch_begin = brace_block(self.inc, "void batch_begin(")
+        self.assertIn("vkCmdResetQueryPool(", batch_begin)
+        self.assertNotIn("vkResetQueryPool(", batch_begin)
+
+        init_fn = brace_block(self.inc, "void initialize(")
         xfer_begin = brace_block(self.inc, "void transfer_begin(")
-        self.assertNotIn("vkCmdResetQueryPool(", xfer_begin)
+        if "vkCmdResetQueryPool(" in xfer_begin:
+            # Transfer cmd reset is only valid when gated on compute/graphics family flags.
+            self.assertRegex(
+                init_fn,
+                r"VK_QUEUE_COMPUTE_BIT",
+                "initialize() must inspect transfer queue family flags before allowing cmd reset",
+            )
+            self.assertIn("transfer_host_reset_", init_fn)
+            self.assertIn("transfer_host_reset_", xfer_begin)
+            self.assertRegex(
+                xfer_begin,
+                r"if\s*\(\s*transfer_host_reset_\s*\)\s*\{?\s*vkResetQueryPool\(",
+                "dedicated transfer-only branch must use host vkResetQueryPool, never cmd reset",
+            )
         if "vkResetQueryPool(" in self.inc:
             self.assertIn("hostQueryReset", self.cpp)
             self.assertRegex(
@@ -334,25 +353,48 @@ class GpuOverlayIndependentTests(unittest.TestCase):
                 r"hostQueryReset\s*=\s*VK_TRUE",
                 "vkResetQueryPool requires explicitly enabling hostQueryReset = VK_TRUE",
             )
-            init_fn = brace_block(self.inc, "void initialize(")
             self.assertRegex(
                 init_fn,
                 r"host_query_reset|hostQueryReset",
-                "initialize() must check hostQueryReset availability and degrade when absent",
+                "initialize() must gate host reset on hostQueryReset availability",
             )
-        else:
-            self.assertIn("vkCmdResetQueryPool(", self.inc)
+            self.assertIn("transfer_supported_ = false;", init_fn)
 
     def test_query_results_verify_availability_and_never_wait(self):
-        # Every vkGetQueryPoolResults call must request 64-bit results WITH explicit
-        # per-query availability verification, and must never add WAIT_BIT spin-wait.
+        # Query reads (via shared read_queries helper or direct calls) must request
+        # 64-bit results WITH availability, use 2*sizeof(uint64_t) stride, check every
+        # slot for non-zero availability, never pass WAIT_BIT, and serve both compute
+        # and transfer paths.
         calls = re.findall(r"vkGetQueryPoolResults\([^;]*\);", self.inc, flags=re.DOTALL)
-        self.assertGreaterEqual(len(calls), 2)
+        self.assertGreaterEqual(len(calls), 1)
         for call in calls:
             with self.subTest(call=call[:80]):
                 self.assertIn("VK_QUERY_RESULT_64_BIT", call)
                 self.assertIn("VK_QUERY_RESULT_WITH_AVAILABILITY_BIT", call)
                 self.assertNotIn("VK_QUERY_RESULT_WAIT_BIT", call)
+                self.assertRegex(
+                    call,
+                    r"2\s*\)?\s*\*\s*sizeof\s*\(\s*uint64_t\s*\)|sizeof\s*\(\s*uint64_t\s*\)\s*\*\s*2",
+                    "WITH_AVAILABILITY_BIT + 64_BIT requires 2*sizeof(uint64_t) stride",
+                )
+        if "bool read_queries(" in self.inc:
+            helper = brace_block(self.inc, "bool read_queries(")
+            self.assertIn("vkGetQueryPoolResults(", helper)
+            self.assertRegex(
+                helper,
+                r"==\s*0",
+                "read_queries() must reject unavailable (zero) availability slots",
+            )
+            compute_reader = (
+                brace_block(self.inc, "void batch_publish(")
+                if "void batch_publish(" in self.inc
+                else brace_block(self.inc, "void batch_commit(")
+            )
+            xfer_reader = brace_block(self.inc, "void transfer_retired(")
+            self.assertIn("read_queries(", compute_reader)
+            self.assertIn("read_queries(", xfer_reader)
+        else:
+            self.assertGreaterEqual(len(calls), 2)
 
     def test_cpp_rejects_vulkan_illegal_timestamp_valid_bits_1_to_35(self):
         # Vulkan spec section 19.5: timestampValidBits must be 0 or in [36, 64].
@@ -423,11 +465,16 @@ class GpuOverlayIndependentTests(unittest.TestCase):
                 self.assertEqual(self.cpp.count(token), raw_text.count(token))
 
     def test_unsubmitted_or_abandoned_work_not_counted_in_totals(self):
-        # total_dispatches_ must be credited only when batch_commit succeeds, never at
-        # record time in dispatch_end; batch_abandon must also catch abandoned transfers.
+        # total_dispatches_ must be credited only when the batch commits/publishes,
+        # never at record time in dispatch_end; batch_abandon must catch transfer-only
+        # batches too.
         disp_end = brace_block(self.inc, "void dispatch_end(")
         self.assertNotIn("total_dispatches_", disp_end)
-        commit_fn = brace_block(self.inc, "void batch_commit(")
+        commit_fn = (
+            brace_block(self.inc, "void batch_publish(")
+            if "void batch_publish(" in self.inc
+            else brace_block(self.inc, "void batch_commit(")
+        )
         self.assertIn("total_dispatches_", commit_fn)
         abandon_fn = brace_block(self.inc, "void batch_abandon(")
         self.assertIn("batch_xfer_", abandon_fn)
@@ -769,9 +816,10 @@ class GpuTraceIndependentTests(unittest.TestCase):
             gpu_trace.read_snapshot(rows_back, counters, previous, "switch")
 
     def test_concurrent_compute_and_transfer_queues_are_valid_not_falsely_rejected(self):
-        # Compute queue and dedicated transfer queue can overlap in host wall time:
-        # 800 us compute + 800 us transfer inside a 1100 us CPU span is physically valid
-        # and must not fail a naive sum(all_queues) <= cpu_span check.
+        # Compute queue and dedicated transfer queue share the same physical device
+        # clock and can overlap in host wall time: 800 us compute [100k, 900k] +
+        # 800 us transfer [200k, 1000k] inside an 1100 us CPU span has 900 us union
+        # busy span and 700 us overlap, and must not fail a naive sum <= cpu_span check.
         previous = make_counters(dispatches=2, submits=1)
         counters = make_counters(dispatches=3, submits=3)
         comp = make_sub(
@@ -796,13 +844,64 @@ class GpuTraceIndependentTests(unittest.TestCase):
             threads=0,
             xfer=make_xfer(readback={"ops": 1, "bytes": 65536}),
             cpu={"submit_ns": 50_000, "wait_ns": 900_000, "start_ns": 1_100_000, "end_ns": 2_100_000},
-            gpu={"start_tick": 10_000_000, "end_tick": 10_800_000, "queries": 2},
+            gpu={"start_tick": 200_000, "end_tick": 1_000_000, "queries": 2},
         )
         rows = make_snapshot(counters, [comp, ker, xfer])
         result = gpu_trace.read_snapshot(rows, counters, previous, "export")
         self.assertEqual(result["gpu"]["submits"]["compute"], 1)
         self.assertEqual(result["gpu"]["submits"]["transfer"], 1)
+        self.assertAlmostEqual(result["gpu"]["submits"]["gpu_ns"], 900_000.0)
         self.assertAlmostEqual(result["gpu"]["transfers"]["readback"]["gpu_ns"], 800_000.0)
+
+    def test_transfer_degraded_without_host_query_reset_accepted_with_nonzero_bits(self):
+        # A dedicated transfer-only queue may advertise valid timestampValidBits (e.g. 64)
+        # yet degrade transfer_supported=False when hostQueryReset is unavailable.
+        # read_snapshot must accept that valid capability combination with untimed transfer.
+        previous = make_counters(dispatches=2, submits=1)
+        counters = make_counters(dispatches=3, submits=3)
+        cap = make_cap(
+            queue_family=0,
+            queue_valid_bits=64,
+            transfer_family=1,
+            transfer_valid_bits=64,
+            compute_supported=True,
+            transfer_supported=False,
+            transfer_reason="transfer_queue_command_reset_unsupported",
+        )
+        comp = make_sub(
+            bid=0,
+            kind="compute",
+            queue="compute",
+            dispatches=1,
+            threads=128,
+            gpu={"start_tick": 100, "end_tick": 300, "queries": 4},
+        )
+        ker = make_ker(
+            bid=0,
+            threads=128,
+            gpu={"start_tick": 120, "end_tick": 260, "qstart": 2, "qend": 3},
+        )
+        xfer = make_sub(
+            bid=1,
+            kind="readback",
+            queue="transfer",
+            dispatches=0,
+            threads=0,
+            xfer=make_xfer(readback={"ops": 1, "bytes": 65536}),
+            cpu={"submit_ns": 50, "wait_ns": 450, "start_ns": 2200, "end_ns": 2700},
+            gpu=None,
+        )
+        rows = make_snapshot(counters, [comp, ker, xfer], cap=cap)
+        result = gpu_trace.read_snapshot(rows, counters, previous, "export")
+        self.assertTrue(result["capability"]["supported"])
+        self.assertFalse(result["capability"]["transfer_supported"])
+        self.assertEqual(
+            result["capability"]["transfer_reason"],
+            "transfer_queue_command_reset_unsupported",
+        )
+        self.assertEqual(result["gpu"]["submits"]["timed"], 1)
+        self.assertEqual(result["gpu"]["submits"]["untimed"], 1)
+        self.assertEqual(result["gpu"]["transfers"]["readback"]["bytes"], 65536)
 
     def test_rejects_query_total_mismatch_zero_op_bytes_and_empty_kernel(self):
         previous, counters, rows = valid_render_case(valid_bits=64)
