@@ -33,7 +33,7 @@ OUTPUT_FILES = ("src/gpu/vulkan_gpu.cpp", "src/gpu/gpu_trace.inc")
 
 # Pinned SHA-256 of gpu_trace.inc (LF bytes) and of the arm C source produced
 # by the pinned raw_overlay.py for baseline 3b8fc0ab9e08047fb6621e52121fd17aa8484ff8.
-INC_SHA256 = "ca8ac976dd54113d23184ebfa6b942d646c6908eef45eacecb17326816a935ba"
+INC_SHA256 = "5f424217a7beb1e8ddf50f6a791f43d3eb7d44ebdb43fab653de2e50db3a9be6"
 RAW_OVERLAY_SHA256 = "85756f2e5ce61df25f15d29d0017ae5f74dbaf05f8c2298333f9a054e0617704"
 
 FORBIDDEN_OUTPUT = (
@@ -101,12 +101,15 @@ namespace spk::gpu {
 """,
         r"""        // The Vulkan spec requires a device that exposes
         // VK_KHR_portability_subset to have it enabled.  The active GPU trace
-        // may also enable VK_EXT_calibrated_timestamps for host/device clock
-        // calibration; inactive runs request exactly the original extensions.
+        // may also enable VK_KHR_calibrated_timestamps or
+        // VK_EXT_calibrated_timestamps for host/device clock calibration;
+        // inactive runs request exactly the original extensions.
         const char* portability_subset = "VK_KHR_portability_subset";
         std::vector<const char*> research_device_extensions;
-        bool research_calibrated_extension = false;
+        uint32_t research_calibrated_api = 0;
         {
+            bool research_has_khr_calibration = false;
+            bool research_has_ext_calibration = false;
             uint32_t n_ext = 0;
             if (vkEnumerateDeviceExtensionProperties(physical_, nullptr, &n_ext, nullptr) == VK_SUCCESS && n_ext) {
                 std::vector<VkExtensionProperties> ext(n_ext);
@@ -114,21 +117,65 @@ namespace spk::gpu {
                     for (const auto& e : ext) {
                         if (std::strcmp(e.extensionName, portability_subset) == 0)
                             research_device_extensions.push_back(portability_subset);
+#if defined(VK_KHR_calibrated_timestamps)
+                        if (std::strcmp(e.extensionName, "VK_KHR_calibrated_timestamps") == 0)
+                            research_has_khr_calibration = true;
+#endif
 #if defined(VK_EXT_calibrated_timestamps)
-                        if (research_trace_active_ &&
-                            std::strcmp(e.extensionName, "VK_EXT_calibrated_timestamps") == 0) {
-                            research_device_extensions.push_back("VK_EXT_calibrated_timestamps");
-                            research_calibrated_extension = true;
-                        }
+                        if (std::strcmp(e.extensionName, "VK_EXT_calibrated_timestamps") == 0)
+                            research_has_ext_calibration = true;
 #endif
                     }
                 }
             }
+            bool research_calibrated_pushed = false;
+#if defined(VK_KHR_calibrated_timestamps)
+            if (research_trace_active_ && research_has_khr_calibration) {
+                research_device_extensions.push_back("VK_KHR_calibrated_timestamps");
+                research_calibrated_api = 1;
+                research_calibrated_pushed = true;
+            }
+#endif
+#if defined(VK_EXT_calibrated_timestamps)
+            if (research_trace_active_ && !research_calibrated_pushed &&
+                research_has_ext_calibration) {
+                research_device_extensions.push_back("VK_EXT_calibrated_timestamps");
+                research_calibrated_api = 2;
+            }
+#endif
+            (void)research_calibrated_pushed;
             if (!research_device_extensions.empty()) {
                 device_create.enabledExtensionCount = uint32_t(research_device_extensions.size());
                 device_create.ppEnabledExtensionNames = research_device_extensions.data();
             }
         }
+""",
+    ),
+    (
+        "trace-host-query-reset-supported",
+        r"""            modern_ = supported.timelineSemaphore && supported.scalarBlockLayout;
+            if (research_arm_ == 'C' && !modern_) {
+""",
+        r"""            modern_ = supported.timelineSemaphore && supported.scalarBlockLayout;
+            research_host_query_reset_supported_ =
+                research_trace_active_ && supported.hostQueryReset == VK_TRUE;
+            if (research_arm_ == 'C' && !modern_) {
+""",
+    ),
+    (
+        "trace-host-query-reset-enable",
+        r"""        VkPhysicalDeviceVulkan12Features enabled{};
+        enabled.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+        enabled.timelineSemaphore = VK_TRUE;
+        enabled.scalarBlockLayout = VK_TRUE;
+""",
+        r"""        const bool research_host_query_reset_enabled =
+            research_trace_active_ && research_host_query_reset_supported_;
+        VkPhysicalDeviceVulkan12Features enabled{};
+        enabled.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+        enabled.timelineSemaphore = VK_TRUE;
+        enabled.scalarBlockLayout = VK_TRUE;
+        if (research_host_query_reset_enabled) enabled.hostQueryReset = VK_TRUE;
 """,
     ),
     (
@@ -140,7 +187,8 @@ namespace spk::gpu {
         if (research_trace_active_) {
             research_trace_.initialize(instance_, physical_, device_, properties_,
                                        queue_family_, transfer_family_,
-                                       research_calibrated_extension);
+                                       research_calibrated_api,
+                                       research_host_query_reset_enabled);
         }
         return true;
 """,
@@ -163,6 +211,7 @@ namespace spk::gpu {
         r"""    int research_arm_ = 0;
     bool research_push_ = false;
     bool research_trace_active_ = false;
+    bool research_host_query_reset_supported_ = false;
     mutable research::GpuTrace research_trace_;
 """,
     ),
@@ -231,8 +280,68 @@ namespace spk::gpu {
             batch_bindings_ = 0;
             batch_dispatches_ = 0;
             batch_pixel_work_ = 0;
-            if (research_trace_.active()) research_trace_.batch_abandon();
         };
+""",
+    ),
+    (
+        "trace-abandon-paths",
+        r"""        if (!device_usable(error)) {
+            abandon();
+            return false;
+        }
+        if (!batch_has_work_) {
+            const VkResult ended = vkEndCommandBuffer(batch_cb_);
+            abandon();
+            if (ended != VK_SUCCESS) {
+                error = vk_error("vkEndCommandBuffer", ended);
+                return false;
+            }
+            return true;
+        }
+        if (upload_bump_ > 0 && !mapped_range(upload_staging_, upload_bump_, true, error)) {
+            abandon();
+            return false;
+        }
+        if (inline_bump_ > 0 && !(inline_arena_.memory_flags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) {
+            const VkResult flush_inline =
+                vmaFlushAllocation(allocator_, inline_arena_.allocation, 0, VK_WHOLE_SIZE);
+            if (flush_inline != VK_SUCCESS) {
+                error = vk_error("vmaFlushAllocation", flush_inline);
+                abandon();
+                return false;
+            }
+        }
+""",
+        r"""        if (!device_usable(error)) {
+            if (research_trace_.active()) research_trace_.batch_abandon();
+            abandon();
+            return false;
+        }
+        if (!batch_has_work_) {
+            const VkResult ended = vkEndCommandBuffer(batch_cb_);
+            if (research_trace_.active()) research_trace_.batch_abandon();
+            abandon();
+            if (ended != VK_SUCCESS) {
+                error = vk_error("vkEndCommandBuffer", ended);
+                return false;
+            }
+            return true;
+        }
+        if (upload_bump_ > 0 && !mapped_range(upload_staging_, upload_bump_, true, error)) {
+            if (research_trace_.active()) research_trace_.batch_abandon();
+            abandon();
+            return false;
+        }
+        if (inline_bump_ > 0 && !(inline_arena_.memory_flags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) {
+            const VkResult flush_inline =
+                vmaFlushAllocation(allocator_, inline_arena_.allocation, 0, VK_WHOLE_SIZE);
+            if (flush_inline != VK_SUCCESS) {
+                error = vk_error("vmaFlushAllocation", flush_inline);
+                if (research_trace_.active()) research_trace_.batch_abandon();
+                abandon();
+                return false;
+            }
+        }
 """,
     ),
     (
@@ -297,8 +406,28 @@ namespace spk::gpu {
             }
         }
         if (trace_on)
-            research_trace_.batch_commit(result == VK_SUCCESS, trace_submit_ns, trace_wait_ns,
+            research_trace_.batch_capture(result == VK_SUCCESS, trace_submit_ns, trace_wait_ns,
                                          trace_start_ns, trace_end_ns);
+""",
+    ),
+    (
+        "trace-publish",
+        r"""        if (transfer_timings_ && started != Clock::time_point{}) {
+            std::fprintf(stderr,
+                         "{\"vulkan_batch\":\"submit\",\"dispatches\":%u,\"elapsed_ms\":%.3f}\n",
+                         dispatches, submit_ms);
+        }
+        return true;
+    }
+""",
+        r"""        if (transfer_timings_ && started != Clock::time_point{}) {
+            std::fprintf(stderr,
+                         "{\"vulkan_batch\":\"submit\",\"dispatches\":%u,\"elapsed_ms\":%.3f}\n",
+                         dispatches, submit_ms);
+        }
+        if (research_trace_.active()) research_trace_.batch_publish();
+        return true;
+    }
 """,
     ),
     (
@@ -374,12 +503,18 @@ namespace spk::gpu {
                 if (trace_on) research_trace_.transfer_failed(trace_slot, "transfer_wait_failed");
                 return false;
             }
+            slot.completion = 0;
+            if (readback) {
+                if (!mapped_range(slot.staging, slot.bytes, false, error)) {
+                    if (trace_on)
+                        research_trace_.transfer_failed(trace_slot, "transfer_readback_failed");
+                    return false;
+                }
+                std::memcpy(static_cast<unsigned char*>(readback) + slot.offset,
+                            slot.staging.mapped, slot.bytes);
+            }
             if (trace_on)
                 research_trace_.transfer_retired(trace_slot, trace_wait_ns, trace_end_ns);
-            slot.completion = 0;
-            if (!readback) return true;
-            if (!mapped_range(slot.staging, slot.bytes, false, error)) return false;
-            std::memcpy(static_cast<unsigned char*>(readback) + slot.offset, slot.staging.mapped, slot.bytes);
             return true;
         };
         auto submit_chunk = [&](TransferSlot& slot, size_t offset, size_t chunk) {
@@ -440,6 +575,31 @@ namespace spk::gpu {
                 research_trace_.transfer_submitted(trace_slot, trace_submit_ns, trace_start_ns);
             return true;
         };
+""",
+    ),
+    (
+        "trace-transfer-drain",
+        r"""        if (!ok && timeline_value_ != first) {
+            // Keep the device buffer pinned until every successfully submitted
+            // command has stopped referencing it, even if a later slot failed.
+            auto result = wait_timeline(timeline_value_);
+            if (result != VK_SUCCESS) result = vkDeviceWaitIdle(device_);
+            latch_device_lost(result, "Vulkan staging drain");
+            for (auto& slot : transfer_slots_) slot.completion = 0;
+        }
+""",
+        r"""        if (!ok && timeline_value_ != first) {
+            // Keep the device buffer pinned until every successfully submitted
+            // command has stopped referencing it, even if a later slot failed.
+            auto result = wait_timeline(timeline_value_);
+            if (result != VK_SUCCESS) result = vkDeviceWaitIdle(device_);
+            latch_device_lost(result, "Vulkan staging drain");
+            if (research_trace_.active()) {
+                for (size_t trace_slot = 0; trace_slot < transfer_slots_.size(); ++trace_slot)
+                    research_trace_.transfer_failed(trace_slot, "transfer_drain_failed");
+            }
+            for (auto& slot : transfer_slots_) slot.completion = 0;
+        }
 """,
     ),
     (
@@ -586,11 +746,16 @@ def validate_output(text: str, raw_text: str, inc_text: str) -> None:
         "research_trace_.dispatch_end(batch_cb_, variant,",
         "research_trace_.batch_begin(batch_cb_);",
         "research_trace_.batch_end_command(batch_cb_);",
-        "research_trace_.batch_commit(result == VK_SUCCESS,",
+        "research_trace_.batch_capture(result == VK_SUCCESS,",
+        "if (research_trace_.active()) research_trace_.batch_publish();",
+        "research_trace_.batch_abandon();",
         "research_trace_.transfer_begin(trace_slot, slot.command, trace_kind,",
         "research_trace_.transfer_end_command(trace_slot, slot.command);",
         "research_trace_.transfer_retired(trace_slot, trace_wait_ns, trace_end_ns);",
         "research_trace_.note_transfer(",
+        "research_host_query_reset_supported_ =",
+        "if (research_host_query_reset_enabled) enabled.hostQueryReset = VK_TRUE;",
+        "research_calibrated_api",
         'CRVK {\\"arm\\":\\"%c\\"',
         "uint64_t device_heap_capacity_bytes() const override {",
     )
@@ -602,9 +767,19 @@ def validate_output(text: str, raw_text: str, inc_text: str) -> None:
         "class GpuTrace {",
         'vkCmdWriteTimestamp(command, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, batch_pool_, 0);',
         'vkCmdWriteTimestamp(command, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, batch_pool_, 1);',
+        "vkCmdResetQueryPool(command, batch_pool_, 0, kBatchQueryCapacity);",
+        "VK_QUERY_RESULT_WITH_AVAILABILITY_BIT",
+        "VkDeviceSize(2) * sizeof(uint64_t)",
+        "query_unavailable",
+        "query_availability_invalid",
+        "valid_bits_ < 36",
+        "transfer_queue_command_reset_unsupported",
+        "transfer_host_reset_",
         "vkGetQueryPoolResults(",
         "vkResetQueryPool(",
+        "VK_KHR_calibrated_timestamps",
         "VK_EXT_calibrated_timestamps",
+        "vkGetCalibratedTimestampsKHR",
         "vkGetCalibratedTimestampsEXT",
         "vkGetQueryPoolResults",
         '"CRGPU {\\"t\\":\\"snap\\"',
@@ -615,6 +790,12 @@ def validate_output(text: str, raw_text: str, inc_text: str) -> None:
     for token in required_inc:
         if token not in inc_text:
             raise OverlayError(f"generated gpu_trace.inc is missing {token!r}")
+    if "VK_QUERY_RESULT_WAIT_BIT" in inc_text:
+        raise OverlayError("gpu_trace.inc must not wait on query results")
+    if inc_text.count("vkCmdResetQueryPool(") < 2:
+        raise OverlayError("gpu_trace.inc must record command query resets")
+    if inc_text.count("vkResetQueryPool(") != 1 or "if (transfer_host_reset_)" not in inc_text:
+        raise OverlayError("host query reset must be confined to the dedicated transfer path")
     for token in FORBIDDEN_OUTPUT:
         if token in text or token in inc_text:
             raise OverlayError(f"generated overlay contains forbidden fallback token {token!r}")
@@ -661,6 +842,20 @@ def validate_output(text: str, raw_text: str, inc_text: str) -> None:
     for forbidden in ("fopen", "ifstream", "ofstream", "fstream", "fwrite", "::flush", "std::flush"):
         if forbidden in inc_text:
             raise OverlayError(f"gpu_trace.inc must not perform file or log I/O: {forbidden!r}")
+    finish_start = text.index("    bool finish_batch(std::string& error) {")
+    finish_end = text.index("    void adapt_batch_budget(double submit_ms, uint32_t dispatches) {",
+                            finish_start)
+    finish = text[finish_start:finish_end]
+    capture_at = finish.index("research_trace_.batch_capture(")
+    abandon_at = finish.index("abandon();", capture_at)
+    adapt_at = finish.index("adapt_batch_budget(submit_ms, dispatches);")
+    publish_at = finish.index("research_trace_.batch_publish();")
+    if not capture_at < abandon_at < adapt_at < publish_at:
+        raise OverlayError("GPU result publication must follow existing batch timing")
+    abandon_start = finish.index("auto abandon = [&]() {")
+    abandon_end = finish.index("};", abandon_start)
+    if "research_trace_" in finish[abandon_start:abandon_end]:
+        raise OverlayError("successful abandon() must not flag a trace failure")
     raw_overlay._check_preprocessor_balance(text)
     raw_overlay._check_preprocessor_balance(inc_text)
 

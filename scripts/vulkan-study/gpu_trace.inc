@@ -151,20 +151,23 @@ public:
     void initialize(VkInstance instance, VkPhysicalDevice physical, VkDevice device,
                     const VkPhysicalDeviceProperties& properties,
                     uint32_t queue_family, uint32_t transfer_family,
-                    bool calibrated_extension) {
+                    uint32_t calibration_api, bool host_query_reset) {
         if (!active_) return;
         device_ = device;
         queue_family_ = queue_family;
         transfer_family_ = transfer_family;
         period_ns_ = double(properties.limits.timestampPeriod);
-        calibration_extension_ = calibrated_extension;
+        calibration_api_ = calibration_api;
+        host_query_reset_ = host_query_reset;
         cap_status_ = "ok";
         cap_reason_.clear();
         compute_supported_ = false;
         transfer_supported_ = false;
+        transfer_host_reset_ = false;
         transfer_reason_.clear();
         valid_bits_ = 0;
         transfer_valid_bits_ = 0;
+        transfer_flags_ = 0;
 
         uint32_t family_count = 0;
         if (vkGetPhysicalDeviceQueueFamilyProperties == nullptr) {
@@ -182,10 +185,12 @@ public:
                 transfer_reason_ = "queue_family_invalid";
             } else {
                 valid_bits_ = families[queue_family].timestampValidBits;
-                if (transfer_family < family_count)
+                if (transfer_family < family_count) {
                     transfer_valid_bits_ = families[transfer_family].timestampValidBits;
-                else
+                    transfer_flags_ = families[transfer_family].queueFlags;
+                } else {
                     transfer_reason_ = "queue_family_invalid";
+                }
             }
         }
 
@@ -193,7 +198,9 @@ public:
             if (!std::isfinite(period_ns_) || period_ns_ <= 0.0) {
                 cap_status_ = "rejected";
                 cap_reason_ = "invalid_timestamp_period";
-            } else if (valid_bits_ > 64 || transfer_valid_bits_ > 64) {
+            } else if ((valid_bits_ != 0 && (valid_bits_ < 36 || valid_bits_ > 64)) ||
+                       (transfer_valid_bits_ != 0 &&
+                        (transfer_valid_bits_ < 36 || transfer_valid_bits_ > 64))) {
                 cap_status_ = "rejected";
                 cap_reason_ = "invalid_timestamp_bits";
             } else if (valid_bits_ == 0) {
@@ -202,7 +209,7 @@ public:
                 transfer_reason_ = "queue_timestamp_bits_zero";
             } else if (vkCmdWriteTimestamp == nullptr || vkCreateQueryPool == nullptr ||
                        vkGetQueryPoolResults == nullptr || vkDestroyQueryPool == nullptr ||
-                       vkResetQueryPool == nullptr) {
+                       vkCmdResetQueryPool == nullptr) {
                 cap_status_ = "unsupported";
                 cap_reason_ = "timestamp_entry_missing";
                 transfer_reason_ = "timestamp_entry_missing";
@@ -219,12 +226,19 @@ public:
                     transfer_reason_ = "query_pool_create_failed";
                 } else {
                     compute_supported_ = true;
-                    if (transfer_valid_bits_ == 0) {
-                        transfer_supported_ = false;
-                        transfer_reason_ = "queue_timestamp_bits_zero";
-                    } else if (transfer_family >= family_count) {
+                    const bool transfer_compute_family =
+                        (transfer_flags_ & (VK_QUEUE_COMPUTE_BIT | VK_QUEUE_GRAPHICS_BIT)) != 0;
+                    const bool transfer_reset_ok =
+                        transfer_compute_family || (host_query_reset_ && vkResetQueryPool != nullptr);
+                    if (transfer_family >= family_count) {
                         transfer_supported_ = false;
                         transfer_reason_ = "queue_family_invalid";
+                    } else if (transfer_valid_bits_ == 0) {
+                        transfer_supported_ = false;
+                        transfer_reason_ = "queue_timestamp_bits_zero";
+                    } else if (!transfer_reset_ok) {
+                        transfer_supported_ = false;
+                        transfer_reason_ = "transfer_queue_command_reset_unsupported";
                     } else {
                         VkQueryPoolCreateInfo tinfo{};
                         tinfo.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
@@ -239,6 +253,7 @@ public:
                             transfer_reason_ = "query_pool_create_failed";
                         } else {
                             transfer_supported_ = true;
+                            transfer_host_reset_ = !transfer_compute_family;
                             transfer_reason_.clear();
                         }
                     }
@@ -273,7 +288,7 @@ public:
         pending_has_ts_ = false;
         pending_q_ = 0;
         if (compute_supported_ && batch_pool_ != VK_NULL_HANDLE) {
-            vkResetQueryPool(device_, batch_pool_, 0, kBatchQueryCapacity);
+            vkCmdResetQueryPool(command, batch_pool_, 0, kBatchQueryCapacity);
             vkCmdWriteTimestamp(command, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, batch_pool_, 0);
             batch_ts_ = true;
             total_queries_.fetch_add(1, std::memory_order_relaxed);
@@ -352,16 +367,25 @@ public:
         clear_batch();
     }
 
-    void batch_commit(bool submitted, uint64_t submit_ns, uint64_t wait_ns,
-                      uint64_t start_ns, uint64_t end_ns) {
-        if (!active_) return;
-        if (!batch_open_) return;
+    void batch_capture(bool submitted, uint64_t submit_ns, uint64_t wait_ns,
+                       uint64_t start_ns, uint64_t end_ns) {
+        if (!active_ || !batch_open_) return;
         if (!submitted) {
             set_error("submit_failed");
             clear_batch();
             return;
         }
+        deferred_ = true;
+        deferred_submit_ns_ = submit_ns;
+        deferred_wait_ns_ = wait_ns;
+        deferred_start_ns_ = start_ns;
+        deferred_end_ns_ = end_ns;
+    }
 
+    void batch_publish() {
+        if (!active_ || !deferred_) return;
+        deferred_ = false;
+        if (!batch_open_) return;
         SubmitRecord event;
         event.bid = next_bid_++;
         event.queue = "compute";
@@ -387,26 +411,18 @@ public:
         } else {
             event.kind = "batch";
         }
-        event.submit_ns = submit_ns;
-        event.wait_ns = wait_ns;
-        event.start_ns = start_ns;
-        event.end_ns = end_ns;
+        event.submit_ns = deferred_submit_ns_;
+        event.wait_ns = deferred_wait_ns_;
+        event.start_ns = deferred_start_ns_;
+        event.end_ns = deferred_end_ns_;
 
         std::vector<KernelRecord> kernels;
         kernels.reserve(batch_kernels_.size());
         bool ts_ok = false;
         std::vector<uint64_t> results;
         if (batch_ts_ && batch_pool_ != VK_NULL_HANDLE && batch_query_count_ >= 2) {
-            results.assign(batch_query_count_, 0ULL);
-            const VkResult result = vkGetQueryPoolResults(
-                device_, batch_pool_, 0, batch_query_count_,
-                VkDeviceSize(results.size() * sizeof(uint64_t)), results.data(),
-                sizeof(uint64_t), VK_QUERY_RESULT_64_BIT);
-            if (result != VK_SUCCESS) {
-                set_error("query_results_failed");
-            } else {
-                ts_ok = true;
-            }
+            ts_ok = read_queries(batch_pool_, kBatchQueryCapacity, 0,
+                                 batch_query_count_, results);
         }
         const uint64_t mask = timestamp_mask();
         if (ts_ok) {
@@ -456,7 +472,13 @@ public:
         pending.bytes = bytes;
         if (transfer_supported_ && transfer_pool_ != VK_NULL_HANDLE) {
             const uint32_t query = uint32_t(slot * 2);
-            vkResetQueryPool(device_, transfer_pool_, query, 2);
+            // A dedicated transfer family cannot record vkCmdResetQueryPool;
+            // this path is enabled only after hostQueryReset was verified and
+            // enabled at device creation for the active trace.
+            if (transfer_host_reset_)
+                vkResetQueryPool(device_, transfer_pool_, query, 2);
+            else
+                vkCmdResetQueryPool(command, transfer_pool_, query, 2);
             vkCmdWriteTimestamp(command, VK_PIPELINE_STAGE_TRANSFER_BIT,
                                 transfer_pool_, query);
             pending.has_ts = true;
@@ -518,17 +540,12 @@ public:
         event.start_ns = pending.start_ns;
         event.end_ns = end_ns;
         if (pending.has_ts && transfer_pool_ != VK_NULL_HANDLE) {
-            uint64_t result[2] = {0ULL, 0ULL};
-            const VkResult query_result = vkGetQueryPoolResults(
-                device_, transfer_pool_, pending.q_start, 2, sizeof(result), result,
-                sizeof(uint64_t), VK_QUERY_RESULT_64_BIT);
-            if (query_result != VK_SUCCESS) {
-                set_error("query_results_failed");
-            } else {
+            std::vector<uint64_t> values;
+            if (read_queries(transfer_pool_, kTransferQueryCapacity, pending.q_start, 2, values)) {
                 const uint64_t mask = transfer_timestamp_mask();
                 event.has_ts = true;
-                event.start_tick = result[0] & mask;
-                event.end_tick = result[1] & mask;
+                event.start_tick = values[0] & mask;
+                event.end_tick = values[1] & mask;
                 event.queries = 2;
             }
         }
@@ -664,12 +681,52 @@ private:
         pending_started_ = false;
         pending_has_ts_ = false;
         pending_q_ = 0;
+        deferred_ = false;
+        deferred_submit_ns_ = 0;
+        deferred_wait_ns_ = 0;
+        deferred_start_ns_ = 0;
+        deferred_end_ns_ = 0;
     }
 
     void set_error(const char* token) {
         if (!token) return;
         std::lock_guard<std::mutex> lock(pending_mutex_);
         if (error_.empty()) error_ = token;
+    }
+
+    bool read_queries(VkQueryPool pool, uint32_t capacity, uint32_t first, uint32_t count,
+                      std::vector<uint64_t>& values) {
+        if (count == 0 || first > capacity || count > capacity - first) {
+            set_error("query_index_invalid");
+            return false;
+        }
+        // VK_QUERY_RESULT_WITH_AVAILABILITY_BIT with VK_QUERY_RESULT_64_BIT
+        // writes a pair of 64-bit words per query: value then availability.
+        // Never ask the driver to wait for results here.
+        std::vector<uint64_t> packed(size_t(count) * 2, 0ULL);
+        const VkResult result = vkGetQueryPoolResults(
+            device_, pool, first, count,
+            VkDeviceSize(packed.size() * sizeof(uint64_t)), packed.data(),
+            VkDeviceSize(2) * sizeof(uint64_t),
+            VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+        if (result != VK_SUCCESS) {
+            set_error("query_results_failed");
+            return false;
+        }
+        values.resize(count);
+        for (uint32_t i = 0; i < count; ++i) {
+            const uint64_t availability = packed[size_t(i) * 2 + 1];
+            if (availability == 0) {
+                set_error("query_unavailable");
+                return false;
+            }
+            if (availability != 1) {
+                set_error("query_availability_invalid");
+                return false;
+            }
+            values[i] = packed[size_t(i) * 2];
+        }
+        return true;
     }
 
     uint64_t timestamp_mask() const {
@@ -686,7 +743,7 @@ private:
 
     void calibrate(VkInstance instance, VkPhysicalDevice physical, VkDevice device) {
         cal_status_ = "unavailable";
-        cal_reason_ = "extension_unavailable";
+        cal_reason_ = calibration_api_ ? "entry_point_missing" : "extension_unavailable";
         cal_host_domain_.clear();
         cal_device_domain_.clear();
         cal_host_frequency_hz_ = 0.0;
@@ -694,95 +751,190 @@ private:
         cal_max_deviation_ns_ = 0.0;
         cal_device_time_ = 0;
         cal_host_time_ = 0;
-        if (!calibration_extension_) return;
-#if defined(VK_EXT_calibrated_timestamps)
+        if (!calibration_api_) return;
         if (vkGetInstanceProcAddr == nullptr || vkGetDeviceProcAddr == nullptr) {
             cal_reason_ = "entry_point_missing";
             return;
         }
-        auto get_domains = reinterpret_cast<PFN_vkGetPhysicalDeviceCalibrateableTimeDomainsEXT>(
-            vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceCalibrateableTimeDomainsEXT"));
-        auto get_stamps = reinterpret_cast<PFN_vkGetCalibratedTimestampsEXT>(
-            vkGetDeviceProcAddr(device, "vkGetCalibratedTimestampsEXT"));
-        if (!get_domains || !get_stamps) {
-            cal_reason_ = "entry_point_missing";
-            return;
-        }
-        uint32_t domain_count = 0;
-        if (get_domains(physical, &domain_count, nullptr) != VK_SUCCESS ||
-            domain_count == 0 || domain_count > 32) {
-            cal_reason_ = "domains_query_failed";
-            return;
-        }
-        std::vector<VkTimeDomainEXT> domains(domain_count);
-        if (get_domains(physical, &domain_count, domains.data()) != VK_SUCCESS) {
-            cal_reason_ = "domains_query_failed";
-            return;
-        }
-        bool has_device = false, has_host = false;
-#ifdef _WIN32
-        const VkTimeDomainEXT host_domain = VK_TIME_DOMAIN_QUERY_PERFORMANCE_COUNTER_EXT;
-#else
-        const VkTimeDomainEXT host_domain = VK_TIME_DOMAIN_CLOCK_MONOTONIC_EXT;
-#endif
-        for (const auto domain : domains) {
-            if (domain == VK_TIME_DOMAIN_DEVICE_EXT) has_device = true;
-            if (domain == host_domain) has_host = true;
-        }
-        if (!has_device) { cal_reason_ = "device_domain_missing"; return; }
-        if (!has_host) { cal_reason_ = "host_domain_missing"; return; }
-        double host_frequency = 0.0;
-#ifdef _WIN32
-        LARGE_INTEGER frequency{};
-        if (!QueryPerformanceFrequency(&frequency) || frequency.QuadPart <= 0) {
-            cal_reason_ = "host_frequency_failed";
-            return;
-        }
-        host_frequency = double(frequency.QuadPart);
-#else
-        host_frequency = 1000000000.0;
-#endif
-        VkCalibratedTimestampInfoEXT infos[2]{};
-        infos[0].sType = VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_EXT;
-        infos[0].timeDomain = host_domain;
-        infos[1].sType = VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_EXT;
-        infos[1].timeDomain = VK_TIME_DOMAIN_DEVICE_EXT;
-        constexpr uint32_t kSamples = 4;
-        uint64_t max_deviation = 0;
-        uint64_t host0 = 0, device0 = 0;
-        for (uint32_t i = 0; i < kSamples; ++i) {
-            uint64_t stamps[2] = {0ULL, 0ULL};
-            uint64_t deviation = 0;
-            if (get_stamps(device, 2, infos, stamps, &deviation) != VK_SUCCESS) {
-                cal_reason_ = "call_failed";
+#if defined(VK_KHR_calibrated_timestamps)
+        if (calibration_api_ == 1) {
+            auto get_domains = reinterpret_cast<PFN_vkGetPhysicalDeviceCalibrateableTimeDomainsKHR>(
+                vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceCalibrateableTimeDomainsKHR"));
+            auto get_stamps = reinterpret_cast<PFN_vkGetCalibratedTimestampsKHR>(
+                vkGetDeviceProcAddr(device, "vkGetCalibratedTimestampsKHR"));
+            if (!get_domains || !get_stamps) {
+                cal_reason_ = "entry_point_missing";
                 return;
             }
-            if (i == 0) {
-                host0 = stamps[0];
-                device0 = stamps[1];
+            uint32_t domain_count = 0;
+            if (get_domains(physical, &domain_count, nullptr) != VK_SUCCESS ||
+                domain_count == 0 || domain_count > 32) {
+                cal_reason_ = "domains_query_failed";
+                return;
             }
-            if (deviation > max_deviation) max_deviation = deviation;
-        }
-        if (!std::isfinite(host_frequency) || host_frequency <= 0.0) {
-            cal_reason_ = "host_frequency_failed";
+            std::vector<VkTimeDomainKHR> domains(domain_count);
+            if (get_domains(physical, &domain_count, domains.data()) != VK_SUCCESS) {
+                cal_reason_ = "domains_query_failed";
+                return;
+            }
+            bool has_device = false, has_host = false;
+#ifdef _WIN32
+            const VkTimeDomainKHR host_domain = VK_TIME_DOMAIN_QUERY_PERFORMANCE_COUNTER_KHR;
+#else
+            const VkTimeDomainKHR host_domain = VK_TIME_DOMAIN_CLOCK_MONOTONIC_KHR;
+#endif
+            for (const auto domain : domains) {
+                if (domain == VK_TIME_DOMAIN_DEVICE_KHR) has_device = true;
+                if (domain == host_domain) has_host = true;
+            }
+            if (!has_device) { cal_reason_ = "device_domain_missing"; return; }
+            if (!has_host) { cal_reason_ = "host_domain_missing"; return; }
+            double host_frequency = 0.0;
+#ifdef _WIN32
+            LARGE_INTEGER frequency{};
+            if (!QueryPerformanceFrequency(&frequency) || frequency.QuadPart <= 0) {
+                cal_reason_ = "host_frequency_failed";
+                return;
+            }
+            host_frequency = double(frequency.QuadPart);
+#else
+            host_frequency = 1000000000.0;
+#endif
+            VkCalibratedTimestampInfoKHR infos[2]{};
+            infos[0].sType = VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_KHR;
+            infos[0].timeDomain = host_domain;
+            infos[1].sType = VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_KHR;
+            infos[1].timeDomain = VK_TIME_DOMAIN_DEVICE_KHR;
+            constexpr uint32_t kSamples = 4;
+            uint64_t max_deviation = 0;
+            uint64_t host0 = 0, device0 = 0;
+            for (uint32_t i = 0; i < kSamples; ++i) {
+                uint64_t stamps[2] = {0ULL, 0ULL};
+                uint64_t deviation = 0;
+                if (get_stamps(device, 2, infos, stamps, &deviation) != VK_SUCCESS) {
+                    cal_reason_ = "call_failed";
+                    return;
+                }
+                if (i == 0) {
+                    host0 = stamps[0];
+                    device0 = stamps[1];
+                }
+                if (deviation > max_deviation) max_deviation = deviation;
+            }
+            if (!std::isfinite(host_frequency) || host_frequency <= 0.0) {
+                cal_reason_ = "host_frequency_failed";
+                return;
+            }
+            if (max_deviation == 0) {
+                cal_reason_ = "zero_deviation";
+                return;
+            }
+            cal_status_ = "ok";
+            cal_reason_.clear();
+#ifdef _WIN32
+            cal_host_domain_ = "qpc";
+#else
+            cal_host_domain_ = "clock_monotonic";
+#endif
+            cal_device_domain_ = "device_timestamp";
+            cal_host_frequency_hz_ = host_frequency;
+            cal_samples_ = kSamples;
+            cal_max_deviation_ns_ = double(max_deviation);
+            cal_device_time_ = device0;
+            cal_host_time_ = host0;
             return;
         }
-        cal_status_ = "ok";
-        cal_reason_.clear();
+#endif
+#if defined(VK_EXT_calibrated_timestamps)
+        if (calibration_api_ == 2) {
+            auto get_domains = reinterpret_cast<PFN_vkGetPhysicalDeviceCalibrateableTimeDomainsEXT>(
+                vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceCalibrateableTimeDomainsEXT"));
+            auto get_stamps = reinterpret_cast<PFN_vkGetCalibratedTimestampsEXT>(
+                vkGetDeviceProcAddr(device, "vkGetCalibratedTimestampsEXT"));
+            if (!get_domains || !get_stamps) {
+                cal_reason_ = "entry_point_missing";
+                return;
+            }
+            uint32_t domain_count = 0;
+            if (get_domains(physical, &domain_count, nullptr) != VK_SUCCESS ||
+                domain_count == 0 || domain_count > 32) {
+                cal_reason_ = "domains_query_failed";
+                return;
+            }
+            std::vector<VkTimeDomainEXT> domains(domain_count);
+            if (get_domains(physical, &domain_count, domains.data()) != VK_SUCCESS) {
+                cal_reason_ = "domains_query_failed";
+                return;
+            }
+            bool has_device = false, has_host = false;
 #ifdef _WIN32
-        cal_host_domain_ = "qpc";
+            const VkTimeDomainEXT host_domain = VK_TIME_DOMAIN_QUERY_PERFORMANCE_COUNTER_EXT;
 #else
-        cal_host_domain_ = "clock_monotonic";
+            const VkTimeDomainEXT host_domain = VK_TIME_DOMAIN_CLOCK_MONOTONIC_EXT;
 #endif
-        cal_device_domain_ = "device_timestamp";
-        cal_host_frequency_hz_ = host_frequency;
-        cal_samples_ = kSamples;
-        cal_max_deviation_ns_ = double(max_deviation);
-        cal_device_time_ = device0;
-        cal_host_time_ = host0;
+            for (const auto domain : domains) {
+                if (domain == VK_TIME_DOMAIN_DEVICE_EXT) has_device = true;
+                if (domain == host_domain) has_host = true;
+            }
+            if (!has_device) { cal_reason_ = "device_domain_missing"; return; }
+            if (!has_host) { cal_reason_ = "host_domain_missing"; return; }
+            double host_frequency = 0.0;
+#ifdef _WIN32
+            LARGE_INTEGER frequency{};
+            if (!QueryPerformanceFrequency(&frequency) || frequency.QuadPart <= 0) {
+                cal_reason_ = "host_frequency_failed";
+                return;
+            }
+            host_frequency = double(frequency.QuadPart);
 #else
+            host_frequency = 1000000000.0;
+#endif
+            VkCalibratedTimestampInfoEXT infos[2]{};
+            infos[0].sType = VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_EXT;
+            infos[0].timeDomain = host_domain;
+            infos[1].sType = VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_EXT;
+            infos[1].timeDomain = VK_TIME_DOMAIN_DEVICE_EXT;
+            constexpr uint32_t kSamples = 4;
+            uint64_t max_deviation = 0;
+            uint64_t host0 = 0, device0 = 0;
+            for (uint32_t i = 0; i < kSamples; ++i) {
+                uint64_t stamps[2] = {0ULL, 0ULL};
+                uint64_t deviation = 0;
+                if (get_stamps(device, 2, infos, stamps, &deviation) != VK_SUCCESS) {
+                    cal_reason_ = "call_failed";
+                    return;
+                }
+                if (i == 0) {
+                    host0 = stamps[0];
+                    device0 = stamps[1];
+                }
+                if (deviation > max_deviation) max_deviation = deviation;
+            }
+            if (!std::isfinite(host_frequency) || host_frequency <= 0.0) {
+                cal_reason_ = "host_frequency_failed";
+                return;
+            }
+            if (max_deviation == 0) {
+                cal_reason_ = "zero_deviation";
+                return;
+            }
+            cal_status_ = "ok";
+            cal_reason_.clear();
+#ifdef _WIN32
+            cal_host_domain_ = "qpc";
+#else
+            cal_host_domain_ = "clock_monotonic";
+#endif
+            cal_device_domain_ = "device_timestamp";
+            cal_host_frequency_hz_ = host_frequency;
+            cal_samples_ = kSamples;
+            cal_max_deviation_ns_ = double(max_deviation);
+            cal_device_time_ = device0;
+            cal_host_time_ = host0;
+            return;
+        }
+#endif
         cal_reason_ = "headers_missing";
-#endif
     }
 
     bool active_ = false;
@@ -794,10 +946,13 @@ private:
     uint32_t transfer_family_ = 0;
     uint32_t valid_bits_ = 0;
     uint32_t transfer_valid_bits_ = 0;
+    VkQueueFlags transfer_flags_ = 0;
     double period_ns_ = 0.0;
     bool compute_supported_ = false;
     bool transfer_supported_ = false;
-    bool calibration_extension_ = false;
+    bool transfer_host_reset_ = false;
+    uint32_t calibration_api_ = 0;
+    bool host_query_reset_ = false;
     std::string cap_status_ = "ok";
     std::string cap_reason_;
     std::string transfer_reason_;
@@ -821,6 +976,11 @@ private:
     bool pending_started_ = false;
     bool pending_has_ts_ = false;
     uint32_t pending_q_ = 0;
+    bool deferred_ = false;
+    uint64_t deferred_submit_ns_ = 0;
+    uint64_t deferred_wait_ns_ = 0;
+    uint64_t deferred_start_ns_ = 0;
+    uint64_t deferred_end_ns_ = 0;
     std::array<TransferPending, 2> transfers_{};
     uint64_t next_bid_ = 0;
     uint64_t snapshot_seq_ = 0;

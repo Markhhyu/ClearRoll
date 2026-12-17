@@ -26,9 +26,9 @@ import gpu_overlay
 import raw_overlay
 
 TARGET_REL = raw_overlay.SOURCE_REL.as_posix()
-FINAL_CPP_SHA256 = "8d1fa869f1f6fa02b4ccf29e8f78a38afb11e2be73ea3035da9e4fd321ee60aa"
-FINAL_CPP_BYTES = 161824
-INC_BYTES = 34577
+FINAL_CPP_SHA256 = "10b2e36d664f353a5945ae8a593ad0ecdd3c5ea8d3c99bad861832d710560164"
+FINAL_CPP_BYTES = 163950
+INC_BYTES = 41954
 
 
 def baseline_text() -> str:
@@ -278,8 +278,12 @@ class OverlaySourceTests(unittest.TestCase):
             "VK_PIPELINE_STAGE_TRANSFER_BIT",
             "VK_QUERY_TYPE_TIMESTAMP",
             "VK_QUERY_RESULT_64_BIT",
+            "VK_QUERY_RESULT_WITH_AVAILABILITY_BIT",
+            "VkDeviceSize(2) * sizeof(uint64_t)",
+            "vkCmdResetQueryPool(",
             "vkResetQueryPool(",
             "vkGetQueryPoolResults(",
+            "read_queries(",
             "kBatchQueryCapacity",
             "kTransferQueryCapacity",
             "timestamp_valid_bits",
@@ -292,10 +296,31 @@ class OverlaySourceTests(unittest.TestCase):
         self.assertIn("properties.limits.timestampPeriod", self.inc)
         self.assertIn("timestampValidBits", self.inc)
         self.assertIn("std::isfinite(period_ns_)", self.inc)
-        self.assertIn("valid_bits_ > 64", self.inc)
+        self.assertIn("valid_bits_ < 36", self.inc)
+        self.assertIn("transfer_valid_bits_ < 36", self.inc)
         self.assertIn('cap_reason_ = "queue_timestamp_bits_zero"', self.inc)
+        self.assertIn('transfer_reason_ = "transfer_queue_command_reset_unsupported"', self.inc)
+        self.assertIn("if (transfer_host_reset_)", self.inc)
+        self.assertEqual(self.inc.count("vkResetQueryPool("), 1)
+        self.assertIn("vkCmdResetQueryPool(command, batch_pool_,", self.inc)
+        self.assertIn("vkCmdResetQueryPool(command, transfer_pool_,", self.inc)
+        batch_begin = brace_block(self.inc, "    void batch_begin(VkCommandBuffer command) {")
+        self.assertNotIn("vkResetQueryPool(", batch_begin)
+        self.assertIn("vkCmdResetQueryPool(", batch_begin)
+        transfer_begin = brace_block(
+            self.inc, "    void transfer_begin(size_t slot, VkCommandBuffer command,"
+        )
+        self.assertIn("if (transfer_host_reset_)", transfer_begin)
+        self.assertIn("vkResetQueryPool(", transfer_begin)
+        self.assertIn("vkCmdResetQueryPool(", transfer_begin)
+        self.assertIn("hostQueryReset", self.text)
+        self.assertIn("if (research_host_query_reset_enabled) enabled.hostQueryReset = VK_TRUE;", self.text)
+        self.assertIn("research_host_query_reset_supported_ =", self.text)
         self.assertIn("VK_EXT_calibrated_timestamps", self.text)
+        self.assertIn("VK_KHR_calibrated_timestamps", self.text)
         self.assertIn("VK_EXT_calibrated_timestamps", self.inc)
+        self.assertIn("VK_KHR_calibrated_timestamps", self.inc)
+        self.assertIn("vkGetCalibratedTimestampsKHR", self.inc)
         self.assertIn("vkGetCalibratedTimestampsEXT", self.inc)
         self.assertIn("QueryPerformanceFrequency", self.inc)
         self.assertIn("max_deviation", self.inc)
@@ -303,6 +328,9 @@ class OverlaySourceTests(unittest.TestCase):
         self.assertIn('cal_host_domain_ = "qpc";', self.inc)
         self.assertIn("query_capacity_exceeded", self.inc)
         self.assertIn("query_results_failed", self.inc)
+        self.assertIn("query_unavailable", self.inc)
+        self.assertIn("query_availability_invalid", self.inc)
+        self.assertIn("note_transfer(\"upload\", uint64_t(lut->bytes))", self.text)
         for forbidden in (
             "VK_KHR_push_descriptor",
             "vkCmdPushDescriptorSetKHR",
@@ -353,6 +381,27 @@ class OverlaySourceTests(unittest.TestCase):
         after = self.text.index("std::fflush(stderr);", end - 100)
         self.assertLess(after, self.text.index("research_trace_.emit_snapshot();", after))
         self.assertIn("std::fflush(stderr);", self.inc[self.inc.index("void emit_snapshot"):])
+
+    def test_capture_abandon_publish_keeps_adaptation_timing(self):
+        finish = brace_block(self.text, "    bool finish_batch(std::string& error) {")
+        capture_at = finish.index("research_trace_.batch_capture(")
+        abandon_at = finish.index("abandon();", capture_at)
+        adapt_at = finish.index("adapt_batch_budget(submit_ms, dispatches);")
+        publish_at = finish.index("research_trace_.batch_publish();")
+        self.assertLess(capture_at, abandon_at)
+        self.assertLess(abandon_at, adapt_at)
+        self.assertLess(adapt_at, publish_at)
+        abandon = brace_block(finish, "        auto abandon = [&]() {")
+        self.assertNotIn("research_trace_", abandon)
+        self.assertGreaterEqual(finish.count("batch_abandon"), 4)
+        # Transfer retire publishes only after the existing readback copy.
+        start = self.text.index("        auto retire = [&](TransferSlot& slot) {")
+        end = self.text.index("        auto submit_chunk = [&](TransferSlot& slot", start)
+        retire = self.text[start:end]
+        self.assertLess(
+            retire.index("std::memcpy(static_cast<unsigned char*>(readback)"),
+            retire.index("research_trace_.transfer_retired("),
+        )
 
     def test_delimiters_preprocessor_and_ascii_are_balanced(self):
         check_delimiters(self.text)

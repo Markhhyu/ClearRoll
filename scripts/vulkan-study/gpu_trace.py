@@ -17,7 +17,10 @@ values are integer nanoseconds; the returned timing values are nanoseconds
 ``transfers[...]["bytes"]``.  GPU submit totals, kernel totals and transfer
 timings are kept in separate views and must not be added together (kernel
 intervals are nested inside submit intervals; mixed batches are not
-attributed to a single transfer direction).  Per-kernel totals are interval
+attributed to a single transfer direction).  GPU timing values are interval
+unions in the device tick domain; overlapping submits/kernels/stages are
+never added twice, and ``submits.sum_ns`` minus ``submits.gpu_ns`` (exposed as
+``overlap_ns``) shows any concurrent overlap.  Per-kernel totals are interval
 unions, not naive sums of overlapping intervals.
 
 Only real GPU timestamps are reported: when the queue family has no timestamp
@@ -88,12 +91,16 @@ KER_GPU_KEYS = ("start_tick", "end_tick", "qstart", "qend")
 ERR_MESSAGES = {
     "query_capacity_exceeded": "GPU trace query capacity exceeded",
     "query_results_failed": "GPU timestamp query failed",
+    "query_unavailable": "GPU timestamp query was not available",
+    "query_availability_invalid": "GPU timestamp availability value is invalid",
     "batch_abandoned": "GPU trace batch was abandoned",
     "submit_failed": "GPU trace submit failed",
     "query_index_invalid": "GPU trace query index is invalid",
     "transfer_slot_invalid": "GPU trace transfer slot is invalid",
     "transfer_submit_failed": "GPU trace transfer submit failed",
     "transfer_wait_failed": "GPU trace transfer wait failed",
+    "transfer_drain_failed": "GPU trace transfer drain failed",
+    "transfer_readback_failed": "GPU trace transfer readback failed",
 }
 KERNEL_NAME = re.compile(r"^[A-Za-z0-9_]{1,64}$")
 
@@ -156,7 +163,9 @@ def _parse_capability(raw) -> tuple[dict, bool]:
     compute_supported = _bool(cap["compute_supported"], "invalid trace capability")
     transfer_supported = _bool(cap["transfer_supported"], "invalid trace capability")
     transfer_reason = _string(cap["transfer_reason"], "invalid trace capability")
-    if queue_bits > 64 or transfer_bits > 64:
+    if (queue_bits != 0 and (queue_bits < 36 or queue_bits > 64)) or (
+        transfer_bits != 0 and (transfer_bits < 36 or transfer_bits > 64)
+    ):
         _fail("invalid timestamp bits")
     if status == "rejected":
         _fail("invalid timestamp capability")
@@ -184,13 +193,13 @@ def _parse_capability(raw) -> tuple[dict, bool]:
     # status == "ok"
     if reason or not compute_supported:
         _fail("invalid trace capability")
-    if queue_bits < 1 or queue_bits > 64 or period <= 0.0 or capacity < 2:
+    if not 36 <= queue_bits <= 64 or period <= 0.0 or capacity < 2:
         _fail("invalid timestamp capability")
     if transfer_supported:
-        if transfer_bits < 1 or transfer_bits > 64 or transfer_reason:
+        if not 36 <= transfer_bits <= 64 or transfer_reason:
             _fail("invalid trace capability")
     else:
-        if transfer_bits < 0 or transfer_bits > 64 or not transfer_reason:
+        if not transfer_reason:
             _fail("invalid trace capability")
         if transfer_bits > 0:
             _fail("invalid trace capability")
@@ -241,7 +250,7 @@ def _parse_calibration(raw) -> dict:
         }
     if reason or host_domain not in ("qpc", "clock_monotonic"):
         _fail("invalid calibration")
-    if device_domain != "device_timestamp" or frequency <= 0.0 or deviation < 0.0:
+    if device_domain != "device_timestamp" or frequency <= 0.0 or deviation <= 0.0:
         _fail("invalid calibration")
     if samples < 1 or samples > 1024:
         _fail("invalid calibration")
@@ -320,8 +329,7 @@ def _merge_ticks(intervals: list[tuple[int, int]]) -> int:
     cur_start, cur_end = ordered[0]
     for start, end in ordered[1:]:
         if start <= cur_end:
-            if end > cur_end:
-                cur_end = end
+            cur_end = max(cur_end, end)
         else:
             total += cur_end - cur_start
             cur_start, cur_end = start, end
@@ -337,11 +345,11 @@ def _tick_span(start: int, end: int, window_ns: int, period_ns: float, valid_bit
     mask = (1 << 64) - 1 if valid_bits == 64 else (1 << valid_bits) - 1
     if start > mask or end > mask:
         _fail("timestamp outside valid range")
+    modulus = 1 << 64 if valid_bits == 64 else 1 << valid_bits
+    wrap_ns = float(modulus) * period_ns
+    if wrap_ns <= float(window_ns) * 1.25 + 1000.0:
+        _fail("ambiguous timestamp wrap")
     if valid_bits < 64:
-        modulus = 1 << valid_bits
-        wrap_ns = float(modulus) * period_ns
-        if wrap_ns <= float(window_ns) * 1.25 + 1000.0:
-            _fail("ambiguous timestamp wrap")
         diff = (end - start) % modulus
     else:
         if end < start:
@@ -606,37 +614,70 @@ def read_snapshot(rows, counters, previous, phase):
             "units": {"time": "ns", "bytes": "bytes", "ticks": "device timestamp ticks"},
         }
 
-    # Validate and convert GPU intervals.  No two submit intervals are summed
-    # when their host windows show impossible overlap, and every kernel must lie
-    # inside its parent submit span.  Each queue family uses its own valid bits.
+    # Validate and convert GPU intervals. Each queue family uses its own valid
+    # bits. Intervals are merged in the device tick domain (unwrapped relative
+    # to the earliest host submission), so overlapping GPU work is counted once
+    # and surfaced as overlap rather than being added twice. Kernel intervals
+    # stay nested inside their parent submit interval and are reported as a
+    # separate view from submits.
     period = cap["period_ns"]
     queue_bits = cap["queue_valid_bits"]
     transfer_bits = cap["transfer_valid_bits"]
-    submit_ns = {}
     submit_ticks = {}
     submit_bits = {}
+    timed_submits = []
     for submit in submits:
         gpu = submit["gpu"]
         if gpu is None:
-            # Only possible for a transfer submit when transfer timestamps are
-            # unavailable; keep it un-timed and out of GPU duration totals.
             continue
-        window = submit["cpu"]["end_ns"] - submit["cpu"]["start_ns"]
         bits = queue_bits if submit["queue"] == "compute" else transfer_bits
-        diff, duration = _tick_span(
+        window = submit["cpu"]["end_ns"] - submit["cpu"]["start_ns"]
+        diff, _duration = _tick_span(
             gpu["start_tick"], gpu["end_tick"], window, period, bits
         )
-        submit_ns[submit["bid"]] = duration
         submit_ticks[submit["bid"]] = diff
         submit_bits[submit["bid"]] = bits
-    total_gpu_submit_ns = sum(submit_ns.values())
-    if submits and total_gpu_submit_ns > float(cpu_summary["span_ns"]) + _window_slack(cpu_summary["span_ns"]):
-        _fail("overlapping or stale GPU intervals")
+        timed_submits.append(submit)
+    for submit in submits:
+        if submit["gpu"] is not None:
+            expected_queries = 2 + 2 * len(kernels_by_bid[submit["bid"]])
+            if submit["gpu"]["queries"] != expected_queries:
+                _fail("GPU timestamp query capacity mismatch")
 
-    kernel_ns = {}
+    snapshot_span_ns = cpu_summary["span_ns"]
+    global_bits = min(submit_bits.values(), default=64)
+    global_modulus = 1 << global_bits
+    global_mask = global_modulus - 1
+    if timed_submits:
+        global_wrap_ns = float(global_modulus) * period
+        if global_wrap_ns <= float(snapshot_span_ns) * 1.25 + 1000.0:
+            _fail("ambiguous timestamp wrap")
+    span_tick_bound = (float(snapshot_span_ns) + _window_slack(snapshot_span_ns)) / period
+    ordered_timed = sorted(
+        timed_submits, key=lambda submit: (submit["cpu"]["start_ns"], submit["bid"])
+    )
+    submit_offsets = {}
+    if ordered_timed:
+        base_tick = ordered_timed[0]["gpu"]["start_tick"] & global_mask
+        for submit in ordered_timed:
+            gpu = submit["gpu"]
+            own_bits = submit_bits[submit["bid"]]
+            own_mask = (1 << own_bits) - 1
+            if gpu["start_tick"] > own_mask or gpu["end_tick"] > own_mask:
+                _fail("timestamp outside valid range")
+            start_global = gpu["start_tick"] & global_mask
+            end_global = gpu["end_tick"] & global_mask
+            off_start = (start_global - base_tick) % global_modulus
+            off_end = (end_global - base_tick) % global_modulus
+            if off_end < off_start or off_end - off_start != submit_ticks[submit["bid"]]:
+                _fail("timestamp order mismatch")
+            if float(off_end) > span_tick_bound:
+                _fail("timestamp exceeds host window")
+            submit_offsets[submit["bid"]] = (off_start, off_end)
+
+    kernel_global_by_name = {}
+    all_kernel_intervals = []
     kernel_max = {}
-    kernel_ticks_by_name = {}
-    batch_union_ticks = {}
     for submit in submits:
         group = kernels_by_bid[submit["bid"]]
         if not group:
@@ -647,12 +688,14 @@ def read_snapshot(rows, counters, previous, phase):
         parent_start = parent["start_tick"]
         parent_diff = submit_ticks[submit["bid"]]
         parent_bits = submit_bits[submit["bid"]]
-        per_batch_name = {}
-        q_starts = set()
+        submit_off_start, _submit_off_end = submit_offsets[submit["bid"]]
         window = submit["cpu"]["end_ns"] - submit["cpu"]["start_ns"]
+        q_starts = set()
         for kernel in group:
             gpu = kernel["gpu"]
-            diff, duration = _tick_span(
+            if gpu is None:
+                continue
+            diff, _duration = _tick_span(
                 gpu["start_tick"], gpu["end_tick"], window, period, parent_bits
             )
             if parent_bits < 64:
@@ -671,33 +714,33 @@ def read_snapshot(rows, counters, previous, phase):
                     _fail("kernel timestamp outside submit")
                 off_start = gpu["start_tick"] - parent_start
                 off_end = gpu["end_tick"] - parent_start
+            if off_end - off_start != diff:
+                _fail("timestamp order mismatch")
             if gpu["qstart"] in q_starts:
                 _fail("GPU timestamp query capacity mismatch")
             q_starts.add(gpu["qstart"])
             if gpu["qend"] >= parent["queries"]:
                 _fail("GPU timestamp query capacity mismatch")
             name = kernel["name"]
-            kernel_ns[name] = kernel_ns.get(name, 0.0) + duration
-            kernel_max[name] = max(kernel_max.get(name, 0.0), duration)
-            per_batch_name.setdefault(name, []).append((off_start, off_end))
-            batch_union_ticks.setdefault(submit["bid"], []).append((off_start, off_end))
-        for name, intervals in per_batch_name.items():
-            kernel_ticks_by_name[name] = kernel_ticks_by_name.get(name, 0) + _merge_ticks(intervals)
-    # Counted query slots must cover the whole batch (2 submit + 2 per kernel).
-    for submit in submits:
-        if submit["gpu"] is not None:
-            expected_queries = 2 + 2 * len(kernels_by_bid[submit["bid"]])
-            if submit["gpu"]["queries"] != expected_queries:
-                _fail("GPU timestamp query capacity mismatch")
-    # Per-kernel intervals and per-batch union are kept separate from submit
-    # totals; overlapping kernel intervals are unioned, never added twice.
+            kernel_duration = float(off_end - off_start) * period
+            kernel_max[name] = max(kernel_max.get(name, 0.0), kernel_duration)
+            interval = (submit_off_start + off_start, submit_off_start + off_end)
+            kernel_global_by_name.setdefault(name, []).append(interval)
+            all_kernel_intervals.append(interval)
+    submit_intervals = list(submit_offsets.values())
+    submit_union_ticks = _merge_ticks(submit_intervals)
+    submit_sum_ticks = sum(end - start for start, end in submit_intervals)
+    overlap_ticks = submit_sum_ticks - submit_union_ticks
+    total_gpu_submit_ns = float(submit_union_ticks) * period
+    if submits and total_gpu_submit_ns > float(snapshot_span_ns) + _window_slack(snapshot_span_ns):
+        _fail("overlapping or stale GPU intervals")
     by_name = {}
     for name, entry in kernel_calls.items():
         item = {"calls": entry["calls"], "threads": entry["threads"]}
-        item["gpu_ns"] = float(kernel_ticks_by_name.get(name, 0)) * period
+        item["gpu_ns"] = float(_merge_ticks(kernel_global_by_name.get(name, []))) * period
         item["max_ns"] = kernel_max.get(name, 0.0)
         by_name[name] = item
-    kernel_union_ns = float(sum(_merge_ticks(iv) for iv in batch_union_ticks.values())) * period
+    kernel_union_ns = float(_merge_ticks(all_kernel_intervals)) * period
     kernel_total = {
         "calls": len(kernels),
         "threads": sum(kernel["threads"] for kernel in kernels),
@@ -705,19 +748,20 @@ def read_snapshot(rows, counters, previous, phase):
     }
     stages = {}
     for bucket in STAGE_BUCKETS:
-        members = []
-        for submit in submits:
-            tag = "mixed" if submit["mixed"] else submit["kind"]
-            if tag == bucket:
-                members.append(submit)
+        members = [
+            submit
+            for submit in submits
+            if ("mixed" if submit["mixed"] else submit["kind"]) == bucket
+        ]
         if not members:
             continue
-        timed = [submit for submit in members if submit["bid"] in submit_ns]
+        timed = [submit for submit in members if submit["bid"] in submit_offsets]
+        intervals = [submit_offsets[submit["bid"]] for submit in timed]
         stages[bucket] = {
             "submits": len(members),
             "timed_submits": len(timed),
             "untimed_submits": len(members) - len(timed),
-            "gpu_ns": sum(submit_ns[submit["bid"]] for submit in timed),
+            "gpu_ns": float(_merge_ticks(intervals)) * period,
         }
     transfers_gpu = {}
     for kind in XFER_KEYS:
@@ -726,26 +770,35 @@ def read_snapshot(rows, counters, previous, phase):
             for submit in submits
             if not submit["mixed"]
             and submit["kind"] == kind
-            and submit["bid"] in submit_ns
+            and submit["bid"] in submit_offsets
         ]
+        intervals = [submit_offsets[submit["bid"]] for submit in pure]
         transfers_gpu[kind] = {
             "ops": transfers[kind]["ops"],
             "bytes": transfers[kind]["bytes"],
             "timed_submits": len(pure),
-            "gpu_ns": sum(submit_ns[submit["bid"]] for submit in pure),
+            "gpu_ns": float(_merge_ticks(intervals)) * period,
         }
-    mixed_gpu_ns = sum(
-        submit_ns.get(submit["bid"], 0.0) for submit in submits if submit["mixed"]
-    )
+    mixed_intervals = [
+        submit_offsets[submit["bid"]]
+        for submit in submits
+        if submit["mixed"] and submit["bid"] in submit_offsets
+    ]
+    mixed_gpu_ns = float(_merge_ticks(mixed_intervals)) * period
     submits_summary = {
         "count": len(submits),
         "compute": sum(1 for submit in submits if submit["queue"] == "compute"),
         "transfer": sum(1 for submit in submits if submit["queue"] == "transfer"),
         "mixed": sum(1 for submit in submits if submit["mixed"]),
-        "timed": len(submit_ns),
-        "untimed": len(submits) - len(submit_ns),
+        "timed": len(submit_offsets),
+        "untimed": len(submits) - len(submit_offsets),
         "gpu_ns": total_gpu_submit_ns,
-        "max_ns": max(submit_ns.values(), default=0.0),
+        "sum_ns": float(submit_sum_ticks) * period,
+        "overlap_ns": float(overlap_ticks) * period,
+        "max_ns": max(
+            (float(end - start) * period for start, end in submit_intervals),
+            default=0.0,
+        ),
     }
     gpu = {
         "supported": True,

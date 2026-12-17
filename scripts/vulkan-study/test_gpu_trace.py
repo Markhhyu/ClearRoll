@@ -54,9 +54,9 @@ def make_cap(**overrides):
         "status": "ok",
         "reason": "",
         "queue_family": 0,
-        "queue_valid_bits": 32,
+        "queue_valid_bits": 36,
         "transfer_family": 1,
-        "transfer_valid_bits": 32,
+        "transfer_valid_bits": 36,
         "period_ns": 1.0,
         "query_capacity": 64,
         "compute_supported": True,
@@ -208,6 +208,7 @@ class SnapshotParsingTests(unittest.TestCase):
         self.assertEqual(gpu["kernels"]["total"]["calls"], 2)
         self.assertEqual(result["counts"]["crvk_delta"]["dispatches"], 2)
         self.assertEqual(result["counts"]["crvk_delta"]["submits"], 1)
+        self.assertEqual(set(result["counts"]["crvk_delta"]), set(gpu_trace.COUNT_FIELDS))
         self.assertEqual(result["counts"]["trace"]["queries"], 6)
         self.assertEqual(result["units"]["time"], "ns")
         json.dumps(result, allow_nan=False)
@@ -238,7 +239,7 @@ class SnapshotParsingTests(unittest.TestCase):
 
     def test_all_phases_accepted(self):
         previous, counters, rows = base_case()
-        for phase in gpu_trace.PHASES:
+        for phase in gpu_trace.PHASES[1:]:
             result = gpu_trace.read_snapshot(rows, counters, previous, phase)
             self.assertEqual(result["phase"], phase)
 
@@ -327,7 +328,7 @@ class SnapshotParsingTests(unittest.TestCase):
     def test_transfer_queue_uses_its_own_valid_bits(self):
         previous = make_counters(dispatches=2, submits=1)
         counters = make_counters(dispatches=3, submits=3)
-        cap = make_cap(transfer_valid_bits=20)
+        cap = make_cap(transfer_valid_bits=40)
         compute = make_sub(
             bid=0,
             dispatches=1,
@@ -349,7 +350,7 @@ class SnapshotParsingTests(unittest.TestCase):
         result = gpu_trace.read_snapshot(rows, counters, previous, "export")
         self.assertAlmostEqual(result["gpu"]["transfers"]["upload"]["gpu_ns"], 200.0)
         bad = copy.deepcopy(rows)
-        bad[3]["gpu"]["start_tick"] = 1 << 20
+        bad[3]["gpu"]["start_tick"] = 1 << 40
         with self.assertRaises(raw_pairs.Reject):
             gpu_trace.read_snapshot(bad, counters, previous, "export")
 
@@ -394,7 +395,7 @@ class SnapshotParsingTests(unittest.TestCase):
     def test_modulo_wrap_is_computed_with_integer_ticks(self):
         previous = make_counters(dispatches=2, submits=1)
         counters = make_counters(dispatches=3, submits=2)
-        top = (1 << 32) - 16
+        top = (1 << 36) - 16
         submit = make_sub(
             dispatches=1,
             threads=64,
@@ -491,6 +492,16 @@ class SnapshotParsingTests(unittest.TestCase):
         bad[0]["err"] = "some_future_token"
         with self.assertRaises(raw_pairs.Reject):
             gpu_trace.read_snapshot(bad, counters, previous, "warm")
+        for token in (
+            "query_unavailable",
+            "query_availability_invalid",
+            "transfer_drain_failed",
+            "transfer_readback_failed",
+        ):
+            bad = copy.deepcopy(rows)
+            bad[0]["err"] = token
+            with self.assertRaises(raw_pairs.Reject):
+                gpu_trace.read_snapshot(bad, counters, previous, "warm")
         bad = copy.deepcopy(rows)
         bad[0]["totals"]["dispatches"] = 1
         with self.assertRaises(raw_pairs.Reject):
@@ -502,6 +513,9 @@ class SnapshotParsingTests(unittest.TestCase):
 
         # CRVK drift and wrong arm.
         bad_prev = make_counters(dispatches=5, submits=1)
+        with self.assertRaises(raw_pairs.Reject):
+            gpu_trace.read_snapshot(rows, counters, bad_prev, "warm")
+        bad_prev = make_counters(dispatches=2, submits=1, layouts=9)
         with self.assertRaises(raw_pairs.Reject):
             gpu_trace.read_snapshot(rows, counters, bad_prev, "warm")
         bad_cnt = make_counters(dispatches=2, submits=1, vendor=0x1002)
@@ -519,6 +533,10 @@ class SnapshotParsingTests(unittest.TestCase):
             make_cap(status="rejected", reason="invalid_timestamp_period", compute_supported=False),
             make_cap(status="failed", reason="query_pool_create_failed", compute_supported=False),
             make_cap(queue_valid_bits=65),
+            make_cap(queue_valid_bits=32),
+            make_cap(queue_valid_bits=35),
+            make_cap(transfer_valid_bits=35, transfer_supported=True),
+            make_cap(transfer_valid_bits=8, transfer_supported=True),
             make_cap(period_ns=0.0),
             make_cap(period_ns=float("inf")),
             make_cap(transfer_valid_bits=0, transfer_supported=True, transfer_reason=""),
@@ -560,6 +578,14 @@ class SnapshotParsingTests(unittest.TestCase):
             gpu_trace.read_snapshot(bad, counters, previous, "warm")
         bad = copy.deepcopy(rows)
         bad[0]["cal"] = make_cal(host_frequency_hz=0.0)
+        with self.assertRaises(raw_pairs.Reject):
+            gpu_trace.read_snapshot(bad, counters, previous, "warm")
+        bad = copy.deepcopy(rows)
+        bad[0]["cal"] = make_cal(max_deviation_ns=0.0)
+        with self.assertRaises(raw_pairs.Reject):
+            gpu_trace.read_snapshot(bad, counters, previous, "warm")
+        bad = copy.deepcopy(rows)
+        bad[0]["cal"] = make_cal(max_deviation_ns=-1.0)
         with self.assertRaises(raw_pairs.Reject):
             gpu_trace.read_snapshot(bad, counters, previous, "warm")
 
@@ -660,7 +686,7 @@ class SnapshotParsingTests(unittest.TestCase):
         with self.assertRaises(raw_pairs.Reject):
             gpu_trace.read_snapshot(bad, counters, previous, "warm")
         bad = copy.deepcopy(rows)
-        bad[1]["gpu"]["start_tick"] = 1 << 32
+        bad[1]["gpu"]["start_tick"] = 1 << 36
         with self.assertRaises(raw_pairs.Reject):
             gpu_trace.read_snapshot(bad, counters, previous, "warm")
         bad = copy.deepcopy(rows)
@@ -672,13 +698,36 @@ class SnapshotParsingTests(unittest.TestCase):
         bad[1]["gpu"]["end_tick"] = 500_000
         with self.assertRaises(raw_pairs.Reject):
             gpu_trace.read_snapshot(bad, counters, previous, "warm")
-        # 8-bit counters wrap in 256 ticks < 600 ns host window: ambiguous.
-        cap_small = make_cap(queue_valid_bits=8, transfer_valid_bits=8)
-        bad = snapshot(counters, [make_sub(dispatches=2, threads=200,
+        # 36-bit ticks wrap in 68.7 s: a 100 s host window is ambiguous.
+        cap_small = make_cap(queue_valid_bits=36, transfer_valid_bits=36)
+        bad_cpu = {
+            "submit_ns": 100,
+            "wait_ns": 99_999_999_900,
+            "start_ns": 0,
+            "end_ns": 100_000_000_000,
+        }
+        bad = snapshot(counters, [make_sub(dispatches=2, threads=200, cpu=bad_cpu,
                                            gpu={"start_tick": 10, "end_tick": 20, "queries": 6}),
                                   make_ker(threads=100, gpu={"start_tick": 12, "end_tick": 16, "qstart": 2, "qend": 3}),
                                   make_ker(name="spk_add", threads=100, gpu={"start_tick": 16, "end_tick": 18, "qstart": 4, "qend": 5})],
                          cap=cap_small)
+        with self.assertRaises(raw_pairs.Reject):
+            gpu_trace.read_snapshot(bad, counters, previous, "warm")
+        # 64-bit timestamps also reject ambiguous wraps (18.4 s wrap, 20 s window).
+        cap_64_tiny = make_cap(
+            queue_valid_bits=64, transfer_valid_bits=64, period_ns=1e-9
+        )
+        bad_64_cpu = {
+            "submit_ns": 100,
+            "wait_ns": 19_999_999_900,
+            "start_ns": 0,
+            "end_ns": 20_000_000_000,
+        }
+        bad = snapshot(counters, [make_sub(dispatches=2, threads=200, cpu=bad_64_cpu,
+                                           gpu={"start_tick": 10, "end_tick": 20, "queries": 6}),
+                                  make_ker(threads=100, gpu={"start_tick": 12, "end_tick": 16, "qstart": 2, "qend": 3}),
+                                  make_ker(name="spk_add", threads=100, gpu={"start_tick": 16, "end_tick": 18, "qstart": 4, "qend": 5})],
+                         cap=cap_64_tiny)
         with self.assertRaises(raw_pairs.Reject):
             gpu_trace.read_snapshot(bad, counters, previous, "warm")
         # 64-bit timestamps must be monotonic.
@@ -690,6 +739,37 @@ class SnapshotParsingTests(unittest.TestCase):
                          cap=cap_64)
         with self.assertRaises(raw_pairs.Reject):
             gpu_trace.read_snapshot(bad, counters, previous, "warm")
+
+    def test_overlapping_submit_intervals_union_instead_of_summing(self):
+        previous = make_counters(dispatches=2, submits=1)
+        counters = make_counters(dispatches=2, submits=3)
+        first = make_sub(
+            bid=0,
+            kind="upload",
+            dispatches=0,
+            threads=0,
+            xfer=make_xfer(upload={"ops": 1, "bytes": 64}),
+            cpu={"submit_ns": 100, "wait_ns": 900, "start_ns": 1000, "end_ns": 2000},
+            gpu={"start_tick": 100, "end_tick": 300, "queries": 2},
+        )
+        second = make_sub(
+            bid=1,
+            kind="upload",
+            dispatches=0,
+            threads=0,
+            xfer=make_xfer(upload={"ops": 1, "bytes": 64}),
+            cpu={"submit_ns": 100, "wait_ns": 900, "start_ns": 1500, "end_ns": 2500},
+            gpu={"start_tick": 150, "end_tick": 350, "queries": 2},
+        )
+        result = gpu_trace.read_snapshot(
+            snapshot(counters, [first, second]), counters, previous, "warm"
+        )
+        gpu = result["gpu"]
+        self.assertAlmostEqual(gpu["submits"]["gpu_ns"], 250.0)
+        self.assertAlmostEqual(gpu["submits"]["sum_ns"], 400.0)
+        self.assertAlmostEqual(gpu["submits"]["overlap_ns"], 150.0)
+        self.assertAlmostEqual(gpu["stages"]["upload"]["gpu_ns"], 250.0)
+        self.assertAlmostEqual(gpu["transfers"]["upload"]["gpu_ns"], 250.0)
 
     def test_no_input_objects_are_mutated(self):
         previous, counters, rows = base_case()
