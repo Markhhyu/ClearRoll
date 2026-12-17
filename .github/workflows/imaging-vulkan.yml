@@ -47,6 +47,9 @@ jobs:
           ruff check --config "$TOOLCHAIN/pyproject.toml" "$src"
           ruff format --check --config "$TOOLCHAIN/pyproject.toml" "$src"
           python -B "$src/test_measure.py" -v
+          python -B "$src/test_raw_overlay.py" -v
+          python -B "$src/test_raw_study.py" -v
+          python -B -m unittest discover -s "$src" -p 'test_gpu_*.py' -v
           cmake -S "$src" -B "$RUNNER_TEMP/probe" -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DSTUDY_HEADERS="$RUNNER_TEMP/headers/include" \
             "-DCMAKE_CXX_FLAGS=-Wall -Wextra -Wno-missing-field-initializers -Werror"
@@ -67,6 +70,23 @@ jobs:
           python -B -u scripts/vulkan-study/measure.py --baseline "$RUNNER_TEMP/b1" \
             --build "$RUNNER_TEMP/probe" --out "$RUNNER_TEMP/study" 2>&1 | tee "$RUNNER_TEMP/probe.log"
           if grep -Ei 'validation error|sync-hazard|VUID-' "$RUNNER_TEMP/probe.log"; then exit 1; fi
+      - name: Verify isolated GPU timestamps on synthetic Vulkan work
+        shell: bash
+        run: |
+          source "$UV_PROJECT_ENVIRONMENT/bin/activate"
+          root="$RUNNER_TEMP/gpu-trace"
+          src=scripts/vulkan-study
+          mkdir -p "$root/src"
+          git archive HEAD engine assets scripts/imaging-next/CMakeLists.txt "$src/smoke" | tar -x -C "$root/src"
+          python -B "$src/gpu_nodes.py" --output "$root/overlay"
+          cp -r "$root/overlay/engine/." "$root/src/engine/"
+          cmake -S "$root/src/$src/smoke" -B "$root/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            "-DSPEKTRALAB_VULKAN_HEADERS=$RUNNER_TEMP/headers/include" \
+            "-DSPEKTRALAB_GLSLANG=$(command -v glslangValidator)" "-DPython3_EXECUTABLE=$(command -v python)"
+          cmake --build "$root/build" --target trace_smoke --parallel 4
+          VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation \
+            VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT \
+            python -B "$src/gpu_smoke.py" "$root/build"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
