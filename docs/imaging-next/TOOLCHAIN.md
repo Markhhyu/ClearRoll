@@ -235,6 +235,12 @@ Get-Content "$w/study/report.json" -Raw | ConvertFrom-Json | Select-Object statu
 
 验收要求退出码为零、`status=measured`。启用时 `push_comparison.status=compared`、`all_identical=true`，并核对 `variants` 的请求/设备/内存/绑定与计数、整批六对设备/驱动/加载器/推送上限一致、按缓存偏好分组的主机内存一致和每份回读的精确字节数。非零退出、`incomplete`、非法或伪造跳过、成对跳过或任一差异均不得记作通过。机器可读入口为 `report.json` 的 `variants`、`push_comparison` 和 `input_sha256`；实测数据见上节结果。
 
+### Vulkan 1.4 实拍 RAW 换片（2026-12-17）
+
+基于 `765e717`，用[外部覆盖](../../scripts/vulkan-study/raw_overlay.py)构建同一个 C++20 原生宿主，三臂保持原 FP32、着色器、同步和提交策略。[采集器](../../scripts/vulkan-study/raw_study.py)在 8 组上各跑 AB、BA，并追加 1.2 传统集对照。实拍主计时从换到 250D 后的 `render_view` 请求到收到完整的长边 1200 RGBA16 画面。两臂各 800 次换片派发和 288 次提交。推送臂无池、集分配或绑定，视图和全幅 TIFF16 像素逐位一致。
+
+独立评审发现首批的计数日志可能介入大图处理，改在请求外采集后整批复测。复验按图等权的返回耗时变化 −1.51 ms（−0.38%，整组重采样区间 −3.54% 至 +6.07%）。恢复后的全幅导出 −11.37%，AB 与 BA 分别 +5.36% 和 −23.55%。单机未证实收益，继续保留传统描述符集。完整[方法、分段与复跑](VULKAN-RAW.md)单列首批诊断、顺序效应、资源峰值和未测项，不作为 B4 或 B5 签收。
+
 ## 阶段 5 推理
 
 从 [#324](https://github.com/Markhhyu/ClearRoll/pull/324) 合入后的 `2ff7127` 分出 `research/toolchain-inference`。初次评估建议保留原生 DirectML 优先和 CPU 回退，桌面人像继续用原 WASM 与 MediaPipe 版本。Windows ML 可进入后续兼容性试验。人像库 0.10.35 可作为下一轮对照，1.4.0 未通过离线检查。
