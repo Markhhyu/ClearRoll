@@ -66,6 +66,42 @@ def bad(base_row, label, mutate, arm=None):
     expect_invalid(row, label, arm)
 
 
+def metadata_fields(meta):
+    fields = {}
+    for token in meta.split():
+        if "=" in token:
+            key, value = token.split("=", 1)
+            fields[key] = value
+    return fields
+
+
+def _rewrite_metadata(row, mutate):
+    fields = metadata_fields(row["metadata"])
+    mutate(fields)
+    row["metadata"] = " ".join(f"{key}={value}" for key, value in fields.items())
+
+
+def drop_cm_summary(row):
+    _rewrite_metadata(row, lambda f: (f.pop("cm", None),
+                                      f.pop("cm_sha256", None)))
+
+
+def tamper_cm_value(row):
+    def mutate(fields):
+        values = fields["cm"].split(",")
+        values[0] = "2"
+        fields["cm"] = ",".join(values)
+    _rewrite_metadata(row, mutate)
+
+
+def zero_cm_sha(row):
+    _rewrite_metadata(row, lambda f: f.update(cm_sha256="0" * 64))
+
+
+def cm_absent_with_values(row):
+    _rewrite_metadata(row, lambda f: f.update(cal="cm_absent"))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--bin", required=True, type=Path)
@@ -154,11 +190,57 @@ def main():
           "libraw arm digest matches compare")
     for label, arm_row in (("rawspeed", rs_row), ("libraw", lr_row)):
         t = arm_row[label]
-        s = sum(t[k] for k in ("read_ms", "table_ms", "parse_ms", "unpack_ms",
-                               "adapt_ms"))
-        check(t["total_ms"] + 0.01 >= s and t["total_ms"] > 0,
-              f"{label}: total includes read/table/parse/unpack/adapt",
+        s = sum(t[k] for k in ("read_ms", "scan_ms", "table_ms", "parse_ms",
+                               "unpack_ms", "adapt_ms"))
+        check(t["total_ms"] + 0.01 >= s and t["total_ms"] > 0 and
+              t["read_ms"] > 0 and t["scan_ms"] >= 0,
+              f"{label}: total includes read/scan/table/parse/unpack/adapt",
               f'total={t["total_ms"]} sum={s:.3f}')
+    for label in ("rawspeed", "libraw"):
+        t = compare_row[label]
+        s = sum(t[k] for k in ("read_ms", "scan_ms", "table_ms", "parse_ms",
+                               "unpack_ms", "adapt_ms"))
+        check(t["total_ms"] + 0.01 >= s, f"compare {label}: total includes stages",
+              f'total={t["total_ms"]} sum={s:.3f}')
+    check(compare_row["rawspeed"]["read_ms"] ==
+          compare_row["libraw"]["read_ms"] and
+          compare_row["rawspeed"]["scan_ms"] ==
+          compare_row["libraw"]["scan_ms"] and
+          compare_row["rawspeed"]["read_ms"] > 0,
+          "compare arms share one read/scan measurement",
+          f'read={compare_row["rawspeed"]["read_ms"]} '
+          f'scan={compare_row["rawspeed"]["scan_ms"]}')
+
+    # RS-3: a.dng vs only-ColorMatrix1-changed matrix.dng must be
+    # distinguishable from single-arm metadata summaries.
+    mat_rs, _code, text = run(binary, "rawspeed", fixtures["matrix"], expect=0)
+    all_output.append(text)
+    mat_lr, _code, text = run(binary, "libraw", fixtures["matrix"], expect=0)
+    all_output.append(text)
+    a_fields = metadata_fields(rs_row["metadata"])
+    mat_rs_fields = metadata_fields(mat_rs["metadata"])
+    mat_lr_fields = metadata_fields(mat_lr["metadata"])
+    check(a_fields.get("cal") == "cm_present" and
+          mat_rs_fields.get("cal") == "cm_present" and
+          len(a_fields.get("cm", "").split(",")) == 9 and
+          len(mat_rs_fields.get("cm", "").split(",")) == 9 and
+          a_fields.get("cm") != mat_rs_fields.get("cm") and
+          a_fields.get("cm_sha256") != mat_rs_fields.get("cm_sha256") and
+          len(mat_rs_fields.get("cm_sha256", "")) == 64 and
+          len(mat_lr_fields.get("cm_sha256", "")) == 64 and
+          mat_rs_fields.get("cm") == mat_lr_fields.get("cm") and
+          mat_rs_fields.get("bayer_sha256") ==
+          a_fields.get("bayer_sha256") == compare_sha,
+          "ColorMatrix1 change reflected in single-arm metadata summary",
+          f'a={a_fields.get("cm_sha256")} matrix={mat_rs_fields.get("cm_sha256")}')
+    check(a_fields.get("cm") == "1,0,0,0,1,0,0,0,1",
+          "a.dng calibration matrix values summarized", a_fields.get("cm", ""))
+    mat_cmp, _code, text = run(binary, "compare", fixtures["matrix"], expect=0)
+    all_output.append(text)
+    check(mat_cmp["status"] == "match" and mat_cmp["adopt"] and
+          metadata_fields(mat_cmp["metadata"]).get("cm_sha256") ==
+          mat_rs_fields.get("cm_sha256"),
+          "modified ColorMatrix1 still compares equal between arms")
 
     # Determinism across fresh processes (ignoring timings).
     row2, _code, text = run(binary, "compare", fixtures["base_a"], expect=0)
@@ -328,7 +410,9 @@ def main():
     check(row["status"] == "fallback" and
           row["decision"] == "fallback_libraw" and
           row["reason"] == "non_dng_unconfirmed" and row["libraw"]["ok"] and
-          row["rawspeed"]["skipped"] and
+          row["rawspeed"]["skipped"] and not row["rawspeed"]["ok"] and
+          row["rawspeed"]["total_ms"] == 0 and
+          row["rawspeed"]["scan_ms"] == 0 and
           not row["compare"]["performed"],
           "non-DNG libraw arm is explicit fallback")
     expect_valid(row, "validate accepts non-DNG libraw fallback")
@@ -345,13 +429,16 @@ def main():
     check(row_cmp["status"] == "fallback" and
           row_cmp["decision"] == "fallback_libraw" and
           row_cmp["reason"] == "non_dng_unconfirmed" and
+          row_cmp["rawspeed"]["skipped"] and
+          not row_cmp["rawspeed"]["ok"] and
+          row_cmp["rawspeed"]["total_ms"] == 0 and
+          row_cmp["libraw"]["ok"] and not row_cmp["libraw"]["skipped"] and
           not row_cmp["compare"]["performed"],
           "non-DNG compare is explicit fallback")
     expect_valid(row_cmp, "validate accepts non-DNG compare fallback")
-    bad(row_cmp, "reject non-DNG compare fallback with RawSpeed skipped",
-        lambda m: m["rawspeed"].update(
-            skipped=True, ok=False, error="", read_ms=0, table_ms=0,
-            parse_ms=0, unpack_ms=0, adapt_ms=0, total_ms=0))
+    bad(row_cmp, "reject non-DNG compare fallback with RawSpeed run",
+        lambda m: m["rawspeed"].update(skipped=False,
+                                       error="rawspeed_no_decoder"))
     bad(row_cmp, "reject non-DNG compare fallback claiming match",
         lambda m: m.update(status="match", decision="adopt_rawspeed",
                            adopt=True, fallback=False, reason=""))
@@ -360,7 +447,12 @@ def main():
     check(row_rs["status"] == "rejected" and
           row_rs["decision"] == "reject" and
           row_rs["reason"] == "non_dng_unconfirmed" and
-          row_rs["libraw"]["skipped"] and not row_rs["libraw"]["ok"],
+          row_rs["rawspeed"]["skipped"] and not row_rs["rawspeed"]["ok"] and
+          row_rs["rawspeed"]["total_ms"] == 0 and
+          row_rs["rawspeed"]["read_ms"] == 0 and
+          row_rs["rawspeed"]["scan_ms"] == 0 and
+          row_rs["libraw"]["skipped"] and not row_rs["libraw"]["ok"] and
+          "non_dng_unconfirmed" in row_rs["guard"]["codes"],
           "non-DNG rawspeed arm is rejected with guard evidence")
     expect_valid(row_rs, "validate accepts non-DNG rawspeed rejection")
     bad(row_rs, "reject non-DNG rawspeed rejection promoted to ok",
@@ -370,6 +462,64 @@ def main():
     bad(row_rs, "reject non-DNG rawspeed rejection with LibRaw unskipped",
         lambda m: m["libraw"].update(skipped=False,
                                      error="libraw_open_unsupported"))
+    bad(row_rs, "reject non-DNG rawspeed rejection with RawSpeed unskipped",
+        lambda m: m["rawspeed"].update(skipped=False,
+                                       error="rawspeed_no_decoder"))
+
+    # RS-2: non-DNG 32767 must skip RawSpeed *before* any library call.
+    row32767_rs, _code, text = run(binary, "rawspeed",
+                                   fixtures["non_dng_32767"], expect=2)
+    all_output.append(text)
+    check(row32767_rs["status"] == "rejected" and
+          row32767_rs["decision"] == "reject" and
+          row32767_rs["reason"] == "non_dng_unconfirmed" and
+          row32767_rs["rawspeed"]["skipped"] and
+          not row32767_rs["rawspeed"]["ok"] and
+          row32767_rs["rawspeed"]["total_ms"] == 0 and
+          row32767_rs["rawspeed"]["scan_ms"] == 0 and
+          row32767_rs["libraw"]["skipped"] and
+          not row32767_rs["guard"]["arw6"] and
+          "non_dng_unconfirmed" in row32767_rs["guard"]["codes"],
+          "non-DNG 32767 skips RawSpeed before call (rawspeed arm)")
+    expect_valid(row32767_rs, "validate accepts non-DNG 32767 rawspeed rejection")
+    bad(row32767_rs, "reject non-DNG 32767 rawspeed arm RawSpeed run",
+        lambda m: m["rawspeed"].update(skipped=False,
+                                       error="rawspeed_decode_failed"))
+    bad(row32767_rs, "reject skipped arm with nonzero scan timing",
+        lambda m: m["rawspeed"].update(scan_ms=0.1))
+    row32767_cmp, code32767, text = run(binary, "compare",
+                                        fixtures["non_dng_32767"])
+    all_output.append(text)
+    libraw_ok = row32767_cmp["libraw"]["ok"]
+    check(code32767 == (0 if libraw_ok else 2) and
+          row32767_cmp["status"] == ("fallback" if libraw_ok else "rejected") and
+          row32767_cmp["decision"] ==
+          ("fallback_libraw" if libraw_ok else "reject") and
+          row32767_cmp["reason"] == "non_dng_unconfirmed" and
+          row32767_cmp["rawspeed"]["skipped"] and
+          not row32767_cmp["rawspeed"]["ok"] and
+          row32767_cmp["rawspeed"]["total_ms"] == 0 and
+          row32767_cmp["rawspeed"]["read_ms"] == 0 and
+          row32767_cmp["rawspeed"]["scan_ms"] == 0 and
+          not row32767_cmp["libraw"]["skipped"] and
+          not row32767_cmp["compare"]["performed"] and
+          not row32767_cmp["guard"]["arw6"],
+          "non-DNG 32767 compare skips RawSpeed and keeps LibRaw only",
+          f'libraw_ok={libraw_ok} status={row32767_cmp["status"]}')
+    expect_valid(row32767_cmp, "validate accepts non-DNG 32767 compare result")
+    bad(row32767_cmp, "reject non-DNG 32767 compare with RawSpeed run",
+        lambda m: m["rawspeed"].update(skipped=False,
+                                       error="rawspeed_decode_failed"))
+    row32767_lr, code32767_lr, text = run(binary, "libraw",
+                                          fixtures["non_dng_32767"])
+    all_output.append(text)
+    check(code32767_lr == (0 if row32767_lr["libraw"]["ok"] else 2) and
+          row32767_lr["reason"] == "non_dng_unconfirmed" and
+          row32767_lr["rawspeed"]["skipped"] and
+          row32767_lr["rawspeed"]["total_ms"] == 0 and
+          not row32767_lr["libraw"]["skipped"],
+          "non-DNG 32767 libraw arm skips RawSpeed")
+    expect_valid(row32767_lr, "validate accepts non-DNG 32767 libraw result")
 
     row, _code, text = run(binary, "compare", fixtures["empty"], expect=2)
     all_output.append(text)
@@ -425,6 +575,21 @@ def main():
 
     match_row = compare_row
     expect_valid(match_row, "validate accepts real match row")
+    bad(rs_row, "reject single-arm cm_present without cm summary",
+        drop_cm_summary)
+    bad(rs_row, "reject single-arm tampered cm values", tamper_cm_value)
+    bad(match_row, "reject cm_present without cm summary", drop_cm_summary)
+    bad(match_row, "reject tampered cm values with stale digest",
+        tamper_cm_value)
+    bad(match_row, "reject all-zero cm_sha256", zero_cm_sha)
+    bad(match_row, "reject cm_absent with leftover cm fields",
+        cm_absent_with_values)
+    bad(match_row, "reject missing scan_ms timing field",
+        lambda m: m["rawspeed"].pop("scan_ms"))
+    bad(match_row, "reject unshared read/scan timing between arms",
+        lambda m: m["libraw"].update(
+            read_ms=m["libraw"]["read_ms"] + 1.0,
+            total_ms=m["libraw"]["total_ms"] + 1.0))
     expect_invalid(match_row, "reject arm mismatch on match row",
                    arm="rawspeed")
     bad(match_row, "reject match with pixels_compared=0",
@@ -571,8 +736,9 @@ def main():
     joined = "\n".join(all_output)
     forbidden = [str(workdir), "SpektraLab", "test Bayer", "SONY",
                  "ILCE-7M5", "Exif", "EXIF"]
-    for name in ("a.dng", "b.dng", "meta.dng", "crop.dng", "arw6_like.tiff",
-                 "non_dng.tiff", "empty.bin"):
+    for name in ("a.dng", "b.dng", "matrix.dng", "meta.dng", "crop.dng",
+                 "arw6_like.tiff", "non_dng.tiff", "non_dng_32767.tiff",
+                 "empty.bin"):
         forbidden.append(name)
     leaked = [token for token in forbidden if token in joined]
     check(not leaked, "output redaction", f"leaked={leaked}")

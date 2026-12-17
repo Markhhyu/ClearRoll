@@ -294,6 +294,58 @@ def write_non_dng_bayer(path, w=64, h=48):
         f.write(pixels)
 
 
+def write_non_dng_32767(path, w=64, h=48):
+    """Non-DNG Sony-like TIFF with Compression=32767 (RawSpeed-capable path)."""
+    tags = {}
+
+    def tag(number, kind, count, value):
+        tags[number] = (kind, count, value)
+
+    def short(number, *values):
+        tag(number, 3, len(values), struct.pack("<" + "H" * len(values), *values))
+
+    def long(number, *values):
+        tag(number, 4, len(values), struct.pack("<" + "I" * len(values), *values))
+
+    make = b"SONY\0"
+    model = b"ILCE-7M5\0"
+    tag(271, 2, len(make), make)
+    tag(272, 2, len(model), model)
+    long(254, 0)
+    long(256, w)
+    long(257, h)
+    short(258, 14)
+    short(259, 32767)
+    short(262, 32803)
+    short(274, 1)
+    long(273, 0)
+    short(277, 1)
+    long(278, h)
+    long(279, w * h * 2)
+    short(33421, 2, 2)
+    tag(33422, 1, 4, bytes([0, 1, 1, 2]))
+    extra_at = 8 + 2 + 12 * len(tags) + 4
+    extra = b""
+    entries = []
+    for number, (kind, count, value) in sorted(tags.items()):
+        if len(value) <= 4:
+            field = value.ljust(4, b"\0")
+        else:
+            field = struct.pack("<I", extra_at + len(extra))
+            extra += value + (b"\0" if len(value) % 2 else b"")
+        entries.append((number, struct.pack("<HHI", number, kind, count) + field))
+    pixels_at = extra_at + len(extra)
+    entries = [
+        struct.pack("<HHII", 273, 4, 1, pixels_at)
+        if number == 273 else entry
+        for number, entry in entries
+    ]
+    with open(path, "xb") as f:
+        f.write(b"II*\0" + struct.pack("<IH", 8, len(tags)) +
+                b"".join(entries) + struct.pack("<I", 0) + extra)
+        f.write(bytes((i * 29 + 5) & 0xFF for i in range(w * h * 2)))
+
+
 def make_all(base):
     base = Path(base)
     prepare_fresh_output_dir(base)
@@ -307,6 +359,10 @@ def make_all(base):
         b, *SIZE, sample=lambda x, y: 45000 - 28 * x - 12 * y)
     made["base_a"] = a
     made["base_b"] = b
+    # Same pixels/layout as a.dng; only the ColorMatrix1 tag differs.
+    matrix = _absent(base, "matrix.dng")
+    write_dng(matrix, *SIZE, color_matrix1=[1, 0, 0, 0, 1, 0, 0, 0, 0.9])
+    made["matrix"] = matrix
 
     # Orientation 6 via the same tracked generator.
     o = _absent(base, "orientation6.dng")
@@ -394,6 +450,9 @@ def make_all(base):
     non_dng = _absent(base, "non_dng.tiff")
     write_non_dng_bayer(non_dng)
     made["non_dng"] = non_dng
+    non_dng_32767 = _absent(base, "non_dng_32767.tiff")
+    write_non_dng_32767(non_dng_32767)
+    made["non_dng_32767"] = non_dng_32767
     empty = _absent(base, "empty.bin")
     with open(empty, "xb"):
         pass

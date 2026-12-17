@@ -1,8 +1,11 @@
 #pragma once
 
+#include "sha256.hpp"
+
 #include <array>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -12,6 +15,7 @@ inline constexpr int kSchemaVersion = 1;
 
 struct ArmTimings {
   double read_ms = 0.0;
+  double scan_ms = 0.0;
   double table_ms = 0.0;
   double parse_ms = 0.0;
   double unpack_ms = 0.0;
@@ -243,6 +247,25 @@ inline std::string metadata_summary(const ProbeResult& r,
   s += " orient=" + std::to_string(n.orientation) +
        " flip=" + std::to_string(n.flip);
   s += " cal=" + std::string(n.has_color_matrix ? "cm_present" : "cm_absent");
+  if (n.has_color_matrix) {
+    char buf[48];
+    s += " cm=";
+    for (std::size_t i = 0; i < 9; ++i) {
+      if (i != 0) s.push_back(',');
+      std::snprintf(buf, sizeof(buf), "%.9g", n.color_matrix[i]);
+      s += buf;
+    }
+    std::array<std::uint8_t, 9 * 4> bytes{};
+    for (std::size_t i = 0; i < 9; ++i) {
+      std::uint32_t bits = 0;
+      std::memcpy(&bits, &n.color_matrix[i], sizeof(bits));
+      bytes[i * 4 + 0] = static_cast<std::uint8_t>(bits & 0xff);
+      bytes[i * 4 + 1] = static_cast<std::uint8_t>((bits >> 8) & 0xff);
+      bytes[i * 4 + 2] = static_cast<std::uint8_t>((bits >> 16) & 0xff);
+      bytes[i * 4 + 3] = static_cast<std::uint8_t>((bits >> 24) & 0xff);
+    }
+    s += " cm_sha256=" + sha256_hex(bytes.data(), bytes.size());
+  }
   s += " bayer_sha256=" + (n.pixel_sha256.empty() ? std::string("none")
                                                    : n.pixel_sha256);
   (void)r;
@@ -255,6 +278,7 @@ inline std::string emit_arm_json(const NormalizedRaw& arm) {
   s += ",\"skipped\":" + json_bool(arm.skipped);
   s += ",\"error\":" + json_string(arm.error_code);
   s += ",\"read_ms\":" + json_fixed(arm.timings.read_ms);
+  s += ",\"scan_ms\":" + json_fixed(arm.timings.scan_ms);
   s += ",\"table_ms\":" + json_fixed(arm.timings.table_ms);
   s += ",\"parse_ms\":" + json_fixed(arm.timings.parse_ms);
   s += ",\"unpack_ms\":" + json_fixed(arm.timings.unpack_ms);

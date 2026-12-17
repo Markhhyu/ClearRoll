@@ -6,10 +6,12 @@ an input path, EXIF, camera name or pixel payload.
 """
 
 import argparse
+import hashlib
 import json
 import math
 import os
 import re
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -24,6 +26,9 @@ SHA_RE = re.compile(r"^[0-9a-f]{64}$|^$")
 ZERO_SHA = "0" * 64
 FIRST_MISMATCH_RE = re.compile(r"^\d+,\d+$")
 BAYER_SHA_RE = re.compile(r"(?:^| )bayer_sha256=([0-9a-f]{64})(?: |$)")
+CAL_RE = re.compile(r"(?:^| )cal=(cm_present|cm_absent)(?: |$)")
+CM_RE = re.compile(r"(?:^| )cm=([^ ]+)(?: |$)")
+CM_SHA_RE = re.compile(r"(?:^| )cm_sha256=([0-9a-f]{64})(?: |$)")
 
 # Must match adapter.cpp::is_hard_unsupported_code().
 HARD_CODES = frozenset({
@@ -151,18 +156,18 @@ def validate(row, arm=None):
         _require(not (obj["ok"] and obj["skipped"]),
                  f"{side} cannot be ok and skipped")
         stages = 0.0
-        for key in ("read_ms", "table_ms", "parse_ms", "unpack_ms",
+        for key in ("read_ms", "scan_ms", "table_ms", "parse_ms", "unpack_ms",
                     "adapt_ms", "total_ms"):
             _require(_is_num(obj.get(key)) and obj[key] >= 0,
                      f"{side}.{key} must be finite and >= 0")
-        for key in ("read_ms", "table_ms", "parse_ms", "unpack_ms",
+        for key in ("read_ms", "scan_ms", "table_ms", "parse_ms", "unpack_ms",
                     "adapt_ms"):
             stages += float(obj[key])
         _require(obj["total_ms"] + 0.01 >= stages,
                  f"{side}.total_ms must include all stages")
         if obj["skipped"]:
             _require(all(obj[k] == 0 for k in
-                         ("read_ms", "table_ms", "parse_ms", "unpack_ms",
+                         ("read_ms", "scan_ms", "table_ms", "parse_ms", "unpack_ms",
                           "adapt_ms", "total_ms")),
                      f"skipped {side} must have zero timings")
             _require(not obj["ok"], f"skipped {side} cannot be ok")
@@ -192,6 +197,10 @@ def validate(row, arm=None):
 
     rs = row["rawspeed"]
     lr = row["libraw"]
+    if not rs["skipped"] and not lr["skipped"]:
+        _require(rs["read_ms"] == lr["read_ms"] and
+                 rs["scan_ms"] == lr["scan_ms"],
+                 "both arms must share one read/scan measurement")
 
     # Top-level dimensions/metadata/compare invariants shared by all rows.
     if row["width"] == 0:
@@ -211,6 +220,35 @@ def validate(row, arm=None):
                  "metadata summary missing bayer_sha256")
         _digest(digest_match.group(1), "metadata bayer_sha256",
                 allow_empty=False)
+        cal_matches = CAL_RE.findall(row["metadata"])
+        _require(len(cal_matches) == 1,
+                 "metadata summary must contain exactly one cal field")
+        cm_matches = CM_RE.findall(row["metadata"])
+        cm_sha_matches = CM_SHA_RE.findall(row["metadata"])
+        if cal_matches[0] == "cm_present":
+            _require(len(cm_matches) == 1 and len(cm_sha_matches) == 1,
+                     "cm_present requires cm and cm_sha256 summary")
+            tokens = cm_matches[0].split(",")
+            _require(len(tokens) == 9, "cm summary must contain 9 values")
+            values = []
+            for token in tokens:
+                try:
+                    value = float(token)
+                except ValueError as exc:
+                    raise ValueError("bad cm value") from exc
+                _require(math.isfinite(value), "cm value must be finite")
+                values.append(value)
+            _digest(cm_sha_matches[0], "metadata cm_sha256",
+                    allow_empty=False)
+            try:
+                packed = struct.pack("<9f", *values)
+            except (OverflowError, struct.error) as exc:
+                raise ValueError("cm values do not fit float32") from exc
+            _require(hashlib.sha256(packed).hexdigest() == cm_sha_matches[0],
+                     "metadata cm/cm_sha256 mismatch")
+        else:
+            _require(not cm_matches and not cm_sha_matches,
+                     "cm_absent must not carry cm summary")
         if 0 <= row["flip"] <= 7:
             exp_w, exp_h = ((row["height"], row["width"])
                             if row["flip"] & 4
@@ -329,6 +367,11 @@ def validate(row, arm=None):
                  "hard unsupported must not call libraries")
         _require(not compare["performed"] and row["width"] == 0,
                  "hard unsupported must not produce image/compare")
+    if "non_dng_unconfirmed" in guard["codes"]:
+        _require(not guard["is_dng"] and kind == "tiff_bayer",
+                 "non-DNG guard code requires non-DNG Bayer TIFF kind")
+        _require(rs["skipped"] and not rs["ok"] and rs["error"] == "",
+                 "non-DNG guard must skip RawSpeed before any library call")
 
     if status == "match":
         _require(decision == "adopt_rawspeed" and row["adopt"] and
@@ -338,6 +381,8 @@ def validate(row, arm=None):
                  guard["is_tiff"] and not guard["arw6"] and
                  not guard["wrong_image"] and not guard["codes"],
                  "match requires clean Bayer DNG guard")
+        _require(CAL_RE.findall(row["metadata"]) == ["cm_present"],
+                 "match requires calibration matrix summary")
         _require(rs["ok"] and lr["ok"] and not rs["skipped"] and
                  not lr["skipped"],
                  "match requires both arms to succeed")
@@ -391,13 +436,9 @@ def validate(row, arm=None):
                 _require(reason == "non_dng_unconfirmed" and
                          not guard["is_dng"] and kind == "tiff_bayer",
                          "uncompared guard-code fallback must be non-DNG")
-                if actual_arm == "compare":
-                    _require(not rs["skipped"] and not lr["skipped"],
-                             "compare fallback must run both arms")
-                else:
-                    _require(rs["skipped"] and rs["error"] == "" and
-                             not lr["skipped"],
-                             "libraw arm fallback must skip RawSpeed")
+                _require(rs["skipped"] and rs["error"] == "" and
+                         not lr["skipped"],
+                         "non-DNG fallback must skip RawSpeed and run LibRaw")
             if arm_evidence:
                 _require(actual_arm == "compare" and not rs["skipped"] and
                          not lr["skipped"] and guard["is_dng"],
@@ -449,27 +490,17 @@ def validate(row, arm=None):
                          not guard["is_dng"] and kind == "tiff_bayer",
                          "non-image rejection must be non-DNG raw")
                 if actual_arm == "compare":
-                    _require(not rs["skipped"] and not lr["skipped"] and
-                             not lr["ok"],
-                             "non-DNG compare rejection requires LibRaw failure")
-                    if rs["ok"]:
-                        _require(row["width"] > 0,
-                                 "successful RawSpeed arm must be summarized")
-                    else:
-                        _require(row["width"] == 0,
-                                 "failed RawSpeed arm has zero dimensions")
+                    _require(rs["skipped"] and not rs["ok"] and
+                             rs["error"] == "" and not lr["skipped"] and
+                             not lr["ok"] and lr["error"] != "" and
+                             row["width"] == 0,
+                             "non-DNG compare rejection requires LibRaw failure and skipped RawSpeed")
                 elif actual_arm == "rawspeed":
-                    _require(not rs["skipped"],
-                             "non-DNG rawspeed arm must run RawSpeed")
-                    if rs["ok"]:
-                        _require(rs["error"] == "" and row["width"] > 0,
-                                 "successful RawSpeed arm must be summarized")
-                    else:
-                        _require(rs["error"] != "" and row["width"] == 0,
-                                 "failed RawSpeed arm must have error/zero dims")
-                    _require(lr["skipped"] and not lr["ok"] and
-                             lr["error"] == "",
-                             "non-DNG rawspeed arm must skip LibRaw")
+                    _require(rs["skipped"] and not rs["ok"] and
+                             rs["error"] == "" and lr["skipped"] and
+                             not lr["ok"] and lr["error"] == "" and
+                             row["width"] == 0,
+                             "non-DNG rawspeed arm must skip both libraries")
                 else:
                     _require(not lr["skipped"] and not lr["ok"] and
                              lr["error"] != "" and rs["skipped"] and
