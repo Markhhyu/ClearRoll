@@ -1,6 +1,6 @@
 // probe_observer.hpp -- observation hooks shared by the generated product copies
 // and the standalone ISNet probe. No product file is modified; build.mjs writes
-// generated copies under ../cr65f-isnet-80d7-evidence/dsh/build/gen.
+// generated copies under the caller-supplied fresh out-of-repo build directory.
 #pragma once
 
 #include <cstddef>
@@ -32,6 +32,7 @@ struct State {
     SetterRecord inter;
     SetterRecord graph;
     bool openRecorded = false;
+    long long openSuccesses = 0;
     std::string provider;
     int threads = 0;
     long long runSuccesses = 0;
@@ -60,6 +61,7 @@ inline void begin_session() {
     s.inter = SetterRecord{};
     s.graph = SetterRecord{};
     s.openRecorded = false;
+    s.openSuccesses = 0;
     s.provider.clear();
     s.threads = 0;
     s.runSuccesses = 0;
@@ -112,6 +114,7 @@ inline void record_setter(const char* name, int value, bool ok, const std::strin
 inline void record_open(const std::string& provider, int threads) {
     State& s = state();
     s.openRecorded = true;
+    ++s.openSuccesses;
     s.provider = provider;
     s.threads = threads;
 }

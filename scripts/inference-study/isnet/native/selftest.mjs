@@ -1,28 +1,50 @@
-// Self-test for the CR-65F-ISNET-80D7 probe. Runs the probe in fresh processes
-// (measure A, reference A, check) over the coordinator-provided synthetic inputs
-// and verifies report invariants, binary layouts, frozen mask semantics, exact
-// repeats, image sensitivity, reference parity, check-mode recovery and CLI
-// rejection. All outputs stay under ../cr65f-isnet-80d7-evidence/dsh/.
+// Self-test for the CR-65F-ISNET-80D7 probe. Required explicit arguments:
+//   --probe <exe> --inputs <dir> --ort <dir> --out <fresh out-of-repo dir>
+// Optional: --model <onnx> (defaults to the repository ISNet model).
+// Runs fresh probe processes (measure A, measure B, reference A, check) over
+// synthetic inputs, verifies report/binary invariants and sentinel preservation,
+// and never deletes or overwrites any existing directory or file.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { dirname, join, resolve, sep } from 'node:path';
 
 const here = import.meta.dirname;
 const repo = resolve(here, '../../../..');
-const evidence = resolve(repo, '..', 'cr65f-isnet-80d7-evidence');
 const args = process.argv.slice(2);
-const getArg = (name, fallback) => {
-  const i = args.indexOf(name);
-  return i >= 0 && i + 1 < args.length ? args[i + 1] : fallback;
-};
-const probe = resolve(getArg('--probe', join(evidence, 'dsh/build/probe.exe')));
-const inputs = resolve(getArg('--inputs', join(evidence, 'inputs')));
-const ortDir = resolve(getArg('--ort', join(evidence, 'ort')));
+const parsed = {};
+for (let i = 0; i < args.length; i += 2) {
+  const key = args[i];
+  const value = args[i + 1];
+  if (!['--probe', '--inputs', '--ort', '--model', '--out'].includes(key) || value === undefined) {
+    console.error(
+      'usage: node selftest.mjs --probe <exe> --inputs <dir> --ort <dir> --out <fresh-outside-repo-dir> [--model <onnx>]',
+    );
+    process.exit(2);
+  }
+  parsed[key.slice(2)] = value;
+}
+if (!parsed.probe || !parsed.inputs || !parsed.ort || !parsed.out) {
+  console.error('selftest.mjs requires explicit --probe --inputs --ort --out');
+  process.exit(2);
+}
+const probe = resolve(process.cwd(), parsed.probe);
+const inputs = resolve(process.cwd(), parsed.inputs);
+const ortDir = resolve(process.cwd(), parsed.ort);
 const model = resolve(
-  getArg('--model', join(repo, 'engine/resources_product/segmentation/isnet-general-use.onnx')),
+  process.cwd(),
+  parsed.model ?? join(repo, 'engine/resources_product/segmentation/isnet-general-use.onnx'),
 );
-const outRoot = resolve(getArg('--out', join(evidence, 'dsh/selftest')));
+const outRoot = resolve(process.cwd(), parsed.out);
 
 const EDGE = 1024;
 const WORK = 384;
@@ -37,6 +59,38 @@ for (const p of [probe, join(inputs, '0.f32'), join(inputs, '1.f32'), join(ortDi
   assert.ok(existsSync(p), `missing required path: ${p}`);
 }
 
+function assertFreshOutRoot(path) {
+  const parent = dirname(path);
+  let parentReal;
+  try {
+    if (!statSync(parent).isDirectory()) throw new Error('parent is not a directory');
+    parentReal = realpathSync(parent);
+  } catch (e) {
+    throw new Error(`--out parent must already exist: ${e.message}`);
+  }
+  const repoReal = realpathSync(repo);
+  if (parentReal === repoReal || parentReal.startsWith(repoReal + sep)) {
+    throw new Error('--out parent must resolve outside the repository');
+  }
+  try {
+    lstatSync(path);
+    throw new Error('--out already exists; refusing to overwrite or clean it');
+  } catch (e) {
+    if (e.code !== 'ENOENT') throw e;
+  }
+  try {
+    mkdirSync(path, { recursive: false });
+  } catch (e) {
+    throw new Error(`--out must be creatable as a single fresh layer: ${e.message}`);
+  }
+}
+try {
+  assertFreshOutRoot(outRoot);
+} catch (e) {
+  console.error(`[selftest] preflight: ${e.message}`);
+  process.exit(2);
+}
+
 const cleanEnv = () => {
   const env = { ...process.env };
   for (const key of Object.keys(env)) {
@@ -45,17 +99,28 @@ const cleanEnv = () => {
   return env;
 };
 
-function freshDir(path) {
-  rmSync(path, { recursive: true, force: true });
-  mkdirSync(path, { recursive: true });
+function newDir(path) {
+  try {
+    lstatSync(path);
+    throw new Error(`directory already exists: ${path}`);
+  } catch (e) {
+    if (e.code !== 'ENOENT') throw e;
+  }
+  mkdirSync(path, { recursive: false });
   return path;
 }
 
+function assertEmptyDir(dir) {
+  assert.ok(statSync(dir).isDirectory(), `not a directory: ${dir}`);
+  assert.deepEqual(readdirSync(dir), [], `output directory must be empty before launch: ${dir}`);
+}
+
 function runProbe(env, outDir, order, mode, timeout = 240_000) {
-  freshDir(outDir);
+  assertEmptyDir(outDir);
   const t0 = performance.now();
   const res = spawnSync(probe, [ortDir, model, inputs, outDir, order, mode], {
     env,
+    cwd: outRoot,
     encoding: 'utf8',
     timeout,
     maxBuffer: 4 * 1024 * 1024,
@@ -156,6 +221,17 @@ function assertOutputFiles(dir, positions) {
 function validateRunReport(report, mode, order, expectedThreads) {
   const text = JSON.stringify(report);
   assert.equal(LOCAL_PATH_RE.test(text), false, 'local path leaked into report');
+  // Outer coordinator fields must be absent from the probe report (no fake receipts).
+  for (const key of ['arm', 'exitCode', 'startedAtMs', 'timeoutTriggered', 'inheritedEnv']) {
+    assert.equal(Object.hasOwn(report, key), false, `probe report must not pre-fill outer field ${key}`);
+  }
+  for (const [obj, key] of [
+    [report.timing, 'outerWallMs'],
+    [report.runtime, 'ortDllSha256'],
+    [report.model, 'sha256'],
+  ]) {
+    assert.equal(Object.hasOwn(obj, key), false, `probe report must not pre-fill outer field ${key}`);
+  }
   assert.equal(report.schema, 1);
   assert.equal(report.mode, mode);
   assert.equal(report.order, order);
@@ -366,7 +442,7 @@ let measureRep = null;
 let measureReps = null;
 
 step('measure A (010101010101)', () => {
-  const dir = join(outRoot, 'measure-A');
+  const dir = newDir(join(outRoot, 'measure-A'));
   const res = runProbe(clean, dir, '010101010101', 'measure');
   assert.equal(res.signal, null, `probe killed: ${res.signal}`);
   assert.equal(res.status, 0, `exit=${res.status} stderr=${res.stderr.slice(-800)}`);
@@ -382,10 +458,48 @@ step('measure A (010101010101)', () => {
   return `exit=0 wall=${res.wallMs.toFixed(0)}ms open=${rep.timing.sessionOpenMs.toFixed(1)}ms primary=${rep.timing.primaryMs.toFixed(1)}ms threads=${threads} peakWS=${rep.peakWorkingSetBytes} maskTruthFlips=${flips}`;
 });
 
+step('measure B (101010101010, CLEARROLL_ORT_THREADS=12)', () => {
+  assert.ok(measureReps, 'measure prerequisite failed');
+  const env = { ...clean, CLEARROLL_ORT_THREADS: '12' };
+  const dir = newDir(join(outRoot, 'measure-B'));
+  const order = '101010101010';
+  const res = runProbe(env, dir, order, 'measure');
+  assert.equal(res.signal, null, `probe killed: ${res.signal}`);
+  assert.equal(res.status, 0, `exit=${res.status} stderr=${res.stderr.slice(-800)}`);
+  const rep = readReport(dir);
+  validateRunReport(rep, 'measure', order, 12);
+  assert.equal(rep.env.CLEARROLL_ORT_THREADS, '12');
+  assert.equal(rep.setters.intraOp.value, 12);
+  assert.equal(rep.effectiveIntraThreads, 12);
+  assertOutputFiles(dir, 12);
+  validateMaskTruth(dir, order, rep);
+  const reps = validateRepeatAndDistinct(dir, order);
+  let worstP = 0;
+  let worstS = 0;
+  let flips = 0;
+  let mflips = 0;
+  for (const imageId of [0, 1]) {
+    const a = measureReps.get(imageId);
+    const b = reps.get(imageId);
+    const p = maxAbsFloat(a.prob, b.prob);
+    const s = maxAbsFloat(a.sdf, b.sdf);
+    const m = maskFlips(a.mask, b.mask);
+    worstP = Math.max(worstP, p.maxAbs);
+    worstS = Math.max(worstS, s.maxAbs);
+    flips += p.flips;
+    mflips += m;
+  }
+  assert.ok(worstP <= 1e-5, `B arms parity prob ${worstP}`);
+  assert.equal(flips, 0);
+  assert.equal(mflips, 0);
+  assert.ok(worstS <= 0.002, `B arms parity sdf ${worstS}`);
+  return `exit=0 threads=12 parity prob=${worstP} probFlips=${flips} maskFlips=${mflips} sdf=${worstS}`;
+});
+
 step('reference A (01, production entry)', () => {
   assert.ok(measureRep, 'measure prerequisite failed');
   const env = { ...clean, CLEARROLL_ORT_EP: 'cpu' };
-  const dir = join(outRoot, 'reference-A');
+  const dir = newDir(join(outRoot, 'reference-A'));
   const res = runProbe(env, dir, '01', 'reference');
   assert.equal(res.signal, null, `probe killed: ${res.signal}`);
   assert.equal(res.status, 0, `exit=${res.status} stderr=${res.stderr.slice(-800)}`);
@@ -426,19 +540,24 @@ step('reference A (01, production entry)', () => {
 
 step('check mode (six negatives + recovery)', () => {
   assert.ok(measureReps, 'measure prerequisite failed');
-  const dir = join(outRoot, 'check');
+  const dir = newDir(join(outRoot, 'check'));
   const res = runProbe(clean, dir, '0', 'check');
   assert.equal(res.signal, null, `probe killed: ${res.signal}`);
   assert.equal(res.status, 0, `exit=${res.status} stderr=${res.stderr.slice(-800)}`);
   const rep = readReport(dir);
   const diff = validateCheckReport(rep, measureReps, dir);
+  const tmp = join(dir, 'check-tmp');
+  assert.ok(existsSync(tmp) && statSync(tmp).isDirectory(), 'check-tmp evidence must be preserved');
+  for (const f of ['lfs.onnx', 'isnet-corrupt.onnx', 'bad-ort/onnxruntime.dll']) {
+    assert.ok(existsSync(join(tmp, f)), `check-tmp evidence missing: ${f}`);
+  }
   return `exit=0 sixRejected=true recovery parity prob=${diff.probMaxAbs} maskFlips=${diff.maskFlips} sdf=${diff.sdfMaxAbs}`;
 });
 
 step('CLI/invalid input rejection', () => {
   const badArgs = spawnSync(probe, [], { env: clean, encoding: 'utf8', timeout: 30_000 });
   assert.equal(badArgs.status, 2);
-  const dir = freshDir(join(outRoot, 'cli-bad'));
+  const dir = newDir(join(outRoot, 'cli-bad'));
   const badOrder = spawnSync(probe, [ortDir, model, inputs, dir, '02', 'measure'], {
     env: clean,
     encoding: 'utf8',
@@ -451,11 +570,11 @@ step('CLI/invalid input rejection', () => {
     timeout: 30_000,
   });
   assert.equal(badMode.status, 2);
-  const badInputs = freshDir(join(outRoot, 'bad-inputs'));
+  const badInputs = newDir(join(outRoot, 'bad-inputs'));
   const f = Buffer.from(readFileSync(join(inputs, '0.f32')));
   f.writeFloatLE(Number.NaN, 0);
   writeFileSync(join(badInputs, '0.f32'), f);
-  const badOut = freshDir(join(badInputs, 'out'));
+  const badOut = newDir(join(badInputs, 'out'));
   const nanRes = spawnSync(probe, [ortDir, model, badInputs, badOut, '0', 'measure'], {
     env: clean,
     encoding: 'utf8',
@@ -463,8 +582,64 @@ step('CLI/invalid input rejection', () => {
   });
   assert.equal(nanRes.status, 2, `non-finite input exit=${nanRes.status}`);
   assert.match(nanRes.stderr, /non-finite/);
-  rmSync(badInputs, { recursive: true, force: true });
   return 'exit=2 for bad argc/ORDER/MODE/non-finite input';
+});
+
+step('sentinel originals preserved (non-empty output, check-tmp, existing out root)', () => {
+  // 1) Existing non-empty OUTPUT_DIR: reject without changing any byte or entry.
+  const dir1 = newDir(join(outRoot, 'sentinel-nonempty'));
+  writeFileSync(join(dir1, 'keep.txt'), 'sentinel-original-1\n');
+  writeFileSync(join(dir1, 'native.log'), 'native log sentinel\n');
+  const res1 = spawnSync(probe, [ortDir, model, inputs, dir1, '0', 'measure'], {
+    env: clean,
+    cwd: outRoot,
+    encoding: 'utf8',
+    timeout: 30_000,
+  });
+  assert.equal(res1.status, 2);
+  assert.match(res1.stderr, /empty/);
+  assert.deepEqual(readdirSync(dir1).sort(), ['keep.txt', 'native.log']);
+  assert.equal(readFileSync(join(dir1, 'keep.txt'), 'utf8'), 'sentinel-original-1\n');
+  assert.equal(readFileSync(join(dir1, 'native.log'), 'utf8'), 'native log sentinel\n');
+
+  // 2) Pre-existing check-tmp with sentinel: rejected and preserved.
+  const dir2 = newDir(join(outRoot, 'sentinel-check-tmp'));
+  newDir(join(dir2, 'check-tmp'));
+  writeFileSync(join(dir2, 'check-tmp', 'evidence.bin'), 'check-tmp-original\n');
+  const res2 = spawnSync(probe, [ortDir, model, inputs, dir2, '0', 'check'], {
+    env: clean,
+    cwd: outRoot,
+    encoding: 'utf8',
+    timeout: 30_000,
+  });
+  assert.equal(res2.status, 2);
+  assert.match(res2.stderr, /empty|check-tmp/);
+  assert.deepEqual(readdirSync(dir2), ['check-tmp']);
+  assert.equal(readFileSync(join(dir2, 'check-tmp', 'evidence.bin'), 'utf8'), 'check-tmp-original\n');
+
+  // 3) Missing OUTPUT_DIR: rejected without creating it.
+  const dir3 = join(outRoot, 'nonexistent-output');
+  const res3 = spawnSync(probe, [ortDir, model, inputs, dir3, '0', 'measure'], {
+    env: clean,
+    cwd: outRoot,
+    encoding: 'utf8',
+    timeout: 30_000,
+  });
+  assert.equal(res3.status, 2);
+  assert.equal(existsSync(dir3), false);
+
+  // 4) Existing --out sentinel: selftest itself refuses and leaves it untouched.
+  const dir4 = newDir(join(outRoot, 'sentinel-selftest-out'));
+  writeFileSync(join(dir4, 'keep.txt'), 'selftest-out-sentinel\n');
+  const res4 = spawnSync(
+    process.execPath,
+    [join(here, 'selftest.mjs'), '--probe', probe, '--inputs', inputs, '--ort', ortDir, '--out', dir4],
+    { env: clean, cwd: outRoot, encoding: 'utf8', timeout: 30_000 },
+  );
+  assert.equal(res4.status, 2);
+  assert.deepEqual(readdirSync(dir4), ['keep.txt']);
+  assert.equal(readFileSync(join(dir4, 'keep.txt'), 'utf8'), 'selftest-out-sentinel\n');
+  return 'non-empty output/check-tmp/missing dir/existing selftest --out rejected; sentinels unchanged';
 });
 
 if (measureRep) {

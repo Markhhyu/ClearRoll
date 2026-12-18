@@ -1,18 +1,49 @@
 // Build the standalone ISNet probe. Product sources stay untouched: instrumented
-// copies of a few translation units are generated under the evidence dsh/build
-// directory (outside the repository), every anchor is matched exactly once and
-// counted, and only then is g++ invoked.
+// copies of a few translation units are generated under a caller-supplied fresh
+// out-of-repository build directory, every anchor is matched exactly once and
+// counted, and only then is g++ invoked. No directory or file is ever deleted.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { copyFileSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 
 const here = import.meta.dirname;
-const repo = resolve(here, '../../../..');
-const evidence = resolve(repo, '..', 'cr65f-isnet-80d7-evidence');
-const buildDir = join(evidence, 'dsh', 'build');
+const cli = process.argv.slice(2);
+if (cli.length !== 1 || cli[0].startsWith('--')) {
+  console.error('usage: node build.mjs <fresh-out-of-repo-build-dir>');
+  process.exit(2);
+}
+const repo = realpathSync(resolve(here, '../../../..'));
+const buildDir = resolve(process.cwd(), cli[0]);
+const parent = dirname(buildDir);
+let parentReal;
+try {
+  if (!statSync(parent).isDirectory()) throw new Error('parent is not a directory');
+  parentReal = realpathSync(parent);
+} catch (e) {
+  console.error(`[build] parent directory must already exist: ${e.message}`);
+  process.exit(2);
+}
+if (parentReal === repo || parentReal.startsWith(repo + sep)) {
+  console.error('[build] build directory parent must resolve outside the repository');
+  process.exit(2);
+}
+try {
+  lstatSync(buildDir);
+  console.error('[build] build directory already exists; refusing to overwrite');
+  process.exit(2);
+} catch (e) {
+  if (e.code !== 'ENOENT') throw e;
+}
+try {
+  mkdirSync(buildDir, { recursive: false });
+} catch (e) {
+  console.error(`[build] could not create fresh single-layer build directory: ${e.message}`);
+  process.exit(2);
+}
 const genDir = join(buildDir, 'gen');
 const outExe = join(buildDir, 'probe.exe');
+mkdirSync(genDir, { recursive: false });
 
 const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
 const readLf = (rel) => readFileSync(join(repo, rel), 'utf8').replace(/\r\n/g, '\n');
@@ -138,19 +169,13 @@ const ortPatches = [
 `,
   },
   {
-    name: 'count successful real Run completions',
-    find: `    touch();
-    return true;
-}
-
-bool OrtSessionWrapper::run_single_float(const float* input_data,
+    name: 'count a successful Run immediately after the real api_->Run status is known null',
+    find: `    st = api_->Run(session_, nullptr, input_names, &input_value, 1, output_names, 1, &output_value);
+    api_->ReleaseValue(input_value);
 `,
-    to: `    probe_obs::record_run_success();
-    touch();
-    return true;
-}
-
-bool OrtSessionWrapper::run_single_float(const float* input_data,
+    to: `    st = api_->Run(session_, nullptr, input_names, &input_value, 1, output_names, 1, &output_value);
+    if (!st) probe_obs::record_run_success();
+    api_->ReleaseValue(input_value);
 `,
   },
   {
@@ -163,6 +188,9 @@ bool OrtSessionWrapper::run_single_float(const float* input_data,
 const ortOut = apply(ortSession, ortPatches, 'engine/host/ai/ort_session.cpp');
 if (countOf(ortOut.text, 'probe_obs::record_setter') !== 3) {
   throw new Error('ort_session: expected exactly 3 record_setter sites');
+}
+if (countOf(ortOut.text, 'probe_obs::record_run_success') !== 1) {
+  throw new Error('ort_session: expected exactly 1 Run-success hook');
 }
 
 const subjectMask = readLf('engine/host/subject_mask.cpp');
@@ -226,10 +254,8 @@ if (countOf(aiRuntimeOut.text, 'cfg.allow_fallback = false;') !== 1) {
 }
 
 // ---------------------------------------------------------------------------
-// Materialize generated copies and compile.
+// Materialize generated copies and compile (buildDir/gen are fresh; nothing is deleted).
 // ---------------------------------------------------------------------------
-rmSync(genDir, { recursive: true, force: true });
-mkdirSync(genDir, { recursive: true });
 const headerSrc = join(here, 'probe_observer.hpp');
 copyFileSync(headerSrc, join(buildDir, 'probe_observer.hpp'));
 
@@ -276,15 +302,21 @@ const sources = [
 ];
 const link = ['-static', '-lpsapi', '-lws2_32', '-lshell32'];
 const args = [...flags, ...includes, ...sources, '-o', outExe, ...link];
-console.log(`[build] generated ${generated.length} instrumented copies under dsh/build/gen`);
-console.log(`[build] g++ ${flags.join(' ')} ... -o dsh/build/probe.exe`);
+const COMPILE_TIMEOUT_MS = 180_000;
+console.log(`[build] generated ${generated.length} instrumented copies under <build-dir>/gen`);
+console.log(`[build] g++ ${flags.join(' ')} ... -o <build-dir>/probe.exe`);
 const res = spawnSync('g++', args, {
   cwd: repo,
   encoding: 'utf8',
+  timeout: COMPILE_TIMEOUT_MS,
   maxBuffer: 32 * 1024 * 1024,
   stdio: ['ignore', 'pipe', 'pipe'],
 });
+if (res.error && res.error.code === 'ETIMEDOUT') {
+  throw new Error(`g++ timed out after ${COMPILE_TIMEOUT_MS} ms`);
+}
 if (res.error) throw res.error;
+if (res.signal) throw new Error(`g++ terminated by signal ${res.signal}`);
 if (res.status !== 0) {
   // Third-party header macro-redefinition warnings are noisy; surface errors first.
   const text = `${res.stdout ?? ''}\n${res.stderr ?? ''}`;
@@ -303,10 +335,10 @@ const manifest = {
   linkFlags: ['-static', '-lpsapi', '-lws2_32', '-lshell32'],
   sources: [
     'scripts/inference-study/isnet/native/probe.cpp',
-    'dsh/build/gen/ort_session.cpp',
-    'dsh/build/gen/subject_mask.cpp',
-    'dsh/build/gen/segmentation_model.cpp',
-    'dsh/build/gen/ai_runtime.cpp',
+    '<build-dir>/gen/ort_session.cpp',
+    '<build-dir>/gen/subject_mask.cpp',
+    '<build-dir>/gen/segmentation_model.cpp',
+    '<build-dir>/gen/ai_runtime.cpp',
     'engine/host/local_adjust.cpp',
     'engine/host/ai/inpaint_fast_ort.cpp',
     'engine/host/ai/inpaint_worker_proc.cpp',
@@ -318,7 +350,9 @@ const manifest = {
   executable: { name: 'probe.exe', sha256: sha256(readFileSync(outExe)), bytes: readFileSync(outExe).length },
   notes: [
     'All product source files remain unmodified.',
+    'The caller must pass a fresh out-of-repository build directory whose parent already exists; build.mjs creates only that single layer and never deletes or overwrites anything.',
     'ort_session.cpp copy: setter statuses on the real options object are observed and failures reject the session; observation hooks only otherwise.',
+    'Run-success count increments immediately after the real st = api_->Run(...) returns null (one increment per successful Run).',
     'subject_mask.cpp copy: captures the smooth>=0.5f threshold mask directly at the production stage; no algorithm change.',
     'segmentation_model.cpp copy: adds an exported wrapper around the existing normalize_probability function; existing paths unchanged.',
     'ai_runtime.cpp copy: reference path only, cfg.allow_fallback is set to false to match the frozen no-fallback CPU policy; CPU success path is identical.',
