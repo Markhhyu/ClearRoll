@@ -1,6 +1,6 @@
 # 下一代成像引擎 · 并行研发看板
 
-更新于 2026-12-17。研究分支 `research/imaging-next`，第二版规划对照 [61776a8](https://github.com/Markhhyu/ClearRoll/commit/61776a8c2049288d97e30441e7193a42d06b73d8)。早期实验基线 [00f0923](https://github.com/Markhhyu/ClearRoll/commit/00f09234d802324111c38c8bd91f4b61dc4c76d6)。[工作包定义、文件范围和依赖](WORK.md)与[验收判据](VALIDATION.md)仍然有效。这里记录任务进度、派单及交接。编号中的 R 表示实验轮次，与[长期规划](README.md)的期数分开计。
+更新于 2026-12-18。研究分支 `research/imaging-next`，第二版规划对照 [61776a8](https://github.com/Markhhyu/ClearRoll/commit/61776a8c2049288d97e30441e7193a42d06b73d8)。早期实验基线 [00f0923](https://github.com/Markhhyu/ClearRoll/commit/00f09234d802324111c38c8bd91f4b61dc4c76d6)。[工作包定义、文件范围和依赖](WORK.md)与[验收判据](VALIDATION.md)仍然有效。这里记录任务进度、派单及交接。编号中的 R 表示实验轮次，与[长期规划](README.md)的期数分开计。
 
 **本轮决定**　后续技术栈升级从 `research/imaging-next` 开独立分支，PR 回到同一研究线。[本轮升级记录](#技术栈采用决策)与产品采用分开。B5 跨设备验证继续，尚无成像产品候选。
 
@@ -35,6 +35,8 @@
 首轮交叉复核中，DeepSeek Harness 实测 11 组独立反例，Antigravity 实测 59 项。两人都发现策略函数遗漏配额上界。Antigravity 在 `8864865` 统一配额校验，DeepSeek Harness 在 `a01620d` 修正非验证行的测试输入。集成人区分摘要参数错误与摘要不符，隐藏旧命令中误传的参数。Windows 上用 Python 3.13.14、3.14.11、3.15.3 各通过 50 项分组与路线测试、16 项旧作回放元数据测试。2,000 份合成输入的旧检查结果与基线一致。
 
 原复核者在修订版各重跑 50 项测试，DeepSeek Harness 另通过 109 项探测，Antigravity 另通过 22 项检查，前述问题均已关闭。复审快照为 `engine/tests/imaging_next/data/` 直属的 8 个 Python 文件和 `docs/imaging-next/data/` 的说明及两个示例。按仓库相对路径（斜杠分隔）升序拼接各文件 SHA-256 的二进制值，再算 SHA-256 得 `5b2d8105f4577fbb41c6f05c81ea1b25fdc5c52e9a483916b63d6e8db85d38c0`。
+
+**B3-S3-35CC**　从 `9728ed0` 增补 [S3 验证组分层清点](data/README.md#s3-strata)。Codex 单人开发，交付前由独立 Codex 会话只读复核。仅用虚构记录核对逐层覆盖和可选的独占分配，保留四路线原判据。
 
 **材料缺口**　本次未核准任何真实来源或用途。S3、C3 单项、C3 组合、D3 的真实独立组数、正式需求和差额均待核。沿用[用料台账](data/README.md#在排期前先交哪张表)，A 缺获准旧作副本，L 缺获准换片事件，P 与 V2 缺观察者和场景授权证据。保管人须独立复核，B5 仍未签收。
 

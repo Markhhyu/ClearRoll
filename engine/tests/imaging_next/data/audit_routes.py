@@ -4,8 +4,8 @@ import argparse
 import hashlib
 import io
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 
 if __name__ == "__main__":
     sys.dont_write_bytecode = True
@@ -83,7 +83,8 @@ def historical_rows(events):
         yield dict(event, split=None)
 
 
-def audit(manifest, plan_bytes, pin):
+def audit_with_groups(manifest, plan_bytes, pin):
+    """Keep the exact components and policy decisions for follow-up diagnostics."""
     plan = read_plan(plan_bytes, pin)
     if hashlib.sha256(manifest).hexdigest() != plan["manifest_sha256"]:
         raise Invalid("manifest: digest mismatch")
@@ -96,7 +97,12 @@ def audit(manifest, plan_bytes, pin):
     rows.extend(historical_rows(plan["history"]))
     groups, conflicts = build_groups(rows)
     counts, problems = assess(rows, groups, conflicts, plan["required"])
-    return summarize(current, groups, counts, problems)
+    return summarize(current, groups, counts, problems), rows, groups, problems
+
+
+def audit(manifest, plan_bytes, pin):
+    report, *_ = audit_with_groups(manifest, plan_bytes, pin)
+    return report
 
 
 def summarize(current, groups, counts, problems):
