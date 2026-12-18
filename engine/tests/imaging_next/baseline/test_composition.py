@@ -1,6 +1,7 @@
 """CPU-only counterexamples for the composition checker, independent of host availability."""
 
 import composition as c
+import composition_cache
 import numpy as np
 import pytest
 
@@ -21,7 +22,16 @@ def example():
             else:
                 frame = brush
             frames[arm, label, i] = frame.copy(), arm
-            rows.append({"print_cached": i != 0, "optical": {"uploaded": i == 0, "ms": 0}})
+            rows.append(
+                {
+                    "arm": arm,
+                    "run": label,
+                    "state": state,
+                    "index": i,
+                    "print_cached": i != 0,
+                    "optical": {"uploaded": arm != "blank" and i == 0, "ms": 0},
+                }
+            )
     return frames, rows
 
 
@@ -60,6 +70,26 @@ def test_invalidation_is_not_a_hit():
     result = c.evaluate(frames, rows)
     assert result["consistent"] and not result["all_hits"]
     assert not result["pairs"][2]["triggered"]
+
+
+@pytest.mark.parametrize("fault", ["stale", "disabled", "blank", "upload", "restore", "pixels", "missing"])
+def test_selective_refresh(fault):
+    frames, rows = example()
+    for row in rows:
+        if row["arm"] == "brush" and row["index"] > 1:
+            row["print_cached"] = False
+    composition_cache.check_surface(c.evaluate(frames, rows))
+    if fault == "pixels":
+        frames["brush", "warm", 2][0][0, 0, 0] ^= 1
+    elif fault == "upload":
+        rows[2]["optical"]["uploaded"] = True
+    elif fault == "missing":
+        rows.pop(4)
+    else:
+        index = {"stale": 2, "disabled": 1, "blank": 11, "restore": 4}[fault]
+        rows[index]["print_cached"] = not rows[index]["print_cached"]
+    with pytest.raises(ValueError):
+        composition_cache.check_surface(c.evaluate(frames, rows))
 
 
 @pytest.mark.parametrize("fault", ["blank", "repeat", "far", "mirror", "cold_restore"])

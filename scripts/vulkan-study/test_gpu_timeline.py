@@ -27,6 +27,38 @@ class Controls(unittest.TestCase):
         with self.assertRaises(Reject):
             gpu_nodes.annotate("engine.cpp", "stale")
 
+    def test_mapped_print_scope_and_source_drift(self):
+        path = gpu_nodes.PIPELINE / "engine.cpp"
+        source = (gpu_nodes.ROOT / path).read_text(encoding="utf8")
+        render = gpu_nodes.sources()[path].split("bool spk::view::render(", 1)[1]
+        # The mapping test precedes the miss branch. A hit must bypass all
+        # three miss-only labels, including the print-side grid attachment.
+        markers = (
+            'cr_study::Scope trace_frame("other");',
+            "result.print_cached = mapping == state.view_print_geometry;",
+            "else if (!result.print_cached) {",
+            'cr_study::stage = "film";',
+            "if (!negative_for(session,",
+            'cr_study::stage = "print";',
+            "session->pipeline->set_print_exposure_map(",
+            "!run_print_for(session,",
+            'cr_study::stage = "pack";',
+            "state.view_print_geometry = mapping;",
+            "print = state.view_print;",
+            'cr_study::stage = "view";',
+            "if (request.sample_linear_print) {",
+            "if (request.capture_linear_print) {",
+        )
+        offsets = [render.index(marker) for marker in markers]
+        self.assertEqual(offsets, sorted(offsets))
+        # All insertion anchors still match after this semantic change.
+        mutated = source.replace(
+            "mapping == state.view_print_geometry", "mapping != state.view_print_geometry"
+        )
+        self.assertNotEqual(source, mutated)
+        with self.assertRaisesRegex(Reject, "pipeline source drift"):
+            gpu_nodes.annotate(path.name, mutated)
+
     def test_union_does_not_count_overlap_twice(self):
         self.assertEqual(timeline.union([(3, 8), (1, 4), (2, 3), (10, 16), (16, 16)]), 13)
         with self.assertRaises(Reject):
