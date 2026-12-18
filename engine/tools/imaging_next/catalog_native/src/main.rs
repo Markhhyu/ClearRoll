@@ -1,5 +1,6 @@
 //! One invocation, one fresh synthetic database. No path or SQL arguments.
 mod catalog_db;
+use catalog_db::probe::response_trial::{self, Trial};
 use std::{
     env, fs,
     io::{self, Read},
@@ -26,8 +27,12 @@ fn execute() -> Result<(), String> {
     let [case, arm] = args.as_slice() else {
         return Err("expected case and arm".into());
     };
-    let trial = case.strip_prefix("path-");
-    let name = trial.unwrap_or(case);
+    let (trial, name) = match case.split_once('-') {
+        Some(("path", name)) => (Some(Trial::Paths), name),
+        Some(("scan", name)) => (Some(Trial::Scan), name),
+        Some(("visit", name)) if name != "fixture" => (Some(Trial::Visits), name),
+        _ => (None, case.as_str()),
+    };
     let pair = trial.is_some() && name != "fixture";
     let valid_arm = if pair {
         matches!(arm.as_str(), "AB" | "BA")
@@ -68,13 +73,13 @@ fn execute() -> Result<(), String> {
         if input.len() > 8_388_608 {
             return Err("fixture too large".into());
         }
-        if trial.is_some() {
-            catalog_db::probe::response_trial::fixture(&db, arm == "B", &input)?
+        if let Some(kind) = trial {
+            response_trial::fixture(&db, arm == "B", &input, kind)?
         } else {
             catalog_db::fixture(&db, arm == "B", &input)?
         }
-    } else if pair {
-        catalog_db::probe::response_trial::run(&db, arm, name)?
+    } else if let Some(kind) = trial {
+        response_trial::run(&db, arm, name, kind)?
     } else {
         catalog_db::probe::run(&db, arm == "B", case)?
     };

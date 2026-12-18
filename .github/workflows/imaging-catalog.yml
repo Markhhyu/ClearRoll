@@ -58,6 +58,7 @@ jobs:
           bin="${CARGO_TARGET_DIR:-target}/debug/catalog_native"
           if [[ "$RUNNER_OS" == Windows ]]; then bin="$bin.exe"; fi
           node path_oracle.mjs --bin "$bin"
+          node scan_oracle.mjs --bin "$bin"
       - name: Check real browse caller with synthetic native replies
         run: node ../../../../desktop/node_modules/vitest/vitest.mjs run --config vitest.config.mjs
       - run: python -B path_study.py check
@@ -65,3 +66,18 @@ jobs:
       - name: Replay response pairs without timing gates
         shell: bash
         run: python -B path_study.py replay < path_pairs.json > /dev/null
+      - run: python -B scan_study.py check
+      - run: python -B test_scan.py -v
+      - name: Replay scan pairs without timing gates
+        shell: bash
+        run: python -B scan_study.py replay < scan_pairs.json > /dev/null
+      - name: Verify actual index visits in a separate diagnostic build
+        env:
+          CARGO_TARGET_DIR: target-visits
+          LIBSQLITE3_FLAGS: -DSQLITE_ENABLE_STMT_SCANSTATUS
+        shell: bash
+        run: |
+          cargo +1.100.1 build --locked
+          cargo +1.100.1 test --locked
+          python -B native_isolation.py -v
+          python -B scan_study.py check-visits

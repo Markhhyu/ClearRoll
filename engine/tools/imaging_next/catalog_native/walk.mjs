@@ -41,8 +41,9 @@ function verify(pages, expected, start) {
   return sha(trace);
 }
 
-async function run(binary, name, order, timeout) {
-  const child = spawn(binary, ['path-' + name, order], {
+async function run(binary, name, order, timeout, mode) {
+  assert.ok(['path', 'scan', 'visit'].includes(mode));
+  const child = spawn(binary, [mode + '-' + name, order], {
     stdio: ['pipe', 'pipe', 'inherit'], timeout, windowsHide: true,
   });
   const closed = once(child, 'close');
@@ -62,6 +63,7 @@ async function run(binary, name, order, timeout) {
       assert.equal(meta.case, name);
       expected ??= expectedPaths(name, meta.rows, meta.picks);
       const deep = Math.floor(expected.length * 0.75 / limit);
+      const wire = mode === 'path' ? null : createHash('sha256');
       const request = async (after, paths, warm = false) => {
         // Exactly one reply per request. Rust waits for another request or an
         // acknowledgement before writing again. Count bytes without re-encoding.
@@ -71,8 +73,9 @@ async function run(binary, name, order, timeout) {
         if (after !== null) query.after = after;
         child.stdin.write(JSON.stringify(query) + '\n');
         const line = await receive();
+        const received = mode === 'visit' ? performance.now() : 0;
         const page = JSON.parse(line);
-        const { entries, nextCursor } = arm === 'A'
+        const { entries, nextCursor } = arm === 'A' || mode !== 'path'
           ? { entries: decodeCatalog({ entries: page.entries }).entries, nextCursor: page.nextCursor }
           : compactPage(page);
         // Keep only the path sequence for later validation. Retaining all
@@ -82,10 +85,15 @@ async function run(binary, name, order, timeout) {
           paths.add(e.path);
           sequence.push(e.path);
         }
-        const ms = performance.now() - start;
+        const end = performance.now();
+        const ms = end - start;
         const bytes = child.stdout.bytesRead - before - 1; // exclude LF
         if (warm) assert.equal(bytes, Buffer.byteLength(line));
-        return { after, paths: sequence, nextCursor, bytes, ms };
+        // Include an identical rolling digest in both full walks, outside
+        // each page's timer. No retained response strings or decoded objects.
+        if (!warm && wire) wire.update(line).update('\n');
+        return { after, paths: sequence, nextCursor, bytes, ms,
+          clientNs: received ? Math.round((end - received) * 1e6) : null };
       };
       for (const offset of [0, deep * limit]) {
         const page = await request(expected[offset - 1] ?? null, new Set(), true);
@@ -112,6 +120,17 @@ async function run(binary, name, order, timeout) {
         ms: [pages[0].ms, pages[deep].ms, walk],
         bytes: [sizes[0], sizes[deep], sizes.reduce((a, b) => a + b, 0)] });
       child.stdin.write('done\n');
+      if (wire) {
+        const result = results.at(-1);
+        result.wire = wire.digest('hex');
+        result.mode = mode;
+        if (mode === 'visit') {
+          const stats = JSON.parse(await receive());
+          assert.equal(stats.arm, arm);
+          assert.equal(stats.counters.length, pages.length);
+          result.counters = stats.counters.map((s, i) => ({ ...s, clientNs: pages[i].clientNs }));
+        }
+      }
     }
     child.stdin.end();
     assert.deepEqual(JSON.parse(await receive()), { done: order, image: results[0].meta.image });
@@ -124,6 +143,6 @@ async function run(binary, name, order, timeout) {
   }
 }
 
-const [binary, name, order, timeout = '1800000'] = process.argv.slice(2);
+const [binary, name, order, timeout = '1800000', mode = 'path'] = process.argv.slice(2);
 assert.ok(Number(timeout) > 0 && Number(timeout) <= 1800000);
-console.log(JSON.stringify(await run(binary, name, order, Number(timeout))));
+console.log(JSON.stringify(await run(binary, name, order, Number(timeout), mode)));
