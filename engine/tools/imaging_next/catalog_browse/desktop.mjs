@@ -119,7 +119,55 @@ async function runArm(options, data, arm, diagnostic) {
       summary[phase].visibleSha256 = await assertPaths(page,data.pick);
     }
     Object.assign(summary, await selection(page,data,profile,diagnostic));
+    if (diagnostic) {
+      await page.evaluate(() => {
+        const p = window.__crBrowse;
+        p.clear();
+        p.arm = 'A';
+        window.__CLEARROLL_TEST__.librarySetFilters({flag:'reject'});
+      });
+      await page.waitForFunction(() => window.__crBrowse.events.some(e=>e.type==='refresh' && e.eligible));
+      await page.evaluate(() => {
+        window.__crBrowse.arm = 'B';
+        window.__CLEARROLL_TEST__.librarySetFilters({flag:'pick'});
+      });
+      await page.waitForFunction(() => window.__crBrowse.events.some(e=>e.type==='applied' && e.mode==='memory')
+        && !window.__crBrowse.inFlight.refresh);
+      const switchEvents = await page.evaluate(() => window.__crBrowse.events);
+      const skip = switchEvents.find(e=>e.type==='refresh' && e.shortcut);
+      assert(skip);
+      assert(!switchEvents.some(e=>e.seq>skip.seq && e.type==='applied' && e.mode==='native'));
+      summary.staleResponses = switchEvents.filter(e=>e.reason==='stale-response').length;
+      if (data.group==='primary') assert(summary.staleResponses>0);
+      await assertPaths(page,data.pick);
+      await page.evaluate(() => {
+        window.__crBrowse.arm = 'A';
+        window.__CLEARROLL_TEST__.librarySetFilters({flag:'pick'});
+      });
+      await page.waitForFunction(seq => window.__crBrowse.events.some(e=>e.seq>seq &&
+        e.type==='applied' && e.mode==='native'),skip.seq);
+      const back = await page.evaluate(() => window.__crBrowse.events);
+      save(join(profile,'switch.json'),back);
+      assert.equal(back.filter(e=>e.seq>skip.seq && e.type==='page' && e.gen>skip.gen).length,
+        Math.ceil(data.pick.length/500));
+      await assertPaths(page,data.pick);
+    }
     if (diagnostic && data.group === 'small') {
+      await page.evaluate(async ({arm,path}) => {
+        const p = window.__crBrowse;
+        p.clear();
+        p.arm = arm;
+        await window.__CLEARROLL_TEST__.librarySetFlag('reject',[path]);
+      },{arm,path:data.pick.at(-1)});
+      await page.waitForFunction(() => window.__crBrowse.events.some(e=>e.type==='applied') &&
+        !window.__crBrowse.inFlight.refresh);
+      const saved = await page.evaluate(() => ({
+        state:window.__crBrowse.state, events:window.__crBrowse.events,
+      }));
+      save(join(profile,'post-save.json'),saved);
+      assert(saved.state.catalogIsPersisted);
+      assert.equal(saved.events.filter(e=>e.type==='page').length,3,'must not inherit proof after save');
+      await assertPaths(page,data.pick.slice(0,-1));
       // Noncanonical text passed to the real writer. Only after all timed
       // work and exports on this disposable copy. Explicitly reopen below.
       await page.evaluate(row => window.__TAURI_INTERNALS__.invoke('catalog_db_upsert_entries',
@@ -132,6 +180,9 @@ async function runArm(options, data, arm, diagnostic) {
 async function boundary(options, data, arm) {
   return trial(options, async page => {
     await gridReady(page);
+    const changed = await page.evaluate(path => window.__CLEARROLL_TEST__.libraryGetEntries()
+      .visible.find(entry=>entry.path===path)?.flag,data.pick.at(-1));
+    assert.equal(changed,'reject');
     const status = await page.evaluate(arm => {
       const p = window.__crBrowse;
       p.arm = arm;
