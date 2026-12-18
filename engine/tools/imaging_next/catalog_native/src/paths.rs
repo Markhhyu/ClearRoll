@@ -24,13 +24,7 @@ pub(super) fn query(
     let paths = page
         .entries
         .iter()
-        .filter_map(|entry| {
-            entry
-                .as_object()?
-                .get("path")?
-                .as_str()
-                .map(str::to_owned)
-        })
+        .filter_map(|entry| entry.as_object()?.get("path")?.as_str().map(str::to_owned))
         .collect();
     Ok(PathPage {
         paths,
@@ -42,7 +36,7 @@ pub(super) fn query(
 mod tests {
     use super::*;
     use crate::catalog_db::CachedConn;
-    use rusqlite::{params, Connection};
+    use rusqlite::{Connection, params};
 
     fn memory_pool() -> (Arc<CatalogDbPool>, &'static Path) {
         let pool = Arc::new(CatalogDbPool::default());
@@ -211,8 +205,7 @@ mod tests {
             };
             assert_eq!(expected, message);
             let (pool, path) = raw_pool(&rows);
-            let actual =
-                query(path, &pool, serde_json::from_value(raw).unwrap()).unwrap_err();
+            let actual = query(path, &pool, serde_json::from_value(raw).unwrap()).unwrap_err();
             assert_eq!(actual, expected);
             assert!(prod_pool.inner.lock().unwrap().is_none());
             assert!(pool.inner.lock().unwrap().is_none());
