@@ -132,10 +132,12 @@ def test_refinement_and_receipt():
         tier="full",
         hit=True,
     )
-    log = dict(fallback=False, inference=0, cache=0)
+    log = dict(fallback=False, inference=0, cache=0, cpu=0, direct=0, segmenter=False)
     meta = dict(params=True, geometry=True, events=[["full", "presented", True]], layers=[], maskWidth=0)
     row = dict(prev=before, after=after, end=after, meta=meta, before=log, observed=log, final=log)
     assert audit(row, "B1", False, None, False)[1]["hit"]
+    reject(audit, row, "B0", False, None, False)
+    reject(audit, dict(row, observed=dict(log, cpu=1, inference=1)), "B1", False, None, False)
     for key, value in dict(geometry=False, params=False, events=[["full", "stale", True]]).items():
         reject(audit, dict(row, meta={**meta, key: value}), "B1", False, None, False)
     reject(audit, dict(row, end=dict(after, version=3)), "B1", False, None, False)

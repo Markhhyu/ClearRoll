@@ -5,7 +5,7 @@ import math
 from pathlib import Path
 
 from raw_checks import check
-from subject_checks import ALIASES, COLD, cache, model, steps
+from subject_checks import ALIASES, COLD, cache, model, non_subject, steps
 
 
 def observations(rows):
@@ -24,7 +24,7 @@ def observations(rows):
         if completed == 4:
             break
         accepted = []
-        inference = 0
+        previous = None
         order = [(False, name) for name in steps(True)] + [(True, name) for name in COLD]
         for cold, name in order:
             start = read()
@@ -45,7 +45,10 @@ def observations(rows):
             check(not log["fallback"], "fallback")
             if arm in "SCE":
                 check(model(log, cold) == "CPU", "provider")
-            cache(name, cold, meta["hit"], log["inference"] - inference)
+            non_subject(name, log, previous)
+            prior = 0 if cold or previous is None else previous["inference"]
+            cache(name, cold, meta["hit"], log["inference"] - prior)
+            previous = log
             inference = log["inference"]
             result = read()
             if "blind" in result:
@@ -73,6 +76,8 @@ def observations(rows):
             )
             if arm in "SCE":
                 check(result["provider"] == "CPU", "model")
+            else:
+                check("provider" not in result and "mask" not in result, "unexpected subject receipt")
             if name[0] in "SC":
                 mask = result["mask"]
                 check(0 < mask["area"] < 1 and 0.001 < mask["asymmetric"] <= 1, "coverage")

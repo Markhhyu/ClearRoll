@@ -185,8 +185,8 @@ def receipt(row, label, cold, saved, synthetic):
     if m["maskWidth"] or any(l["kind"] == "subject" for l in m["layers"]):
         stats["provider"] = gates.model(obs, cold)
         check(gates.model(final, cold) == stats["provider"], "provider change")
-    if cold or label == "repeat" or label[-1] in "123":
-        gates.cache(label, cold, b["hit"], obs["inference"] - before["inference"])
+    gates.non_subject(label, obs, before)
+    gates.cache(label, cold, b["hit"], obs["inference"] - before["inference"])
     return pen, stats
 
 

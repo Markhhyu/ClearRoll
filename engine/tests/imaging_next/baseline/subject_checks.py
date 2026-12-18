@@ -80,12 +80,26 @@ def model(log, cold):
 
 
 def cache(label, cold, hit, extra):
+    check(label in (COLD if cold else STEPS), "unknown cache step")
     if cold:
         check(hit is False, "cold hit")
     elif label == "repeat":
         check(hit is True and extra == 0, "repeat miss")
-    elif label[-1] in "123":
-        check(hit is (label[0] == "B"), "transition cache", hit=int(hit))
+    else:
+        check(hit is (label in ("B1", "B2", "B3")), "transition cache")
+
+
+def non_subject(label, log, previous):
+    """No subject activity before S0 or in standalone B/O processes."""
+    if label == "clear":
+        # This blank follows a combination. The log still includes older
+        # inferences, so compare counters rather than requiring zero.
+        check(log == previous, "clear inference")
+    elif label[0] in "BO" or label == "empty":
+        check(
+            not log["segmenter"] and all(log[k] == 0 for k in ("inference", "direct", "cpu", "cache")),
+            "unexpected subject activity",
+        )
 
 
 def layers(label, observed, saved):

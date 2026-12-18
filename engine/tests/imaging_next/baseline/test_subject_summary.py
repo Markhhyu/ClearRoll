@@ -60,3 +60,36 @@ def test_incomplete():
     for invalid in (rows[:-1], rows[:3] + rows[5:], rows + rows[-1:]):
         with pytest.raises(Reject):
             subject_summary.summarize(invalid)
+
+
+@pytest.mark.parametrize("name", subject_summary.steps(True))
+def test_consistently_forged_cache(name):
+    rows = recorded()
+    for row in rows:
+        if row.get("sample") != 1 or row["cold"]:
+            continue
+        if row.get("start") == name:
+            row["receipt"]["hit"] = not row["receipt"]["hit"]
+        if row.get("step") == name:
+            row["hit"] = not row["hit"]
+    with pytest.raises(Reject, match="transition cache|repeat miss"):
+        subject_summary.summarize(rows)
+
+
+@pytest.mark.parametrize(
+    "name,cold",
+    [("B0", False), ("O0", False), ("empty", False), ("clear", False), ("B2", True), ("O1", True)],
+)
+def test_consistently_forged_inference(name, cold):
+    rows = recorded()
+    for row in rows:
+        if row.get("sample") != 1 or row["cold"] != cold:
+            continue
+        if row.get("start") == name:
+            log = row["receipt"]["log"]
+            log["inference"] += 1
+            log["cpu"] += 1
+        if row.get("step") == name:
+            row["inference"] += 1
+    with pytest.raises(Reject, match="unexpected subject activity|clear inference"):
+        subject_summary.summarize(rows)
