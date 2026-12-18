@@ -124,6 +124,7 @@ export class MockCatalogDb {
     this.hooks = {
       failLoadAtPage: new Map(),
       onLoadPage: new Map(),
+      mutateLoadPage: null,
       failQueryAt: new Map(),
       duplicateCursorAt: new Map(),
       deferQueries: false,
@@ -305,7 +306,11 @@ export class MockCatalogDb {
           this.hooks.onLoadPage.delete(this.loadPageCounter);
           onPage(this);
         }
-        return this.loadPage(args.limit, afterRow);
+        const page = this.loadPage(args.limit, afterRow);
+        if (typeof this.hooks.mutateLoadPage === 'function') {
+          return this.hooks.mutateLoadPage(page, this.loadPageCounter, args);
+        }
+        return page;
       }
       case 'catalog_db_query': {
         this.queryCallCount += 1;

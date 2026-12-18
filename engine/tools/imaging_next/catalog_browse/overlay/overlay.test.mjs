@@ -146,6 +146,12 @@ test('transform: anchored pure text transform, non-target identity, drift throws
   ]) {
     assert.ok(libraryOut.includes(marker), `library transform missing ${marker}`);
   }
+  assert.equal(libraryOut.includes('__crMarkFullSave'), false);
+  assert.equal(libraryOut.includes('__crMarkPersistedRef'), false);
+  assert.equal(libraryOut.includes('sqlite-save'), false);
+  assert.equal(libraryOut.includes("'evolved'"), false);
+  assert.equal(sqliteOut.includes('sqlite-save'), false);
+  assert.ok(sqliteOut.includes('__crInvalidateSnapshotProof();'));
 
   const viewSource = readFileSync(resolve(repoRoot, 'desktop/src/windows/LibraryView.tsx'), 'utf8');
   const viewOut = transform('src/windows/LibraryView.tsx', viewSource);
@@ -162,26 +168,33 @@ test('transform: anchored pure text transform, non-target identity, drift throws
   assert.ok(!libraryLf.includes('\r'));
 });
 
-test('snapshot load proof: multi-page termination, row counts, revisions and dropped rows', async () => {
+test('snapshot load proof: multi-page termination, row counts and stable revision', async () => {
   const entries = Array.from({ length: 1205 }, (_, index) => entry(
     `/proof/p${String(index).padStart(4, '0')}.ARW`,
     { flag: index % 7 === 0 ? 'pick' : 'none' },
   ));
-  // Two case-variant duplicate paths collapse in decodeCatalog (one dropped row).
-  entries.push(entry('/proof/dup.ARW'), entry('/proof/DUP.ARW'));
   const runtime = await bootRuntime(catalogOf(entries));
   const proof = runtime.api().loadProof;
   assert.equal(proof.source, 'sqlite');
   assert.equal(proof.complete, true);
   assert.equal(proof.bound, true);
   assert.equal(proof.persisted, true);
+  assert.equal(proof.lineage, 'load');
   assert.equal(proof.pages, 2);
   assert.equal(proof.pageLog.length, 2);
   assert.equal(proof.nextRowTerminated, true);
   assert.equal(proof.revisionStable, true);
-  assert.equal(proof.rawRows, 1207);
-  assert.equal(proof.decodedEntries, 1206);
-  assert.equal(proof.droppedRows, 1);
+  assert.equal(proof.revisionValid, true);
+  assert.equal(proof.cursorValid, true);
+  assert.equal(proof.pageLengthsValid, true);
+  assert.equal(proof.pathsStable, true);
+  assert.equal(proof.rawRows, 1205);
+  assert.equal(proof.decodedEntries, 1205);
+  assert.equal(proof.rawUniquePaths, 1205);
+  assert.equal(proof.duplicateRows, 0);
+  assert.equal(proof.invalidRows, 0);
+  assert.equal(proof.droppedRows, 0);
+  assert.deepEqual(proof.anomalies, []);
   assert.equal(proof.agentRevision, 0);
   assert.equal(proof.lastLoad.complete, true);
   assert.equal(proof.lastLoad.pages, 2);
@@ -190,9 +203,182 @@ test('snapshot load proof: multi-page termination, row counts, revisions and dro
   const state = runtime.api().state;
   assert.equal(state.snapshotComplete, true);
   assert.equal(state.snapshotBound, true);
-  assert.equal(state.catalogEntries, 1206);
+  assert.equal(state.catalogEntries, 1205);
   assert.equal(state.supportsNative, true);
   assert.deepEqual(state.inFlight, { refresh: 0, query: 0 });
+});
+
+test('snapshot proof anomalies preserve original load and A behavior but disable B (mutations)', async () => {
+  const cleanEntries = (count = 1005, flag = 'pick') => Array.from({ length: count }, (_, index) => entry(
+    `/mut/p${String(index).padStart(4, '0')}.ARW`,
+    { flag },
+  ));
+  const bootMutated = async (doc, setup, opts = { filters: { flag: 'pick' } }) => {
+    const runtime = await createBrowseRuntime({ initialDoc: doc });
+    if (setup) setup(runtime.db, runtime);
+    await runtime.boot(opts);
+    return runtime;
+  };
+  const assertAnomalyDisablesB = async (runtime, anomaly, expectedVisible) => {
+    const proof = runtime.api().loadProof;
+    assert.equal(proof.source, 'sqlite');
+    assert.equal(proof.complete, false, `proof must be incomplete for ${anomaly}`);
+    assert.equal(proof.bound, false);
+    assert.equal(proof.persisted, false);
+    assert.equal(proof.lineage, null);
+    assert.ok(proof.anomalies.includes(anomaly), `missing anomaly ${anomaly}: ${proof.anomalies}`);
+    assert.equal(runtime.api().state.snapshotComplete, false);
+    assert.equal(runtime.api().state.sqliteReady, true, 'original load still succeeds (sqliteReady=true)');
+    assert.equal(runtime.api().state.supportsNative, true);
+    runtime.setArm('A');
+    runtime.db.resetQueryCounter();
+    await runtime.refresh();
+    assert.ok(runtime.db.queryCallCount > 0, 'A still queries natively');
+    const pathsA = runtime.visible();
+    if (expectedVisible !== undefined) assert.equal(pathsA.length, expectedVisible);
+    const genA = refreshGen(runtime);
+    assert.equal(eventsFor(runtime, genA).find((event) => event.type === 'refresh').eligible, true);
+    assert.equal(eventsFor(runtime, genA).find((event) => event.type === 'applied').mode, 'native');
+    runtime.setArm('B');
+    runtime.db.resetQueryCounter();
+    await runtime.refresh();
+    assert.ok(runtime.db.queryCallCount > 0, `B must fall back to native query for ${anomaly}`);
+    const genB = refreshGen(runtime);
+    const refreshB = eventsFor(runtime, genB).find((event) => event.type === 'refresh');
+    assert.equal(refreshB.eligible, true);
+    assert.equal(refreshB.shortcut, false);
+    assert.equal(refreshB.shortcutBlocked, 'no-complete-snapshot');
+    assert.equal(eventsFor(runtime, genB).find((event) => event.type === 'applied').mode, 'native');
+    assert.deepEqual(runtime.visible(), pathsA);
+    return pathsA;
+  };
+
+  // 1. Non-final page not full (999 entries with nextRow still non-null).
+  {
+    const runtime = await bootMutated(catalogOf(cleanEntries()), (db) => {
+      db.hooks.mutateLoadPage = (page, pageNumber) => (
+        pageNumber === 1 ? { ...page, entries: page.entries.slice(0, 999) } : page
+      );
+    });
+    assert.equal(runtime.api().loadProof.pageLengthsValid, false);
+    assert.equal(runtime.api().loadProof.pages, 2);
+    assert.equal(runtime.api().loadProof.rawRows, 1004);
+    assert.equal(runtime.api().loadProof.decodedEntries, 1004);
+    const paths = await assertAnomalyDisablesB(runtime, 'non-final-page-not-full', 1004);
+    assert.equal(runtime.api().state.catalogEntries, 1004);
+    assert.equal(paths.length, 1004);
+  }
+  // 2. Oversized page with a phantom entry absent from SQLite: A must stay DB-truth.
+  {
+    const runtime = await bootMutated(catalogOf(cleanEntries()), (db) => {
+      db.hooks.mutateLoadPage = (page, pageNumber) => (
+        pageNumber === 1
+          ? { ...page, entries: [...page.entries, entry('/phantom/extra.ARW', { flag: 'pick' })] }
+          : page
+      );
+    });
+    assert.equal(runtime.api().loadProof.pageLengthsValid, false);
+    assert.equal(runtime.api().loadProof.rawRows, 1006);
+    assert.equal(runtime.api().loadProof.decodedEntries, 1006);
+    assert.equal(runtime.api().state.catalogEntries, 1006);
+    const paths = await assertAnomalyDisablesB(runtime, 'page-length-exceeds-limit', 1005);
+    assert.equal(paths.includes('/phantom/extra.ARW'), false);
+    assert.equal(runtime.visible().length, 1005);
+  }
+  // 3. Final page nextRow is undefined rather than an explicit null.
+  {
+    const runtime = await bootMutated(catalogOf(cleanEntries()), (db) => {
+      db.hooks.mutateLoadPage = (page, pageNumber) => {
+        if (pageNumber !== 2) return page;
+        const copy = { ...page };
+        delete copy.nextRow;
+        return copy;
+      };
+    });
+    assert.equal(runtime.api().loadProof.nextRowTerminated, false);
+    assert.equal(runtime.api().loadProof.rawRows, 1005);
+    await assertAnomalyDisablesB(runtime, 'final-next-row-not-null', 1005);
+  }
+  // 4. Empty final page after a non-null cursor.
+  {
+    const runtime = await bootMutated(catalogOf(cleanEntries()), (db) => {
+      db.hooks.mutateLoadPage = (page, pageNumber) => (
+        pageNumber === 2 ? { ...page, entries: [], nextRow: null } : page
+      );
+    });
+    assert.equal(runtime.api().loadProof.pageLengthsValid, false);
+    assert.equal(runtime.api().loadProof.rawRows, 1000);
+    await assertAnomalyDisablesB(runtime, 'empty-final-page-after-cursor', 1000);
+  }
+  // 5. Revision missing on every page (original equality check still passes).
+  {
+    const runtime = await bootMutated(catalogOf(cleanEntries()), (db) => {
+      db.hooks.mutateLoadPage = (page) => ({ ...page, agentRevision: undefined });
+    });
+    const proof = runtime.api().loadProof;
+    assert.equal(proof.revisionValid, false);
+    assert.equal(proof.revisionStable, false);
+    assert.equal(proof.agentRevision, null);
+    await assertAnomalyDisablesB(runtime, 'invalid-agent-revision', 1005);
+  }
+  // 5b. Revision missing only on page 2; original comparison (undefined !== 0) throws.
+  {
+    const runtime = await createBrowseRuntime({ initialDoc: catalogOf(cleanEntries()) });
+    runtime.db.hooks.mutateLoadPage = (page, pageNumber) => (
+      pageNumber === 2 ? { ...page, agentRevision: undefined } : page
+    );
+    await assert.rejects(() => runtime.boot(), /Agent changed catalogue during loading/);
+    assert.equal(runtime.port.supportsNativeQuery(), false);
+    assert.equal(runtime.api().loadProof.complete, false);
+    assert.equal(runtime.api().loadProof.revisionStable, false);
+  }
+  // 6. Duplicate case-insensitive raw paths collapse in decodeCatalog: proof off,
+  //    A query still works; a later clean complete reload re-enables B.
+  {
+    const doc = catalogOf([
+      entry('/dup/A.ARW', { flag: 'pick' }),
+      entry('/dup/a.ARW', { flag: 'pick' }),
+      entry('/dup/b.ARW', { flag: 'pick' }),
+    ]);
+    const runtime = await bootMutated(doc, null);
+    const proof = runtime.api().loadProof;
+    assert.equal(proof.rawRows, 3);
+    assert.equal(proof.decodedEntries, 2);
+    assert.equal(proof.droppedRows, 1);
+    assert.equal(proof.duplicateRows, 1);
+    assert.equal(proof.rawUniquePaths, 2);
+    assert.equal(proof.pathsStable, true);
+    const paths = await assertAnomalyDisablesB(runtime, 'duplicate-raw-paths', 2);
+    assert.deepEqual([...paths].sort(), ['/dup/A.ARW', '/dup/b.ARW']);
+    assert.ok(proof.anomalies.includes('raw-decoded-count-mismatch'));
+    assert.ok(proof.anomalies.includes('rows-dropped-by-decode'));
+    assert.equal(runtime.api().state.catalogEntries, 2);
+    runtime.db.externalAgentWrite((current) => ({
+      ...current,
+      entries: current.entries.filter((item) => item.path !== '/dup/a.ARW'),
+    }));
+    await runtime.refreshAgentProjects();
+    assert.equal(runtime.api().loadProof.complete, true);
+    assert.equal(runtime.api().loadProof.rawRows, 2);
+    runtime.setArm('B');
+    runtime.db.resetQueryCounter();
+    await runtime.refresh();
+    assert.equal(runtime.db.queryCallCount, 0);
+    assert.equal(eventsFor(runtime, refreshGen(runtime)).find((event) => event.type === 'refresh').shortcut, true);
+    assert.deepEqual([...runtime.visible()].sort(), ['/dup/A.ARW', '/dup/b.ARW']);
+  }
+  // 7. Invalid cursor keeps the original throw; proof disabled.
+  {
+    const runtime = await createBrowseRuntime({ initialDoc: catalogOf(cleanEntries()) });
+    runtime.db.hooks.mutateLoadPage = (page, pageNumber) => (
+      pageNumber === 1 ? { ...page, nextRow: 0 } : page
+    );
+    await assert.rejects(() => runtime.boot(), /Invalid catalogue snapshot cursor/);
+    assert.equal(runtime.port.supportsNativeQuery(), false);
+    assert.equal(runtime.api().loadProof.complete, false);
+    assert.equal(runtime.api().loadProof.cursorValid, false);
+    assert.ok(runtime.api().loadProof.anomalies.includes('invalid-cursor'));
+  }
 });
 
 test('A -> B -> A: native 500 pagination, real B skip with stale clear, full parity', async () => {
@@ -379,7 +565,8 @@ test('query failures and duplicate cursor never publish partial results; recover
   assert.equal(events.filter((event) => event.type === 'page').length, 0);
   let dropped = events.find((event) => event.type === 'dropped');
   assert.equal(dropped.reason, 'query-error');
-  assert.equal(dropped.pages, 0);
+  assert.equal(dropped.pages, 1, 'dropped.pages is the failing page number');
+  assert.equal(dropped.entries, 0);
   assert.match(dropped.message, /page one rejected/);
   assert.equal(events.some((event) => event.type === 'applied'), false);
   assert.equal(runtime.api().state.browseResult, null);
@@ -397,7 +584,8 @@ test('query failures and duplicate cursor never publish partial results; recover
   assert.equal(events.filter((event) => event.type === 'page').length, 1);
   dropped = events.find((event) => event.type === 'dropped');
   assert.equal(dropped.reason, 'query-error');
-  assert.equal(dropped.pages, 500);
+  assert.equal(dropped.pages, 2, 'dropped.pages is the failing page number, not path count');
+  assert.equal(dropped.entries, 500);
   assert.equal(events.some((event) => event.type === 'applied'), false);
   assert.equal(runtime.api().state.browseResult, null);
 
@@ -411,6 +599,7 @@ test('query failures and duplicate cursor never publish partial results; recover
   events = eventsFor(runtime, gen);
   dropped = events.find((event) => event.type === 'dropped');
   assert.equal(dropped.reason, 'cursor-loop');
+  assert.equal(dropped.pages, 2);
   assert.equal(runtime.api().state.browseResult, null);
 
   // Recovery.
@@ -467,6 +656,8 @@ test('late native response: original generation is recorded, B skip invalidates 
   const staleDrop = oldEvents.find((event) => event.type === 'dropped');
   assert.equal(staleDrop.reason, 'stale-response');
   assert.equal(staleDrop.gen, oldGen, 'dropped event keeps the original generation');
+  assert.equal(staleDrop.pages, 1, 'late dropped.pages is the page number');
+  assert.equal(staleDrop.entries, 0);
   assert.ok(staleDrop.currentGen >= newGen);
   assert.equal(oldEvents.some((event) => event.type === 'applied'), false);
   assert.equal(settledEvent(runtime, oldGen).refresh, 0);
@@ -557,19 +748,37 @@ test('unsaved optimistic edit: stale in-flight reply dropped, no query/skip unti
   runtime.db.hooks.deferWrites = false;
   await saving;
   assert.equal(runtime.store.getState().catalog, runtime.store.getState().persistedCatalog);
-  assert.equal(runtime.api().loadProof.complete, true);
-  assert.equal(runtime.api().loadProof.persisted, true);
-  assert.equal(runtime.api().loadProof.lineage, 'evolved');
+  // A saved new object has no complete-load proof: B must query natively.
+  assert.equal(runtime.api().loadProof.complete, false);
+  assert.equal(runtime.api().loadProof.bound, false);
+  assert.equal(runtime.api().loadProof.persisted, false);
+  assert.equal(runtime.api().loadProof.persistedRefMatch, false);
+  assert.equal(runtime.api().loadProof.lineage, null);
+  assert.equal(runtime.api().state.snapshotComplete, false);
+  assert.equal(runtime.api().state.snapshotBound, false);
 
   runtime.setArm('B');
+  runtime.db.resetQueryCounter();
   const queryCallsB = await runtime.refresh();
-  assert.equal(queryCallsB, 0);
+  assert.equal(queryCallsB, 1, 'B must query natively after a saved edit');
   gen = refreshGen(runtime);
   refresh = eventsFor(runtime, gen).find((event) => event.type === 'refresh');
   assert.deepEqual(
-    { eligible: refresh.eligible, shortcut: refresh.shortcut, skip: refresh.skip },
-    { eligible: true, shortcut: true, skip: 'arm-b-snapshot' },
+    { eligible: refresh.eligible, shortcut: refresh.shortcut, blocked: refresh.shortcutBlocked },
+    { eligible: true, shortcut: false, blocked: 'no-complete-snapshot' },
   );
+  assert.equal(eventsFor(runtime, gen).find((event) => event.type === 'applied').mode, 'native');
+  assert.deepEqual(runtime.visible(), ['/edit/b.ARW']);
+
+  // Only a fresh complete load restores the B shortcut.
+  runtime.db.externalAgentWrite((current) => current);
+  await runtime.refreshAgentProjects();
+  assert.equal(runtime.api().loadProof.complete, true);
+  assert.equal(runtime.api().loadProof.lineage, 'load');
+  runtime.db.resetQueryCounter();
+  const queryCallsReloaded = await runtime.refresh();
+  assert.equal(queryCallsReloaded, 0);
+  assert.equal(eventsFor(runtime, refreshGen(runtime)).find((event) => event.type === 'refresh').shortcut, true);
   assert.deepEqual(runtime.visible(), ['/edit/b.ARW']);
 });
 
@@ -596,14 +805,27 @@ test('save error paths: non-conflict stays unsaved; Agent conflict rolls back an
     );
     assert.equal(runtime.api().loadProof.complete, false);
     assert.deepEqual(runtime.visible(), ['/err/a.ARW', '/err/b.ARW']);
-    // Clear error; next saved edit restores clean persisted state and B skip.
+    // Clear error; next saved edit restores clean persisted state but keeps B off
+    // until a fresh complete load supplies a new proof object.
     runtime.db.hooks.failAllWrites = null;
     await runtime.library.setFlag('pick', ['/err/b.ARW']);
     assert.equal(runtime.store.getState().catalog, runtime.store.getState().persistedCatalog);
+    assert.equal(runtime.api().loadProof.complete, false);
+    assert.equal(runtime.api().loadProof.lineage, null);
+    runtime.db.resetQueryCounter();
+    await runtime.refresh();
+    assert.equal(runtime.db.queryCallCount, 1);
+    let refreshAfterSave = eventsFor(runtime, refreshGen(runtime)).find((event) => event.type === 'refresh');
+    assert.equal(refreshAfterSave.shortcut, false);
+    assert.equal(refreshAfterSave.shortcutBlocked, 'no-complete-snapshot');
+    assert.deepEqual(runtime.visible(), ['/err/a.ARW', '/err/b.ARW']);
+    runtime.db.externalAgentWrite((current) => current);
+    await runtime.refreshAgentProjects();
     runtime.db.resetQueryCounter();
     await runtime.refresh();
     assert.equal(runtime.db.queryCallCount, 0);
-    assert.equal(eventsFor(runtime, refreshGen(runtime)).find((event) => event.type === 'refresh').shortcut, true);
+    refreshAfterSave = eventsFor(runtime, refreshGen(runtime)).find((event) => event.type === 'refresh');
+    assert.equal(refreshAfterSave.shortcut, true);
     assert.deepEqual(runtime.visible(), ['/err/a.ARW', '/err/b.ARW']);
   }
   // Agent conflict rollback.
@@ -852,7 +1074,7 @@ test('original guards unchanged: open/dirty/native/custom/no-filter/missing-coll
   }
 });
 
-test('full save fallback after upsert failure establishes a complete snapshot (evolved save)', async () => {
+test('full save fallback after upsert failure does not create proof; B queries until fresh complete load', async () => {
   const doc = catalogOf([
     entry('/save/a.ARW', { flag: 'none' }),
     entry('/save/b.ARW', { flag: 'none' }),
@@ -862,10 +1084,28 @@ test('full save fallback after upsert failure establishes a complete snapshot (e
   runtime.db.hooks.failUpsertOnce = new Error('upsert unsupported');
   await runtime.library.setFlag('pick', ['/save/a.ARW']);
   assert.equal(runtime.store.getState().catalog, runtime.store.getState().persistedCatalog);
+  assert.equal(runtime.api().loadProof.complete, false);
+  assert.equal(runtime.api().loadProof.bound, false);
+  assert.equal(runtime.api().loadProof.persisted, false);
+  assert.equal(runtime.api().loadProof.lineage, null);
+  assert.notEqual(runtime.api().loadProof.source, 'sqlite-save');
+  assert.equal(runtime.api().state.snapshotComplete, false);
+  runtime.db.resetQueryCounter();
+  await runtime.refresh();
+  assert.equal(runtime.db.queryCallCount, 1);
+  const gen = refreshGen(runtime);
+  const refresh = eventsFor(runtime, gen).find((event) => event.type === 'refresh');
+  assert.deepEqual(
+    { eligible: refresh.eligible, shortcut: refresh.shortcut, blocked: refresh.shortcutBlocked },
+    { eligible: true, shortcut: false, blocked: 'no-complete-snapshot' },
+  );
+  assert.equal(eventsFor(runtime, gen).find((event) => event.type === 'applied').mode, 'native');
+  assert.deepEqual(runtime.visible(), ['/save/a.ARW']);
+
+  runtime.db.externalAgentWrite((current) => current);
+  await runtime.refreshAgentProjects();
   assert.equal(runtime.api().loadProof.complete, true);
-  assert.equal(runtime.api().loadProof.lineage, 'save');
-  assert.equal(runtime.api().loadProof.source, 'sqlite-save');
-  assert.equal(runtime.api().loadProof.rows ?? runtime.api().loadProof.rawRows, 2);
+  assert.equal(runtime.api().loadProof.lineage, 'load');
   runtime.db.resetQueryCounter();
   await runtime.refresh();
   assert.equal(runtime.db.queryCallCount, 0);
