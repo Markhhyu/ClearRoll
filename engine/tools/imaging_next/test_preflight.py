@@ -6,6 +6,9 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+
+import preflight
 
 
 SCRIPT = Path(__file__).resolve().with_name("preflight.py")
@@ -134,6 +137,33 @@ class PreflightTests(unittest.TestCase):
         ]
         first = self.check_report(raw, 1, *expected)
         self.assertEqual(self.check_report(raw, 1, *expected), first)
+
+    def test_reason_and_unlock_are_not_interchangeable(self):
+        item = route("L1")
+        by_gate = {check["gate"]: check for check in item["checks"]}
+        by_gate["B1"].update(state="blocked", reason="not measured")
+        by_gate["B2"].update(state="blocked", unlock="repeat measurement")
+        self.check_report(encode(item), 1, result(
+            "L1",
+            ("B1", "blocked"), ("B1", "unlock_missing"),
+            ("B2", "blocked"), ("B2", "reason_missing"),
+        ))
+
+    def test_windows_share_paths_are_rejected_before_file_access(self):
+        # Exercise the same branch on both platforms without contacting a share.
+        with patch.object(preflight, "os") as system, patch("builtins.open") as reader:
+            system.name = "nt"
+            for path in (r"\\server\share\x", "//server/share/x", r"\\?\UNC\server\share\x"):
+                with self.subTest(path=path), self.assertRaises(ValueError):
+                    preflight._read(path)
+            system.path.isfile.assert_not_called()
+            reader.assert_not_called()
+
+            local = r"\\?\C:\data\x"
+            reader.return_value.__enter__.return_value.read.return_value = b"ok"
+            self.assertEqual(preflight._read(local), b"ok")
+            system.path.isfile.assert_called_once_with(local)
+            reader.assert_called_once_with(local, "rb")
 
     def test_arguments_and_io(self):
         self.path.write_bytes(encode(route("A1")))
