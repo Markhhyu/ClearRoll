@@ -15,7 +15,11 @@ DESKTOP = HERE.parents[3] / "desktop/src-tauri"
 CASES = ("primary", "small", "sparse", "cluster")
 ORDERS = ("AB", "BA", "BA", "AB", "AB", "BA")
 STEADY = {"first", "deep", "walk", "snapshot", "control"}
-REQUIRED = STEADY | {"insert", "update", "flip", "first_seen", "db_bytes", "wal_bytes"}
+REQUIRED = STEADY | {"insert", "update", "flip", "first_seen", "db_bytes", "wal_bytes", "wal_flip_bytes"}
+# Rows, pick %, clustered by path, production upserts per batch.
+SHAPES = {"primary": (100000, 20, False, 1000), "sparse": (100000, 2, False, 1000),
+          "cluster": (100000, 60, True, 1000), "small": (6000, 20, False, 300),
+          "smoke": (1500, 60, False, 60)}
 
 
 def require(condition, context):
@@ -60,23 +64,66 @@ def arm(binary, case, variant, deadline):
     return json.loads(output)
 
 
+def identity(result, case, variant):
+    b = variant == "B"
+    d = result["diagnostics"]
+    truth = result["truth"]
+    for obj in (result, d):
+        require((obj["case"], obj["arm"]) == (case, variant), "mislabelled arm")
+    n, pct, clustered, batch = SHAPES[case]
+    picks = n * pct // 100
+    require(d["fixture"] == dict(rows=n, pick_percent=pct, clustered=clustered, write_batch=batch)
+            and d["seed"] == 65080, "fixture drift")
+    require((truth["rows_initial"], truth["picks_initial"], truth["pick_pages_initial"],
+             truth["snapshot_pages_initial"], truth["rows_final"]) ==
+            (n, picks, math.ceil(picks / 500), math.ceil(n / 1000), n + 3 * batch), "workload drift")
+    require(d["index_present_final"] is b and d["schema_version"] == "3"
+            and d["sqlite_version"] == "3.55.0" and d["integrity_check"] == "ok"
+            and d["foreign_key_faults"] == 0 and d["journal_mode"] == "wal", "schema")
+    require(d["warmed"] == ["first", "deep", "walk", "snapshot", "control"], "warmup")
+    for field in ("rollback", "lock"):
+        require(d[field]["pool_cache_empty_after_error"] is True
+                and d[field]["pool_cache_reopened_after_retry"] is True, field)
+    wal = d["wal_flip"]
+    frames = wal["full_checkpoint"]["log_frames"]
+    require(wal["truth_preserved"] is True and wal["truncate_before"]["wal_bytes_after"] == 0
+            and frames == wal["frames_from_wal_bytes"] > 0
+            and result["metrics"]["wal_flip_bytes"] ==
+            [wal["wal_bytes"]] == [32 + frames * (24 + wal["page_size"])], "WAL accounting")
+    for name in ("first", "deep", "control"):
+        plan = result["plans"][name]
+        require(isinstance(plan, list) and plan and all(isinstance(x, str) and x for x in plan), name)
+        uses = any("entries_flag_path" in x for x in plan)
+        require(uses == d["plans_index_usage"][name + "_uses_entries_flag_path"]
+                and (b or not uses), "plan mismatch")
+    build = result["index_build"]
+    if b:
+        require(isinstance(build, dict) and build["stmt"] == "CREATE INDEX entries_flag_path ON entries(flag,path)"
+                and all(type(build[k]) in (int, float) and 0 < build[k] < math.inf
+                        for k in ("ms", "space_bytes", "wal_bytes"))
+                and build["db_bytes_after"] - build["db_bytes_before"] == build["space_bytes"],
+                "missing or inconsistent index cost")
+    else:
+        require(build is None, "unexpected index")
+
+
 def validate(result):
     for field in ("truth", "plans", "diagnostics"):
         require(result[field], f"missing {field}")
     metrics = result["metrics"]
-    require(REQUIRED <= metrics.keys(), "missing protection metric")
+    require(REQUIRED == metrics.keys(), "missing protection metric")
     for key, values in metrics.items():
         require(isinstance(values, list) and values, key)
-        if key in STEADY:
-            require(len(values) == 3, key)
-        if key == "first_seen":
-            require(len(values) == 1, key)
+        count = 3 if key in STEADY | {"insert", "update", "flip"} else 1
+        require(len(values) == count, key)
         require(all(type(x) in (int, float) and math.isfinite(x)
                     and (x >= 0 if key.endswith("_bytes") else x > 0)
                     for x in values), key)
 
 
-def compare(a, b):
+def compare(a, b, case):
+    identity(a, case, "A")
+    identity(b, case, "B")
     for result in (a, b):
         validate(result)
     require(a["truth"] == b["truth"], "A/B result mismatch")
@@ -99,10 +146,12 @@ def measure():
         result = arm(binary, case, variant, deadline)
         print(json.dumps([case, batch, order, variant, result], separators=(",", ":")), flush=True)
         validate(result)
+        identity(result, case, variant)
         if variant == order[0]:
-            previous = result
-        else:
-            compare(previous, result)
+            current = {}
+        current[variant] = result
+        if variant == order[1]:
+            compare(current["A"], current["B"], case)
 
 
 def p95(values):
@@ -132,6 +181,8 @@ def group(pairs, name):
 def summarize(records):
     rows = {case: [] for case in CASES}
     truth = {}
+    plans = {case: {"A": [], "B": []} for case in CASES}
+    costs = {case: [] for case in CASES}
     for expected, row in zip(schedule(), records, strict=True):
         case, batch, order, variant, result = row
         require((case, batch, order, variant) == expected, "missing or reordered arm")
@@ -140,11 +191,20 @@ def summarize(records):
         current[variant] = result
         if variant == order[1]:
             a, b = current["A"], current["B"]
-            compare(a, b)
+            compare(a, b, case)
+            costs[case].append(b["index_build"])
+            for arm_name, data in current.items():
+                if data["plans"] not in plans[case][arm_name]:
+                    plans[case][arm_name].append(data["plans"])
             require(truth.setdefault(case, a["truth"]) == a["truth"], "batch drift")
             rows[case].append((order, a["metrics"], b["metrics"]))
     report = {}
     for case, pairs in rows.items():
+        report[f"{case}.plans"] = plans[case]
+        report[f"{case}.index_build"] = {
+            key: dict(median=median(c[key] for c in costs[case]), p95=p95([c[key] for c in costs[case]]))
+            for key in ("ms", "space_bytes", "wal_bytes")
+        }
         for name in sorted(pairs[0][1]):
             stats = {key: group([p for p in pairs if key in ("all", p[0])], name)
                      for key in ("all", "AB", "BA")}
@@ -166,7 +226,7 @@ def check():
         subprocess.run([sys.executable, "-B", HERE / "independent.py", *args], check=True, timeout=180)
     deadline = time.monotonic() + 180
     a, b = (arm(binary, "smoke", v, deadline) for v in "AB")
-    compare(a, b)
+    compare(a, b, "smoke")
     print("Synthetic native smoke passed", a["truth"])
 
 
