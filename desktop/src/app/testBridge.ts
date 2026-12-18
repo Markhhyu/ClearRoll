@@ -9,7 +9,7 @@
 
 import en from '../../../assets/i18n/en.json';
 import { curveTables, withDodgeBurn, type Adjustments } from '@shared/adjustments';
-import type { ColorLabel, Flag, LibraryFilters, Rating, ShootingMetadata, SortSetting } from '@shared/catalog';
+import { libraryCollections, libraryPhotos, type ColorLabel, type Flag, type LibraryFilters, type Rating, type ShootingMetadata, type SortSetting } from '@shared/catalog';
 import type { ImportFormat } from '@shared/fileTypes';
 import type { Geometry } from '@shared/geometry';
 import {
@@ -741,7 +741,7 @@ function buildStateSnapshot(): ClearRollTestStateSnapshot {
     },
     library: {
       open: lib.open,
-      entryCount: lib.catalog.entries.length,
+      entryCount: libraryPhotos(lib.catalog.entries).length,
       visibleCount: visibleEntries(lib).length,
       selectionCount: lib.selection.length,
       collectionCount: lib.catalog.collections.length,
@@ -1341,8 +1341,9 @@ export async function initTestBridge(): Promise<ClearRollTestBridge | null> {
     },
     libraryGetEntries() {
       const lib = libraryStore.getState();
+      const photos = libraryPhotos(lib.catalog.entries);
       return {
-        total: lib.catalog.entries.length,
+        total: photos.length,
         visible: visibleEntries(lib).map((e) => ({
           path: e.path,
           name: e.name,
@@ -1355,11 +1356,7 @@ export async function initTestBridge(): Promise<ClearRollTestBridge | null> {
           ...(e.filmStock !== undefined && { filmStock: e.filmStock }),
         })),
         selection: [...lib.selection],
-        collections: lib.catalog.collections.map((c) => ({
-          id: c.id,
-          name: c.name,
-          count: c.paths.length,
-        })),
+        collections: libraryCollections(lib.catalog.collections, photos).map(({ id, name, count }) => ({ id, name, count })),
         smartCollections: lib.catalog.smartCollections.map((sc) => ({
           id: sc.id,
           name: sc.name,

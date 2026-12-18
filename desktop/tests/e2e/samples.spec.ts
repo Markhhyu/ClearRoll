@@ -1,6 +1,37 @@
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 
+test('sample files stay out of All Photographs and folders across reload', async ({ page }) => {
+  await page.goto('/');
+  const by = (id: string) => page.getByTestId(id);
+  await by('module-library').click();
+  await by('sample-open').click();
+  await by('samples-files').click();
+  await expect(by('sample-card')).toHaveCount(3);
+  // Cards appear while previews are still being read. Reload only after save.
+  await expect(by('samples-files')).toBeEnabled({ timeout: 20_000 });
+  await by('project-close').click();
+  const check = async () => {
+    await expect(by('sample-open').locator('span')).toHaveText('3');
+    await expect(by('library-all').locator('span')).toHaveText('0');
+    await expect(by('library-count')).toHaveText('0 / 0');
+    await expect(by('library-folder')).toHaveCount(0);
+    await expect(by('library-cell')).toHaveCount(0);
+  };
+  await check();
+  await page.reload();
+  await check();
+  await by('sample-open').click();
+  await by('sample-card').first().click();
+  page.once('dialog', dialog => dialog.accept());
+  await page.getByRole('button', { name: 'Remove references' }).click();
+  await expect(by('sample-card')).toHaveCount(2);
+  await by('project-close').click();
+  await expect(by('library-count')).toHaveText('1 / 1');
+  await expect(by('library-folder').locator('span')).toHaveText('1');
+  await expect(by('library-cell')).toHaveCount(1);
+});
+
 test('classify references in bulk and round trip a plan without adding originals', async ({ page }) => {
   await page.goto('/');
   const by = (id: string) => page.getByTestId(id);

@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { DisplayImage } from '@shared/displayImage';
-import { folderGroups, type CatalogEntry, type Flag, type Rating } from '@shared/catalog';
+import { folderGroups, libraryPhotos, type CatalogEntry, type Flag, type Rating } from '@shared/catalog';
 import { bursts } from '@shared/liveReview';
 import { type AutoPortrait, type Portrait, portraitLayers } from '@shared/portraitLight';
 import { previewPortrait } from '../state/portraitLight';
@@ -54,7 +54,7 @@ function snapshot(a: Args) {
   const offset = a.offset ?? 0;
   return {
     view: l.open ? 'library' : 'edit', filters: l.filters, sort: l.sort, selection: l.selection,
-    folders: a.findFolder ? folderGroups(l.catalog.entries)
+    folders: a.findFolder ? folderGroups(libraryPhotos(l.catalog.entries))
       .filter(f => f.path.toLowerCase().includes(a.findFolder!.toLowerCase())).slice(0, 200) : undefined,
     anchor: l.anchor, total: rows.length, offset, busy: l.busy, exporting: s.batchExporting,
     current: s.selection, ready: !l.open && canEditPhotoVariants(s), saving: s.savingEdits,
@@ -70,7 +70,7 @@ function snapshot(a: Args) {
 async function focus(a: Args) {
   if (a.view === 'library') {
     ensure(!a.target, 'Use view edit to open a target');
-    if (a.folder) ensure(library().catalog.entries.some(e => e.folder === a.folder), 'Unknown library folder');
+    if (a.folder) ensure(library().catalog.entries.some(e => !e.sample && e.folder === a.folder), 'Unknown library folder');
     if (a.paths) {
       ensure(!a.folder && !a.flag, 'Switch folders or filters before selecting paths');
       resolveRows(a.paths);

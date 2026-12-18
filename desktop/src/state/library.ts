@@ -25,6 +25,8 @@ import {
   emptyCatalog,
   filterEntries,
   folderContains,
+  folderKey,
+  libraryPhotos,
   positiveNumber,
   removeEntries,
   renameEntry,
@@ -367,8 +369,7 @@ function persistLibraryScope() {
 function resolveLibraryScope(catalog: Catalog, raw: string): Partial<LibraryFilters> | null {
   if (raw.startsWith('folder:')) {
     const folder = raw.slice('folder:'.length);
-    const exists = !!folder && (catalog.folders.some((f) => f.path === folder)
-      || catalog.entries.some((entry) => folderContains(folder, entry.folder)));
+    const exists = !!folder && catalog.entries.some(entry => !entry.sample && folderContains(folder, entry.folder));
     return exists ? { folder, collectionId: null, smartId: null } : null;
   }
   if (raw.startsWith('collection:')) {
@@ -384,7 +385,8 @@ function resolveLibraryScope(catalog: Catalog, raw: string): Partial<LibraryFilt
 
 /** The folder added most recently: the default when no scope is usable. */
 function latestImportScope(catalog: Catalog): Partial<LibraryFilters> | null {
-  const latest = [...catalog.folders].sort((a, b) => b.addedAt - a.addedAt)[0];
+  const folders = new Set(libraryPhotos(catalog.entries).map(e => folderKey(e.folder)));
+  const latest = [...catalog.folders].sort((a, b) => b.addedAt - a.addedAt).find(f => folders.has(folderKey(f.path)));
   return latest ? { folder: latest.path, collectionId: null, smartId: null } : null;
 }
 
@@ -434,6 +436,18 @@ export function cancelImport(): void {
   importCancelled = true;
 }
 
+function reconcileSampleSelection() {
+  const { catalog, selection, anchor, referencePath, filters } = store();
+  const samples = new Set(catalog.entries.filter(e => e.sample).map(e => e.path));
+  const remaining = selection.filter(path => !samples.has(path));
+  set({
+    selection: remaining,
+    anchor: anchor && samples.has(anchor) ? remaining.at(-1) ?? null : anchor,
+    referencePath: referencePath && samples.has(referencePath) ? null : referencePath,
+  });
+  if (filters.folder && !resolveLibraryScope(catalog, scopeString(filters))) showAllPhotographs();
+}
+
 export async function changeSamples(paths: readonly string[], change: SampleChange) {
   const previous = store().catalog;
   if (store().busy) throw new Error(t('samples.busy'));
@@ -444,6 +458,7 @@ export async function changeSamples(paths: readonly string[], change: SampleChan
     if (store().catalog === catalog) set({ catalog: previous });
     throw new Error(store().error || t('samples.failed'));
   }
+  reconcileSampleSelection();
 }
 
 async function saveProjects(catalog: Catalog): Promise<void> {
@@ -511,6 +526,16 @@ export function saveProjectOutputs(outputs: readonly FinishedPhoto[]) {
 
 /** Import the given files or folders (folders are expanded by the platform). */
 export async function importPaths(paths: string[], format: ImportFormat = 'all', target?: ProjectTarget): Promise<void> {
+  await importCatalogPaths(paths, format, target);
+}
+
+export async function importSampleFiles(paths: string[], projectId?: string): Promise<string[]> {
+  const samples = await importCatalogPaths(paths, 'all', { samples: true, projectId });
+  if (!samples) throw new Error(store().error || t('samples.failed'));
+  return samples;
+}
+
+async function importCatalogPaths(paths: string[], format: ImportFormat, target?: ProjectTarget | { samples: true; projectId?: string }) {
   if (paths.length === 0 || importing) return;
   importing = true;
   importCancelled = false;
@@ -529,8 +554,18 @@ export async function importPaths(paths: string[], format: ImportFormat = 'all',
     const folder = first.path.replace(/[\\/][^\\/]+$/, '');
     const before = store().catalog;
     const { catalog: imported, added } = addImportedFiles(before, folder, files);
-    const catalog = target ? linkShot(imported, target, files.map((file) => file.path)) : imported;
     const requested = new Set(files.map((file) => file.path.toLowerCase()));
+    // Mark references before publishing or saving the import, including paths
+    // already in the catalog. Never open the reference folder in the grid.
+    let catalog = imported;
+    let samples: string[] | undefined;
+    if (target && 'samples' in target) {
+      samples = imported.entries.filter(e => requested.has(e.path.toLowerCase())).map(e => e.path);
+      catalog = updateSamples(imported, samples, target.projectId
+        ? { action: 'link', projectId: target.projectId } : { action: 'add' });
+    } else if (target) {
+      catalog = linkShot(imported, target, files.map(file => file.path));
+    }
     const pending = catalog.entries.filter((entry) => requested.has(entry.path.toLowerCase())
       && (!entry.shooting || (!entry.thumb && !store().thumbs[entry.path])));
     const total = pending.length;
@@ -577,15 +612,24 @@ export async function importPaths(paths: string[], format: ImportFormat = 'all',
       }
     };
     await Promise.all(Array.from({ length: workers }, (_v, lane) => worker(lane)));
-    const lastAdded = added.length > 0 ? added[added.length - 1] : null;
+    const lastAdded = samples ? null : added.at(-1);
     set({
       failures: [...new Set(failures)],
       selection: lastAdded ? [lastAdded.path] : store().selection,
       anchor: lastAdded ? lastAdded.path : store().anchor,
       ...(importCancelled ? { error: 'Import stopped; the remaining previews load when the folder is opened.' } : {}),
     });
+    const snapshot = store().catalog;
     await persist();
-    if (target && catalog !== imported) setFilters({ ...FILTERS_DEFAULT, collectionId: target.projectId });
+    if (samples) {
+      if (store().persistedCatalog !== snapshot) {
+        if (store().catalog === snapshot) set({ catalog: before });
+        return;
+      }
+      reconcileSampleSelection();
+      return samples;
+    }
+    if (target && 'shotId' in target && catalog !== imported) setFilters({ ...FILTERS_DEFAULT, collectionId: target.projectId });
     else if (added.length > 0) showFolder(folder);
     if (store().open) void refreshEditedBadges();
   } catch (e) {
@@ -810,7 +854,10 @@ export function setLibraryReference(path: string | null) {
 }
 
 export function setFilters(patch: Partial<LibraryFilters>) {
-  set({ filters: { ...store().filters, ...patch } });
+  const { filters, catalog } = store();
+  set({ filters: { ...filters, ...patch } });
+  if ('collectionId' in patch && patch.collectionId !== filters.collectionId &&
+      catalog.collections.some(c => c.id === filters.collectionId && c.project)) reconcileSampleSelection();
   if ('folder' in patch || 'collectionId' in patch || 'smartId' in patch) persistLibraryScope();
 }
 
@@ -886,8 +933,8 @@ export function visibleEntries(state = store()): CatalogEntry[] {
       visibleCache.paths === paths) return visibleCache.entries;
   // Use the exact same entry objects/insertion order as the in-memory view:
   // sort ties and optimistic metadata must not depend on SQLite path order.
-  const candidates = paths ? catalog.entries.filter((entry) => paths.has(entry.path))
-    : filterEntries(sourceEntries(catalog, filters), filters);
+  const source = sourceEntries(catalog, filters);
+  const candidates = paths ? source.filter((entry) => paths.has(entry.path)) : filterEntries(source, filters);
   const entries = sortEntries(candidates, sort);
   visibleCache = { catalog, filters, sort, paths, entries };
   return entries;
@@ -895,23 +942,19 @@ export function visibleEntries(state = store()): CatalogEntry[] {
 
 /** Show the whole catalog (clears folder, collection and smart-collection scopes). */
 export function showAllPhotographs() {
-  set({ filters: { ...store().filters, folder: null, collectionId: null, smartId: null } });
-  persistLibraryScope();
+  showFolder(null);
 }
 
 export function showFolder(folder: string | null) {
-  set({ filters: { ...store().filters, folder, collectionId: null, smartId: null } });
-  persistLibraryScope();
+  setFilters({ folder, collectionId: null, smartId: null });
 }
 
 export function showCollection(id: string) {
-  set({ filters: { ...store().filters, collectionId: id, smartId: null, folder: null } });
-  persistLibraryScope();
+  setFilters({ collectionId: id, smartId: null, folder: null });
 }
 
 export function showSmartCollection(id: string) {
-  set({ filters: { ...store().filters, smartId: id, collectionId: null, folder: null } });
-  persistLibraryScope();
+  setFilters({ smartId: id, collectionId: null, folder: null });
 }
 
 export async function setColorLabel(label: ColorLabel, paths: string[] = store().selection): Promise<void> {
@@ -1107,7 +1150,7 @@ export async function openSelection(paths: string[] = store().selection, focusPa
   if (paths.length === 0) return;
   const wanted = new Set(paths);
   const visible = visibleEntries();
-  const collection = visible.length > 0 ? visible : store().catalog.entries.filter((e) => wanted.has(e.path));
+  const collection = visible.length > 0 ? visible : libraryPhotos(store().catalog.entries).filter((e) => wanted.has(e.path));
   if (collection.length === 0) return;
   const focus = focusPath ?? store().anchor ?? paths[paths.length - 1]!;
   const folder = (collection.find((e) => e.path === focus) ?? collection[0]!).folder;

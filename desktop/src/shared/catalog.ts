@@ -401,8 +401,18 @@ export function matchesCatalogMetadata(entry: CatalogEntry, filters: Pick<Librar
     && (!filters.filmStock || entry.filmStock === filters.filmStock);
 }
 
+/** Samples share storage and metadata with originals, but have their own browser. */
+export function libraryPhotos(entries: CatalogEntry[]): CatalogEntry[] {
+  return entries.some(e => e.sample) ? entries.filter(e => !e.sample) : entries;
+}
+
+export function libraryCollections(collections: CatalogCollection[], photos: CatalogEntry[]) {
+  const paths = new Set(photos.map(entry => entry.path.toLowerCase()));
+  return collections.map(c => ({ ...c, count: c.project ? c.paths.length : c.paths.filter(path => paths.has(path)).length }));
+}
+
 /**
- * The entries a view starts from: the catalog, a user collection, or the
+ * The entries a view starts from: ordinary photos, a user collection, or the
  * saved filter preset of a smart collection. The grid then applies `filters`.
  */
 export function sourceEntries(catalog: Catalog, filters: LibraryFilters): CatalogEntry[] {
@@ -410,17 +420,19 @@ export function sourceEntries(catalog: Catalog, filters: LibraryFilters): Catalo
     const smart = catalog.smartCollections.find((s) => s.id === filters.smartId);
     if (smart) {
       const preset = { ...normalizeFilters(smart.filters), collectionId: null, smartId: null };
-      return filterEntries(catalog.entries, preset);
+      return filterEntries(libraryPhotos(catalog.entries), preset);
     }
   }
   if (filters.collectionId) {
     const collection = catalog.collections.find((c) => c.id === filters.collectionId);
     if (collection) {
       const wanted = new Set(collection.paths);
-      return catalog.entries.filter((e) => wanted.has(e.path.toLowerCase()));
+      // A shot may explicitly use an original that was later made a reference.
+      const entries = collection.project ? catalog.entries : libraryPhotos(catalog.entries);
+      return entries.filter((e) => wanted.has(e.path.toLowerCase()));
     }
   }
-  return catalog.entries;
+  return libraryPhotos(catalog.entries);
 }
 
 export type SortKey = 'imported' | 'name' | 'folder' | 'rating' | 'date' | 'captured';

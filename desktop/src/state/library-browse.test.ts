@@ -16,7 +16,7 @@ vi.mock('../app/openCollection', () => ({ openCollectionFromLibrary: fake.opened
 vi.mock('../ports/host', () => ({ hostPort: () => ({ thumbnail: fake.thumbnail }) }));
 
 import {
-  bootLibrary, libraryStore, loadVisibleThumbnails, openSelection, refreshCatalogBrowse, selectAll, selectRange, setFilters, setRating, showAllPhotographs, visibleEntries,
+  bootLibrary, changeSamples, libraryStore, loadVisibleThumbnails, openSelection, refreshCatalogBrowse, selectAll, selectRange, setFilters, setRating, showAllPhotographs, visibleEntries,
 } from './library';
 
 let catalog: Catalog;
@@ -40,6 +40,44 @@ beforeEach(async () => {
   await bootLibrary();
   // These cases exercise filters, not the boot scope; start from All Photographs.
   showAllPhotographs();
+});
+
+it('keeps references out of search, native results, selection and editor even in a shared folder', async () => {
+  libraryStore.setState({ anchor: path('2'), selection: [path('1'), path('2')], referencePath: path('2') });
+  await changeSamples([path('2')], { action: 'add' });
+  expect(byName()).toEqual(['1.ARW', '10.ARW']);
+  expect(libraryStore.getState()).toMatchObject({ selection: [path('1')], anchor: path('1'), referencePath: null });
+  setFilters({ search: '2.ARW' });
+  expect(visibleEntries()).toEqual([]);
+  await openSelection([path('2')]);
+  expect(fake.opened).not.toHaveBeenCalled();
+  setFilters({ search: '', folder: '/photos', ratingMin: 5 });
+  fake.query.mockResolvedValueOnce({ entries: catalog.entries, nextCursor: null });
+  await refreshCatalogBrowse();
+  expect(fake.query).toHaveBeenCalledOnce();
+  expect(byName()).toEqual(['1.ARW', '10.ARW']);
+  selectAll();
+  expect(libraryStore.getState().selection).toEqual(['1', '10'].map(path));
+  await changeSamples([path('2')], { action: 'remove' });
+  expect(byName()).toEqual(['1.ARW', '2.ARW', '10.ARW']);
+});
+
+it('preserves explicitly assigned shot sources without carrying references back into All Photographs', async () => {
+  const source = path('2').toLowerCase();
+  catalog.collections.push({ id: 'shoot', name: 'Shoot', paths: [source], createdAt: 1,
+    project: { brief: '', shots: [{ id: 's', title: 'Portrait', paths: [source] }], outputs: [] } });
+  catalog.smartCollections.push({ id: 'stars', name: 'Stars', filters: { ...FILTERS_DEFAULT, ratingMin: 5 }, createdAt: 1 });
+  await changeSamples([path('2')], { action: 'add' });
+  setFilters({ collectionId: 'keep' });
+  expect(byName()).toEqual(['1.ARW', '10.ARW']);
+  setFilters({ collectionId: null, smartId: 'stars' });
+  expect(byName()).toEqual(['1.ARW', '10.ARW']);
+  setFilters({ collectionId: 'shoot', smartId: null });
+  expect(byName()).toEqual(['2.ARW']);
+  selectAll();
+  showAllPhotographs();
+  expect(libraryStore.getState().selection).toEqual([]);
+  expect(byName()).toEqual(['1.ARW', '10.ARW']);
 });
 
 it('opens a saved catalog without reading JPEGs until the viewport requests them', async () => {
