@@ -1,0 +1,33 @@
+[package]
+name = "catalog_native"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+publish = false
+
+[dependencies]
+rusqlite = { version = "=0.44.0", features = ["bundled", "functions"] }
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = { version = "=1.0.157", features = ["preserve_order", "float_roundtrip"] }
+sha2 = "=0.11.3"
+
+[build-dependencies]
+sha2 = "=0.11.3"
+
+[profile.release]
+codegen-units = 4
+lto = "thin"
+opt-level = "s"
+strip = true
+
+[profile.release.package.rusqlite]
+opt-level = 3
+
+[profile.release.package.libsqlite3-sys]
+opt-level = 3
+
+[profile.release.package.serde_json]
+opt-level = 3
+
+[profile.release.package.sha2]
+opt-level = 3

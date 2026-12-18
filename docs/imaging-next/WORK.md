@@ -14,6 +14,8 @@
 
 **6.5E · CR-65E-80D7。** `research/frames-65e-80d7` 从 `18ea65d` 起步，仅向 `research/imaging-next` 交付。[帧研究](FRAMES.md)限独立工具、研究 CI 和台账。开发者只写 `scripts/frame-study/candidate*.rs`，集成人独占其余工具与真机，评审者隔离运行。合成数据验证槽忙、切换及过期。实拍限每进程一图一次，遇异常即停，保留 [6.5B 停批](RAW-REOPEN.md)。
 
+**6.5F · 合成图库。** 基线 `b24fa43c`，独立分支 `research/catalog-query-65f-80d7` 仅回研究线。按[预登记](CATALOG-NATIVE.md)分工，开发者独占 `catalog_native/src/probe.rs` 和子模块，评审者独立生成预期、变异及冻结版复核，集成人负责命令接线、隔离、串行 release 实测、统计和研究 CI。禁止接入日常图库或更改正式 schema，7A 仍暂停。
+
 ## 1. 工作分配表
 
 负责人是角色。启动时由集成人为每个任务登记一位实际负责人和另一位独立复核人。同一人可以在不同任务轮换角色，不得签收自己的实现。前置中的 B5 均指[与本阶段相关的签收记录](#route-signoff)，不得从单一路线推定其他路线获准。表中的“完成”只表示该工作包交付证据，产品决策另走 V1–V3。

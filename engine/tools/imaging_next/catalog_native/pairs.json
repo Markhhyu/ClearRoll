@@ -1,0 +1,4755 @@
+{
+ "sha256": "d0fda9c6f65d779b05a782c70067817e59467319c0012b3707e3891bc9d9974a",
+ "templates": {
+  "primary.A": {
+   "case": "primary",
+   "arm": "A",
+   "truth": {
+    "rows_initial": 100000,
+    "picks_initial": 20000,
+    "pick_pages_initial": 40,
+    "first_sha256": "fd365162ca7816386690ba4b0d0c8c0fde98c75699f593a8e98e405ffbb2c355",
+    "deep_sha256": "0d8da1dc9f5d809583cb171e6477cb55354c757c76ae1c92a77711e94b6c8f11",
+    "deep_cursor": "D:\\Synthetic\\primary\\Roll-0079\\Frame-000407.ARW",
+    "walk_sha256": "f289a293022cd0f7b735e9676a04e8465637293ff5f2e5d874698b2192274856",
+    "snapshot_pages_initial": 100,
+    "snapshot_sha256": "d5e8a00ff1d973f28748539fb2804fd1696698cd6e54e1fc5146c088df599070",
+    "control_sha256": "30bb866852f4df1bc72d50a672be867a7f95071f98d271c5c3f53e3b73609af6",
+    "rows_final": 103000,
+    "picks_final": 21119,
+    "pick_pages_final": 43,
+    "final_walk_sha256": "40858fc9e979a0c76a8095afc8ea55c8407c391b1e2373b2824affe4d57877d4",
+    "final_doc_sha256": "805de32f11dab2d30dda137a4657ebbea7ecbce808c2e90f0cf3517d765fb81f",
+    "agent_revision": 2,
+    "updated_at": 1800000000016
+   },
+   "plans": {
+    "first": [
+     "SEARCH e USING INDEX entries_flag (flag=?)",
+     "USE TEMP B-TREE FOR ORDER BY"
+    ],
+    "deep": [
+     "SEARCH e USING INDEX entries_flag (flag=?)",
+     "USE TEMP B-TREE FOR ORDER BY"
+    ],
+    "control": [
+     "SEARCH e USING INDEX sqlite_autoindex_entries_1 (path>?)"
+    ]
+   },
+   "diagnostics": {
+    "case": "primary",
+    "arm": "A",
+    "seed": 65080,
+    "sqlite_version": "3.55.0",
+    "fixture": {
+     "rows": 100000,
+     "pick_percent": 20,
+     "clustered": false,
+     "write_batch": 1000
+    },
+    "row_count_initial": 100000,
+    "pick_count_initial": 20000,
+    "row_count_final": 103000,
+    "pick_count_final": 21119,
+    "index_name": "entries_flag_path",
+    "index_present_final": false,
+    "schema_version": "3",
+    "integrity_check": "ok",
+    "foreign_key_faults": 0,
+    "journal_mode": "wal",
+    "warmed": [
+     "first",
+     "deep",
+     "walk",
+     "snapshot",
+     "control"
+    ],
+    "setup_checkpoints": {
+     "before_index": {
+      "mode": "TRUNCATE",
+      "busy": 0,
+      "log_frames": 0,
+      "checkpointed_frames": 0,
+      "wal_bytes_before": 133380912,
+      "wal_bytes_after": 0
+     },
+     "after_index": {
+      "mode": "TRUNCATE",
+      "busy": 0,
+      "log_frames": 0,
+      "checkpointed_frames": 0,
+      "wal_bytes_before": 0,
+      "wal_bytes_after": 0
+     },
+     "before_writes": {
+      "mode": "TRUNCATE",
+      "busy": 0,
+      "log_frames": 0,
+      "checkpointed_frames": 0,
+      "wal_bytes_before": 0,
+      "wal_bytes_after": 0
+     }
+    },
+    "old_v3_fast_path": {
+     "before_index": {
+      "meta_schema_version": "3",
+      "film_index_present": true,
+      "flag_path_index_present": false,
+      "data_version": 2,
+      "schema_cookie": 27,
+      "sqlite_master_sha256": "7e3a41103379c131825be3c6c4b0928fa49959fc1f8422861a1928fcba2b54b1",
+      "no_ddl_observed": true,
+      "no_meta_write_observed": true
+     },
+     "after_index": {
+      "meta_schema_version": "3",
+      "film_index_present": true,
+      "flag_path_index_present": false,
+      "data_version": 2,
+      "schema_cookie": 27,
+      "sqlite_master_sha256": "7e3a41103379c131825be3c6c4b0928fa49959fc1f8422861a1928fcba2b54b1",
+      "no_ddl_observed": true,
+      "no_meta_write_observed": true
+     }
+    },
+    "reopen": {
+     "fresh_pool_load_ok": true,
+     "fresh_pool_query_ok": true
+    },
+    "rollback": {
+     "injected": true,
+     "mechanism": "temporary SQLite trigger aborts production meta UPDATE after entries UPSERT",
+     "mid_transaction_error": true,
+     "error_contains_trigger": true,
+     "row_unchanged": true,
+     "meta_unchanged": true,
+     "integrity_ok": true,
+     "trigger_removed": true,
+     "retry_committed": true,
+     "pool_cache_empty_after_error": true,
+     "pool_cache_reopened_after_retry": true
+    },
+    "wal_snapshot_version": {
+     "reader_open_during_write": true,
+     "snapshot_old_values_stable": true,
+     "new_read_sees_commit": true,
+     "version_page_rev_before": 1,
+     "version_page_rev_after": 2,
+     "version_change_between_pages": true,
+     "stale_revision_write_rejected": true,
+     "stale_revision_error": "Agent changed the library. Reload before saving.",
+     "stale_row_unchanged": true,
+     "current_revision_write_accepted": true,
+     "agent_revision_final": 2
+    },
+    "lock": {
+     "dual_connection_wal": true,
+     "reader_not_blocked": true,
+     "uncommitted_writer_visible_only_to_holder": true,
+     "writer_error": "database is locked",
+     "writer_failed_before_busy_timeout": true,
+     "blocked_write_rolled_back": true,
+     "retry_after_unlock_committed": true,
+     "pool_cache_empty_after_error": true,
+     "pool_cache_reopened_after_retry": true
+    },
+    "index_revert": {
+     "applicable": false,
+     "index_absent": true
+    },
+    "negative_control": {
+     "injected": true,
+     "description": "in-memory tampered query pages must fail the independent truth checker",
+     "wrong_order_rejected": true,
+     "wrong_content_rejected": true,
+     "wrong_cursor_rejected": true
+    },
+    "plans_index_usage": {
+     "first_uses_entries_flag_path": false,
+     "deep_uses_entries_flag_path": false,
+     "control_uses_entries_flag_path": false,
+     "planner_not_forced": true
+    },
+    "wal_flip": {
+     "kind": "untimed_independent_diagnostic",
+     "truncate_before": {
+      "mode": "TRUNCATE",
+      "busy": 0,
+      "log_frames": 0,
+      "checkpointed_frames": 0,
+      "wal_bytes_before": 7757992,
+      "wal_bytes_after": 0
+     },
+     "pool_autocheckpoint_original": 1000,
+     "pool_autocheckpoint_during_flips": 0,
+     "pool_autocheckpoint_restored": 1000,
+     "pragma_disabled_during_flips": true,
+     "pragma_restored": true,
+     "full_checkpoint": {
+      "mode": "FULL",
+      "busy": 0,
+      "log_frames": 1862,
+      "checkpointed_frames": 1862
+     },
+     "wal_bytes": 7671472,
+     "wal_bytes_after_full": 7671472,
+     "page_size": 4096,
+     "frames_from_wal_bytes": 1862,
+     "rows_restored": true,
+     "meta_updated_at_restored": true,
+     "truth_preserved": true
+    },
+    "wal_semantics": {
+     "wal_bytes": "retained WAL file length after timed writes and FULL checkpoint; production auto-checkpoint stayed active and WAL started from TRUNCATE before writes",
+     "wal_flip_bytes": "retained WAL file length from the untimed two-batch flag flip/restore diagnostic with pool connection PRAGMA wal_autocheckpoint=0 after TRUNCATE",
+     "wal_flip_frames": "FULL checkpoint actual frames cross-checked against WAL file size and restored rows/meta/pragma"
+    },
+    "space_checkpoint": {
+     "mode": "FULL",
+     "busy": 0,
+     "log_frames": 934,
+     "checkpointed_frames": 934
+    }
+   },
+   "index_build": null
+  },
+  "primary.B": {
+   "case": "primary",
+   "arm": "B",
+   "truth": {
+    "rows_initial": 100000,
+    "picks_initial": 20000,
+    "pick_pages_initial": 40,
+    "first_sha256": "fd365162ca7816386690ba4b0d0c8c0fde98c75699f593a8e98e405ffbb2c355",
+    "deep_sha256": "0d8da1dc9f5d809583cb171e6477cb55354c757c76ae1c92a77711e94b6c8f11",
+    "deep_cursor": "D:\\Synthetic\\primary\\Roll-0079\\Frame-000407.ARW",
+    "walk_sha256": "f289a293022cd0f7b735e9676a04e8465637293ff5f2e5d874698b2192274856",
+    "snapshot_pages_initial": 100,
+    "snapshot_sha256": "d5e8a00ff1d973f28748539fb2804fd1696698cd6e54e1fc5146c088df599070",
+    "control_sha256": "30bb866852f4df1bc72d50a672be867a7f95071f98d271c5c3f53e3b73609af6",
+    "rows_final": 103000,
+    "picks_final": 21119,
+    "pick_pages_final": 43,
+    "final_walk_sha256": "40858fc9e979a0c76a8095afc8ea55c8407c391b1e2373b2824affe4d57877d4",
+    "final_doc_sha256": "805de32f11dab2d30dda137a4657ebbea7ecbce808c2e90f0cf3517d765fb81f",
+    "agent_revision": 2,
+    "updated_at": 1800000000016
+   },
+   "plans": {
+    "first": [
+     "SEARCH e USING INDEX entries_flag_path (flag=? AND path>?)"
+    ],
+    "deep": [
+     "SEARCH e USING INDEX entries_flag_path (flag=? AND path>?)"
+    ],
+    "control": [
+     "SEARCH e USING INDEX sqlite_autoindex_entries_1 (path>?)"
+    ]
+   },
+   "diagnostics": {
+    "case": "primary",
+    "arm": "B",
+    "seed": 65080,
+    "sqlite_version": "3.55.0",
+    "fixture": {
+     "rows": 100000,
+     "pick_percent": 20,
+     "clustered": false,
+     "write_batch": 1000
+    },
+    "row_count_initial": 100000,
+    "pick_count_initial": 20000,
+    "row_count_final": 103000,
+    "pick_count_final": 21119,
+    "index_name": "entries_flag_path",
+    "index_present_final": true,
+    "schema_version": "3",
+    "integrity_check": "ok",
+    "foreign_key_faults": 0,
+    "journal_mode": "wal",
+    "warmed": [
+     "first",
+     "deep",
+     "walk",
+     "snapshot",
+     "control"
+    ],
+    "setup_checkpoints": {
+     "before_index": {
+      "mode": "TRUNCATE",
+      "busy": 0,
+      "log_frames": 0,
+      "checkpointed_frames": 0,
+      "wal_bytes_before": 133380912,
+      "wal_bytes_after": 0
+     },
+     "after_index": {
+      "mode": "TRUNCATE",
+      "busy": 0,
+      "log_frames": 0,
+      "checkpointed_frames": 0,
+      "wal_bytes_before": 6163552,
+      "wal_bytes_after": 0
+     },
+     "before_writes": {
+      "mode": "TRUNCATE",
+      "busy": 0,
+      "log_frames": 0,
+      "checkpointed_frames": 0,
+      "wal_bytes_before": 0,
+      "wal_bytes_after": 0
+     }
+    },
+    "old_v3_fast_path": {
+     "before_index": {
+      "meta_schema_version": "3",
+      "film_index_present": true,
+      "flag_path_index_present": false,
+      "data_version": 2,
+      "schema_cookie": 27,
+      "sqlite_master_sha256": "7e3a41103379c131825be3c6c4b0928fa49959fc1f8422861a1928fcba2b54b1",
+      "no_ddl_observed": true,
+      "no_meta_write_observed": true
+     },
+     "after_index": {
+      "meta_schema_version": "3",
+      "film_index_present": true,
+      "flag_path_index_present": true,
+      "data_version": 2,
+      "schema_cookie": 28,
+      "sqlite_master_sha256": "60840d085bbaa77a4df137c5f5d9f7779fc63cbc269d87573835af62973efcfb",
+      "no_ddl_observed": true,
+      "no_meta_write_observed": true
+     }
+    },
+    "reopen": {
+     "fresh_pool_load_ok": true,
+     "fresh_pool_query_ok": true
+    },
+    "rollback": {
+     "injected": true,
+     "mechanism": "temporary SQLite trigger aborts production meta UPDATE after entries UPSERT",
+     "mid_transaction_error": true,
+     "error_contains_trigger": true,
+     "row_unchanged": true,
+     "meta_unchanged": true,
+     "integrity_ok": true,
+     "trigger_removed": true,
+     "retry_committed": true,
+     "pool_cache_empty_after_error": true,
+     "pool_cache_reopened_after_retry": true
+    },
+    "wal_snapshot_version": {
+     "reader_open_during_write": true,
+     "snapshot_old_values_stable": true,
+     "new_read_sees_commit": true,
+     "version_page_rev_before": 1,
+     "version_page_rev_after": 2,
+     "version_change_between_pages": true,
+     "stale_revision_write_rejected": true,
+     "stale_revision_error": "Agent changed the library. Reload before saving.",
+     "stale_row_unchanged": true,
+     "current_revision_write_accepted": true,
+     "agent_revision_final": 2
+    },
+    "lock": {
+     "dual_connection_wal": true,
+     "reader_not_blocked": true,
+     "uncommitted_writer_visible_only_to_holder": true,
+     "writer_error": "database is locked",
+     "writer_failed_before_busy_timeout": true,
+     "blocked_write_rolled_back": true,
+     "retry_after_unlock_committed": true,
+     "pool_cache_empty_after_error": true,
+     "pool_cache_reopened_after_retry": true
+    },
+    "index_revert": {
+     "applicable": true,
+     "dropped": true,
+     "same_logic_after_drop": true,
+     "integrity_after_drop": "ok",
+     "foreign_key_faults_after_drop": 0,
+     "restored": true,
+     "same_logic_after_restore": true,
+     "integrity_after_restore": "ok",
+     "foreign_key_faults_after_restore": 0,
+     "plan_was_using_index_before": true,
+     "deep_plan_using_index_after_drop": false
+    },
+    "negative_control": {
+     "injected": true,
+     "description": "in-memory tampered query pages must fail the independent truth checker",
+     "wrong_order_rejected": true,
+     "wrong_content_rejected": true,
+     "wrong_cursor_rejected": true
+    },
+    "plans_index_usage": {
+     "first_uses_entries_flag_path": true,
+     "deep_uses_entries_flag_path": true,
+     "control_uses_entries_flag_path": false,
+     "planner_not_forced": true
+    },
+    "wal_flip": {
+     "kind": "untimed_independent_diagnostic",
+     "truncate_before": {
+      "mode": "TRUNCATE",
+      "busy": 0,
+      "log_frames": 0,
+      "checkpointed_frames": 0,
+      "wal_bytes_before": 10506032,
+      "wal_bytes_after": 0
+     },
+     "pool_autocheckpoint_original": 1000,
+     "pool_autocheckpoint_during_flips": 0,
+     "pool_autocheckpoint_restored": 1000,
+     "pragma_disabled_during_flips": true,
+     "pragma_restored": true,
+     "full_checkpoint": {
+      "mode": "FULL",
+      "busy": 0,
+      "log_frames": 3850,
+      "checkpointed_frames": 3850
+     },
+     "wal_bytes": 15862032,
+     "wal_bytes_after_full": 15862032,
+     "page_size": 4096,
+     "frames_from_wal_bytes": 3850,
+     "rows_restored": true,
+     "meta_updated_at_restored": true,
+     "truth_preserved": true
+    },
+    "wal_semantics": {
+     "wal_bytes": "retained WAL file length after timed writes and FULL checkpoint; production auto-checkpoint stayed active and WAL started from TRUNCATE before writes",
+     "wal_flip_bytes": "retained WAL file length from the untimed two-batch flag flip/restore diagnostic with pool connection PRAGMA wal_autocheckpoint=0 after TRUNCATE",
+     "wal_flip_frames": "FULL checkpoint actual frames cross-checked against WAL file size and restored rows/meta/pragma"
+    },
+    "space_checkpoint": {
+     "mode": "FULL",
+     "busy": 0,
+     "log_frames": 1931,
+     "checkpointed_frames": 1931
+    }
+   },
+   "index_build": {
+    "stmt": "CREATE INDEX entries_flag_path ON entries(flag,path)",
+    "space_bytes": 6119424,
+    "db_bytes_before": 132501504,
+    "db_bytes_after": 138620928,
+    "pages_before": 32349,
+    "pages_after": 33843,
+    "page_delta": 1494,
+    "wal_bytes": 6163552,
+    "wal_bytes_after_truncate": 0,
+    "wal_checkpoint_before": {
+     "mode": "TRUNCATE",
+     "busy": 0,
+     "log_frames": 0,
+     "checkpointed_frames": 0,
+     "wal_bytes_before": 133380912
+    },
+    "wal_checkpoint_after": {
+     "mode": "TRUNCATE",
+     "busy": 0,
+     "log_frames": 0,
+     "checkpointed_frames": 0,
+     "wal_bytes_before": 6163552
+    }
+   }
+  },
+  "small.A": {
+   "case": "small",
+   "arm": "A",
+   "truth": {
+    "rows_initial": 6000,
+    "picks_initial": 1200,
+    "pick_pages_initial": 3,
+    "first_sha256": "23a5bee070bfa532ce8a758fd716a579554d7e4468115d717e36ea40567772b1",
+    "deep_sha256": "b6c1f645bafc4546b9d3ccc4d326a75b18dafd44aa47dc2a7464c111a8dc8081",
+    "deep_cursor": "D:\\Synthetic\\small\\Roll-0003\\Frame-000612.ARW",
+    "walk_sha256": "1676d853b2e6948a36628e1fd5f5aa52aff897c051730827ded2583e6471075e",
+    "snapshot_pages_initial": 6,
+    "snapshot_sha256": "0a5273a2efbb11abbba91a6cfef91813007f51b7025bb99a78e829793a25ed42",
+    "control_sha256": "556a19f6d0169422aa7fa0051d0a3d0280fa93761968dbf6a4c7ba8eb823f20d",
+    "rows_final": 6900,
+    "picks_final": 1534,
+    "pick_pages_final": 4,
+    "final_walk_sha256": "62525f21861c977fee8cbaa4091c0dd9e75d374182ad6c925c7a195dfa6d72be",
+    "final_doc_sha256": "4cd629384af1c8cf05f2ca3052c7ccdf3fcfac6a8394a7a74c84838f9aa4a103",
+    "agent_revision": 2,
+    "updated_at": 1800000000016
+   },
+   "plans": {
+    "first": [
+     "SEARCH e USING INDEX entries_flag (flag=?)",
+     "USE TEMP B-TREE FOR ORDER BY"
+    ],
+    "deep": [
+     "SEARCH e USING INDEX entries_flag (flag=?)",
+     "USE TEMP B-TREE FOR ORDER BY"
+    ],
+    "control": [
+     "SEARCH e USING INDEX sqlite_autoindex_entries_1 (path>?)"
+    ]
+   },
+   "diagnostics": {
+    "case": "small",
+    "arm": "A",
+    "seed": 65080,
+    "sqlite_version": "3.55.0",
+    "fixture": {
+     "rows": 6000,
+     "pick_percent": 20,
+     "clustered": false,
+     "write_batch": 300
+    },
+    "row_count_initial": 6000,
+    "pick_count_initial": 1200,
+    "row_count_final": 6900,
+    "pick_count_final": 1534,
+    "index_name": "entries_flag_path",
+    "index_present_final": false,
+    "schema_version": "3",
+    "integrity_check": "ok",
+    "foreign_key_faults": 0,
+    "journal_mode": "wal",
+    "warmed": [
+     "first",
+     "deep",
+     "walk",
+     "snapshot",
+     "control"
+    ],
+    "setup_checkpoints": {
+     "before_index": {
+      "mode": "TRUNCATE",
+      "busy": 0,
+      "log_frames": 0,
+      "checkpointed_frames": 0,
+      "wal_bytes_before": 8104072,
+      "wal_bytes_after": 0
+     },
+     "after_index": {
+      "mode": "TRUNCATE",
+      "busy": 0,
+      "log_frames": 0,
+      "checkpointed_frames": 0,
+      "wal_bytes_before": 0,
+      "wal_bytes_after": 0
+     },
+     "before_writes": {
+      "mode": "TRUNCATE",
+      "busy": 0,
+      "log_frames": 0,
+      "checkpointed_frames": 0,
+      "wal_bytes_before": 0,
+      "wal_bytes_after": 0
+     }
+    },
+    "old_v3_fast_path": {
+     "before_index": {
+      "meta_schema_version": "3",
+      "film_index_present": true,
+      "flag_path_index_present": false,
+      "data_version": 2,
+      "schema_cookie": 27,
+      "sqlite_master_sha256": "7e3a41103379c131825be3c6c4b0928fa49959fc1f8422861a1928fcba2b54b1",
+      "no_ddl_observed": true,
+      "no_meta_write_observed": true
+     },
+     "after_index": {
+      "meta_schema_version": "3",
+      "film_index_present": true,
+      "flag_path_index_present": false,
+      "data_version": 2,
+      "schema_cookie": 27,
+      "sqlite_master_sha256": "7e3a41103379c131825be3c6c4b0928fa49959fc1f8422861a1928fcba2b54b1",
+      "no_ddl_observed": true,
+      "no_meta_write_observed": true
+     }
+    },
+    "reopen": {
+     "fresh_pool_load_ok": true,
+     "fresh_pool_query_ok": true
+    },
+    "rollback": {
+     "injected": true,
+     "mechanism": "temporary SQLite trigger aborts production meta UPDATE after entries UPSERT",
+     "mid_transaction_error": true,
+     "error_contains_trigger": true,
+     "row_unchanged": true,
+     "meta_unchanged": true,
+     "integrity_ok": true,
+     "trigger_removed": true,
+     "retry_committed": true,
+     "pool_cache_empty_after_error": true,
+     "pool_cache_reopened_after_retry": true
+    },
+    "wal_snapshot_version": {
+     "reader_open_during_write": true,
+     "snapshot_old_values_stable": true,
+     "new_read_sees_commit": true,
+     "version_page_rev_before": 1,
+     "version_page_rev_after": 2,
+     "version_change_between_pages": true,
+     "stale_revision_write_rejected": true,
+     "stale_revision_error": "Agent changed the library. Reload before saving.",
+     "stale_row_unchanged": true,
+     "current_revision_write_accepted": true,
+     "agent_revision_final": 2
+    },
+    "lock": {
+     "dual_connection_wal": true,
+     "reader_not_blocked": true,
+     "uncommitted_writer_visible_only_to_holder": true,
+     "writer_error": "database is locked",
+     "writer_failed_before_busy_timeout": true,
+     "blocked_write_rolled_back": true,
+     "retry_after_unlock_committed": true,
+     "pool_cache_empty_after_error": true,
+     "pool_cache_reopened_after_retry": true
+    },
+    "index_revert": {
+     "applicable": false,
+     "index_absent": true
+    },
+    "negative_control": {
+     "injected": true,
+     "description": "in-memory tampered query pages must fail the independent truth checker",
+     "wrong_order_rejected": true,
+     "wrong_content_rejected": true,
+     "wrong_cursor_rejected": true
+    },
+    "plans_index_usage": {
+     "first_uses_entries_flag_path": false,
+     "deep_uses_entries_flag_path": false,
+     "control_uses_entries_flag_path": false,
+     "planner_not_forced": true
+    },
+    "wal_flip": {
+     "kind": "untimed_independent_diagnostic",
+     "truncate_before": {
+      "mode": "TRUNCATE",
+      "busy": 0,
+      "log_frames": 0,
+      "checkpointed_frames": 0,
+      "wal_bytes_before": 4206552,
+      "wal_bytes_after": 0
+     },
+     "pool_autocheckpoint_original": 1000,
+     "pool_autocheckpoint_during_flips": 0,
+     "pool_autocheckpoint_restored": 1000,
+     "pragma_disabled_during_flips": true,
+     "pragma_restored": true,
+     "full_checkpoint": {
+      "mode": "FULL",
+      "busy": 0,
+      "log_frames": 290,
+      "checkpointed_frames": 290
+     },
+     "wal_bytes": 1194832,
+     "wal_bytes_after_full": 1194832,
+     "page_size": 4096,
+     "frames_from_wal_bytes": 290,
+     "rows_restored": true,
+     "meta_updated_at_restored": true,
+     "truth_preserved": true
+    },
+    "wal_semantics": {
+     "wal_bytes": "retained WAL file length after timed writes and FULL checkpoint; production auto-checkpoint stayed active and WAL started from TRUNCATE before writes",
+     "wal_flip_bytes": "retained WAL file length from the untimed two-batch flag flip/restore diagnostic with pool connection PRAGMA wal_autocheckpoint=0 after TRUNCATE",
+     "wal_flip_frames": "FULL checkpoint actual frames cross-checked against WAL file size and restored rows/meta/pragma"
+    },
+    "space_checkpoint": {
+     "mode": "FULL",
+     "busy": 0,
+     "log_frames": 146,
+     "checkpointed_frames": 146
+    }
+   },
+   "index_build": null
+  },
+  "small.B": {
+   "case": "small",
+   "arm": "B",
+   "truth": {
+    "rows_initial": 6000,
+    "picks_initial": 1200,
+    "pick_pages_initial": 3,
+    "first_sha256": "23a5bee070bfa532ce8a758fd716a579554d7e4468115d717e36ea40567772b1",
+    "deep_sha256": "b6c1f645bafc4546b9d3ccc4d326a75b18dafd44aa47dc2a7464c111a8dc8081",
+    "deep_cursor": "D:\\Synthetic\\small\\Roll-0003\\Frame-000612.ARW",
+    "walk_sha256": "1676d853b2e6948a36628e1fd5f5aa52aff897c051730827ded2583e6471075e",
+    "snapshot_pages_initial": 6,
+    "snapshot_sha256": "0a5273a2efbb11abbba91a6cfef91813007f51b7025bb99a78e829793a25ed42",
+    "control_sha256": "556a19f6d0169422aa7fa0051d0a3d0280fa93761968dbf6a4c7ba8eb823f20d",
+    "rows_final": 6900,
+    "picks_final": 1534,
+    "pick_pages_final": 4,
+    "final_walk_sha256": "62525f21861c977fee8cbaa4091c0dd9e75d374182ad6c925c7a195dfa6d72be",
+    "final_doc_sha256": "4cd629384af1c8cf05f2ca3052c7ccdf3fcfac6a8394a7a74c84838f9aa4a103",
+    "agent_revision": 2,
+    "updated_at": 1800000000016
+   },
+   "plans": {
+    "first": [
+     "SEARCH e USING INDEX entries_flag_path (flag=? AND path>?)"
+    ],
+    "deep": [
+     "SEARCH e USING INDEX entries_flag_path (flag=? AND path>?)"
+    ],
+    "control": [
+     "SEARCH e USING INDEX sqlite_autoindex_entries_1 (path>?)"
+    ]
+   },
+   "diagnostics": {
+    "case": "small",
+    "arm": "B",
+    "seed": 65080,
+    "sqlite_version": "3.55.0",
+    "fixture": {
+     "rows": 6000,
+     "pick_percent": 20,
+     "clustered": false,
+     "write_batch": 300
+    },
+    "row_count_initial": 6000,
+    "pick_count_initial": 1200,
+    "row_count_final": 6900,
+    "pick_count_final": 1534,
+    "index_name": "entries_flag_path",
+    "index_present_final": true,
+    "schema_version": "3",
+    "integrity_check": "ok",
+    "foreign_key_faults": 0,
+    "journal_mode": "wal",
+    "warmed": [
+     "first",
+     "deep",
+     "walk",
+     "snapshot",
+     "control"
+    ],
+    "setup_checkpoints": {
+     "before_index": {
+      "mode": "TRUNCATE",
+      "busy": 0,
+      "log_frames": 0,
+      "checkpointed_frames": 0,
+      "wal_bytes_before": 8104072,
+      "wal_bytes_after": 0
+     },
+     "after_index": {
+      "mode": "TRUNCATE",
+      "busy": 0,
+      "log_frames": 0,
+      "checkpointed_frames": 0,
+      "wal_bytes_before": 370832,
+      "wal_bytes_after": 0
+     },
+     "before_writes": {
+      "mode": "TRUNCATE",
+      "busy": 0,
+      "log_frames": 0,
+      "checkpointed_frames": 0,
+      "wal_bytes_before": 0,
+      "wal_bytes_after": 0
+     }
+    },
+    "old_v3_fast_path": {
+     "before_index": {
+      "meta_schema_version": "3",
+      "film_index_present": true,
+      "flag_path_index_present": false,
+      "data_version": 2,
+      "schema_cookie": 27,
+      "sqlite_master_sha256": "7e3a41103379c131825be3c6c4b0928fa49959fc1f8422861a1928fcba2b54b1",
+      "no_ddl_observed": true,
+      "no_meta_write_observed": true
+     },
+     "after_index": {
+      "meta_schema_version": "3",
+      "film_index_present": true,
+      "flag_path_index_present": true,
+      "data_version": 2,
+      "schema_cookie": 28,
+      "sqlite_master_sha256": "60840d085bbaa77a4df137c5f5d9f7779fc63cbc269d87573835af62973efcfb",
+      "no_ddl_observed": true,
+      "no_meta_write_observed": true
+     }
+    },
+    "reopen": {
+     "fresh_pool_load_ok": true,
+     "fresh_pool_query_ok": true
+    },
+    "rollback": {
+     "injected": true,
+     "mechanism": "temporary SQLite trigger aborts production meta UPDATE after entries UPSERT",
+     "mid_transaction_error": true,
+     "error_contains_trigger": true,
+     "row_unchanged": true,
+     "meta_unchanged": true,
+     "integrity_ok": true,
+     "trigger_removed": true,
+     "retry_committed": true,
+     "pool_cache_empty_after_error": true,
+     "pool_cache_reopened_after_retry": true
+    },
+    "wal_snapshot_version": {
+     "reader_open_during_write": true,
+     "snapshot_old_values_stable": true,
+     "new_read_sees_commit": true,
+     "version_page_rev_before": 1,
+     "version_page_rev_after": 2,
+     "version_change_between_pages": true,
+     "stale_revision_write_rejected": true,
+     "stale_revision_error": "Agent changed the library. Reload before saving.",
+     "stale_row_unchanged": true,
+     "current_revision_write_accepted": true,
+     "agent_revision_final": 2
+    },
+    "lock": {
+     "dual_connection_wal": true,
+     "reader_not_blocked": true,
+     "uncommitted_writer_visible_only_to_holder": true,
+     "writer_error": "database is locked",
+     "writer_failed_before_busy_timeout": true,
+     "blocked_write_rolled_back": true,
+     "retry_after_unlock_committed": true,
+     "pool_cache_empty_after_error": true,
+     "pool_cache_reopened_after_retry": true
+    },
+    "index_revert": {
+     "applicable": true,
+     "dropped": true,
+     "same_logic_after_drop": true,
+     "integrity_after_drop": "ok",
+     "foreign_key_faults_after_drop": 0,
+     "restored": true,
+     "same_logic_after_restore": true,
+     "integrity_after_restore": "ok",
+     "foreign_key_faults_after_restore": 0,
+     "plan_was_using_index_before": true,
+     "deep_plan_using_index_after_drop": false
+    },
+    "negative_control": {
+     "injected": true,
+     "description": "in-memory tampered query pages must fail the independent truth checker",
+     "wrong_order_rejected": true,
+     "wrong_content_rejected": true,
+     "wrong_cursor_rejected": true
+    },
+    "plans_index_usage": {
+     "first_uses_entries_flag_path": true,
+     "deep_uses_entries_flag_path": true,
+     "control_uses_entries_flag_path": false,
+     "planner_not_forced": true
+    },
+    "wal_flip": {
+     "kind": "untimed_independent_diagnostic",
+     "truncate_before": {
+      "mode": "TRUNCATE",
+      "busy": 0,
+      "log_frames": 0,
+      "checkpointed_frames": 0,
+      "wal_bytes_before": 5117072,
+      "wal_bytes_after": 0
+     },
+     "pool_autocheckpoint_original": 1000,
+     "pool_autocheckpoint_during_flips": 0,
+     "pool_autocheckpoint_restored": 1000,
+     "pragma_disabled_during_flips": true,
+     "pragma_restored": true,
+     "full_checkpoint": {
+      "mode": "FULL",
+      "busy": 0,
+      "log_frames": 468,
+      "checkpointed_frames": 468
+     },
+     "wal_bytes": 1928192,
+     "wal_bytes_after_full": 1928192,
+     "page_size": 4096,
+     "frames_from_wal_bytes": 468,
+     "rows_restored": true,
+     "meta_updated_at_restored": true,
+     "truth_preserved": true
+    },
+    "wal_semantics": {
+     "wal_bytes": "retained WAL file length after timed writes and FULL checkpoint; production auto-checkpoint stayed active and WAL started from TRUNCATE before writes",
+     "wal_flip_bytes": "retained WAL file length from the untimed two-batch flag flip/restore diagnostic with pool connection PRAGMA wal_autocheckpoint=0 after TRUNCATE",
+     "wal_flip_frames": "FULL checkpoint actual frames cross-checked against WAL file size and restored rows/meta/pragma"
+    },
+    "space_checkpoint": {
+     "mode": "FULL",
+     "busy": 0,
+     "log_frames": 471,
+     "checkpointed_frames": 471
+    }
+   },
+   "index_build": {
+    "stmt": "CREATE INDEX entries_flag_path ON entries(flag,path)",
+    "space_bytes": 360448,
+    "db_bytes_before": 7954432,
+    "db_bytes_after": 8314880,
+    "pages_before": 1942,
+    "pages_after": 2030,
+    "page_delta": 88,
+    "wal_bytes": 370832,
+    "wal_bytes_after_truncate": 0,
+    "wal_checkpoint_before": {
+     "mode": "TRUNCATE",
+     "busy": 0,
+     "log_frames": 0,
+     "checkpointed_frames": 0,
+     "wal_bytes_before": 8104072
+    },
+    "wal_checkpoint_after": {
+     "mode": "TRUNCATE",
+     "busy": 0,
+     "log_frames": 0,
+     "checkpointed_frames": 0,
+     "wal_bytes_before": 370832
+    }
+   }
+  },
+  "sparse.A": {
+   "case": "sparse",
+   "arm": "A",
+   "truth": {
+    "rows_initial": 100000,
+    "picks_initial": 2000,
+    "pick_pages_initial": 4,
+    "first_sha256": "a8ffc390cbaf43c5a424fcb3e173e8889514579d01e62538287b4b20393f8398",
+    "deep_sha256": "b3974b125cbec18c53b248a0778b288d5f7fbf9ca7775b613f3f4e82ccd7bb49",
+    "deep_cursor": "D:\\Synthetic\\sparse\\Roll-0079\\Frame-000384.ARW",
+    "walk_sha256": "06d795857b1eb63bdaa3102b71cca3201857bcd9c335a1455f4ec38a05d3987e",
+    "snapshot_pages_initial": 100,
+    "snapshot_sha256": "8118e77e92b8c2765e3736950559269bd0c9c3e37070c634e19e9e958d5e4745",
+    "control_sha256": "30bcfadfc0cc550b3f7e67173c73edce22326f91826b353bd57352eae68c449b",
+    "rows_final": 103000,
+    "picks_final": 3469,
+    "pick_pages_final": 7,
+    "final_walk_sha256": "3ee423c7d06ee954a4d16ddea9fd49fa2c0afd521dda8604a8407d4163d98bd4",
+    "final_doc_sha256": "4b2e7415453eaa5a12a71a63629f840e89df77bc4d684672197d881e28cc000f",
+    "agent_revision": 2,
+    "updated_at": 1800000000016
+   },
+   "plans": {
+    "first": [
+     "SEARCH e USING INDEX entries_flag (flag=?)",
+     "USE TEMP B-TREE FOR ORDER BY"
+    ],
+    "deep": [
+     "SEARCH e USING INDEX entries_flag (flag=?)",
+     "USE TEMP B-TREE FOR ORDER BY"
+    ],
+    "control": [
+     "SEARCH e USING INDEX sqlite_autoindex_entries_1 (path>?)"
+    ]
+   },
+   "diagnostics": {
+    "case": "sparse",
+    "arm": "A",
+    "seed": 65080,
+    "sqlite_version": "3.55.0",
+    "fixture": {
+     "rows": 100000,
+     "pick_percent": 2,
+     "clustered": false,
+     "write_batch": 1000
+    },
+    "row_count_initial": 100000,
+    "pick_count_initial": 2000,
+    "row_count_final": 103000,
+    "pick_count_final": 3469,
+    "index_name": "entries_flag_path",
+    "index_present_final": false,
+    "schema_version": "3",
+    "integrity_check": "ok",
+    "foreign_key_faults": 0,
+    "journal_mode": "wal",
+    "warmed": [
+     "first",
+     "deep",
+     "walk",
+     "snapshot",
+     "control"
+    ],
+    "setup_checkpoints": {
+     "before_index": {
+      "mode": "TRUNCATE",
+      "busy": 0,
+      "log_frames": 0,
+      "checkpointed_frames": 0,
+      "wal_bytes_before": 132960672,
+      "wal_bytes_after": 0
+     },
+     "after_index": {
+      "mode": "TRUNCATE",
+      "busy": 0,
+      "log_frames": 0,
+      "checkpointed_frames": 0,
+      "wal_bytes_before": 0,
+      "wal_bytes_after": 0
+     },
+     "before_writes": {
+      "mode": "TRUNCATE",
+      "busy": 0,
+      "log_frames": 0,
+      "checkpointed_frames": 0,
+      "wal_bytes_before": 0,
+      "wal_bytes_after": 0
+     }
+    },
+    "old_v3_fast_path": {
+     "before_index": {
+      "meta_schema_version": "3",
+      "film_index_present": true,
+      "flag_path_index_present": false,
+      "data_version": 2,
+      "schema_cookie": 27,
+      "sqlite_master_sha256": "7e3a41103379c131825be3c6c4b0928fa49959fc1f8422861a1928fcba2b54b1",
+      "no_ddl_observed": true,
+      "no_meta_write_observed": true
+     },
+     "after_index": {
+      "meta_schema_version": "3",
+      "film_index_present": true,
+      "flag_path_index_present": false,
+      "data_version": 2,
+      "schema_cookie": 27,
+      "sqlite_master_sha256": "7e3a41103379c131825be3c6c4b0928fa49959fc1f8422861a1928fcba2b54b1",
+      "no_ddl_observed": true,
+      "no_meta_write_observed": true
+     }
+    },
+    "reopen": {
+     "fresh_pool_load_ok": true,
+     "fresh_pool_query_ok": true
+    },
+    "rollback": {
+     "injected": true,
+     "mechanism": "temporary SQLite trigger aborts production meta UPDATE after entries UPSERT",
+     "mid_transaction_error": true,
+     "error_contains_trigger": true,
+     "row_unchanged": true,
+     "meta_unchanged": true,
+     "integrity_ok": true,
+     "trigger_removed": true,
+     "retry_committed": true,
+     "pool_cache_empty_after_error": true,
+     "pool_cache_reopened_after_retry": true
+    },
+    "wal_snapshot_version": {
+     "reader_open_during_write": true,
+     "snapshot_old_values_stable": true,
+     "new_read_sees_commit": true,
+     "version_page_rev_before": 1,
+     "version_page_rev_after": 2,
+     "version_change_between_pages": true,
+     "stale_revision_write_rejected": true,
+     "stale_revision_error": "Agent changed the library. Reload before saving.",
+     "stale_row_unchanged": true,
+     "current_revision_write_accepted": true,
+     "agent_revision_final": 2
+    },
+    "lock": {
+     "dual_connection_wal": true,
+     "reader_not_blocked": true,
+     "uncommitted_writer_visible_only_to_holder": true,
+     "writer_error": "database is locked",
+     "writer_failed_before_busy_timeout": true,
+     "blocked_write_rolled_back": true,
+     "retry_after_unlock_committed": true,
+     "pool_cache_empty_after_error": true,
+     "pool_cache_reopened_after_retry": true
+    },
+    "index_revert": {
+     "applicable": false,
+     "index_absent": true
+    },
+    "negative_control": {
+     "injected": true,
+     "description": "in-memory tampered query pages must fail the independent truth checker",
+     "wrong_order_rejected": true,
+     "wrong_content_rejected": true,
+     "wrong_cursor_rejected": true
+    },
+    "plans_index_usage": {
+     "first_uses_entries_flag_path": false,
+     "deep_uses_entries_flag_path": false,
+     "control_uses_entries_flag_path": false,
+     "planner_not_forced": true
+    },
+    "wal_flip": {
+     "kind": "untimed_independent_diagnostic",
+     "truncate_before": {
+      "mode": "TRUNCATE",
+      "busy": 0,
+      "log_frames": 0,
+      "checkpointed_frames": 0,
+      "wal_bytes_before": 7741512,
+      "wal_bytes_after": 0
+     },
+     "pool_autocheckpoint_original": 1000,
+     "pool_autocheckpoint_during_flips": 0,
+     "pool_autocheckpoint_restored": 1000,
+     "pragma_disabled_during_flips": true,
+     "pragma_restored": true,
+     "full_checkpoint": {
+      "mode": "FULL",
+      "busy": 0,
+      "log_frames": 1865,
+      "checkpointed_frames": 1865
+     },
+     "wal_bytes": 7683832,
+     "wal_bytes_after_full": 7683832,
+     "page_size": 4096,
+     "frames_from_wal_bytes": 1865,
+     "rows_restored": true,
+     "meta_updated_at_restored": true,
+     "truth_preserved": true
+    },
+    "wal_semantics": {
+     "wal_bytes": "retained WAL file length after timed writes and FULL checkpoint; production auto-checkpoint stayed active and WAL started from TRUNCATE before writes",
+     "wal_flip_bytes": "retained WAL file length from the untimed two-batch flag flip/restore diagnostic with pool connection PRAGMA wal_autocheckpoint=0 after TRUNCATE",
+     "wal_flip_frames": "FULL checkpoint actual frames cross-checked against WAL file size and restored rows/meta/pragma"
+    },
+    "space_checkpoint": {
+     "mode": "FULL",
+     "busy": 0,
+     "log_frames": 935,
+     "checkpointed_frames": 935
+    }
+   },
+   "index_build": null
+  },
+  "sparse.B": {
+   "case": "sparse",
+   "arm": "B",
+   "truth": {
+    "rows_initial": 100000,
+    "picks_initial": 2000,
+    "pick_pages_initial": 4,
+    "first_sha256": "a8ffc390cbaf43c5a424fcb3e173e8889514579d01e62538287b4b20393f8398",
+    "deep_sha256": "b3974b125cbec18c53b248a0778b288d5f7fbf9ca7775b613f3f4e82ccd7bb49",
+    "deep_cursor": "D:\\Synthetic\\sparse\\Roll-0079\\Frame-000384.ARW",
+    "walk_sha256": "06d795857b1eb63bdaa3102b71cca3201857bcd9c335a1455f4ec38a05d3987e",
+    "snapshot_pages_initial": 100,
+    "snapshot_sha256": "8118e77e92b8c2765e3736950559269bd0c9c3e37070c634e19e9e958d5e4745",
+    "control_sha256": "30bcfadfc0cc550b3f7e67173c73edce22326f91826b353bd57352eae68c449b",
+    "rows_final": 103000,
+    "picks_final": 3469,
+    "pick_pages_final": 7,
+    "final_walk_sha256": "3ee423c7d06ee954a4d16ddea9fd49fa2c0afd521dda8604a8407d4163d98bd4",
+    "final_doc_sha256": "4b2e7415453eaa5a12a71a63629f840e89df77bc4d684672197d881e28cc000f",
+    "agent_revision": 2,
+    "updated_at": 1800000000016
+   },
+   "plans": {
+    "first": [
+     "SEARCH e USING INDEX entries_flag_path (flag=? AND path>?)"
+    ],
+    "deep": [
+     "SEARCH e USING INDEX entries_flag_path (flag=? AND path>?)"
+    ],
+    "control": [
+     "SEARCH e USING INDEX sqlite_autoindex_entries_1 (path>?)"
+    ]
+   },
+   "diagnostics": {
+    "case": "sparse",
+    "arm": "B",
+    "seed": 65080,
+    "sqlite_version": "3.55.0",
+    "fixture": {
+     "rows": 100000,
+     "pick_percent": 2,
+     "clustered": false,
+     "write_batch": 1000
+    },
+    "row_count_initial": 100000,
+    "pick_count_initial": 2000,
+    "row_count_final": 103000,
+    "pick_count_final": 3469,
+    "index_name": "entries_flag_path",
+    "index_present_final": true,
+    "schema_version": "3",
+    "integrity_check": "ok",
+    "foreign_key_faults": 0,
+    "journal_mode": "wal",
+    "warmed": [
+     "first",
+     "deep",
+     "walk",
+     "snapshot",
+     "control"
+    ],
+    "setup_checkpoints": {
+     "before_index": {
+      "mode": "TRUNCATE",
+      "busy": 0,
+      "log_frames": 0,
+      "checkpointed_frames": 0,
+      "wal_bytes_before": 132960672,
+      "wal_bytes_after": 0
+     },
+     "after_index": {
+      "mode": "TRUNCATE",
+      "busy": 0,
+      "log_frames": 0,
+      "checkpointed_frames": 0,
+      "wal_bytes_before": 6077032,
+      "wal_bytes_after": 0
+     },
+     "before_writes": {
+      "mode": "TRUNCATE",
+      "busy": 0,
+      "log_frames": 0,
+      "checkpointed_frames": 0,
+      "wal_bytes_before": 0,
+      "wal_bytes_after": 0
+     }
+    },
+    "old_v3_fast_path": {
+     "before_index": {
+      "meta_schema_version": "3",
+      "film_index_present": true,
+      "flag_path_index_present": false,
+      "data_version": 2,
+      "schema_cookie": 27,
+      "sqlite_master_sha256": "7e3a41103379c131825be3c6c4b0928fa49959fc1f8422861a1928fcba2b54b1",
+      "no_ddl_observed": true,
+      "no_meta_write_observed": true
+     },
+     "after_index": {
+      "meta_schema_version": "3",
+      "film_index_present": true,
+      "flag_path_index_present": true,
+      "data_version": 2,
+      "schema_cookie": 28,
+      "sqlite_master_sha256": "60840d085bbaa77a4df137c5f5d9f7779fc63cbc269d87573835af62973efcfb",
+      "no_ddl_observed": true,
+      "no_meta_write_observed": true
+     }
+    },
+    "reopen": {
+     "fresh_pool_load_ok": true,
+     "fresh_pool_query_ok": true
+    },
+    "rollback": {
+     "injected": true,
+     "mechanism": "temporary SQLite trigger aborts production meta UPDATE after entries UPSERT",
+     "mid_transaction_error": true,
+     "error_contains_trigger": true,
+     "row_unchanged": true,
+     "meta_unchanged": true,
+     "integrity_ok": true,
+     "trigger_removed": true,
+     "retry_committed": true,
+     "pool_cache_empty_after_error": true,
+     "pool_cache_reopened_after_retry": true
+    },
+    "wal_snapshot_version": {
+     "reader_open_during_write": true,
+     "snapshot_old_values_stable": true,
+     "new_read_sees_commit": true,
+     "version_page_rev_before": 1,
+     "version_page_rev_after": 2,
+     "version_change_between_pages": true,
+     "stale_revision_write_rejected": true,
+     "stale_revision_error": "Agent changed the library. Reload before saving.",
+     "stale_row_unchanged": true,
+     "current_revision_write_accepted": true,
+     "agent_revision_final": 2
+    },
+    "lock": {
+     "dual_connection_wal": true,
+     "reader_not_blocked": true,
+     "uncommitted_writer_visible_only_to_holder": true,
+     "writer_error": "database is locked",
+     "writer_failed_before_busy_timeout": true,
+     "blocked_write_rolled_back": true,
+     "retry_after_unlock_committed": true,
+     "pool_cache_empty_after_error": true,
+     "pool_cache_reopened_after_retry": true
+    },
+    "index_revert": {
+     "applicable": true,
+     "dropped": true,
+     "same_logic_after_drop": true,
+     "integrity_after_drop": "ok",
+     "foreign_key_faults_after_drop": 0,
+     "restored": true,
+     "same_logic_after_restore": true,
+     "integrity_after_restore": "ok",
+     "foreign_key_faults_after_restore": 0,
+     "plan_was_using_index_before": true,
+     "deep_plan_using_index_after_drop": false
+    },
+    "negative_control": {
+     "injected": true,
+     "description": "in-memory tampered query pages must fail the independent truth checker",
+     "wrong_order_rejected": true,
+     "wrong_content_rejected": true,
+     "wrong_cursor_rejected": true
+    },
+    "plans_index_usage": {
+     "first_uses_entries_flag_path": true,
+     "deep_uses_entries_flag_path": true,
+     "control_uses_entries_flag_path": false,
+     "planner_not_forced": true
+    },
+    "wal_flip": {
+     "kind": "untimed_independent_diagnostic",
+     "truncate_before": {
+      "mode": "TRUNCATE",
+      "busy": 0,
+      "log_frames": 0,
+      "checkpointed_frames": 0,
+      "wal_bytes_before": 10440112,
+      "wal_bytes_after": 0
+     },
+     "pool_autocheckpoint_original": 1000,
+     "pool_autocheckpoint_during_flips": 0,
+     "pool_autocheckpoint_restored": 1000,
+     "pragma_disabled_during_flips": true,
+     "pragma_restored": true,
+     "full_checkpoint": {
+      "mode": "FULL",
+      "busy": 0,
+      "log_frames": 3381,
+      "checkpointed_frames": 3381
+     },
+     "wal_bytes": 13929752,
+     "wal_bytes_after_full": 13929752,
+     "page_size": 4096,
+     "frames_from_wal_bytes": 3381,
+     "rows_restored": true,
+     "meta_updated_at_restored": true,
+     "truth_preserved": true
+    },
+    "wal_semantics": {
+     "wal_bytes": "retained WAL file length after timed writes and FULL checkpoint; production auto-checkpoint stayed active and WAL started from TRUNCATE before writes",
+     "wal_flip_bytes": "retained WAL file length from the untimed two-batch flag flip/restore diagnostic with pool connection PRAGMA wal_autocheckpoint=0 after TRUNCATE",
+     "wal_flip_frames": "FULL checkpoint actual frames cross-checked against WAL file size and restored rows/meta/pragma"
+    },
+    "space_checkpoint": {
+     "mode": "FULL",
+     "busy": 0,
+     "log_frames": 1697,
+     "checkpointed_frames": 1697
+    }
+   },
+   "index_build": {
+    "stmt": "CREATE INDEX entries_flag_path ON entries(flag,path)",
+    "space_bytes": 6033408,
+    "db_bytes_before": 132083712,
+    "db_bytes_after": 138117120,
+    "pages_before": 32247,
+    "pages_after": 33720,
+    "page_delta": 1473,
+    "wal_bytes": 6077032,
+    "wal_bytes_after_truncate": 0,
+    "wal_checkpoint_before": {
+     "mode": "TRUNCATE",
+     "busy": 0,
+     "log_frames": 0,
+     "checkpointed_frames": 0,
+     "wal_bytes_before": 132960672
+    },
+    "wal_checkpoint_after": {
+     "mode": "TRUNCATE",
+     "busy": 0,
+     "log_frames": 0,
+     "checkpointed_frames": 0,
+     "wal_bytes_before": 6077032
+    }
+   }
+  },
+  "cluster.A": {
+   "case": "cluster",
+   "arm": "A",
+   "truth": {
+    "rows_initial": 100000,
+    "picks_initial": 60000,
+    "pick_pages_initial": 120,
+    "first_sha256": "d8ff12827709bc7faa1c9afec3891114b13eac0dd7c2fc35e4c98d42969a9f1e",
+    "deep_sha256": "854ae5cd36896bd48c1061be2c50cdd13921e9c8a863dadbf801763670bcaf24",
+    "deep_cursor": "D:\\Synthetic\\cluster\\Roll-0068\\Frame-000955.ARW",
+    "walk_sha256": "c4aaf51a9aa2240a9699c926e60d300d1232847b8087e853f1c32ec0a2206fe3",
+    "snapshot_pages_initial": 100,
+    "snapshot_sha256": "6cc9f9df5bdf227ec6e4960dfd3f14befaacf7140fb8289b4e1e5734ea06de5d",
+    "control_sha256": "e99075f7ca68efd50dd8ee8756382c98f77955b07675d4b5c63a6f8a4689550b",
+    "rows_final": 103000,
+    "picks_final": 60325,
+    "pick_pages_final": 121,
+    "final_walk_sha256": "e508452ba5f08671f1f0ffa0f52ffad7a77bac390bd4d3ecf6ae69ee29509313",
+    "final_doc_sha256": "106fc818fd28cbddd1d81bc1635e5b0fdfd1ed2157dfc2d52f47d87f9aed1032",
+    "agent_revision": 2,
+    "updated_at": 1800000000016
+   },
+   "plans": {
+    "first": [
+     "SEARCH e USING INDEX entries_flag (flag=?)",
+     "USE TEMP B-TREE FOR ORDER BY"
+    ],
+    "deep": [
+     "SEARCH e USING INDEX entries_flag (flag=?)",
+     "USE TEMP B-TREE FOR ORDER BY"
+    ],
+    "control": [
+     "SEARCH e USING INDEX sqlite_autoindex_entries_1 (path>?)"
+    ]
+   },
+   "diagnostics": {
+    "case": "cluster",
+    "arm": "A",
+    "seed": 65080,
+    "sqlite_version": "3.55.0",
+    "fixture": {
+     "rows": 100000,
+     "pick_percent": 60,
+     "clustered": true,
+     "write_batch": 1000
+    },
+    "row_count_initial": 100000,
+    "pick_count_initial": 60000,
+    "row_count_final": 103000,
+    "pick_count_final": 60325,
+    "index_name": "entries_flag_path",
+    "index_present_final": false,
+    "schema_version": "3",
+    "integrity_check": "ok",
+    "foreign_key_faults": 0,
+    "journal_mode": "wal",
+    "warmed": [
+     "first",
+     "deep",
+     "walk",
+     "snapshot",
+     "control"
+    ],
+    "setup_checkpoints": {
+     "before_index": {
+      "mode": "TRUNCATE",
+      "busy": 0,
+      "log_frames": 0,
+      "checkpointed_frames": 0,
+      "wal_bytes_before": 133372672,
+      "wal_bytes_after": 0
+     },
+     "after_index": {
+      "mode": "TRUNCATE",
+      "busy": 0,
+      "log_frames": 0,
+      "checkpointed_frames": 0,
+      "wal_bytes_before": 0,
+      "wal_bytes_after": 0
+     },
+     "before_writes": {
+      "mode": "TRUNCATE",
+      "busy": 0,
+      "log_frames": 0,
+      "checkpointed_frames": 0,
+      "wal_bytes_before": 0,
+      "wal_bytes_after": 0
+     }
+    },
+    "old_v3_fast_path": {
+     "before_index": {
+      "meta_schema_version": "3",
+      "film_index_present": true,
+      "flag_path_index_present": false,
+      "data_version": 2,
+      "schema_cookie": 27,
+      "sqlite_master_sha256": "7e3a41103379c131825be3c6c4b0928fa49959fc1f8422861a1928fcba2b54b1",
+      "no_ddl_observed": true,
+      "no_meta_write_observed": true
+     },
+     "after_index": {
+      "meta_schema_version": "3",
+      "film_index_present": true,
+      "flag_path_index_present": false,
+      "data_version": 2,
+      "schema_cookie": 27,
+      "sqlite_master_sha256": "7e3a41103379c131825be3c6c4b0928fa49959fc1f8422861a1928fcba2b54b1",
+      "no_ddl_observed": true,
+      "no_meta_write_observed": true
+     }
+    },
+    "reopen": {
+     "fresh_pool_load_ok": true,
+     "fresh_pool_query_ok": true
+    },
+    "rollback": {
+     "injected": true,
+     "mechanism": "temporary SQLite trigger aborts production meta UPDATE after entries UPSERT",
+     "mid_transaction_error": true,
+     "error_contains_trigger": true,
+     "row_unchanged": true,
+     "meta_unchanged": true,
+     "integrity_ok": true,
+     "trigger_removed": true,
+     "retry_committed": true,
+     "pool_cache_empty_after_error": true,
+     "pool_cache_reopened_after_retry": true
+    },
+    "wal_snapshot_version": {
+     "reader_open_during_write": true,
+     "snapshot_old_values_stable": true,
+     "new_read_sees_commit": true,
+     "version_page_rev_before": 1,
+     "version_page_rev_after": 2,
+     "version_change_between_pages": true,
+     "stale_revision_write_rejected": true,
+     "stale_revision_error": "Agent changed the library. Reload before saving.",
+     "stale_row_unchanged": true,
+     "current_revision_write_accepted": true,
+     "agent_revision_final": 2
+    },
+    "lock": {
+     "dual_connection_wal": true,
+     "reader_not_blocked": true,
+     "uncommitted_writer_visible_only_to_holder": true,
+     "writer_error": "database is locked",
+     "writer_failed_before_busy_timeout": true,
+     "blocked_write_rolled_back": true,
+     "retry_after_unlock_committed": true,
+     "pool_cache_empty_after_error": true,
+     "pool_cache_reopened_after_retry": true
+    },
+    "index_revert": {
+     "applicable": false,
+     "index_absent": true
+    },
+    "negative_control": {
+     "injected": true,
+     "description": "in-memory tampered query pages must fail the independent truth checker",
+     "wrong_order_rejected": true,
+     "wrong_content_rejected": true,
+     "wrong_cursor_rejected": true
+    },
+    "plans_index_usage": {
+     "first_uses_entries_flag_path": false,
+     "deep_uses_entries_flag_path": false,
+     "control_uses_entries_flag_path": false,
+     "planner_not_forced": true
+    },
+    "wal_flip": {
+     "kind": "untimed_independent_diagnostic",
+     "truncate_before": {
+      "mode": "TRUNCATE",
+      "busy": 0,
+      "log_frames": 0,
+      "checkpointed_frames": 0,
+      "wal_bytes_before": 7725032,
+      "wal_bytes_after": 0
+     },
+     "pool_autocheckpoint_original": 1000,
+     "pool_autocheckpoint_during_flips": 0,
+     "pool_autocheckpoint_restored": 1000,
+     "pragma_disabled_during_flips": true,
+     "pragma_restored": true,
+     "full_checkpoint": {
+      "mode": "FULL",
+      "busy": 0,
+      "log_frames": 1853,
+      "checkpointed_frames": 1853
+     },
+     "wal_bytes": 7634392,
+     "wal_bytes_after_full": 7634392,
+     "page_size": 4096,
+     "frames_from_wal_bytes": 1853,
+     "rows_restored": true,
+     "meta_updated_at_restored": true,
+     "truth_preserved": true
+    },
+    "wal_semantics": {
+     "wal_bytes": "retained WAL file length after timed writes and FULL checkpoint; production auto-checkpoint stayed active and WAL started from TRUNCATE before writes",
+     "wal_flip_bytes": "retained WAL file length from the untimed two-batch flag flip/restore diagnostic with pool connection PRAGMA wal_autocheckpoint=0 after TRUNCATE",
+     "wal_flip_frames": "FULL checkpoint actual frames cross-checked against WAL file size and restored rows/meta/pragma"
+    },
+    "space_checkpoint": {
+     "mode": "FULL",
+     "busy": 0,
+     "log_frames": 929,
+     "checkpointed_frames": 929
+    }
+   },
+   "index_build": null
+  },
+  "cluster.B": {
+   "case": "cluster",
+   "arm": "B",
+   "truth": {
+    "rows_initial": 100000,
+    "picks_initial": 60000,
+    "pick_pages_initial": 120,
+    "first_sha256": "d8ff12827709bc7faa1c9afec3891114b13eac0dd7c2fc35e4c98d42969a9f1e",
+    "deep_sha256": "854ae5cd36896bd48c1061be2c50cdd13921e9c8a863dadbf801763670bcaf24",
+    "deep_cursor": "D:\\Synthetic\\cluster\\Roll-0068\\Frame-000955.ARW",
+    "walk_sha256": "c4aaf51a9aa2240a9699c926e60d300d1232847b8087e853f1c32ec0a2206fe3",
+    "snapshot_pages_initial": 100,
+    "snapshot_sha256": "6cc9f9df5bdf227ec6e4960dfd3f14befaacf7140fb8289b4e1e5734ea06de5d",
+    "control_sha256": "e99075f7ca68efd50dd8ee8756382c98f77955b07675d4b5c63a6f8a4689550b",
+    "rows_final": 103000,
+    "picks_final": 60325,
+    "pick_pages_final": 121,
+    "final_walk_sha256": "e508452ba5f08671f1f0ffa0f52ffad7a77bac390bd4d3ecf6ae69ee29509313",
+    "final_doc_sha256": "106fc818fd28cbddd1d81bc1635e5b0fdfd1ed2157dfc2d52f47d87f9aed1032",
+    "agent_revision": 2,
+    "updated_at": 1800000000016
+   },
+   "plans": {
+    "first": [
+     "SEARCH e USING INDEX entries_flag_path (flag=? AND path>?)"
+    ],
+    "deep": [
+     "SEARCH e USING INDEX entries_flag_path (flag=? AND path>?)"
+    ],
+    "control": [
+     "SEARCH e USING INDEX sqlite_autoindex_entries_1 (path>?)"
+    ]
+   },
+   "diagnostics": {
+    "case": "cluster",
+    "arm": "B",
+    "seed": 65080,
+    "sqlite_version": "3.55.0",
+    "fixture": {
+     "rows": 100000,
+     "pick_percent": 60,
+     "clustered": true,
+     "write_batch": 1000
+    },
+    "row_count_initial": 100000,
+    "pick_count_initial": 60000,
+    "row_count_final": 103000,
+    "pick_count_final": 60325,
+    "index_name": "entries_flag_path",
+    "index_present_final": true,
+    "schema_version": "3",
+    "integrity_check": "ok",
+    "foreign_key_faults": 0,
+    "journal_mode": "wal",
+    "warmed": [
+     "first",
+     "deep",
+     "walk",
+     "snapshot",
+     "control"
+    ],
+    "setup_checkpoints": {
+     "before_index": {
+      "mode": "TRUNCATE",
+      "busy": 0,
+      "log_frames": 0,
+      "checkpointed_frames": 0,
+      "wal_bytes_before": 133372672,
+      "wal_bytes_after": 0
+     },
+     "after_index": {
+      "mode": "TRUNCATE",
+      "busy": 0,
+      "log_frames": 0,
+      "checkpointed_frames": 0,
+      "wal_bytes_before": 6155312,
+      "wal_bytes_after": 0
+     },
+     "before_writes": {
+      "mode": "TRUNCATE",
+      "busy": 0,
+      "log_frames": 0,
+      "checkpointed_frames": 0,
+      "wal_bytes_before": 0,
+      "wal_bytes_after": 0
+     }
+    },
+    "old_v3_fast_path": {
+     "before_index": {
+      "meta_schema_version": "3",
+      "film_index_present": true,
+      "flag_path_index_present": false,
+      "data_version": 2,
+      "schema_cookie": 27,
+      "sqlite_master_sha256": "7e3a41103379c131825be3c6c4b0928fa49959fc1f8422861a1928fcba2b54b1",
+      "no_ddl_observed": true,
+      "no_meta_write_observed": true
+     },
+     "after_index": {
+      "meta_schema_version": "3",
+      "film_index_present": true,
+      "flag_path_index_present": true,
+      "data_version": 2,
+      "schema_cookie": 28,
+      "sqlite_master_sha256": "60840d085bbaa77a4df137c5f5d9f7779fc63cbc269d87573835af62973efcfb",
+      "no_ddl_observed": true,
+      "no_meta_write_observed": true
+     }
+    },
+    "reopen": {
+     "fresh_pool_load_ok": true,
+     "fresh_pool_query_ok": true
+    },
+    "rollback": {
+     "injected": true,
+     "mechanism": "temporary SQLite trigger aborts production meta UPDATE after entries UPSERT",
+     "mid_transaction_error": true,
+     "error_contains_trigger": true,
+     "row_unchanged": true,
+     "meta_unchanged": true,
+     "integrity_ok": true,
+     "trigger_removed": true,
+     "retry_committed": true,
+     "pool_cache_empty_after_error": true,
+     "pool_cache_reopened_after_retry": true
+    },
+    "wal_snapshot_version": {
+     "reader_open_during_write": true,
+     "snapshot_old_values_stable": true,
+     "new_read_sees_commit": true,
+     "version_page_rev_before": 1,
+     "version_page_rev_after": 2,
+     "version_change_between_pages": true,
+     "stale_revision_write_rejected": true,
+     "stale_revision_error": "Agent changed the library. Reload before saving.",
+     "stale_row_unchanged": true,
+     "current_revision_write_accepted": true,
+     "agent_revision_final": 2
+    },
+    "lock": {
+     "dual_connection_wal": true,
+     "reader_not_blocked": true,
+     "uncommitted_writer_visible_only_to_holder": true,
+     "writer_error": "database is locked",
+     "writer_failed_before_busy_timeout": true,
+     "blocked_write_rolled_back": true,
+     "retry_after_unlock_committed": true,
+     "pool_cache_empty_after_error": true,
+     "pool_cache_reopened_after_retry": true
+    },
+    "index_revert": {
+     "applicable": true,
+     "dropped": true,
+     "same_logic_after_drop": true,
+     "integrity_after_drop": "ok",
+     "foreign_key_faults_after_drop": 0,
+     "restored": true,
+     "same_logic_after_restore": true,
+     "integrity_after_restore": "ok",
+     "foreign_key_faults_after_restore": 0,
+     "plan_was_using_index_before": true,
+     "deep_plan_using_index_after_drop": false
+    },
+    "negative_control": {
+     "injected": true,
+     "description": "in-memory tampered query pages must fail the independent truth checker",
+     "wrong_order_rejected": true,
+     "wrong_content_rejected": true,
+     "wrong_cursor_rejected": true
+    },
+    "plans_index_usage": {
+     "first_uses_entries_flag_path": true,
+     "deep_uses_entries_flag_path": true,
+     "control_uses_entries_flag_path": false,
+     "planner_not_forced": true
+    },
+    "wal_flip": {
+     "kind": "untimed_independent_diagnostic",
+     "truncate_before": {
+      "mode": "TRUNCATE",
+      "busy": 0,
+      "log_frames": 0,
+      "checkpointed_frames": 0,
+      "wal_bytes_before": 10567832,
+      "wal_bytes_after": 0
+     },
+     "pool_autocheckpoint_original": 1000,
+     "pool_autocheckpoint_during_flips": 0,
+     "pool_autocheckpoint_restored": 1000,
+     "pragma_disabled_during_flips": true,
+     "pragma_restored": true,
+     "full_checkpoint": {
+      "mode": "FULL",
+      "busy": 0,
+      "log_frames": 3337,
+      "checkpointed_frames": 3337
+     },
+     "wal_bytes": 13748472,
+     "wal_bytes_after_full": 13748472,
+     "page_size": 4096,
+     "frames_from_wal_bytes": 3337,
+     "rows_restored": true,
+     "meta_updated_at_restored": true,
+     "truth_preserved": true
+    },
+    "wal_semantics": {
+     "wal_bytes": "retained WAL file length after timed writes and FULL checkpoint; production auto-checkpoint stayed active and WAL started from TRUNCATE before writes",
+     "wal_flip_bytes": "retained WAL file length from the untimed two-batch flag flip/restore diagnostic with pool connection PRAGMA wal_autocheckpoint=0 after TRUNCATE",
+     "wal_flip_frames": "FULL checkpoint actual frames cross-checked against WAL file size and restored rows/meta/pragma"
+    },
+    "space_checkpoint": {
+     "mode": "FULL",
+     "busy": 0,
+     "log_frames": 1670,
+     "checkpointed_frames": 1670
+    }
+   },
+   "index_build": {
+    "stmt": "CREATE INDEX entries_flag_path ON entries(flag,path)",
+    "space_bytes": 6111232,
+    "db_bytes_before": 132493312,
+    "db_bytes_after": 138604544,
+    "pages_before": 32347,
+    "pages_after": 33839,
+    "page_delta": 1492,
+    "wal_bytes": 6155312,
+    "wal_bytes_after_truncate": 0,
+    "wal_checkpoint_before": {
+     "mode": "TRUNCATE",
+     "busy": 0,
+     "log_frames": 0,
+     "checkpointed_frames": 0,
+     "wal_bytes_before": 133372672
+    },
+    "wal_checkpoint_after": {
+     "mode": "TRUNCATE",
+     "busy": 0,
+     "log_frames": 0,
+     "checkpointed_frames": 0,
+     "wal_bytes_before": 6155312
+    }
+   }
+  }
+ },
+ "samples": [
+  [
+   "primary",
+   1,
+   "AB",
+   "A",
+   {
+    "first_seen": [
+     442.34479999999996
+    ],
+    "first": [
+     597.6835,
+     442.05899999999997,
+     397.3122
+    ],
+    "deep": [
+     452.8238,
+     373.1986,
+     318.5852
+    ],
+    "walk": [
+     15801.283099999999,
+     17071.8697,
+     16196.348600000001
+    ],
+    "snapshot": [
+     13457.4558,
+     11302.718799999999,
+     13807.502
+    ],
+    "control": [
+     83.2163,
+     76.4171,
+     79.7683
+    ],
+    "insert": [
+     1832.9574,
+     529.9797000000001,
+     542.5561
+    ],
+    "update": [
+     1356.4262999999999,
+     1149.5771,
+     1129.723
+    ],
+    "flip": [
+     855.7674,
+     1160.5216999999998,
+     768.7053000000001
+    ],
+    "db_bytes": [
+     136663040
+    ],
+    "wal_bytes": [
+     7757992
+    ],
+    "wal_flip_bytes": [
+     7671472
+    ]
+   },
+   null
+  ],
+  [
+   "primary",
+   1,
+   "AB",
+   "B",
+   {
+    "first_seen": [
+     64.2187
+    ],
+    "first": [
+     59.257,
+     66.63589999999999,
+     54.695800000000006
+    ],
+    "deep": [
+     64.0698,
+     66.4104,
+     63.6665
+    ],
+    "walk": [
+     2581.4909,
+     3571.4718,
+     3108.7981999999997
+    ],
+    "snapshot": [
+     13617.9966,
+     13854.0028,
+     13209.665299999999
+    ],
+    "control": [
+     92.8667,
+     79.98729999999999,
+     83.7256
+    ],
+    "insert": [
+     1509.7011,
+     634.2797999999999,
+     585.2072000000001
+    ],
+    "update": [
+     1526.7026,
+     2216.8269,
+     1802.7986999999998
+    ],
+    "flip": [
+     1268.1671,
+     1574.885,
+     1502.6525
+    ],
+    "db_bytes": [
+     143876096
+    ],
+    "wal_bytes": [
+     10506032
+    ],
+    "wal_flip_bytes": [
+     15862032
+    ]
+   },
+   1722.3975
+  ],
+  [
+   "primary",
+   2,
+   "BA",
+   "B",
+   {
+    "first_seen": [
+     74.261
+    ],
+    "first": [
+     54.980000000000004,
+     58.0636,
+     64.7769
+    ],
+    "deep": [
+     71.5118,
+     60.2224,
+     61.237300000000005
+    ],
+    "walk": [
+     3056.3867,
+     3155.8115,
+     3108.1602
+    ],
+    "snapshot": [
+     15711.1671,
+     16221.033800000001,
+     14297.81
+    ],
+    "control": [
+     72.25489999999999,
+     85.44200000000001,
+     83.46679999999999
+    ],
+    "insert": [
+     1414.0893,
+     741.1335,
+     1386.5674999999999
+    ],
+    "update": [
+     2251.1888999999996,
+     1264.4189999999999,
+     655.23
+    ],
+    "flip": [
+     1719.3715,
+     1303.1972999999998,
+     1373.3805000000002
+    ],
+    "db_bytes": [
+     143876096
+    ],
+    "wal_bytes": [
+     10506032
+    ],
+    "wal_flip_bytes": [
+     15862032
+    ]
+   },
+   1730.5211
+  ],
+  [
+   "primary",
+   2,
+   "BA",
+   "A",
+   {
+    "first_seen": [
+     536.3107
+    ],
+    "first": [
+     585.2180999999999,
+     552.513,
+     518.3032
+    ],
+    "deep": [
+     418.858,
+     410.5521,
+     387.7185
+    ],
+    "walk": [
+     19566.5929,
+     18726.3494,
+     18824.7689
+    ],
+    "snapshot": [
+     14765.8947,
+     15709.651000000002,
+     16450.911600000003
+    ],
+    "control": [
+     117.8205,
+     89.0675,
+     113.65820000000001
+    ],
+    "insert": [
+     2366.0654,
+     1659.2823,
+     1299.5717
+    ],
+    "update": [
+     1908.7722999999999,
+     1521.2132000000001,
+     1049.5346000000002
+    ],
+    "flip": [
+     641.657,
+     1081.1768,
+     1106.1015
+    ],
+    "db_bytes": [
+     136663040
+    ],
+    "wal_bytes": [
+     7757992
+    ],
+    "wal_flip_bytes": [
+     7671472
+    ]
+   },
+   null
+  ],
+  [
+   "primary",
+   3,
+   "BA",
+   "B",
+   {
+    "first_seen": [
+     77.3494
+    ],
+    "first": [
+     70.3222,
+     72.6728,
+     69.73559999999999
+    ],
+    "deep": [
+     68.3984,
+     65.03190000000001,
+     69.9466
+    ],
+    "walk": [
+     3377.052,
+     3160.4927,
+     3348.8617999999997
+    ],
+    "snapshot": [
+     15682.096,
+     16286.2552,
+     15238.0092
+    ],
+    "control": [
+     92.3528,
+     279.67789999999997,
+     80.58
+    ],
+    "insert": [
+     2514.2251,
+     695.6995000000001,
+     552.6985
+    ],
+    "update": [
+     1972.0456,
+     1615.1803,
+     1450.3274
+    ],
+    "flip": [
+     1198.298,
+     1157.3016,
+     1113.1939
+    ],
+    "db_bytes": [
+     143876096
+    ],
+    "wal_bytes": [
+     10506032
+    ],
+    "wal_flip_bytes": [
+     15862032
+    ]
+   },
+   1062.4245999999998
+  ],
+  [
+   "primary",
+   3,
+   "BA",
+   "A",
+   {
+    "first_seen": [
+     448.0887
+    ],
+    "first": [
+     480.48560000000003,
+     490.75210000000004,
+     387.1655
+    ],
+    "deep": [
+     381.20959999999997,
+     440.47979999999995,
+     293.1409
+    ],
+    "walk": [
+     15774.237599999999,
+     17730.218399999998,
+     15330.2164
+    ],
+    "snapshot": [
+     14462.5153,
+     14641.4259,
+     13387.1897
+    ],
+    "control": [
+     83.8124,
+     265.64,
+     75.8347
+    ],
+    "insert": [
+     2477.3132,
+     1390.2151000000001,
+     885.1351
+    ],
+    "update": [
+     1215.1532,
+     1120.1380000000001,
+     1152.6672
+    ],
+    "flip": [
+     750.6637000000001,
+     868.9647,
+     696.6873
+    ],
+    "db_bytes": [
+     136663040
+    ],
+    "wal_bytes": [
+     7757992
+    ],
+    "wal_flip_bytes": [
+     7671472
+    ]
+   },
+   null
+  ],
+  [
+   "primary",
+   4,
+   "AB",
+   "A",
+   {
+    "first_seen": [
+     519.0728
+    ],
+    "first": [
+     510.41360000000003,
+     538.7632,
+     576.573
+    ],
+    "deep": [
+     411.3449,
+     377.9242,
+     452.3106
+    ],
+    "walk": [
+     19541.9899,
+     18510.9753,
+     18934.9281
+    ],
+    "snapshot": [
+     15349.397700000001,
+     15978.187699999999,
+     14257.0817
+    ],
+    "control": [
+     86.4116,
+     100.4145,
+     96.0925
+    ],
+    "insert": [
+     1384.3600000000001,
+     547.6272,
+     661.0833
+    ],
+    "update": [
+     2729.7772,
+     1561.5413999999998,
+     1386.8173
+    ],
+    "flip": [
+     922.0739,
+     2546.4366,
+     822.8814
+    ],
+    "db_bytes": [
+     136663040
+    ],
+    "wal_bytes": [
+     7757992
+    ],
+    "wal_flip_bytes": [
+     7671472
+    ]
+   },
+   null
+  ],
+  [
+   "primary",
+   4,
+   "AB",
+   "B",
+   {
+    "first_seen": [
+     95.418
+    ],
+    "first": [
+     53.642500000000005,
+     65.7191,
+     42.0638
+    ],
+    "deep": [
+     56.057500000000005,
+     73.3283,
+     60.9872
+    ],
+    "walk": [
+     2536.1576999999997,
+     2701.9518,
+     2787.8956000000003
+    ],
+    "snapshot": [
+     14296.5474,
+     14802.5535,
+     15030.9946
+    ],
+    "control": [
+     121.45309999999999,
+     68.547,
+     69.76
+    ],
+    "insert": [
+     2746.3722000000002,
+     668.3899,
+     1158.1149
+    ],
+    "update": [
+     2506.7855999999997,
+     1794.4515999999999,
+     1573.9894
+    ],
+    "flip": [
+     1503.6876000000002,
+     1236.1462999999999,
+     1026.9361
+    ],
+    "db_bytes": [
+     143876096
+    ],
+    "wal_bytes": [
+     10506032
+    ],
+    "wal_flip_bytes": [
+     15862032
+    ]
+   },
+   1280.7603000000001
+  ],
+  [
+   "primary",
+   5,
+   "AB",
+   "A",
+   {
+    "first_seen": [
+     376.361
+    ],
+    "first": [
+     370.9988,
+     445.50840000000005,
+     351.4987
+    ],
+    "deep": [
+     330.3086,
+     286.0575,
+     682.3418
+    ],
+    "walk": [
+     15147.9009,
+     14327.172600000002,
+     14525.4071
+    ],
+    "snapshot": [
+     12122.9554,
+     12027.6379,
+     12511.861700000001
+    ],
+    "control": [
+     67.4458,
+     83.4708,
+     109.5791
+    ],
+    "insert": [
+     912.4082,
+     525.1901,
+     1679.2285
+    ],
+    "update": [
+     1962.0760000000002,
+     1371.1022,
+     1206.9578999999999
+    ],
+    "flip": [
+     956.7331,
+     937.5989999999999,
+     795.8325000000001
+    ],
+    "db_bytes": [
+     136663040
+    ],
+    "wal_bytes": [
+     7757992
+    ],
+    "wal_flip_bytes": [
+     7671472
+    ]
+   },
+   null
+  ],
+  [
+   "primary",
+   5,
+   "AB",
+   "B",
+   {
+    "first_seen": [
+     80.52239999999999
+    ],
+    "first": [
+     91.9563,
+     89.72919999999999,
+     64.4476
+    ],
+    "deep": [
+     71.4873,
+     53.6092,
+     63.1747
+    ],
+    "walk": [
+     3148.788,
+     2802.3678,
+     3116.2581
+    ],
+    "snapshot": [
+     14187.6818,
+     13759.1335,
+     15527.5364
+    ],
+    "control": [
+     101.76,
+     92.98270000000001,
+     107.22909999999999
+    ],
+    "insert": [
+     1149.731,
+     645.2758,
+     629.2026
+    ],
+    "update": [
+     2030.0973999999999,
+     1938.3914,
+     1518.2447
+    ],
+    "flip": [
+     1479.5802,
+     1339.7605,
+     1350.6731
+    ],
+    "db_bytes": [
+     143876096
+    ],
+    "wal_bytes": [
+     10506032
+    ],
+    "wal_flip_bytes": [
+     15862032
+    ]
+   },
+   1650.844
+  ],
+  [
+   "primary",
+   6,
+   "BA",
+   "B",
+   {
+    "first_seen": [
+     51.003
+    ],
+    "first": [
+     52.226099999999995,
+     86.9167,
+     69.815
+    ],
+    "deep": [
+     59.602500000000006,
+     88.2815,
+     74.4933
+    ],
+    "walk": [
+     2357.3501,
+     3329.9011,
+     2923.9051
+    ],
+    "snapshot": [
+     13132.5384,
+     14251.827000000001,
+     14486.271999999999
+    ],
+    "control": [
+     75.1939,
+     81.24249999999999,
+     83.1486
+    ],
+    "insert": [
+     2136.0251,
+     517.7334,
+     1108.5878
+    ],
+    "update": [
+     2238.585,
+     1628.7005,
+     1419.6662
+    ],
+    "flip": [
+     1291.6752000000001,
+     1266.5416,
+     1576.5803
+    ],
+    "db_bytes": [
+     143876096
+    ],
+    "wal_bytes": [
+     10506032
+    ],
+    "wal_flip_bytes": [
+     15862032
+    ]
+   },
+   1370.4670999999998
+  ],
+  [
+   "primary",
+   6,
+   "BA",
+   "A",
+   {
+    "first_seen": [
+     523.9943000000001
+    ],
+    "first": [
+     358.3213,
+     429.54740000000004,
+     564.7911
+    ],
+    "deep": [
+     237.9769,
+     328.4692,
+     391.43850000000003
+    ],
+    "walk": [
+     17808.6513,
+     16438.3453,
+     18466.658
+    ],
+    "snapshot": [
+     14077.7847,
+     15003.729,
+     14811.9679
+    ],
+    "control": [
+     79.2367,
+     79.78349999999999,
+     90.29560000000001
+    ],
+    "insert": [
+     2394.4215999999997,
+     1474.1727,
+     509.4431
+    ],
+    "update": [
+     1200.5444,
+     1401.5543,
+     1310.5498
+    ],
+    "flip": [
+     774.3222,
+     947.5270999999999,
+     661.7588
+    ],
+    "db_bytes": [
+     136663040
+    ],
+    "wal_bytes": [
+     7757992
+    ],
+    "wal_flip_bytes": [
+     7671472
+    ]
+   },
+   null
+  ],
+  [
+   "small",
+   1,
+   "AB",
+   "A",
+   {
+    "first_seen": [
+     11.633
+    ],
+    "first": [
+     10.6144,
+     11.0466,
+     10.6664
+    ],
+    "deep": [
+     10.289,
+     9.9441,
+     10.5929
+    ],
+    "walk": [
+     26.542199999999998,
+     28.9154,
+     27.220399999999998
+    ],
+    "snapshot": [
+     114.8758,
+     111.598,
+     111.0166
+    ],
+    "control": [
+     10.8002,
+     10.9282,
+     10.3996
+    ],
+    "insert": [
+     97.9569,
+     109.3069,
+     131.9656
+    ],
+    "update": [
+     34.6216,
+     26.8253,
+     29.2074
+    ],
+    "flip": [
+     26.5781,
+     58.689499999999995,
+     25.5703
+    ],
+    "db_bytes": [
+     9216000
+    ],
+    "wal_bytes": [
+     4206552
+    ],
+    "wal_flip_bytes": [
+     1194832
+    ]
+   },
+   null
+  ],
+  [
+   "small",
+   1,
+   "AB",
+   "B",
+   {
+    "first_seen": [
+     9.4251
+    ],
+    "first": [
+     9.1778,
+     8.4662,
+     9.1088
+    ],
+    "deep": [
+     8.3956,
+     8.4108,
+     8.4562
+    ],
+    "walk": [
+     21.099300000000003,
+     20.8661,
+     21.3822
+    ],
+    "snapshot": [
+     111.5507,
+     113.6095,
+     111.82780000000001
+    ],
+    "control": [
+     11.107099999999999,
+     10.8207,
+     10.805800000000001
+    ],
+    "insert": [
+     52.1282,
+     43.4435,
+     55.5353
+    ],
+    "update": [
+     31.057499999999997,
+     24.6896,
+     25.7116
+    ],
+    "flip": [
+     53.0756,
+     26.4726,
+     24.5843
+    ],
+    "db_bytes": [
+     9687040
+    ],
+    "wal_bytes": [
+     5117072
+    ],
+    "wal_flip_bytes": [
+     1928192
+    ]
+   },
+   17.7673
+  ],
+  [
+   "small",
+   2,
+   "BA",
+   "B",
+   {
+    "first_seen": [
+     9.308399999999999
+    ],
+    "first": [
+     8.3286,
+     8.3784,
+     8.3876
+    ],
+    "deep": [
+     8.4176,
+     8.8091,
+     8.875900000000001
+    ],
+    "walk": [
+     20.7496,
+     21.7732,
+     20.8212
+    ],
+    "snapshot": [
+     110.29469999999999,
+     115.6477,
+     113.5087
+    ],
+    "control": [
+     11.7704,
+     10.4087,
+     11.7934
+    ],
+    "insert": [
+     45.343,
+     45.3368,
+     55.455400000000004
+    ],
+    "update": [
+     28.5142,
+     26.5773,
+     28.6186
+    ],
+    "flip": [
+     57.149100000000004,
+     32.146800000000006,
+     28.9123
+    ],
+    "db_bytes": [
+     9687040
+    ],
+    "wal_bytes": [
+     5117072
+    ],
+    "wal_flip_bytes": [
+     1928192
+    ]
+   },
+   17.3205
+  ],
+  [
+   "small",
+   2,
+   "BA",
+   "A",
+   {
+    "first_seen": [
+     12.4996
+    ],
+    "first": [
+     11.1488,
+     10.9736,
+     11.088199999999999
+    ],
+    "deep": [
+     11.010000000000002,
+     10.482800000000001,
+     9.9585
+    ],
+    "walk": [
+     27.8182,
+     27.1449,
+     25.618599999999997
+    ],
+    "snapshot": [
+     114.74969999999999,
+     112.9015,
+     110.8465
+    ],
+    "control": [
+     11.020999999999999,
+     10.5922,
+     10.8927
+    ],
+    "insert": [
+     45.5047,
+     42.6721,
+     59.8685
+    ],
+    "update": [
+     29.4666,
+     23.4639,
+     26.572499999999998
+    ],
+    "flip": [
+     22.9182,
+     40.3521,
+     27.1611
+    ],
+    "db_bytes": [
+     9216000
+    ],
+    "wal_bytes": [
+     4206552
+    ],
+    "wal_flip_bytes": [
+     1194832
+    ]
+   },
+   null
+  ],
+  [
+   "small",
+   3,
+   "BA",
+   "B",
+   {
+    "first_seen": [
+     9.2344
+    ],
+    "first": [
+     8.5202,
+     8.0921,
+     8.1945
+    ],
+    "deep": [
+     8.3452,
+     8.257499999999999,
+     8.2626
+    ],
+    "walk": [
+     20.0258,
+     20.959,
+     20.5679
+    ],
+    "snapshot": [
+     110.55030000000001,
+     111.03970000000001,
+     113.6961
+    ],
+    "control": [
+     10.829099999999999,
+     10.5151,
+     12.3611
+    ],
+    "insert": [
+     45.5584,
+     48.4852,
+     54.479
+    ],
+    "update": [
+     26.653,
+     28.726000000000003,
+     24.5447
+    ],
+    "flip": [
+     53.6947,
+     27.1713,
+     27.470399999999998
+    ],
+    "db_bytes": [
+     9687040
+    ],
+    "wal_bytes": [
+     5117072
+    ],
+    "wal_flip_bytes": [
+     1928192
+    ]
+   },
+   16.6309
+  ],
+  [
+   "small",
+   3,
+   "BA",
+   "A",
+   {
+    "first_seen": [
+     12.007
+    ],
+    "first": [
+     10.8428,
+     10.9365,
+     10.7251
+    ],
+    "deep": [
+     9.994299999999999,
+     9.9465,
+     9.782499999999999
+    ],
+    "walk": [
+     26.0885,
+     27.0619,
+     26.2178
+    ],
+    "snapshot": [
+     110.6156,
+     114.55220000000001,
+     109.8525
+    ],
+    "control": [
+     11.4033,
+     11.3221,
+     10.552900000000001
+    ],
+    "insert": [
+     44.5261,
+     46.199400000000004,
+     61.5088
+    ],
+    "update": [
+     29.6877,
+     22.136,
+     26.6952
+    ],
+    "flip": [
+     22.8636,
+     39.698299999999996,
+     27.252599999999997
+    ],
+    "db_bytes": [
+     9216000
+    ],
+    "wal_bytes": [
+     4206552
+    ],
+    "wal_flip_bytes": [
+     1194832
+    ]
+   },
+   null
+  ],
+  [
+   "small",
+   4,
+   "AB",
+   "A",
+   {
+    "first_seen": [
+     11.8538
+    ],
+    "first": [
+     10.8677,
+     11.0995,
+     10.401499999999999
+    ],
+    "deep": [
+     9.7448,
+     10.0199,
+     10.302800000000001
+    ],
+    "walk": [
+     26.8025,
+     26.566200000000002,
+     26.7165
+    ],
+    "snapshot": [
+     112.7991,
+     111.70320000000001,
+     111.5715
+    ],
+    "control": [
+     10.9723,
+     10.7127,
+     10.4262
+    ],
+    "insert": [
+     50.567,
+     41.2866,
+     56.2242
+    ],
+    "update": [
+     26.2572,
+     23.7366,
+     23.7613
+    ],
+    "flip": [
+     26.6455,
+     35.9154,
+     28.005100000000002
+    ],
+    "db_bytes": [
+     9216000
+    ],
+    "wal_bytes": [
+     4206552
+    ],
+    "wal_flip_bytes": [
+     1194832
+    ]
+   },
+   null
+  ],
+  [
+   "small",
+   4,
+   "AB",
+   "B",
+   {
+    "first_seen": [
+     9.4642
+    ],
+    "first": [
+     8.5172,
+     8.208699999999999,
+     8.3287
+    ],
+    "deep": [
+     8.5184,
+     8.4715,
+     8.4637
+    ],
+    "walk": [
+     20.5573,
+     20.951,
+     20.4225
+    ],
+    "snapshot": [
+     112.3176,
+     113.2592,
+     108.6909
+    ],
+    "control": [
+     10.5618,
+     10.706999999999999,
+     10.938099999999999
+    ],
+    "insert": [
+     45.5036,
+     40.4869,
+     60.4139
+    ],
+    "update": [
+     38.771100000000004,
+     25.2307,
+     24.9072
+    ],
+    "flip": [
+     53.834399999999995,
+     25.8735,
+     27.9317
+    ],
+    "db_bytes": [
+     9687040
+    ],
+    "wal_bytes": [
+     5117072
+    ],
+    "wal_flip_bytes": [
+     1928192
+    ]
+   },
+   16.8961
+  ],
+  [
+   "small",
+   5,
+   "AB",
+   "A",
+   {
+    "first_seen": [
+     11.733600000000001
+    ],
+    "first": [
+     10.293099999999999,
+     10.619200000000001,
+     10.9701
+    ],
+    "deep": [
+     10.116999999999999,
+     10.086400000000001,
+     9.991399999999999
+    ],
+    "walk": [
+     26.910300000000003,
+     26.9686,
+     26.7952
+    ],
+    "snapshot": [
+     112.99480000000001,
+     111.5991,
+     110.8487
+    ],
+    "control": [
+     10.6801,
+     10.7905,
+     10.4449
+    ],
+    "insert": [
+     50.316,
+     43.1774,
+     54.9422
+    ],
+    "update": [
+     26.286299999999997,
+     28.4909,
+     23.6364
+    ],
+    "flip": [
+     21.9829,
+     41.8319,
+     25.0329
+    ],
+    "db_bytes": [
+     9216000
+    ],
+    "wal_bytes": [
+     4206552
+    ],
+    "wal_flip_bytes": [
+     1194832
+    ]
+   },
+   null
+  ],
+  [
+   "small",
+   5,
+   "AB",
+   "B",
+   {
+    "first_seen": [
+     9.909899999999999
+    ],
+    "first": [
+     8.3094,
+     9.1036,
+     8.7437
+    ],
+    "deep": [
+     8.7005,
+     8.4485,
+     9.3095
+    ],
+    "walk": [
+     20.651699999999998,
+     21.2819,
+     23.927899999999998
+    ],
+    "snapshot": [
+     118.2478,
+     115.7907,
+     120.7694
+    ],
+    "control": [
+     11.315499999999998,
+     11.1973,
+     12.002
+    ],
+    "insert": [
+     51.0412,
+     52.821,
+     68.2808
+    ],
+    "update": [
+     32.4788,
+     35.0284,
+     28.4966
+    ],
+    "flip": [
+     58.5991,
+     28.880599999999998,
+     28.927
+    ],
+    "db_bytes": [
+     9687040
+    ],
+    "wal_bytes": [
+     5117072
+    ],
+    "wal_flip_bytes": [
+     1928192
+    ]
+   },
+   21.896800000000002
+  ],
+  [
+   "small",
+   6,
+   "BA",
+   "B",
+   {
+    "first_seen": [
+     9.3618
+    ],
+    "first": [
+     8.8682,
+     8.7532,
+     8.3246
+    ],
+    "deep": [
+     8.6711,
+     8.6276,
+     8.4026
+    ],
+    "walk": [
+     19.9684,
+     20.2746,
+     21.604000000000003
+    ],
+    "snapshot": [
+     114.96430000000001,
+     110.6911,
+     109.1516
+    ],
+    "control": [
+     11.263399999999999,
+     11.5662,
+     10.354199999999999
+    ],
+    "insert": [
+     54.3678,
+     48.661,
+     58.819900000000004
+    ],
+    "update": [
+     28.2515,
+     27.660500000000003,
+     25.916
+    ],
+    "flip": [
+     54.332,
+     30.6588,
+     24.5467
+    ],
+    "db_bytes": [
+     9687040
+    ],
+    "wal_bytes": [
+     5117072
+    ],
+    "wal_flip_bytes": [
+     1928192
+    ]
+   },
+   17.993599999999997
+  ],
+  [
+   "small",
+   6,
+   "BA",
+   "A",
+   {
+    "first_seen": [
+     12.2918
+    ],
+    "first": [
+     10.990400000000001,
+     10.5,
+     10.7609
+    ],
+    "deep": [
+     10.266300000000001,
+     10.0732,
+     10.0265
+    ],
+    "walk": [
+     26.9562,
+     26.031100000000002,
+     25.8785
+    ],
+    "snapshot": [
+     109.5772,
+     110.58070000000001,
+     111.1409
+    ],
+    "control": [
+     10.302999999999999,
+     10.524199999999999,
+     10.757299999999999
+    ],
+    "insert": [
+     45.2363,
+     40.838699999999996,
+     54.5924
+    ],
+    "update": [
+     27.3323,
+     24.8163,
+     23.375300000000003
+    ],
+    "flip": [
+     20.962999999999997,
+     36.960100000000004,
+     27.204800000000002
+    ],
+    "db_bytes": [
+     9216000
+    ],
+    "wal_bytes": [
+     4206552
+    ],
+    "wal_flip_bytes": [
+     1194832
+    ]
+   },
+   null
+  ],
+  [
+   "sparse",
+   1,
+   "AB",
+   "A",
+   {
+    "first_seen": [
+     151.7797
+    ],
+    "first": [
+     87.7676,
+     144.21210000000002,
+     133.3572
+    ],
+    "deep": [
+     67.16510000000001,
+     128.98950000000002,
+     92.186
+    ],
+    "walk": [
+     447.0498,
+     442.0322,
+     515.9344
+    ],
+    "snapshot": [
+     14373.8133,
+     13354.9013,
+     13439.347899999999
+    ],
+    "control": [
+     81.515,
+     81.3395,
+     116.5351
+    ],
+    "insert": [
+     1319.99,
+     517.273,
+     657.1124000000001
+    ],
+    "update": [
+     1605.5115,
+     1438.6356,
+     1154.1269
+    ],
+    "flip": [
+     735.4506,
+     1127.3904,
+     1091.1447
+    ],
+    "db_bytes": [
+     136216576
+    ],
+    "wal_bytes": [
+     7741512
+    ],
+    "wal_flip_bytes": [
+     7683832
+    ]
+   },
+   null
+  ],
+  [
+   "sparse",
+   1,
+   "AB",
+   "B",
+   {
+    "first_seen": [
+     56.8842
+    ],
+    "first": [
+     66.091,
+     50.5969,
+     69.26820000000001
+    ],
+    "deep": [
+     66.6044,
+     67.73429999999999,
+     70.73219999999999
+    ],
+    "walk": [
+     257.6613,
+     279.0772,
+     279.3135
+    ],
+    "snapshot": [
+     13954.673400000001,
+     14896.6301,
+     15870.0547
+    ],
+    "control": [
+     96.6779,
+     106.95979999999999,
+     98.11250000000001
+    ],
+    "insert": [
+     2192.3917,
+     860.4703000000001,
+     979.2769
+    ],
+    "update": [
+     2277.1745,
+     1602.5803999999998,
+     2046.3757
+    ],
+    "flip": [
+     1354.1541000000002,
+     1110.326,
+     1358.2486000000001
+    ],
+    "db_bytes": [
+     143032320
+    ],
+    "wal_bytes": [
+     10440112
+    ],
+    "wal_flip_bytes": [
+     13929752
+    ]
+   },
+   1450.9104
+  ],
+  [
+   "sparse",
+   2,
+   "BA",
+   "B",
+   {
+    "first_seen": [
+     53.706900000000005
+    ],
+    "first": [
+     68.97200000000001,
+     50.735299999999995,
+     36.5718
+    ],
+    "deep": [
+     76.2124,
+     65.11659999999999,
+     37.9341
+    ],
+    "walk": [
+     370.63629999999995,
+     266.3344,
+     172.627
+    ],
+    "snapshot": [
+     13947.1235,
+     13019.8389,
+     11342.8211
+    ],
+    "control": [
+     55.3682,
+     53.4209,
+     79.72940000000001
+    ],
+    "insert": [
+     2040.6369,
+     420.89169999999996,
+     751.2751
+    ],
+    "update": [
+     1749.6654,
+     1240.0525,
+     1537.9162
+    ],
+    "flip": [
+     1014.4439000000001,
+     710.2009,
+     425.5271
+    ],
+    "db_bytes": [
+     143032320
+    ],
+    "wal_bytes": [
+     10440112
+    ],
+    "wal_flip_bytes": [
+     13929752
+    ]
+   },
+   1669.0722
+  ],
+  [
+   "sparse",
+   2,
+   "BA",
+   "A",
+   {
+    "first_seen": [
+     62.256699999999995
+    ],
+    "first": [
+     132.1212,
+     42.516400000000004,
+     95.8313
+    ],
+    "deep": [
+     92.9235,
+     47.3705,
+     91.24980000000001
+    ],
+    "walk": [
+     249.96689999999998,
+     198.0702,
+     400.8967
+    ],
+    "snapshot": [
+     10985.8168,
+     11334.277399999999,
+     12455.963
+    ],
+    "control": [
+     31.906200000000002,
+     195.0624,
+     99.7596
+    ],
+    "insert": [
+     1614.9895999999999,
+     514.8922,
+     786.8001
+    ],
+    "update": [
+     1016.5820000000001,
+     846.2873,
+     1099.4711
+    ],
+    "flip": [
+     678.6721,
+     869.1765,
+     694.2474
+    ],
+    "db_bytes": [
+     136216576
+    ],
+    "wal_bytes": [
+     7741512
+    ],
+    "wal_flip_bytes": [
+     7683832
+    ]
+   },
+   null
+  ],
+  [
+   "sparse",
+   3,
+   "BA",
+   "B",
+   {
+    "first_seen": [
+     47.5649
+    ],
+    "first": [
+     49.9034,
+     84.857,
+     53.2329
+    ],
+    "deep": [
+     58.1738,
+     75.8393,
+     45.904599999999995
+    ],
+    "walk": [
+     203.5757,
+     373.0773,
+     172.6317
+    ],
+    "snapshot": [
+     12731.9215,
+     12495.9789,
+     11687.6595
+    ],
+    "control": [
+     62.5815,
+     58.9501,
+     68.65440000000001
+    ],
+    "insert": [
+     943.7347000000001,
+     341.0757,
+     433.1083
+    ],
+    "update": [
+     2052.0179000000003,
+     1598.4962999999998,
+     1092.2827
+    ],
+    "flip": [
+     917.6275,
+     1256.6495,
+     1274.7988
+    ],
+    "db_bytes": [
+     143032320
+    ],
+    "wal_bytes": [
+     10440112
+    ],
+    "wal_flip_bytes": [
+     13929752
+    ]
+   },
+   1236.5675999999999
+  ],
+  [
+   "sparse",
+   3,
+   "BA",
+   "A",
+   {
+    "first_seen": [
+     124.19040000000001
+    ],
+    "first": [
+     106.0524,
+     279.4381,
+     110.3215
+    ],
+    "deep": [
+     80.7372,
+     78.4174,
+     106.35600000000001
+    ],
+    "walk": [
+     363.3256,
+     546.9823,
+     450.8647
+    ],
+    "snapshot": [
+     12704.348,
+     12485.1779,
+     14216.963099999999
+    ],
+    "control": [
+     79.9782,
+     83.9476,
+     81.46730000000001
+    ],
+    "insert": [
+     1256.2247,
+     681.3595,
+     487.97380000000004
+    ],
+    "update": [
+     1463.2798,
+     1439.4885,
+     1336.7151
+    ],
+    "flip": [
+     1040.0456,
+     1328.1396,
+     682.6407
+    ],
+    "db_bytes": [
+     136216576
+    ],
+    "wal_bytes": [
+     7741512
+    ],
+    "wal_flip_bytes": [
+     7683832
+    ]
+   },
+   null
+  ],
+  [
+   "sparse",
+   4,
+   "AB",
+   "A",
+   {
+    "first_seen": [
+     156.7461
+    ],
+    "first": [
+     82.2061,
+     124.1984,
+     119.7038
+    ],
+    "deep": [
+     60.997099999999996,
+     88.4374,
+     86.7563
+    ],
+    "walk": [
+     267.7921,
+     494.3055,
+     466.65040000000005
+    ],
+    "snapshot": [
+     14165.9135,
+     15228.814,
+     14710.625399999999
+    ],
+    "control": [
+     66.25,
+     82.48360000000001,
+     99.89320000000001
+    ],
+    "insert": [
+     1138.9799,
+     481.4616,
+     647.2272999999999
+    ],
+    "update": [
+     1266.1928,
+     1090.1089,
+     1344.5393000000001
+    ],
+    "flip": [
+     792.2715000000001,
+     1084.4427,
+     894.5476
+    ],
+    "db_bytes": [
+     136216576
+    ],
+    "wal_bytes": [
+     7741512
+    ],
+    "wal_flip_bytes": [
+     7683832
+    ]
+   },
+   null
+  ],
+  [
+   "sparse",
+   4,
+   "AB",
+   "B",
+   {
+    "first_seen": [
+     86.1313
+    ],
+    "first": [
+     37.2639,
+     58.7821,
+     96.7952
+    ],
+    "deep": [
+     35.721000000000004,
+     44.827,
+     76.5257
+    ],
+    "walk": [
+     166.74179999999998,
+     270.2267,
+     216.8177
+    ],
+    "snapshot": [
+     13526.257599999999,
+     13053.8506,
+     11907.753700000001
+    ],
+    "control": [
+     85.53020000000001,
+     103.2637,
+     72.8506
+    ],
+    "insert": [
+     1186.8518,
+     535.3326000000001,
+     661.4648
+    ],
+    "update": [
+     1694.9368,
+     1392.4044,
+     1739.64
+    ],
+    "flip": [
+     1065.9493,
+     1257.137,
+     1278.8434
+    ],
+    "db_bytes": [
+     143032320
+    ],
+    "wal_bytes": [
+     10440112
+    ],
+    "wal_flip_bytes": [
+     13929752
+    ]
+   },
+   1628.9091999999998
+  ],
+  [
+   "sparse",
+   5,
+   "AB",
+   "A",
+   {
+    "first_seen": [
+     122.8433
+    ],
+    "first": [
+     146.9195,
+     121.9336,
+     105.1397
+    ],
+    "deep": [
+     113.3665,
+     85.62480000000001,
+     88.51249999999999
+    ],
+    "walk": [
+     429.2451,
+     440.2396,
+     372.9931
+    ],
+    "snapshot": [
+     12576.7004,
+     14605.8249,
+     12884.2633
+    ],
+    "control": [
+     98.2141,
+     79.3542,
+     64.5269
+    ],
+    "insert": [
+     1190.6818,
+     686.3164,
+     729.0987
+    ],
+    "update": [
+     1686.1914,
+     1323.2078999999999,
+     1282.8138
+    ],
+    "flip": [
+     782.9547,
+     1042.3718,
+     453.61420000000004
+    ],
+    "db_bytes": [
+     136216576
+    ],
+    "wal_bytes": [
+     7741512
+    ],
+    "wal_flip_bytes": [
+     7683832
+    ]
+   },
+   null
+  ],
+  [
+   "sparse",
+   5,
+   "AB",
+   "B",
+   {
+    "first_seen": [
+     71.0597
+    ],
+    "first": [
+     51.9574,
+     51.004599999999996,
+     66.6151
+    ],
+    "deep": [
+     44.9824,
+     47.9784,
+     159.3907
+    ],
+    "walk": [
+     247.659,
+     217.47820000000002,
+     212.1625
+    ],
+    "snapshot": [
+     12640.6102,
+     12854.823400000001,
+     11691.9163
+    ],
+    "control": [
+     64.5046,
+     83.5281,
+     63.8561
+    ],
+    "insert": [
+     1373.2297,
+     405.281,
+     635.4924
+    ],
+    "update": [
+     1679.4853999999998,
+     1443.7065,
+     1215.9386000000002
+    ],
+    "flip": [
+     992.695,
+     1160.1113,
+     969.5399
+    ],
+    "db_bytes": [
+     143032320
+    ],
+    "wal_bytes": [
+     10440112
+    ],
+    "wal_flip_bytes": [
+     13929752
+    ]
+   },
+   1483.1121
+  ],
+  [
+   "sparse",
+   6,
+   "BA",
+   "B",
+   {
+    "first_seen": [
+     61.2798
+    ],
+    "first": [
+     33.4761,
+     67.76350000000001,
+     51.5938
+    ],
+    "deep": [
+     80.1445,
+     72.072,
+     47.760999999999996
+    ],
+    "walk": [
+     221.09210000000002,
+     265.5052,
+     211.9137
+    ],
+    "snapshot": [
+     11348.5241,
+     12475.2291,
+     13062.219000000001
+    ],
+    "control": [
+     83.7765,
+     97.51859999999999,
+     67.6549
+    ],
+    "insert": [
+     2206.6261,
+     479.2296,
+     400.06019999999995
+    ],
+    "update": [
+     1747.133,
+     1206.5819,
+     1190.5416
+    ],
+    "flip": [
+     1145.0827000000002,
+     1145.5807,
+     1313.7366
+    ],
+    "db_bytes": [
+     143032320
+    ],
+    "wal_bytes": [
+     10440112
+    ],
+    "wal_flip_bytes": [
+     13929752
+    ]
+   },
+   1385.0161
+  ],
+  [
+   "sparse",
+   6,
+   "BA",
+   "A",
+   {
+    "first_seen": [
+     99.19250000000001
+    ],
+    "first": [
+     100.7427,
+     237.423,
+     92.4671
+    ],
+    "deep": [
+     94.7304,
+     243.0456,
+     70.1692
+    ],
+    "walk": [
+     408.8306,
+     402.3416,
+     320.4936
+    ],
+    "snapshot": [
+     11513.1519,
+     11967.6007,
+     12751.578300000001
+    ],
+    "control": [
+     79.5141,
+     70.5531,
+     63.148300000000006
+    ],
+    "insert": [
+     2004.0859000000003,
+     425.3805,
+     598.1098000000001
+    ],
+    "update": [
+     1652.4005000000002,
+     909.5153,
+     902.327
+    ],
+    "flip": [
+     633.0358,
+     1012.2194,
+     969.7261000000001
+    ],
+    "db_bytes": [
+     136216576
+    ],
+    "wal_bytes": [
+     7741512
+    ],
+    "wal_flip_bytes": [
+     7683832
+    ]
+   },
+   null
+  ],
+  [
+   "cluster",
+   1,
+   "AB",
+   "A",
+   {
+    "first_seen": [
+     771.4807999999999
+    ],
+    "first": [
+     562.287,
+     809.1012,
+     663.436
+    ],
+    "deep": [
+     299.42289999999997,
+     513.7424000000001,
+     539.015
+    ],
+    "walk": [
+     78579.01,
+     80826.0898,
+     63691.979400000004
+    ],
+    "snapshot": [
+     14488.6628,
+     12540.349199999999,
+     12606.6531
+    ],
+    "control": [
+     81.5924,
+     66.4043,
+     70.6239
+    ],
+    "insert": [
+     1885.9764,
+     699.3398,
+     1637.6123
+    ],
+    "update": [
+     2645.3103,
+     1646.5588,
+     1273.7825
+    ],
+    "flip": [
+     543.9714,
+     1686.0819999999999,
+     742.953
+    ],
+    "db_bytes": [
+     136642560
+    ],
+    "wal_bytes": [
+     7725032
+    ],
+    "wal_flip_bytes": [
+     7634392
+    ]
+   },
+   null
+  ],
+  [
+   "cluster",
+   1,
+   "AB",
+   "B",
+   {
+    "first_seen": [
+     55.7202
+    ],
+    "first": [
+     48.9011,
+     63.2339,
+     41.6999
+    ],
+    "deep": [
+     38.4986,
+     60.562900000000006,
+     64.6872
+    ],
+    "walk": [
+     7569.3586000000005,
+     7446.6758,
+     7151.6272
+    ],
+    "snapshot": [
+     12700.9979,
+     12435.246799999999,
+     12696.3875
+    ],
+    "control": [
+     265.3486,
+     264.4116,
+     79.5627
+    ],
+    "insert": [
+     697.8791,
+     456.5902,
+     434.66749999999996
+    ],
+    "update": [
+     1378.8165999999999,
+     1550.8652,
+     1147.7194
+    ],
+    "flip": [
+     1006.0932,
+     1114.792,
+     1026.6675
+    ],
+    "db_bytes": [
+     143278080
+    ],
+    "wal_bytes": [
+     10567832
+    ],
+    "wal_flip_bytes": [
+     13748472
+    ]
+   },
+   1154.0037
+  ],
+  [
+   "cluster",
+   2,
+   "BA",
+   "B",
+   {
+    "first_seen": [
+     66.6357
+    ],
+    "first": [
+     72.3307,
+     41.4022,
+     44.8091
+    ],
+    "deep": [
+     40.514300000000006,
+     46.678900000000006,
+     64.3645
+    ],
+    "walk": [
+     8050.949799999999,
+     7150.3972,
+     7913.8631000000005
+    ],
+    "snapshot": [
+     12764.4081,
+     11510.8786,
+     11592.9203
+    ],
+    "control": [
+     89.1936,
+     89.7372,
+     79.83949999999999
+    ],
+    "insert": [
+     1208.3341,
+     425.6217,
+     941.5875
+    ],
+    "update": [
+     2714.4823,
+     1273.9518,
+     1393.7089999999998
+    ],
+    "flip": [
+     1162.2267,
+     1414.5902,
+     984.355
+    ],
+    "db_bytes": [
+     143278080
+    ],
+    "wal_bytes": [
+     10567832
+    ],
+    "wal_flip_bytes": [
+     13748472
+    ]
+   },
+   985.6997
+  ],
+  [
+   "cluster",
+   2,
+   "BA",
+   "A",
+   {
+    "first_seen": [
+     868.8776
+    ],
+    "first": [
+     740.2764,
+     815.7035999999999,
+     702.8673
+    ],
+    "deep": [
+     505.2896,
+     448.1636,
+     444.85209999999995
+    ],
+    "walk": [
+     70508.0654,
+     69540.66589999999,
+     73838.7085
+    ],
+    "snapshot": [
+     11946.9218,
+     12431.770999999999,
+     12692.6535
+    ],
+    "control": [
+     79.1902,
+     67.4998,
+     81.65129999999999
+    ],
+    "insert": [
+     2088.4377999999997,
+     445.7748,
+     1025.3758
+    ],
+    "update": [
+     2683.3480999999997,
+     1259.4651999999999,
+     1252.6567
+    ],
+    "flip": [
+     1077.7848000000001,
+     1022.5420999999999,
+     894.2683000000001
+    ],
+    "db_bytes": [
+     136642560
+    ],
+    "wal_bytes": [
+     7725032
+    ],
+    "wal_flip_bytes": [
+     7634392
+    ]
+   },
+   null
+  ],
+  [
+   "cluster",
+   3,
+   "BA",
+   "B",
+   {
+    "first_seen": [
+     65.7838
+    ],
+    "first": [
+     56.933,
+     61.3426,
+     70.35950000000001
+    ],
+    "deep": [
+     58.0757,
+     65.6976,
+     68.0945
+    ],
+    "walk": [
+     8729.0562,
+     8602.0352,
+     9519.524000000001
+    ],
+    "snapshot": [
+     14326.072,
+     14677.073999999999,
+     15514.2899
+    ],
+    "control": [
+     84.81519999999999,
+     83.0331,
+     82.8721
+    ],
+    "insert": [
+     2252.4473,
+     839.3251,
+     810.0049
+    ],
+    "update": [
+     1699.7038,
+     1616.4407,
+     1310.2165000000002
+    ],
+    "flip": [
+     839.0651,
+     1532.2282,
+     1437.2862
+    ],
+    "db_bytes": [
+     143278080
+    ],
+    "wal_bytes": [
+     10567832
+    ],
+    "wal_flip_bytes": [
+     13748472
+    ]
+   },
+   1560.1547
+  ],
+  [
+   "cluster",
+   3,
+   "BA",
+   "A",
+   {
+    "first_seen": [
+     1084.1627
+    ],
+    "first": [
+     662.6752,
+     1133.181,
+     1241.5096
+    ],
+    "deep": [
+     547.9374,
+     595.2048,
+     619.0797
+    ],
+    "walk": [
+     85428.02500000001,
+     82740.7125,
+     95328.9891
+    ],
+    "snapshot": [
+     12705.3321,
+     13536.1122,
+     13052.7674
+    ],
+    "control": [
+     78.80539999999999,
+     83.4937,
+     85.9499
+    ],
+    "insert": [
+     1363.3735,
+     599.9432,
+     595.8069
+    ],
+    "update": [
+     1962.6945999999998,
+     1513.9464999999998,
+     1399.4596999999999
+    ],
+    "flip": [
+     740.9101999999999,
+     2049.5502,
+     839.5595000000001
+    ],
+    "db_bytes": [
+     136642560
+    ],
+    "wal_bytes": [
+     7725032
+    ],
+    "wal_flip_bytes": [
+     7634392
+    ]
+   },
+   null
+  ],
+  [
+   "cluster",
+   4,
+   "AB",
+   "A",
+   {
+    "first_seen": [
+     868.1433
+    ],
+    "first": [
+     729.8394000000001,
+     822.6849000000001,
+     945.4132
+    ],
+    "deep": [
+     532.8503,
+     571.2972,
+     712.5475
+    ],
+    "walk": [
+     79873.74680000001,
+     83867.74990000001,
+     81261.06640000001
+    ],
+    "snapshot": [
+     14675.923,
+     13374.9592,
+     13822.0653
+    ],
+    "control": [
+     90.2297,
+     145.5322,
+     86.9611
+    ],
+    "insert": [
+     1225.0213,
+     529.015,
+     1562.0497
+    ],
+    "update": [
+     1678.2797,
+     1239.6526,
+     1830.6165
+    ],
+    "flip": [
+     771.7376,
+     1968.0281,
+     770.1127
+    ],
+    "db_bytes": [
+     136642560
+    ],
+    "wal_bytes": [
+     7725032
+    ],
+    "wal_flip_bytes": [
+     7634392
+    ]
+   },
+   null
+  ],
+  [
+   "cluster",
+   4,
+   "AB",
+   "B",
+   {
+    "first_seen": [
+     31.5215
+    ],
+    "first": [
+     84.48509999999999,
+     61.180400000000006,
+     59.932399999999994
+    ],
+    "deep": [
+     70.0153,
+     57.265299999999996,
+     66.43830000000001
+    ],
+    "walk": [
+     9482.612,
+     9990.7814,
+     9313.4645
+    ],
+    "snapshot": [
+     15427.852700000001,
+     13930.187,
+     16775.429200000002
+    ],
+    "control": [
+     88.7166,
+     75.66829999999999,
+     83.4758
+    ],
+    "insert": [
+     1558.8347,
+     791.4662,
+     1581.3235
+    ],
+    "update": [
+     2703.8191,
+     1168.8386,
+     1906.8757
+    ],
+    "flip": [
+     1272.5954,
+     1371.7983,
+     1394.8807
+    ],
+    "db_bytes": [
+     143278080
+    ],
+    "wal_bytes": [
+     10567832
+    ],
+    "wal_flip_bytes": [
+     13748472
+    ]
+   },
+   1357.9502
+  ],
+  [
+   "cluster",
+   5,
+   "AB",
+   "A",
+   {
+    "first_seen": [
+     589.7917
+    ],
+    "first": [
+     372.7328,
+     881.2022000000001,
+     924.3633
+    ],
+    "deep": [
+     601.7816,
+     559.4281,
+     502.7018
+    ],
+    "walk": [
+     61946.1075,
+     71734.9181,
+     75767.9054
+    ],
+    "snapshot": [
+     11627.3976,
+     12081.008300000001,
+     13605.3428
+    ],
+    "control": [
+     89.2758,
+     44.8352,
+     80.6022
+    ],
+    "insert": [
+     1109.2993,
+     1577.81,
+     591.4235
+    ],
+    "update": [
+     1456.9855,
+     1270.7984999999999,
+     1103.8367
+    ],
+    "flip": [
+     111.4913,
+     2063.0211,
+     457.3229
+    ],
+    "db_bytes": [
+     136642560
+    ],
+    "wal_bytes": [
+     7725032
+    ],
+    "wal_flip_bytes": [
+     7634392
+    ]
+   },
+   null
+  ],
+  [
+   "cluster",
+   5,
+   "AB",
+   "B",
+   {
+    "first_seen": [
+     83.783
+    ],
+    "first": [
+     124.1222,
+     64.05760000000001,
+     65.39699999999999
+    ],
+    "deep": [
+     57.780499999999996,
+     57.1823,
+     77.1486
+    ],
+    "walk": [
+     8387.2405,
+     8812.9416,
+     8792.7511
+    ],
+    "snapshot": [
+     15677.7152,
+     13850.8581,
+     14340.8426
+    ],
+    "control": [
+     81.74090000000001,
+     84.4715,
+     111.20389999999999
+    ],
+    "insert": [
+     1531.0299,
+     1583.5758,
+     1062.9958
+    ],
+    "update": [
+     2644.6173000000003,
+     1845.6358000000002,
+     1433.9429
+    ],
+    "flip": [
+     1574.7374,
+     1065.0648,
+     1144.6053
+    ],
+    "db_bytes": [
+     143278080
+    ],
+    "wal_bytes": [
+     10567832
+    ],
+    "wal_flip_bytes": [
+     13748472
+    ]
+   },
+   1547.6423000000002
+  ],
+  [
+   "cluster",
+   6,
+   "BA",
+   "B",
+   {
+    "first_seen": [
+     64.5346
+    ],
+    "first": [
+     65.5505,
+     75.0012,
+     77.9633
+    ],
+    "deep": [
+     60.669000000000004,
+     73.6363,
+     26.9884
+    ],
+    "walk": [
+     8985.959700000001,
+     10177.6939,
+     7290.2268
+    ],
+    "snapshot": [
+     14805.3456,
+     13086.9953,
+     12274.0498
+    ],
+    "control": [
+     87.42410000000001,
+     92.2179,
+     102.30160000000001
+    ],
+    "insert": [
+     1423.2504000000001,
+     634.9379,
+     691.2696000000001
+    ],
+    "update": [
+     2056.5554,
+     1424.3739,
+     1431.1043
+    ],
+    "flip": [
+     1228.0180999999998,
+     963.3746,
+     1320.8272000000002
+    ],
+    "db_bytes": [
+     143278080
+    ],
+    "wal_bytes": [
+     10567832
+    ],
+    "wal_flip_bytes": [
+     13748472
+    ]
+   },
+   1582.7297
+  ],
+  [
+   "cluster",
+   6,
+   "BA",
+   "A",
+   {
+    "first_seen": [
+     650.9485000000001
+    ],
+    "first": [
+     711.8409999999999,
+     739.8755,
+     848.5208
+    ],
+    "deep": [
+     682.311,
+     508.3042,
+     582.7002
+    ],
+    "walk": [
+     75905.2601,
+     80303.3433,
+     87781.4534
+    ],
+    "snapshot": [
+     11416.1459,
+     11847.650699999998,
+     13695.125
+    ],
+    "control": [
+     65.3479,
+     76.7717,
+     49.2144
+    ],
+    "insert": [
+     1066.2799,
+     845.7738999999999,
+     1131.2011
+    ],
+    "update": [
+     907.3226,
+     1427.3379,
+     1208.5089
+    ],
+    "flip": [
+     622.0365,
+     299.86030000000005,
+     1159.4984
+    ],
+    "db_bytes": [
+     136642560
+    ],
+    "wal_bytes": [
+     7725032
+    ],
+    "wal_flip_bytes": [
+     7634392
+    ]
+   },
+   null
+  ]
+ ]
+}
