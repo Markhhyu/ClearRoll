@@ -299,6 +299,9 @@ export function verifyRun(report, outputs, options = {}) {
   ) {
     errors.push(`CLEARROLL_ORT_OPT_LEVEL overrides BASIC: ${env.CLEARROLL_ORT_OPT_LEVEL}`);
   }
+  if (options.expectedArm && report.arm !== options.expectedArm) {
+    errors.push(`arm mismatch: report.arm=${report.arm}, expected ${options.expectedArm}`);
+  }
   if (expectedArm === 'A') {
     if (report.configOverride === true) {
       errors.push('Arm A must use production policy with configOverride === false');
@@ -819,54 +822,153 @@ if (import.meta.main) {
     const i = args.indexOf(flag);
     return i >= 0 && i + 1 < args.length ? args[i + 1] : null;
   };
+  const usage = () => {
+    console.error(
+      'Usage: node run_oracle.mjs --run-dir <data-dir> --pins <pins.json> --arm A|B|A24 [--mode measure|reference] [--report-file joined.json]',
+    );
+    console.error(
+      '   or: node run_oracle.mjs --compare-a <data-dir-A> --compare-b <data-dir-B> --pins <pins.json> [--arm-a A|A24] [--arm-b B] [--mode measure|reference] [--report-file joined.json]',
+    );
+  };
+  const loadPinsStrict = (pinsPath) => {
+    if (!pinsPath) {
+      throw new Error('missing required --pins <pins.json>');
+    }
+    const parsed = JSON.parse(readFileSync(resolve(pinsPath), 'utf8'));
+    if (!parsed || typeof parsed !== 'object') {
+      throw new Error('pins.json must be a JSON object');
+    }
+    if (!SHA256_RE.test(parsed.ortDllSha256 ?? '') || !SHA256_RE.test(parsed.modelSha256 ?? '')) {
+      throw new Error('pins.json must contain valid 64-hex ortDllSha256 and modelSha256');
+    }
+    return parsed;
+  };
+  const loadReportFile = (dir, reportFile) => {
+    const target = join(dir, reportFile);
+    return JSON.parse(readFileSync(target, 'utf8'));
+  };
+
   const runDir = getArg('--run-dir');
   const compareA = getArg('--compare-a');
   const compareB = getArg('--compare-b');
   const pinsPath = getArg('--pins');
-  const expectedArm = getArg('--arm');
+  const reportFile = getArg('--report-file') ?? 'joined.json';
   const expectedMode = getArg('--mode') ?? 'measure';
-  const pins = pinsPath ? JSON.parse(readFileSync(resolve(pinsPath), 'utf8')) : {};
 
-  if (runDir) {
-    const absDir = resolve(runDir);
-    const report = JSON.parse(readFileSync(join(absDir, 'report.json'), 'utf8'));
-    const outputs = loadRunOutputsFromDir(absDir, (report.order ?? '').length);
-    const res = verifyRun(report, outputs, { pins, expectedArm, expectedMode });
-    const out = {
-      ok: res.ok,
-      errors: res.errors,
-      warnings: res.warnings,
-      summary: res.summary
-        ? { ...res.summary, representatives: [...res.summary.representatives.keys()] }
-        : null,
-    };
-    console.log(JSON.stringify(out, null, 2));
-    if (!res.ok) process.exitCode = 1;
+  if (expectedMode !== 'measure' && expectedMode !== 'reference') {
+    console.error(`invalid --mode '${expectedMode}': expected measure or reference`);
+    usage();
+    process.exitCode = 2;
+  } else if (runDir) {
+    const expectedArm = getArg('--arm');
+    if (expectedArm !== 'A' && expectedArm !== 'B' && expectedArm !== 'A24') {
+      console.error(`missing or invalid --arm '${expectedArm ?? ''}': expected A, B, or A24`);
+      usage();
+      process.exitCode = 2;
+    } else {
+      let pins;
+      try {
+        pins = loadPinsStrict(pinsPath);
+      } catch (err) {
+        console.error(err.message);
+        usage();
+        process.exitCode = 2;
+      }
+      if (pins) {
+        try {
+          const absDir = resolve(runDir);
+          const report = loadReportFile(absDir, reportFile);
+          const outputs = loadRunOutputsFromDir(absDir, (report.order ?? '').length);
+          const res = verifyRun(report, outputs, { pins, expectedArm, expectedMode });
+          const out = {
+            ok: res.ok,
+            reportFile,
+            expectedArm,
+            expectedMode,
+            errors: res.errors,
+            warnings: res.warnings,
+            summary: res.summary
+              ? { ...res.summary, representatives: [...res.summary.representatives.keys()] }
+              : null,
+          };
+          console.log(JSON.stringify(out, null, 2));
+          if (!res.ok) process.exitCode = 1;
+        } catch (err) {
+          console.log(JSON.stringify({ ok: false, reportFile, errors: [err.message] }, null, 2));
+          process.exitCode = 1;
+        }
+      }
+    }
   } else if (compareA && compareB) {
-    const dirA = resolve(compareA);
-    const dirB = resolve(compareB);
-    const repA = JSON.parse(readFileSync(join(dirA, 'report.json'), 'utf8'));
-    const repB = JSON.parse(readFileSync(join(dirB, 'report.json'), 'utf8'));
-    const resA = verifyRun(repA, loadRunOutputsFromDir(dirA, (repA.order ?? '').length), {
-      pins,
-      expectedArm: repA.arm ?? 'A',
-      expectedMode: repA.mode ?? 'measure',
-    });
-    const resB = verifyRun(repB, loadRunOutputsFromDir(dirB, (repB.order ?? '').length), {
-      pins,
-      expectedArm: repB.arm ?? 'B',
-      expectedMode: repB.mode ?? 'measure',
-    });
-    const parity =
-      resA.ok && resB.ok
-        ? verifyCrossArmParity(resA.summary.representatives, resB.summary.representatives)
-        : { ok: false, errors: ['skipped parity due to invalid run'], metrics: {} };
-    const ok = resA.ok && resB.ok && parity.ok;
-    console.log(JSON.stringify({ ok, errorsA: resA.errors, errorsB: resB.errors, parity }, null, 2));
-    if (!ok) process.exitCode = 1;
+    const expectedArmA = getArg('--arm-a') ?? 'A';
+    const expectedArmB = getArg('--arm-b') ?? 'B';
+    if (
+      (expectedArmA !== 'A' && expectedArmA !== 'A24') ||
+      expectedArmB !== 'B'
+    ) {
+      console.error(`invalid pair arms (--arm-a=${expectedArmA}, --arm-b=${expectedArmB})`);
+      usage();
+      process.exitCode = 2;
+    } else {
+      let pins;
+      try {
+        pins = loadPinsStrict(pinsPath);
+      } catch (err) {
+        console.error(err.message);
+        usage();
+        process.exitCode = 2;
+      }
+      if (pins) {
+        try {
+          const dirA = resolve(compareA);
+          const dirB = resolve(compareB);
+          const repA = loadReportFile(dirA, reportFile);
+          const repB = loadReportFile(dirB, reportFile);
+          const resA = verifyRun(repA, loadRunOutputsFromDir(dirA, (repA.order ?? '').length), {
+            pins,
+            expectedArm: expectedArmA,
+            expectedMode,
+          });
+          const resB = verifyRun(repB, loadRunOutputsFromDir(dirB, (repB.order ?? '').length), {
+            pins,
+            expectedArm: expectedArmB,
+            expectedMode,
+          });
+          const pairErrors = [];
+          if (repA.order !== repB.order) {
+            pairErrors.push(`pair order mismatch: armA='${repA.order}', armB='${repB.order}'`);
+          }
+          const parity =
+            resA.ok && resB.ok && pairErrors.length === 0
+              ? verifyCrossArmParity(resA.summary.representatives, resB.summary.representatives)
+              : { ok: false, errors: ['skipped parity due to invalid run or pair mismatch'], metrics: {} };
+          const ok = resA.ok && resB.ok && pairErrors.length === 0 && parity.ok;
+          console.log(
+            JSON.stringify(
+              {
+                ok,
+                reportFile,
+                expectedArmA,
+                expectedArmB,
+                expectedMode,
+                errorsA: resA.errors,
+                errorsB: resB.errors,
+                pairErrors,
+                parity,
+              },
+              null,
+              2,
+            ),
+          );
+          if (!ok) process.exitCode = 1;
+        } catch (err) {
+          console.log(JSON.stringify({ ok: false, reportFile, errors: [err.message] }, null, 2));
+          process.exitCode = 1;
+        }
+      }
+    }
   } else {
-    console.error('Usage: node run_oracle.mjs --run-dir <dir> [--pins <pins.json>] [--arm A|B|A24] [--mode measure|reference]');
-    console.error('   or: node run_oracle.mjs --compare-a <dirA> --compare-b <dirB> [--pins <pins.json>]');
+    usage();
     process.exitCode = 2;
   }
 }
