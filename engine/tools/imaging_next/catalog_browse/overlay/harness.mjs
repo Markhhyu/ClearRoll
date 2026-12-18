@@ -594,9 +594,12 @@ export async function createBrowseRuntime(options = {}) {
       port = next;
       runtime.port = next;
     },
+    createPort() {
+      return sqliteModule.createSqliteCatalogPort();
+    },
     wrapPort(overrides) {
       const base = port;
-      port = {
+      const wrapper = {
         supportsNativeQuery: () => base.supportsNativeQuery?.(),
         agentRevision: (...a) => base.agentRevision(...a),
         query: (...a) => base.query(...a),
@@ -609,6 +612,17 @@ export async function createBrowseRuntime(options = {}) {
         thumbRemove: (...a) => base.thumbRemove(...a),
         ...overrides,
       };
+      const identity = Object.getOwnPropertyDescriptor(
+        base,
+        Symbol.for('clearroll.crBrowse.portIdentity'),
+      );
+      if (identity) {
+        Object.defineProperty(wrapper, Symbol.for('clearroll.crBrowse.portIdentity'), {
+          value: identity.value,
+          enumerable: false,
+        });
+      }
+      port = wrapper;
       runtime.port = port;
       return port;
     },

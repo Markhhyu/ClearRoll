@@ -57,7 +57,9 @@ B 仅在同时满足以下条件时跳过本次 `port.query`：
 
 **任何成功写入都会使证明失效**：增量 `upsertEntries`/`deleteEntries` 或全量 `save` 成功后清空 `snapshotComplete/persistedRef/completeProof/lineage`，不新建 `save`/`evolved` 证明；因此完整 `load` 之后的 `setFlag` 持久化、全量保存（含 upsert 失败后的全量回退）都必须让 B 走原生查询，直到下一次完整 `load()` 返回新快照对象（例如 `bootLibrary` 或 `refreshAgentProjects` 完整重载）才重新允许跳过。
 
-以下情况均不跳过而保留原守卫/原 500 分页查询：未保存乐观修改、`Agent changed the library` 冲突回滚、已保存新对象、快照证明异常（页/游标/revision/计数/重复路径等，原加载与 A 行为不变但 B 禁用）、重载失败或页版本变化、legacy JSON 迁移、外部注入对象、`supportsNativeQuery() === false`、无匹配原生筛选、缺失集合、smart/keyword/search 等。
+**冲突与端口绑定**：`saveError` 收到 `Agent changed the library` 时，无论当前 `store().catalog` 是否仍等于该次失败保存的 catalog（例如延迟的 C1 保存失败、当前已回到 C0），都立即作废旧证明（`conflictStale=true` 且清空快照/持久化绑定），原产品回滚 `set({catalog: persistedCatalog, ...})` 仍只在其原守卫成立时执行。证明同时绑定产生它的真实 `catalogPort`：`createSqliteCatalogPort()` 在端口对象上定义非枚举 `Symbol.for('clearroll.crBrowse.portIdentity')` 身份 token，并记录其 `supportsNativeQuery` 函数引用；B 及 `loadProof/state.portBound` 要求当前 active `catalogPort()` 的 token 相同（或透传的 `supportsNativeQuery` 为同一函数），否则作废旧证明并以 `active-port-changed` 走原生查询。模拟适配器的透明包装需将非枚举 symbol 身份透传到包装对象（自测 `wrapPort` 已透传）。
+
+以下情况均不跳过而保留原守卫/原 500 分页查询：未保存乐观修改、`Agent changed the library` 冲突（含延迟/已回滚情形）、已保存新对象、active `catalogPort` 被替换、快照证明异常（页/游标/revision/计数/重复路径等，原加载与 A 行为不变但 B 禁用）、重载失败或页版本变化、legacy JSON 迁移、外部注入对象、`supportsNativeQuery() === false`、无匹配原生筛选、缺失集合、smart/keyword/search 等。
 
 注意：`reload 失败` 会按真实 `sqliteCatalog.load()` 语义重置 `sqliteReady=false`、清空完整证明；此时原守卫按 `supportsNativeQuery()===false` 早退。若外部强制 `supportsNativeQuery()===true`，B 仍因无完整证明回到原生查询。
 
@@ -71,10 +73,10 @@ node --test --test-isolation=none engine/tools/imaging_next/catalog_browse/overl
 
 `--test-isolation=none` 在受限 shell 中避免子进程 spawn 限制；普通终端也可直接 `node --test engine/tools/imaging_next/catalog_browse/overlay/overlay.test.mjs`。
 
-覆盖（17 项）：
+覆盖（19 项）：
 
 - 变换纯函数性、非目标不变、三个目标锚点/哈希漂移抛错、换行保留、TS/TSX 转译。
 - 真实变换后的 `sqliteCatalog.ts` + `state/library.ts` + `LibraryView.tsx` 在进程内模拟 IPC（含 snapshot 多页 1000、query 500 分页、延迟/失败/重复游标/写失败/冲突注入）下的行为。
-- 完整/不完整快照、页终止/版本/行数证明与变异异常（非满非末页、超限/幻影页、末页缺显式 null、游标后空末页、无效 revision、跨页 revision 变化、重复路径丢失、非法游标原样抛错）、legacy 迁移、重载失败、外部注入快照、A→B→A、迟到响应与原始 `gen`/页号、未保存编辑、冲突回滚与恢复、增量/全量保存后证明失效且必须原生查询、无查询保护、页边界 0/499/500/501/1001、选择/范围/导出交接一致、`inFlight` 与 `settled` 排空、React 列表提交去重与 `gen`、事件字段与 `clear()`。
+- 完整/不完整快照、页终止/版本/行数证明与变异异常（非满非末页、超限/幻影页、末页缺显式 null、游标后空末页、无效 revision、跨页 revision 变化、重复路径丢失、非法游标原样抛错）、legacy 迁移、重载失败、外部注入快照、A→B→A、迟到响应与原始 `gen`/页号、未保存编辑、冲突回滚与恢复、延迟 C1/当前 C0 冲突作废旧证明、增量/全量保存后证明失效且必须原生查询、透明包装端口透传与替换 active `catalogPort` 后旧证明失效/新端口完整重载恢复、无查询保护、页边界 0/499/500/501/1001、选择/范围/导出交接一致、`inFlight` 与 `settled` 排空、React 列表提交去重与 `gen`、事件字段与 `clear()`。
 
 自测只覆盖研究接线与模拟 IPC，不代表真实 Tauri/Windows、Vite 构建产物、外部 CDP 计时或 R1 oracle 的完整验收；这些由主控在隔离研究副本执行。

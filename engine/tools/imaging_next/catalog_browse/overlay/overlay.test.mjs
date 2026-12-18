@@ -159,6 +159,9 @@ test('transform: anchored pure text transform, non-target identity, drift throws
   assert.match(viewOut, /entries: entries\.length/);
   assert.match(viewOut, /first: entries\[0\]\?\.path \?\? null/);
   assert.match(viewOut, /if \(__crReg\.lastCommitEntries === entries\) return;/);
+  assert.match(sqliteOut, /clearroll\.crBrowse\.portIdentity/);
+  assert.match(libraryOut, /__crInvalidateLibraryProof/);
+  assert.match(libraryOut, /active-port-changed/);
 
   // EOL style is preserved (library.ts is CRLF, sqliteCatalog.ts is LF).
   const sqliteCrlf = transform('src/adapters/catalog/sqliteCatalog.ts', sqliteSource.replace(/\n/g, '\r\n'));
@@ -1136,6 +1139,125 @@ test('inFlight and settled drain values under concurrent deferred query; events 
   for (const event of runtime.api().events) {
     assert.ok('seq' in event && 't' in event && 'type' in event && 'gen' in event && 'arm' in event);
   }
+});
+
+test('Agent conflict invalidates proof even when catalog no longer matches the failed save (delayed C1, current C0)', async () => {
+  const doc = catalogOf([
+    entry('/f3/a.ARW', { flag: 'pick' }),
+    entry('/f3/b.ARW', { flag: 'none' }),
+  ]);
+  const runtime = await bootRuntime(clone(doc), { filters: { flag: 'pick' } });
+  const c0 = runtime.store.getState().catalog;
+  const p0 = runtime.store.getState().persistedCatalog;
+  runtime.setArm('B');
+  runtime.db.resetQueryCounter();
+  await runtime.refresh();
+  assert.equal(runtime.db.queryCallCount, 0);
+  assert.equal(eventsFor(runtime, refreshGen(runtime)).find((event) => event.type === 'refresh').shortcut, true);
+
+  runtime.db.hooks.deferWrites = true;
+  const saving = runtime.library.setFlag('none', ['/f3/a.ARW']);
+  await flush(2);
+  assert.equal(runtime.db.hooks.pendingWrites.length, 1);
+  const c1 = runtime.store.getState().catalog;
+  assert.notEqual(c1, c0);
+  assert.notEqual(c1, p0);
+  // Current catalog returns to C0 before the delayed C1 save rejects.
+  runtime.store.setState({ catalog: c0, persistedCatalog: p0, browseResult: null });
+  runtime.db.hooks.failSaveAlways = new Error('Agent changed the library. Reload before saving.');
+  runtime.db.failWrite(0, new Error('Agent changed the library. Reload before saving.'));
+  runtime.db.hooks.deferWrites = false;
+  await saving;
+  runtime.db.hooks.failSaveAlways = null;
+  assert.equal(runtime.store.getState().catalog, c0, 'product rollback guard remains limited to current catalog');
+  assert.equal(runtime.store.getState().persistedCatalog, p0);
+  assert.equal(runtime.api().state.conflictStale, true);
+  assert.equal(runtime.api().loadProof.complete, false);
+  assert.equal(runtime.api().loadProof.bound, false);
+  assert.equal(runtime.api().loadProof.lineage, null);
+  assert.equal(runtime.api().state.snapshotComplete, false);
+
+  runtime.setArm('B');
+  runtime.db.resetQueryCounter();
+  await runtime.refresh();
+  assert.equal(runtime.db.queryCallCount, 1, 'B must not reuse the invalidated C0 proof');
+  const gen = refreshGen(runtime);
+  const refresh = eventsFor(runtime, gen).find((event) => event.type === 'refresh');
+  assert.deepEqual(
+    { eligible: refresh.eligible, shortcut: refresh.shortcut, blocked: refresh.shortcutBlocked },
+    { eligible: true, shortcut: false, blocked: 'conflict-stale' },
+  );
+  assert.equal(eventsFor(runtime, gen).find((event) => event.type === 'applied').mode, 'native');
+});
+
+test('active catalogPort is bound into proof: transparent wrapper passes through, replacement invalidates', async () => {
+  const entries = Array.from({ length: 5 }, (_, index) => entry(
+    `/port/p${index}.ARW`,
+    { flag: 'pick' },
+  ));
+  const runtime = await bootRuntime(catalogOf(entries), { filters: { flag: 'pick' } });
+  const pathsBefore = runtime.visible();
+  runtime.setArm('B');
+  runtime.db.resetQueryCounter();
+  await runtime.refresh();
+  assert.equal(runtime.db.queryCallCount, 0);
+  assert.equal(runtime.api().loadProof.complete, true);
+  assert.equal(runtime.api().loadProof.portBound, true);
+
+  // Transparent adapter wrapper must pass the non-enumerable identity through.
+  runtime.wrapPort({});
+  assert.equal(runtime.api().loadProof.complete, true);
+  assert.equal(runtime.api().state.portBound, true);
+  runtime.db.resetQueryCounter();
+  await runtime.refresh();
+  assert.equal(runtime.db.queryCallCount, 0);
+  assert.equal(eventsFor(runtime, refreshGen(runtime)).find((event) => event.type === 'refresh').shortcut, true);
+
+  // An untagged replacement port with the same delegated methods cannot reuse the old proof.
+  const base = runtime.port;
+  const replacement = {
+    supportsNativeQuery: () => true,
+    agentRevision: (...args) => base.agentRevision(...args),
+    query: (...args) => base.query(...args),
+    load: (...args) => base.load(...args),
+    save: (...args) => base.save(...args),
+    upsertEntries: (...args) => base.upsertEntries(...args),
+    deleteEntries: (...args) => base.deleteEntries(...args),
+    thumbSave: (...args) => base.thumbSave(...args),
+    thumbRead: (...args) => base.thumbRead(...args),
+    thumbRemove: (...args) => base.thumbRemove(...args),
+  };
+  runtime.setPort(replacement);
+  assert.equal(runtime.api().loadProof.complete, false);
+  assert.equal(runtime.api().loadProof.bound, false);
+  assert.equal(runtime.api().loadProof.portBound, false);
+  assert.equal(runtime.api().state.snapshotComplete, false);
+  assert.equal(runtime.api().state.portBound, false);
+  runtime.db.resetQueryCounter();
+  await runtime.refresh();
+  assert.equal(runtime.db.queryCallCount, 1);
+  const changedGen = refreshGen(runtime);
+  const changedRefresh = eventsFor(runtime, changedGen).find((event) => event.type === 'refresh');
+  assert.deepEqual(
+    { eligible: changedRefresh.eligible, shortcut: changedRefresh.shortcut, blocked: changedRefresh.shortcutBlocked },
+    { eligible: true, shortcut: false, blocked: 'active-port-changed' },
+  );
+  assert.equal(eventsFor(runtime, changedGen).find((event) => event.type === 'applied').mode, 'native');
+  assert.deepEqual(runtime.visible(), pathsBefore);
+
+  // A fresh real port must complete a new full load before B can skip again.
+  runtime.setPort(runtime.createPort());
+  runtime.db.externalAgentWrite((current) => current);
+  await runtime.refreshAgentProjects();
+  assert.equal(runtime.api().loadProof.complete, true);
+  assert.equal(runtime.api().loadProof.portBound, true);
+  assert.equal(runtime.api().loadProof.lineage, 'load');
+  runtime.setArm('B');
+  runtime.db.resetQueryCounter();
+  await runtime.refresh();
+  assert.equal(runtime.db.queryCallCount, 0);
+  assert.equal(eventsFor(runtime, refreshGen(runtime)).find((event) => event.type === 'refresh').shortcut, true);
+  assert.deepEqual(runtime.visible(), pathsBefore);
 });
 
 test('React list commit event: total/first recorded only when the entries array reference changes', async () => {

@@ -35,6 +35,7 @@ type __CrAdapter = {
   inTauri: boolean; sqliteReady: boolean; snapshotComplete: boolean; persistedRef: object | null;
   conflictStale: boolean; latestLoad: __CrProof | null; completeProof: __CrProof | null;
   lineage: string | null; queryAdapter: string | null; queryCount: number;
+  portIdentity: object | null; portSupportsNative: unknown;
 };
 type __CrReg = {
   seq: number; events: Record<string, unknown>[]; commits: Record<string, unknown>[];
@@ -61,6 +62,8 @@ const __crReg = (__crHost[__crKey] ??= {
     lineage: null,
     queryAdapter: null,
     queryCount: 0,
+    portIdentity: null,
+    portSupportsNative: null,
   },
   currentGen: 0,
   currentArm: 'A',
@@ -328,6 +331,8 @@ const SQLITE_LOAD = () => `    async load() {
             __crReg.adapter.persistedRef = decoded;
             __crReg.adapter.conflictStale = false;
             __crReg.adapter.lineage = 'load';
+            __crReg.adapter.portIdentity = __crPortToken;
+            __crReg.adapter.portSupportsNative = __crSupportsNativeQuery;
           } else {
             __crInvalidateSnapshotProof();
             __crReg.adapter.conflictStale = false;
@@ -362,6 +367,8 @@ function __crInvalidateSnapshotProof(): void {
   __crReg.adapter.persistedRef = null;
   __crReg.adapter.completeProof = null;
   __crReg.adapter.lineage = null;
+  __crReg.adapter.portIdentity = null;
+  __crReg.adapter.portSupportsNative = null;
 }
 `;
 
@@ -397,6 +404,38 @@ const SQLITE_SAVE = () => `    async save(catalog: Catalog) {
 const LIBRARY_HELPERS = `
 let __crRefreshInFlight = 0;
 let __crQueryInFlight = 0;
+const __crPortSymbol = Symbol.for('clearroll.crBrowse.portIdentity');
+function __crPortTokenOf(port: unknown): object | null {
+  if (!port || (typeof port !== 'object' && typeof port !== 'function')) return null;
+  const token = (port as unknown as Record<PropertyKey, unknown>)[__crPortSymbol];
+  return token && typeof token === 'object' ? token as object : null;
+}
+function __crPortMatchesProof(): boolean {
+  const ad = __crReg.adapter;
+  if (ad.portIdentity === null) return false;
+  const port = catalogPort();
+  const token = __crPortTokenOf(port);
+  if (token !== null && token === ad.portIdentity) return true;
+  return typeof ad.portSupportsNative === 'function' &&
+    port.supportsNativeQuery === (ad.portSupportsNative as () => boolean);
+}
+function __crProofBound(catalog: Catalog): boolean {
+  const ad = __crReg.adapter;
+  return ad.snapshotComplete === true && ad.conflictStale !== true &&
+    ad.persistedRef === catalog && ad.sqliteReady === true && __crPortMatchesProof();
+}
+function __crInvalidateLibraryProof(): void {
+  __crReg.adapter.conflictStale = true;
+  __crInvalidateProofForPort();
+}
+function __crInvalidateProofForPort(): void {
+  __crReg.adapter.snapshotComplete = false;
+  __crReg.adapter.persistedRef = null;
+  __crReg.adapter.completeProof = null;
+  __crReg.adapter.portIdentity = null;
+  __crReg.adapter.portSupportsNative = null;
+  __crReg.adapter.lineage = null;
+}
 `;
 
 const LIBRARY_REFRESH = `export async function refreshCatalogBrowse(): Promise<void> {
@@ -409,6 +448,11 @@ const LIBRARY_REFRESH = `export async function refreshCatalogBrowse(): Promise<v
   try {
     const { catalog, filters, open, persistedCatalog, browseResult } = store();
     const port = catalogPort();
+    let __crPortMismatch = false;
+    if (__crReg.adapter.portIdentity !== null && !__crPortMatchesProof()) {
+      __crPortMismatch = true;
+      __crInvalidateProofForPort();
+    }
     const { folder, ratingMin, collectionId, flag, label, editedOnly, lens, iso, filmStock } = filters;
     const hasFlag = flag !== 'all';
     const hasLabel = label !== 'all';
@@ -431,15 +475,20 @@ const LIBRARY_REFRESH = `export async function refreshCatalogBrowse(): Promise<v
     let __crShortcutBlocked: string | null = null;
     if (__crEligible && __crArm === 'B') {
       const __crAd = __crReg.adapter;
-      if (__crAd.snapshotComplete === true && __crAd.conflictStale !== true && __crAd.persistedRef === catalog && __crAd.sqliteReady === true) {
+      if (__crAd.snapshotComplete === true && __crAd.conflictStale !== true &&
+          __crAd.persistedRef === catalog && __crAd.sqliteReady === true && __crPortMatchesProof()) {
         __crShortcut = true;
         __crSkip = 'arm-b-snapshot';
-      } else if (__crAd.snapshotComplete !== true || __crAd.sqliteReady !== true) {
-        __crShortcutBlocked = 'no-complete-snapshot';
       } else if (__crAd.conflictStale === true) {
         __crShortcutBlocked = 'conflict-stale';
+      } else if (__crPortMismatch) {
+        __crShortcutBlocked = 'active-port-changed';
+      } else if (__crAd.snapshotComplete !== true || __crAd.sqliteReady !== true) {
+        __crShortcutBlocked = 'no-complete-snapshot';
       } else if (__crAd.persistedRef !== catalog) {
         __crShortcutBlocked = 'snapshot-object-mismatch';
+      } else if (!__crPortMatchesProof()) {
+        __crShortcutBlocked = 'active-port-changed';
       } else {
         __crShortcutBlocked = 'not-persisted';
       }
@@ -604,8 +653,7 @@ const __crBuildLoadProof = (): Record<string, unknown> => {
   const currentTag = __crTag(state.catalog);
   const base = ad.completeProof;
   const latest = ad.latestLoad;
-  const bound = ad.snapshotComplete === true && ad.conflictStale !== true &&
-    ad.persistedRef === state.catalog && ad.sqliteReady === true;
+  const bound = __crProofBound(state.catalog);
   const stats = __crCloneProof((bound && base ? base : latest) ?? base);
   return {
     ...(stats ?? {
@@ -620,6 +668,7 @@ const __crBuildLoadProof = (): Record<string, unknown> => {
     bound,
     persisted: bound && state.catalog === state.persistedCatalog,
     persistedRefMatch: ad.persistedRef === state.catalog,
+    portBound: __crPortMatchesProof(),
     lineage: bound ? ad.lineage : null,
     conflictStale: ad.conflictStale,
     snapshotComplete: ad.snapshotComplete,
@@ -635,8 +684,7 @@ const __crBuildState = (): Record<string, unknown> => {
   const state = store();
   const ad = __crReg.adapter;
   const port = catalogPort();
-  const bound = ad.snapshotComplete === true && ad.conflictStale !== true &&
-    ad.persistedRef === state.catalog && ad.sqliteReady === true;
+  const bound = __crProofBound(state.catalog);
   return {
     t: __crNow(),
     arm: __crReadArm(),
@@ -663,8 +711,9 @@ const __crBuildState = (): Record<string, unknown> => {
     snapshotComplete: bound,
     snapshotBound: ad.persistedRef === state.catalog,
     persistedRefMatch: ad.persistedRef === state.catalog,
+    portBound: __crPortMatchesProof(),
     conflictStale: ad.conflictStale,
-    lineage: ad.lineage,
+    lineage: bound ? ad.lineage : null,
     sqliteReady: ad.sqliteReady,
     inTauri: ad.inTauri,
     supportsNative: !!port.supportsNativeQuery?.(),
@@ -749,6 +798,39 @@ function transformSqlite(text) {
     "import { createPlatformCatalogPort, type CatalogPage, type CatalogPort } from '../../ports/catalog';\n"
       + REGISTRY + SQLITE_HELPERS,
   );
+  out = replaceOnce(
+    out,
+    'src/adapters/catalog/sqliteCatalog.ts',
+    '  let sqliteReady = false;\n  return {\n',
+    '  let sqliteReady = false;\n  const __crPortToken = {};\n'
+      + '  const __crSupportsNativeQuery = () => inTauri() && sqliteReady;\n'
+      + '  const __crPort: CatalogPort = {\n',
+  );
+  out = replaceOnce(
+    out,
+    'src/adapters/catalog/sqliteCatalog.ts',
+    '    supportsNativeQuery: () => inTauri() && sqliteReady,\n',
+    '    supportsNativeQuery: __crSupportsNativeQuery,\n',
+  );
+  out = replaceOnce(
+    out,
+    'src/adapters/catalog/sqliteCatalog.ts',
+    '    thumbSave: legacy.thumbSave,\n'
+      + '    thumbRead: legacy.thumbRead,\n'
+      + '    thumbRemove: legacy.thumbRemove,\n'
+      + '  };\n'
+      + '}\n',
+    '    thumbSave: legacy.thumbSave,\n'
+      + '    thumbRead: legacy.thumbRead,\n'
+      + '    thumbRemove: legacy.thumbRemove,\n'
+      + '  };\n'
+      + "  Object.defineProperty(__crPort, Symbol.for('clearroll.crBrowse.portIdentity'), {\n"
+      + '    value: __crPortToken,\n'
+      + '    enumerable: false,\n'
+      + '  });\n'
+      + '  return __crPort;\n'
+      + '}\n',
+  );
   out = replaceRange(
     out,
     'src/adapters/catalog/sqliteCatalog.ts',
@@ -797,13 +879,10 @@ function transformLibrary(text) {
   out = replaceOnce(
     out,
     'src/state/library.ts',
-    "  if (message.includes('Agent changed the library') && store().catalog === catalog && persistedCatalog) {\n"
-      + '    set({ catalog: persistedCatalog, browseResult: null });\n'
-      + '  }\n',
-    "  if (message.includes('Agent changed the library') && store().catalog === catalog && persistedCatalog) {\n"
-      + '    __crReg.adapter.conflictStale = true;\n'
-      + '    set({ catalog: persistedCatalog, browseResult: null });\n'
-      + '  }\n',
+    '  const message = String(error);\n  const { persistedCatalog } = store();\n',
+    '  const message = String(error);\n'
+      + "  if (message.includes('Agent changed the library')) __crInvalidateLibraryProof();\n"
+      + '  const { persistedCatalog } = store();\n',
   );
   out = replaceRange(
     out,
