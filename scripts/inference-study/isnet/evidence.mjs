@@ -48,11 +48,11 @@ export function encode(batch) {
   function pack(run) {
     assert.deepEqual(pick(run, Object.keys(common)), common);
     const settings = {
-      env: pick(run.env, ['CLEARROLL_ORT_THREADS', 'SPEKTRALAB_ORT_THREADS', 'CLEARROLL_ORT_OPT_LEVEL']),
+      env: pick(run.env, ['CLEARROLL_ORT_THREADS', 'SPEKTRALAB_ORT_THREADS', 'CLEARROLL_ORT_OPT_LEVEL', 'CLEARROLL_ORT_EP']),
       runtime: pick(run.runtime, ['ortVersion', 'ortApiVersion', 'loadedFromOrtDir', 'ortDllSha256']),
       model: pick(run.model, ['name', 'bytes', 'isLfsPointer', 'sha256']),
       execution: pick(run.execution, ['epRequest', 'allowFallback', 'provider', 'fallbackUsed',
-        'vramBytes', 'freshSessionPerProcess']),
+        'vramBytes', 'vramMeasured', 'freshSessionPerProcess']),
       ...pick(run, ['build', 'effectiveIntraThreads', 'setters']),
     };
     arms[run.arm] ??= settings;

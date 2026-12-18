@@ -53,6 +53,8 @@ def sample(process):
 def run(exe, ort, model, inputs, output, order, mode, arm):
     contain()
     work = Path(output)
+    data = work / "data"
+    data.mkdir()
     env = os.environ.copy()
     for key in ("CLEARROLL_TEST_DATA_DIR", "APPDATA", "LOCALAPPDATA",
                 "WEBVIEW2_USER_DATA_FOLDER", "TEMP", "TMP"):
@@ -65,13 +67,14 @@ def run(exe, ort, model, inputs, output, order, mode, arm):
         env.pop(key, None)
     if env.get("CLEARROLL_ORT_OPT_LEVEL") not in (None, "", "basic"):
         raise RuntimeError("requires production BASIC")
+    env["CLEARROLL_ORT_EP"] = "cpu"
     if arm != "A":
         env["CLEARROLL_ORT_THREADS"] = {"A24": "24", "B": "12"}[arm]
     rows = []
     with (work / "native.log").open("xb") as log:
         started = time.time_ns() // 1_000_000
         begin = time.perf_counter()
-        child = subprocess.Popen([exe, ort, model, inputs, output, order, mode],
+        child = subprocess.Popen([exe, ort, model, inputs, str(data), order, mode],
                                  cwd=work, env=env, stdout=log, stderr=subprocess.STDOUT)
         try:
             prev = sample(child)

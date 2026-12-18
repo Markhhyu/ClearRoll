@@ -85,6 +85,30 @@ function analyze(pairs) {
   return Object.fromEntries(Object.entries(metrics).map(([name, fn]) => [name, describe(pairs, draws, fn)]));
 }
 
+// Per-position distributions each include one call from each independent pair.
+// Within-process CPU/wall is a utilization diagnostic, not the pool size.
+function positions(pairs, arm) {
+  const runs = pairs.map(p => p['arm' + arm]);
+  return runs[0].calls.map((_, i) => {
+    const rows = runs.map(r => r.calls[i]);
+    const stalls = runs.filter(({ calls }) =>
+      calls[i].runMs >= Math.max(1500, calls[1].runMs + calls[2].runMs));
+    const mhz = rows.map(c => c.load.mhz).filter(Number.isFinite);
+    return {
+      position: i + 1, stalls: stalls.length,
+      p50Run: median(rows.map(c => c.runMs)), p95Run: p95(rows.map(c => c.runMs)),
+      p50Full: median(rows.map(c => c.fullCallMs)), p95Full: p95(rows.map(c => c.fullCallMs)),
+      elapsedAtStart: median(rows.map(c => c.elapsedMs - c.fullCallMs)),
+      cpuMs: median(rows.map(c => c.cpuMs)),
+      cpuPerWall: median(rows.map(c => c.cpuMs / c.fullCallMs)),
+      peakObservedMiB: Math.max(...rows.map(c => c.workingSetBytes)) / 2 ** 20,
+      busyPct: median(rows.map(c => c.load.busy)),
+      residualPct: median(rows.map(c => c.load.busy - c.load.own)),
+      reportedMHz: mhz.length ? median(mhz) : null,
+    };
+  });
+}
+
 function validateEvidence(batch) {
   assert.deepEqual(batch.pins, pins);
   assert.match(batch.probe, /^[a-f0-9]{64}$/);
@@ -110,6 +134,13 @@ function validateEvidence(batch) {
     assert(Number.isFinite(r.startedAtMs) && r.startedAtMs >= end - 2, 'overlap or reordered');
     end = r.startedAtMs + r.timing.outerWallMs;
     assert.equal(r.runtime.loadedFromOrtDir, true);
+    assert.equal(r.env.CLEARROLL_ORT_EP, 'cpu');
+    assert.equal(r.execution.vramMeasured, false);
+    assert.equal(r.env.SPEKTRALAB_ORT_THREADS, r.inheritedEnv.SPEKTRALAB_ORT_THREADS);
+    if (expected === 'A') {
+      assert.equal(r.env.CLEARROLL_ORT_THREADS, r.inheritedEnv.CLEARROLL_ORT_THREADS);
+      assert.equal(r.effectiveIntraThreads, pre.threads[0]);
+    }
     assert.equal(r.configOverride, false);
     assert.equal(r.model.bytes, 178648008);
     assert.equal(r.model.name, 'isnet-general-use.onnx');
@@ -171,6 +202,7 @@ export function summarize(batch) {
   const summary = {
     verdict: independent.verdict, signal, protectedMetrics,
     aa: independent.aaSummary, metrics: result, stalls: independent.longStalls,
+    positions: { A: positions(batch.abPairs, 'A'), B: positions(batch.abPairs, 'B') },
     supplement: batch.supplement24vs12 ? analyze(batch.supplement24vs12) : null,
   };
   return JSON.parse(JSON.stringify(summary, (_, v) => typeof v === 'number' ? round(v) : v));

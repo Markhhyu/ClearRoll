@@ -103,11 +103,20 @@ function collect(exe, ort, root, smoke) {
     const os = read(join(dir, 'launch.json'));
     diagnose(os.samples);
     assert(os.outerWallMs <= 240000 && os.exitCode === 0 && os.cpuMs > 0);
-    const report = read(join(dir, 'report.json'));
+    const data = join(dir, 'data');
+    const report = read(join(data, 'report.json'));
     assert.equal(report.mode, mode);
-    if (mode === 'check') return { dir, report };
+    assert.equal(report.env.CLEARROLL_ORT_EP, 'cpu');
+    assert.equal(report.runtime.loadedFromOrtDir, true);
+    if (mode === 'check') {
+      assert(report.positiveOpen && report.positiveSettersOk && report.selfChecks.ok);
+      assert(report.cases.thread_setter_check.injected);
+      assert(report.cases.thread_setter_check.realOrtInvalidGraphEnumRejected);
+      return { dir: data, report };
+    }
     const { runtime, timing, calls } = report;
-    assert.equal(runtime.loadedFromOrtDir, true);
+    assert.equal(report.selfChecks.ok, true);
+    assert(report.processCpuMs > 0 && report.processCpuMs <= os.cpuMs + 1);
     assert.equal(report.model.bytes, 178648008);
     assert.equal(report.model.name, 'isnet-general-use.onnx');
     Object.assign(report, { arm, inheritedEnv, startedAtMs: os.startedAtMs,
@@ -120,8 +129,8 @@ function collect(exe, ort, root, smoke) {
       const [t, busy, own, , mhz, ac] = nearest;
       c.load = { t, busy, own, mhz, ac };
     }
-    write(join(dir, 'joined.json'), report);
-    const frames = loadRunOutputsFromDir(dir, order.length);
+    write(join(data, 'joined.json'), report);
+    const frames = loadRunOutputsFromDir(data, order.length);
     const result = checked(verifyRun(report, frames, {
       pins, expectedMode: mode, expectedArm: arm, expectedOrder: order,
     }));
