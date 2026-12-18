@@ -92,6 +92,70 @@ created as a draft prerelease and then published with `--prerelease` and
 
 ## History
 
+### v4.0.2 — 图库与 RAW 浏览 / Library and RAW browsing
+
+### 中文
+
+ClearRoll 4.0.2 将样片从“所有照片”中分开。修图后返回图库时，可以从刚才的位置继续选片。快速切换 RAW 时，画布和选中的照片保持一致。
+
+#### 体验优化
+
+##### &emsp;图库与选片
+
+- 从编辑页返回图库时，保留刚编辑的照片和网格滚动位置。 ([#313](https://github.com/Markhhyu/ClearRoll/pull/313))
+- 连续浏览 RAW 时，程序会取消过时的处理请求，复用已读取的数据，并按当前视野读取原尺寸细节。 ([#328](https://github.com/Markhhyu/ClearRoll/pull/328), [#331](https://github.com/Markhhyu/ClearRoll/pull/331))
+
+#### 问题修复
+
+##### &emsp;样片与照片管理
+
+- 样片不再出现在“所有照片”、普通文件夹和图库搜索结果中。从文件添加样片时，图库停留在原来的位置。移出样片库后，照片会回到“所有照片”，原文件和已有的拍摄素材分配不变。 ([#344](https://github.com/Markhhyu/ClearRoll/pull/344))
+
+##### &emsp;画布与窗口
+
+- 修复快速前后换片时，较早的预览或 1:1 细节可能覆盖当前照片的问题。 ([#328](https://github.com/Markhhyu/ClearRoll/pull/328), [#331](https://github.com/Markhhyu/ClearRoll/pull/331))
+- 修复 Windows 上每次重新启动后窗口可用高度可能减少一行菜单高度的问题。 ([#332](https://github.com/Markhhyu/ClearRoll/pull/332))
+
+#### 其他变更
+
+##### &emsp;构建与维护
+
+- 更新桌面端及 Tauri 依赖，统一使用 Node.js 26 运行持续集成，将最低 Rust 版本调整为 1.94。 ([#318](https://github.com/Markhhyu/ClearRoll/pull/318), [#327](https://github.com/Markhhyu/ClearRoll/pull/327), [#330](https://github.com/Markhhyu/ClearRoll/pull/330))
+- 调整双语发布说明的分类和标题缩进，方便按功能查找变更。 ([#311](https://github.com/Markhhyu/ClearRoll/pull/311), [#312](https://github.com/Markhhyu/ClearRoll/pull/312))
+- 更新开发协作指南，说明分支交付、合并后清理以及如何用 Orca 启动和恢复任务。 ([5d35a80](https://github.com/Markhhyu/ClearRoll/commit/5d35a801e86e279c2f185371f2fd177f8ea03ba5), [4b2249a](https://github.com/Markhhyu/ClearRoll/commit/4b2249a2256fc0403bd70c2ff2ece9b14a25acae), [dad5c80](https://github.com/Markhhyu/ClearRoll/commit/dad5c80edd358158ee534f68c749c5bae633515b), [58669c9](https://github.com/Markhhyu/ClearRoll/commit/58669c9537dcfe1a0959b0d37455d24cb7ad20c5), [c0f2c1d](https://github.com/Markhhyu/ClearRoll/commit/c0f2c1daf0f460d81049c4f5f837df0f1930f94a))
+- 同步 4.0.2 的应用版本、安装包版本和发布说明。 ([#347](https://github.com/Markhhyu/ClearRoll/pull/347))
+
+### English
+
+ClearRoll 4.0.2 keeps references separate from All Photographs. Return to your spot in the library after editing and keep the canvas on the selected RAW photo when switching quickly.
+
+#### Improvements
+
+##### &emsp;Library and selection
+
+- Returning from the editor restores the photo you just edited and your scroll position in the grid. ([#313](https://github.com/Markhhyu/ClearRoll/pull/313))
+- When browsing RAW files in succession, ClearRoll cancels outdated requests, reuses data it has already read and loads full-resolution detail for the visible area. ([#328](https://github.com/Markhhyu/ClearRoll/pull/328), [#331](https://github.com/Markhhyu/ClearRoll/pull/331))
+
+#### Bug fixes
+
+##### &emsp;References and photo management
+
+- References no longer appear in All Photographs, ordinary folders or library search results. Adding reference files keeps your place in the library. Removing a reference returns it to All Photographs and preserves the original file and existing shot assignments. ([#344](https://github.com/Markhhyu/ClearRoll/pull/344))
+
+##### &emsp;Canvas and window
+
+- Fixed older previews or 1:1 detail views replacing the selected photo when moving quickly back and forth. ([#328](https://github.com/Markhhyu/ClearRoll/pull/328), [#331](https://github.com/Markhhyu/ClearRoll/pull/331))
+- Fixed a Windows issue that could shrink the usable window height by one menu row on each restart. ([#332](https://github.com/Markhhyu/ClearRoll/pull/332))
+
+#### Other changes
+
+##### &emsp;Build and maintenance
+
+- Updated desktop and Tauri dependencies, standardized CI on Node.js 26 and raised the minimum Rust version to 1.94. ([#318](https://github.com/Markhhyu/ClearRoll/pull/318), [#327](https://github.com/Markhhyu/ClearRoll/pull/327), [#330](https://github.com/Markhhyu/ClearRoll/pull/330))
+- Grouped bilingual release notes by feature and indented headings to make changes easier to find. ([#311](https://github.com/Markhhyu/ClearRoll/pull/311), [#312](https://github.com/Markhhyu/ClearRoll/pull/312))
+- Updated contributor instructions for branch delivery, cleanup after merging, and starting or resuming work with Orca. ([5d35a80](https://github.com/Markhhyu/ClearRoll/commit/5d35a801e86e279c2f185371f2fd177f8ea03ba5), [4b2249a](https://github.com/Markhhyu/ClearRoll/commit/4b2249a2256fc0403bd70c2ff2ece9b14a25acae), [dad5c80](https://github.com/Markhhyu/ClearRoll/commit/dad5c80edd358158ee534f68c749c5bae633515b), [58669c9](https://github.com/Markhhyu/ClearRoll/commit/58669c9537dcfe1a0959b0d37455d24cb7ad20c5), [c0f2c1d](https://github.com/Markhhyu/ClearRoll/commit/c0f2c1daf0f460d81049c4f5f837df0f1930f94a))
+- Synchronized the app version, installer version and release notes for 4.0.2. ([#347](https://github.com/Markhhyu/ClearRoll/pull/347))
+
 ### v4.0.1 — 从选片到发布 / From selection to sharing
 
 ### 中文
