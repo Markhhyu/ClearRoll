@@ -48,6 +48,7 @@ cargo build --locked
 cargo test --locked
 cargo clippy --locked --all-targets -- -D warnings
 python -B test_study.py -v
+python -B native_isolation.py -v
 python -B study.py check
 Get-Content -Encoding utf8 pairs.json | python -B study.py replay
 ```
