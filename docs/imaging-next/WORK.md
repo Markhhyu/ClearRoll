@@ -22,6 +22,8 @@
 
 **6.5F · 完整图库的桌面 A/B。** `research/catalog-browse-ab-65f-80d7` 从 `2d0fa95` 开始，只回研究线。按[预登记](CATALOG-BROWSE.md)分工，DeepSeek 负责 `catalog_browse/overlay/`、自测与返修，Antigravity 负责 `oracle/` 下独立真值、反例、冻结版复验和统计复算，Codex 负责公共集成、隔离构建、独占桌面、配对实测、复验、文档和 CI。只使用合成图库，不迁移数据，不改产品默认。完整加载的证明不覆盖筛选语义等价。
 
+**B1/B2 · 实拍构图回归。** 从 #351 合入研究线的 `12d61a9` 起步。Codex 独占[离线工具、实拍、脱敏报告](../../engine/tests/imaging_next/baseline/RAW-COMPOSITION.md)与交付，Antigravity 独立预登记、只读审查和复算脱敏数值。每个进程只打开一个获准副本一次，异常按预登记停批。仅交付到 `research/imaging-next`，不改变产品或 B5、7A 的前置条件。
+
 ## 1. 工作分配表
 
 负责人是角色。启动时由集成人为每个任务登记一位实际负责人和另一位独立复核人。同一人可以在不同任务轮换角色，不得签收自己的实现。前置中的 B5 均指[与本阶段相关的签收记录](#route-signoff)，不得从单一路线推定其他路线获准。表中的“完成”只表示该工作包交付证据，产品决策另走 V1–V3。
