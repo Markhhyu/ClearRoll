@@ -187,11 +187,10 @@ function validateArmPayload(pair, armKey, spec, failures) {
       failures.push(`${prefix}: listStableMs (${m.listStableMs}) < firstScreenMs (${m.firstScreenMs})`);
     }
   }
-  if (isPositiveFinite(m.firstScreenMs) && isPositiveFinite(m.backgroundDrainMs)) {
-    if (m.backgroundDrainMs + THRESHOLDS.monotonicToleranceMs < m.firstScreenMs) {
-      failures.push(`${prefix}: backgroundDrainMs (${m.backgroundDrainMs}) < firstScreenMs (${m.firstScreenMs})`);
-    }
-  }
+  // R1a: Do NOT require backgroundDrainMs >= firstScreenMs. Arm B drains
+  // synchronously inside useEffect while firstScreenMs waits for image decode
+  // and frame paint; Arm A may also drain before firstScreenMs. Positive finite
+  // validation for backgroundDrainMs is enforced above.
 }
 
 export function evaluatePairedDataset(dataset) {
@@ -473,7 +472,28 @@ export function runStatsSelfTest() {
     Math.abs(pFirst.deltaMs.p50 - -6.0) < 1e-9;
   record('S00_positive_control', posOk, baseEval.verdict);
 
-  // 12 Statistical & Anti-Cheat Mutants
+  // R1a positive control: drain < firstScreen allowed (first=40, stable=40, drain=5 on B; also A draining before first)
+  const drainBeforeFirst = cloneDataset(baseline);
+  for (const p of drainBeforeFirst.pairs) {
+    if (p.group === 'primary') {
+      p.armA.metrics = { firstScreenMs: 50.0, listStableMs: 50.0, backgroundDrainMs: 20.0 };
+      p.armB.metrics = { firstScreenMs: 40.0, listStableMs: 40.0, backgroundDrainMs: 5.0 };
+    } else {
+      p.armB.metrics.firstScreenMs = Math.min(p.armA.metrics.firstScreenMs, 40.0);
+      p.armB.metrics.listStableMs = p.armB.metrics.firstScreenMs;
+      p.armB.metrics.backgroundDrainMs = 5.0;
+    }
+  }
+  const drainEval = evaluatePairedDataset(drainBeforeFirst);
+  const drainOk =
+    drainEval.ok === true &&
+    drainEval.hardFailures.length === 0 &&
+    drainEval.verdict === 'EXPLORATORY_SIGNAL_DESCRIPTIVE_ONLY' &&
+    drainEval.primarySignal === true &&
+    drainEval.guardPass === true;
+  record('S00b_drain_before_first_screen_allowed', drainOk, `${drainEval.verdict} (hardFailures=${drainEval.hardFailures.length})`);
+
+  // 13 Statistical & Anti-Cheat Mutants
   const mutantDefs = [
     {
       id: 'S01_primary_BA_below_5pct',
@@ -597,6 +617,13 @@ export function runStatsSelfTest() {
       id: 'S12_inverted_or_nonpositive_metric_rejected',
       mutate(d) {
         d.pairs[0].armA.metrics.listStableMs = d.pairs[0].armA.metrics.firstScreenMs - 1.0;
+      },
+      expect: (r) => !r.ok && r.verdict === 'INVALID_HARD_FAIL',
+    },
+    {
+      id: 'S13_nonpositive_drain_still_rejected',
+      mutate(d) {
+        d.pairs[0].armB.metrics.backgroundDrainMs = 0;
       },
       expect: (r) => !r.ok && r.verdict === 'INVALID_HARD_FAIL',
     },

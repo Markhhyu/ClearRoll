@@ -1,7 +1,11 @@
 # CR-65F-BROWSE-AB-80D7 · R1 独立验收预登记（冻结版）
 
 - **任务编号**：`CR-65F-BROWSE-AB-80D7`
-- **轮次**：`R1`（先于实现冻结判据）
+- **轮次**：`R1a`（R1 `f8e3478` 预检修订版，仍先于正式候选实现冻结判据）
+- **R1a 修订理由**：
+  1. **移除 `backgroundDrainMs >= firstScreenMs` 顺序假设**：原 `stats_oracle.mjs`（`f8e3478` L190–193）误要求排空耗时不小于首屏耗时；实际上 Arm B 在 `useEffect` 内同步排空，而首屏正确可用需等待图片解码与跨帧提交，Arm A 在小库/快查场景下也可能先排空后出首屏。修订后去除该顺序假设，保留 `listStableMs >= firstScreenMs`、三项指标正有限校验、主组双顺序 ≥5% 且 ≥2 ms、保护组零退化门槛及全部变异，并新增 `first=40, stable=40, drain=5` 正例。
+  2. **收紧 Arm B 快照绑定范围**：Arm B 快照绑定**仅限完整 SQLite `load()` 返回的原 `Catalog` 对象引用**；本地保存（`save` / `upsertEntries` / `deleteEntries`）产生的新 `Catalog` 对象无完整快照等价证明，必须显式回退至 Arm A 原生查询，直至再次经由完整 `load()` 返回新快照对象。
+  3. **明确测量场景分层**：正式配对裁决以**单选暖读**为主；首次/冷启动加载与快速连续切换作为独立诊断另报，不混入单选暖读主配对统计。
 - **基线提交**：`2d0fa95f820c566c50aa9a74d9d60a02c350c825`
 - **角色与独占目录**：Antigravity 独立验收者，独占 `engine/tools/imaging_next/catalog_browse/oracle/`
 - **参考产品源码（只读）**：
@@ -25,7 +29,7 @@
 
 ### Arm B（候选方案）
 **唯一变量**：当且仅当同时满足以下全部条件时，在 `refreshCatalogBrowse` 跳过本次原生 `port.query` 分页，继续沿用原有内存路径（`visibleEntries` 中 `paths = null` 分支）：
-1. **完整 SQLite 快照已加载**（`completeSqliteSnapshot === true`）：当前快照经由完整的 `catalog_db_load` 全部页加载完成（或全量 `save` 后由完整快照演进），未被未完成/失败的 `load()` 重置，也未因外部代理冲突（`Agent changed the library`）失效；
+1. **完整 SQLite 快照已加载且严格绑定原返回对象**（`completeSqliteSnapshot === true`）：当前 `catalog` 必须是经由完整 `catalog_db_load` 全部页加载完成所返回的**原 `Catalog` 对象引用**，未被未完成/失败的 `load()` 重置，也未因外部代理冲突（`Agent changed the library`）失效；本地保存（`save` / `upsertEntries` / `deleteEntries`）生成的新 `Catalog` 对象无完整快照证明，**必须回退至 Arm A**；
 2. **同一已持久化版本**（`catalog === persistedCatalog` 且与已确认持久化的完整快照版本一致，无未保存乐观修改）；
 3. **原本会查**（Arm A 原本会发起 `port.query` 的全部前置条件均成立：`open === true`、`supportsNativeQuery() === true`、无 `smartId`/`keyword`/非空 `search.trim()`、至少有一个原生筛选字段激活、若设 `collectionId` 则存在于 `catalog.collections`）。
 
@@ -83,15 +87,15 @@
 ## 4. 变异自证（Mutation Self-Verification）
 
 冻结前必须实跑 `browse_oracle.mjs --self-test` 与 `stats_oracle.mjs --self-test`：
-- `browse_oracle.mjs` 包含 **28 个独立变异体**（覆盖双臂回退作弊、B 不跳过、B 不递增代次、B 不清陈旧 `browseResult`、B 对非完整快照/重载失败/代理冲突错误跳过、未保存态返回陈旧结果、排序退化为 SQLite 路径序/非自然数/区分大小写/降序反排次级名/缺 `mtimeMs` 回退、目录前缀漏洞、500/501 偏移、第 2 页失败发布半套、重复游标、快切过期覆盖、关闭后回写、空白搜索误判、`flag:'none'` 漏查、缺失集合误查、范围篡改锚点、键盘列步长错、导出含隐藏项、重开残留、A→B→A 泄漏、Unicode 集合大小写失配）。要求 **28/28 全部被拒绝**。
-- `stats_oracle.mjs` 包含 **12 个统计与防作弊变异体**（含单顺序未达 5%、未达 2 ms、后台改善冒充首屏主指标、三保护组任一退化、正确性失败叠加加速、双臂回退、B 未跳过、顺序表错误、缺对/重复对、指标非法倒置）。要求 **12/12 全部被拒绝**，且正例通过。
+- `browse_oracle.mjs` 包含 **29 个独立变异体**（覆盖双臂回退作弊、B 不跳过、B 不递增代次、B 不清陈旧 `browseResult`、B 对非完整快照/重载失败/代理冲突/本地保存新对象错误跳过、未保存态返回陈旧结果、排序退化为 SQLite 路径序/非自然数/区分大小写/降序反排次级名/缺 `mtimeMs` 回退、目录前缀漏洞、500/501 偏移、第 2 页失败发布半套、重复游标、快切过期覆盖、关闭后回写、空白搜索误判、`flag:'none'` 漏查、缺失集合误查、范围篡改锚点、键盘列步长错、导出含隐藏项、重开残留、A→B→A 泄漏、Unicode 集合大小写失配）。要求 **29/29 全部被拒绝**。
+- `stats_oracle.mjs` 包含 **2 个正例（含 `first=40, stable=40, drain=5` 排空早于首屏正例）与 13 个统计与防作弊变异体**（含单顺序未达 5%、未达 2 ms、后台改善冒充首屏主指标、三保护组任一退化、正确性失败叠加加速、双臂回退、B 未跳过、顺序表错误、缺对/重复对、稳定小于首屏、排空非正）。要求 **15/15 全部通过**。
 
 ---
 
 ## 5. 基准分组、分离指标与统计失败阈值
 
-### 5.1 合成数据分组与配对顺序
-沿用 6.5F 合成分布，固定种子与精确顺序：
+### 5.1 合成数据分组、场景分层与配对顺序
+沿用 6.5F 合成分布，固定种子与精确顺序。**正式配对以单选暖读为主；首次加载（冷/首轮）与快速连续切换另报，不与单选暖读混计。**
 
 | 分组 ID | 角色 | 条目总数 | 命中模式（`flag: 'pick'`） | 预期命中数 | Arm A 原生页数（limit=500） | 配对数 | 固定配对顺序 |
 |---|---|---:|---|---:|---:|---:|---|
@@ -106,7 +110,7 @@
 2. **`listStableMs`（次指标 1 · 列表稳定）**：从动作发起到最终 `visibleEntries` 与 `browseResult` 达到稳态、不再发生后续集合重算或重排的耗时（Arm A 含全部原生分页结束后的 `browseResult` 写入与二次重算；Arm B 为即时计算完成且跳过确认稳定）。
 3. **`backgroundDrainMs`（次指标 2 · 后台排空）**：从动作发起到所有异步浏览任务及在途 `port.query` 彻底排空（0 待决请求）的耗时。
 
-结构约束：每臂三项指标均为有限正数，且满足 `firstScreenMs <= listStableMs`、`firstScreenMs <= backgroundDrainMs`（允许 `1e-6` ms 浮点容差）。
+结构约束：每臂三项指标均为有限正数，且满足 `firstScreenMs <= listStableMs`（允许 `1e-6` ms 浮点容差）。**不假设 `backgroundDrainMs >= firstScreenMs`**（Arm B 可在 `useEffect` 内同步排空而首屏仍待图片解码与跨帧，Arm A 亦可能先排空）。
 
 ### 5.3 配对统计公式与冻结阈值
 对每组每个指标的每一对 $i$：

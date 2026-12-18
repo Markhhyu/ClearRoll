@@ -40,18 +40,18 @@ test('all 25 frozen acceptance scenarios pass on clean reference Arm A and Arm B
   assert.equal(res.passed, 25);
 });
 
-test('mutation self-verification catches 28/28 deliberate browse defects', async () => {
+test('mutation self-verification catches 29/29 deliberate browse defects', async () => {
   const report = await runSelfTest();
   assert.equal(report.taskId, TASK_ID);
   assert.equal(report.baseCommit, BASE_COMMIT);
   assert.equal(report.positiveControl.ok, true);
   assert.equal(report.mutationProof.total, MUTANTS.length);
   assert.equal(report.mutationProof.survived, 0, JSON.stringify(report.mutationProof.results.filter((m) => !m.caught), null, 2));
-  assert.equal(report.mutationProof.caught, 28);
+  assert.equal(report.mutationProof.caught, 29);
   assert.equal(report.ok, true);
 });
 
-test('frozen paired stats spec matches pre-registration and catches 12/12 statistical & anti-cheat mutants', () => {
+test('frozen paired stats spec matches pre-registration and catches 13/13 statistical & anti-cheat mutants', () => {
   assert.deepEqual([...GROUP_ORDER], ['primary', 'small', 'sparse', 'cluster']);
   assert.deepEqual([...GROUP_SPECS.primary.orders], ['AB', 'BA', 'BA', 'AB', 'AB', 'BA']);
   assert.deepEqual([...GROUP_SPECS.small.orders], ['AB', 'BA']);
@@ -64,6 +64,6 @@ test('frozen paired stats spec matches pre-registration and catches 12/12 statis
 
   const report = runStatsSelfTest();
   assert.equal(report.failed, 0, JSON.stringify(report.checks.filter((c) => !c.ok), null, 2));
-  assert.equal(report.passed, 13);
+  assert.equal(report.passed, 15);
   assert.equal(report.ok, true);
 });
