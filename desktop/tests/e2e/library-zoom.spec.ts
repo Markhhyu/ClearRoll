@@ -62,7 +62,12 @@ test('Ctrl+wheel fits the full frame and keeps a photo visible across virtual ro
   await slider.focus();
   await page.keyboard.press('End');
   await expect(slider).toHaveValue('512');
-  expect((await cells.first().boundingBox())!.height).toBeLessThanOrEqual((await grid.boundingBox())!.height);
+  // End changes the virtual rows. Read both heights in one layout snapshot
+  // so the first card cannot be detached between locating and measuring it.
+  await expect.poll(() => grid.evaluate(el => {
+    const height = el.querySelector('[data-testid="library-cell"]')?.getBoundingClientRect().height;
+    return height !== undefined && height > 0 && height <= el.getBoundingClientRect().height;
+  })).toBe(true);
   await page.reload();
   await expect(slider).toHaveValue('512');
   await expect(cells.first()).toBeVisible();

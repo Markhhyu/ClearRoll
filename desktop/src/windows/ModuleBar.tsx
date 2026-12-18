@@ -45,8 +45,8 @@ export function showModule(module: Module): void {
   if (module === 'library') {
     setPages({ exportOpen: false });
     const editor = sessionStore.getState();
-    if (!library.open && editor.selection && library.catalog?.entries.some((entry) => entry.path === editor.selection)) {
-      const registered = new Set(library.catalog.entries.map((entry) => entry.path));
+    if (!library.open && editor.selection && library.catalog?.entries.some((entry) => !entry.sample && entry.path === editor.selection)) {
+      const registered = new Set(library.catalog.entries.filter(entry => !entry.sample).map((entry) => entry.path));
       libraryStore.setState({ selection: editor.picked.filter((path) => registered.has(path)), anchor: editor.selection });
     }
     setLibraryOpen(true);

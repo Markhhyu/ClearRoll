@@ -40,6 +40,13 @@ it('opens the folder imported most recently when no scope was saved', () => {
   expect(libraryStore.getState().filters.collectionId).toBeNull();
 });
 
+it('skips a sample-only folder even when it is both saved and the newest import', async () => {
+  catalog.entries[1]!.sample = { id: 'ref', tags: [], projects: [] };
+  settingsStore.getState().set('libraryScope', 'folder:/newer');
+  await bootLibrary();
+  expect(libraryStore.getState().filters.folder).toBe('/older');
+});
+
 it('restores the saved folder instead of All Photographs', async () => {
   settingsStore.getState().set('libraryScope', 'folder:/older');
   await bootLibrary();

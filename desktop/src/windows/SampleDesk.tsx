@@ -4,7 +4,7 @@ import type { CatalogEntry } from '@shared/catalog';
 import { isProject } from '@shared/creativeProject';
 import { t } from '../i18n';
 import { platform } from '../platform';
-import { changeSamples, importPaths, libraryStore, loadVisibleThumbnails, useLibrary } from '../state/library';
+import { changeSamples, importSampleFiles, loadVisibleThumbnails, useLibrary } from '../state/library';
 import './sampleDesk.css';
 
 const batch = 48;
@@ -76,11 +76,8 @@ export function SampleDesk({ initial }: { initial?: string }) {
     try {
       const source = files ? await platform().pickFiles(t('samples.files')) : selection;
       if (!source.length) return;
-      if (files) await importPaths(source);
-      const wanted = new Set(source.map(p => p.toLowerCase()));
-      const list = libraryStore.getState().catalog.entries.filter(e => wanted.has(e.path.toLowerCase())).map(e => e.path);
-      if (!list.length) return;
-      await changeSamples(list, initial ? { action: 'link', projectId: initial } : { action: 'add' });
+      const list = files ? await importSampleFiles(source, initial) : source;
+      if (!files) await changeSamples(list, initial ? { action: 'link', projectId: initial } : { action: 'add' });
       reset(); setTag(''); setFilter(initial ?? ''); setQuery(''); pick(list);
       setNote(t('samples.addDone', { count: list.length }));
     } catch (e) { setNote(String(e)); }

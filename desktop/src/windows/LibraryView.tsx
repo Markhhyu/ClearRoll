@@ -69,6 +69,8 @@ import {
 import {
   folderTree,
   keywordGroups,
+  libraryCollections,
+  libraryPhotos,
   type CatalogEntry,
   type ColorLabel,
   type Flag,
@@ -481,12 +483,13 @@ export function LibraryView({ positionRef }: { positionRef: RefObject<LibraryPos
   const sort = useLibrary((s) => s.sort);
   const persistedCatalog = useLibrary((s) => s.persistedCatalog);
   const entries = useLibrary(visibleEntries);
+  const photos = useMemo(() => libraryPhotos(catalog.entries), [catalog.entries]);
   const stocks = useSession((s) => s.catalog);
   const { lenses, isoValues, filmStocks } = useMemo(() => {
     const lensSet = new Set<string>();
     const isoSet = new Set<number>();
     const films = new Set<string>();
-    for (const { shooting, filmStock } of catalog.entries) {
+    for (const { shooting, filmStock } of photos) {
       if (shooting?.lens) lensSet.add(shooting.lens);
       if (shooting?.iso) isoSet.add(shooting.iso);
       if (filmStock) films.add(filmStock);
@@ -496,7 +499,7 @@ export function LibraryView({ positionRef }: { positionRef: RefObject<LibraryPos
       isoValues: [...isoSet].sort((a, b) => a - b),
       filmStocks: [...films].map((id) => ({ id, name: stocks.stock(id)?.name ?? id })).sort((a, b) => a.name.localeCompare(b.name)),
     };
-  }, [catalog.entries, stocks]);
+  }, [photos, stocks]);
   const selection = useLibrary((s) => s.selection);
   const referencePath = useLibrary((s) => s.referencePath);
   const busy = useLibrary((s) => s.busy);
@@ -709,15 +712,9 @@ export function LibraryView({ positionRef }: { positionRef: RefObject<LibraryPos
     });
   };
   const selected = useMemo(() => new Set(selection), [selection]);
-  const folders = useMemo(() => folderTree(catalog.entries), [catalog.entries]);
-  const keywords = useMemo(() => keywordGroups(catalog.entries), [catalog.entries]);
-  const collections = useMemo(
-    () => {
-      const paths = new Set(catalog.entries.map((entry) => entry.path.toLowerCase()));
-      return catalog.collections.map((c) => ({ ...c, count: c.paths.filter((path) => paths.has(path)).length }));
-    },
-    [catalog.collections, catalog.entries],
-  );
+  const folders = useMemo(() => folderTree(photos), [photos]);
+  const keywords = useMemo(() => keywordGroups(photos), [photos]);
+  const collections = useMemo(() => libraryCollections(catalog.collections, photos), [catalog.collections, photos]);
   const smartCollections = catalog.smartCollections;
   const currentFolder = filters.folder;
   const currentCollection = filters.collectionId;
@@ -851,7 +848,7 @@ export function LibraryView({ positionRef }: { positionRef: RefObject<LibraryPos
     else void renameSmartCollectionById(draft.id, name);
   };
 
-  const total = catalog.entries.length;
+  const total = photos.length;
   const reference = referencePath ? catalog.entries.find((entry) => entry.path === referencePath) : undefined;
   const compareEntries = reviewMode === 'reference'
     ? [reference, entries.find((entry) => entry.path === selection.at(-1))].filter((entry) => entry !== undefined)
@@ -968,7 +965,7 @@ export function LibraryView({ positionRef }: { positionRef: RefObject<LibraryPos
             <option value="folder:asc">{t('libraryView.folder')}</option>
           </select>
         </label>
-        <span className="library-count" data-testid="library-count">{entries.length} / {total}</span>
+        <span className="library-count" data-testid="library-count">{entries.length} / {inCollection?.project ? inCollection.paths.length : total}</span>
       </div>
       <PreviewBuildStatus queue={importPreviews} />
       <div className="library-body">
@@ -978,7 +975,7 @@ export function LibraryView({ positionRef }: { positionRef: RefObject<LibraryPos
           </button>
 
           <button className="library-side-row" data-testid="sample-open" onClick={() => setDesk('@samples')}>
-            {t('samples.title')} <span>{catalog.entries.filter(e => e.sample).length}</span>
+            {t('samples.title')} <span>{catalog.entries.length - total}</span>
           </button>
           <button className="library-side-row" data-testid="project-open" onClick={() => setDesk(currentCollection ?? '')}>
             {t('project.title')} <span>{collections.filter(isProject).length}</span>

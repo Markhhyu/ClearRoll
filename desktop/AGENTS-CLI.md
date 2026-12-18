@@ -165,8 +165,10 @@ MCP returns images directly. The CLI returns a base64 PNG in `contactSheet`.
 Use `live_samples` with action `list` to find references by tag, project ID or
 search text. In the open library, supply exact catalog paths to add, remove,
 tag, untag, link or unlink samples. These changes are saved immediately.
-Removing a reference clears its sample metadata and leaves the original in
-the library. Use `live_plan` to list projects or export a project as Markdown.
+References are excluded from All Photographs, folder counts and library
+search. Removing a reference clears its sample metadata and returns it to
+All Photographs. Original files and existing shot assignments are preserved.
+Use `live_plan` to list projects or export a project as Markdown.
 Import creates a new project. Set `restoreLinks` to true only to reconnect
 known local sample IDs. Review the returned project and linked sample count.
 

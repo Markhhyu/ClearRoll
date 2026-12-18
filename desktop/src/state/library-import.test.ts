@@ -39,7 +39,7 @@ vi.mock('../platform', () => ({
   }),
 }));
 
-import { importPaths, libraryStore, saveProject, assignProjectPhotos } from './library';
+import { importPaths, importSampleFiles, libraryStore, saveProject, assignProjectPhotos, visibleEntries } from './library';
 
 function filesFor(n: number, folder = 'D:\\Photos') {
   return Array.from({ length: n }, (_, i) => ({
@@ -71,6 +71,26 @@ describe('importPaths previews', () => {
     expanded = filesFor(2, 'D:/Unrelated');
     await importPaths(['D:/Unrelated']);
     expect(current().paths).toHaveLength(2);
+  });
+
+  it('publishes sample imports only as references and keeps the current folder and selection', async () => {
+    expanded = filesFor(1, 'D:/Originals');
+    await importPaths(['D:/Originals']);
+    const { filters, selection, anchor } = libraryStore.getState();
+    expanded = filesFor(2, 'D:/References');
+    const paths = expanded.map(f => f.path);
+    const leaked: string[] = [];
+    const stop = libraryStore.subscribe(state => {
+      for (const e of state.catalog.entries) if (paths.includes(e.path) && !e.sample) leaked.push(e.path);
+    });
+    try {
+      expect(await importSampleFiles(paths)).toEqual(paths);
+      expect(await importSampleFiles(paths)).toEqual(paths);
+    } finally { stop(); }
+    expect(leaked).toEqual([]);
+    expect(libraryStore.getState()).toMatchObject({ filters, selection, anchor });
+    expect(visibleEntries().map(e => e.path)).toEqual(selection);
+    expect(libraryStore.getState().persistedCatalog?.entries.filter(e => e.sample)).toHaveLength(2);
   });
 
   it('keeps small imports on the interactive host', async () => {
