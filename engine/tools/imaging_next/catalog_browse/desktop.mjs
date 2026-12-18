@@ -67,6 +67,7 @@ async function runArm(options, data, arm, diagnostic) {
     await page.waitForFunction(() => !!window.__CLEARROLL_TEST__.getState().hello, undefined, {timeout:60000});
     const api = await page.evaluate(() => window.__CLEARROLL_TEST__.getState().hello.api);
     assert.equal(api,'vulkan');
+    assert.equal(await page.locator('[role=dialog]').count(),0,'obstructed window');
     const nativeRevision = await page.evaluate(() => window.__TAURI_INTERNALS__.invoke('catalog_agent_revision'));
     if (!study) {
       await page.locator(flag).selectOption('pick');

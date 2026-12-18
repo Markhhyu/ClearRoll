@@ -13,12 +13,13 @@ export function observe({ expected, arm, rapid, diagnostic }) {
   });
   const longTasks = PerformanceObserver.supportedEntryTypes.includes('longtask');
   if (longTasks) perf.observe({ type:'longtask' });
-  // Independently cross-check IPC on diagnostic runs only.
+  // Count native calls in every run, inspect full replies only in diagnostics.
   window.__studyIpc = {n:0, detail:diagnostic ? calls : null};
   const onChange = () => input.push({ t:performance.now(), flag:select.value });
   select.addEventListener('change', onChange, true);
   function correctFrame() {
-    if (document.visibilityState !== 'visible' || select.value !== 'pick' || grid.scrollTop !== 0) return 0;
+    if (document.visibilityState !== 'visible' || select.value !== 'pick' || grid.scrollTop !== 0 ||
+        document.querySelector('[role=dialog]')) return 0;
     const rect = grid.getBoundingClientRect();
     if (rect.width < 1 || rect.height < 1 || rect.top >= innerHeight) return 0;
     let seen = 0;
@@ -62,7 +63,11 @@ export function observe({ expected, arm, rapid, diagnostic }) {
       drained = events.findLast(e => e.type === 'settled' && e.t >= refresh.t && !e.query && !e.refresh);
       last = events.findLast(e => e.type === 'react-commit' && e.t >= start);
       const applied = events.find(e => e.gen === refresh.gen && e.type === 'applied');
-      if (!drained || !last || !applied || (arm === 'A' && last.t < applied.t) || a.t < last.t) continue;
+      // A synchronous store listener may commit before the caller logs 'applied'.
+      const recomputed = events.findLast(e => e.type === 'recompute' &&
+        e.mode === (arm === 'A' ? 'native' : 'memory') && e.t >= start);
+      if (!drained || !last || !applied || !recomputed || last.seq <= recomputed.seq ||
+          last.first !== expected[0] || a.t < last.t) continue;
       // Recover the first confirmed frame following the final commit, even if
       // observing settlement happened later. Never add idle padding to B.
       stable = valid.find((v,i) => i && v.seen && v.seen === valid[i-1].seen && valid[i-1].t >= last.t);

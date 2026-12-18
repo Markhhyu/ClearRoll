@@ -46,9 +46,12 @@ node desktop.mjs aa "$out/repeat" "$out/study.exe" $hostDir primary
 node desktop.mjs diagnostic "$out/diagnosis" "$out/study.exe" $hostDir
 node desktop.mjs timing "$out/formal" "$out/study.exe" $hostDir
 node report.mjs collect "$out/formal" > "$out/measurements.json"
+node report.mjs diagnose "$out/diagnosis" "$out/formal" > "$out/diagnostics.json"
 node report.mjs replay "$out/measurements.json"
 ```
 
 Check each exit status before continuing. The ordinary executable should expose the repository test bridge with no study probe. The pilot uses a fresh process for each arm and a further reopen to test a deliberately noncanonical metadata value. The full diagnostic run also checks the cursor and path of every response, observes process counters and exports three selected JPEGs per arm. Keep all raw files, native logs, process details, profiles and exports local. Only validated numeric summaries and synthetic basename digests belong in the portable replay.
 
 A separate Windows Job Object owns each launched process tree. CDP must belong to its descendant WebView2 on loopback. The guard verifies the app exited, with a 15-minute maximum per launch. No installer, installed binary, screenshot, user photo or persistent server participates. If another workload intervenes, preserve the failed attempt separately and restart the affected group in a fresh directory under the same plan.
+
+The WebView2 launch arguments suppress the startup update lookup by overriding resolution of `api.github.com` in that instance. A modal invalidates the frame check. Tauri embeds assets using a relative path from `desktop/src-tauri`. Each study web build has its own ignored `build/catalog-browse-*` directory in the dedicated checkout. Keep its path for cleanup after integration.

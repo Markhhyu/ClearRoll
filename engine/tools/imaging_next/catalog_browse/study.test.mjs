@@ -5,7 +5,7 @@ import { readFileSync, mkdtempSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { plan, fixture } from './fixture.mjs';
 import { fresh } from './instance.mjs';
-import { interval, replay } from './report.mjs';
+import { auditDiagnostics, interval, replay } from './report.mjs';
 import { checkPageChain, resources, verifyTrace } from './verify.mjs';
 
 test('a late apply or an unobserved IPC invalidates even a fast correct-looking frame',()=>{
@@ -84,6 +84,10 @@ test('unmatched processes never create a fake IO or CPU delta',()=>{
 test('portable measurements must be complete and fail closed on silent fallback',()=>{
   const pairs = JSON.parse(readFileSync(new URL('pairs.json',import.meta.url)));
   const result = replay(pairs);
+  const diagnostics = JSON.parse(readFileSync(new URL('diagnostics.json',import.meta.url)));
+  auditDiagnostics(pairs,diagnostics);
+  diagnostics[0].arms[0].staleResponses = 0;
+  assert.throws(()=>auditDiagnostics(pairs,diagnostics));
   assert.equal(result.table.length,108);
   for (const mutate of [
     p => p.pop(),

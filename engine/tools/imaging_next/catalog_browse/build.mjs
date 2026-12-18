@@ -54,4 +54,6 @@ await build({
 });
 assert.deepEqual(seen, new Set(targets));
 assert(observedTransport);
-console.log(JSON.stringify({build:{frontendDist:outDir}}));
+// Absolute Windows paths may parse as URL schemes. Give Tauri a relative
+// path from src-tauri so it embeds the files in the executable.
+console.log(JSON.stringify({build:{frontendDist:relative(resolve(desktop,'src-tauri'),outDir).replaceAll('\\','/')}}));

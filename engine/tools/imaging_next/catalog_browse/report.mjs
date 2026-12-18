@@ -29,6 +29,35 @@ export function readPairs(root) {
     JSON.parse(readFileSync(join(root,group,'pair-'+(i+1)+'.json'),'utf8'))));
 }
 
+export function readDiagnostics(root) {
+  return Object.keys(plan).map(group=>{
+    const p = JSON.parse(readFileSync(join(root,group,'pair-1.json'),'utf8'));
+    assert.equal(p.mode,'diagnostic');
+    assert.equal(p.group,group);
+    assert.equal(p.order,'AB');
+    return p;
+  });
+}
+
+export function auditDiagnostics(pairs,diagnostics) {
+  assert.deepEqual(diagnostics.map(p=>p.group),Object.keys(plan));
+  for (const p of diagnostics) {
+    const reference = pairs.find(row=>row.group===p.group);
+    assert.equal(p.version,reference.version);
+    assert.equal(p.arms.map(a=>a.arm).join(''),'AB');
+    for (const a of p.arms) {
+      assert.equal(a.exported,3);
+      assert.equal(a.selectionExportSha256,reference.arms[0].selectionExportSha256);
+      assert.equal(a.warm.visibleSha256,reference.arms[0].warm.visibleSha256);
+      assert.equal(a.warm.queryCalls,a.arm==='A'?Math.ceil(plan[p.group][1]/500):0);
+      assert.deepEqual(a.warm.viewport,reference.arms[0].warm.viewport);
+      assert(a.warm.resources.totals.app && a.warm.resources.totals.renderer);
+      if (p.group==='primary') assert(a.staleResponses>0);
+      if (p.group==='small') assert.equal(a.noncanonicalMatches,a.arm==='A'?0:1);
+    }
+  }
+}
+
 export function replay(pairs) {
   const targets = new Map();
   const expected = Object.entries(plan).flatMap(([group,[,,orders]]) =>
@@ -108,9 +137,14 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const [mode,root] = process.argv.slice(2);
   if (mode==='collect') {
     const pairs = readPairs(root);
+    assert(pairs.every(p=>p.version && p.version===pairs[0].version));
     replay(pairs);
     // Only the synthetic measurements are portable. Omit local binary identity.
-    console.log(JSON.stringify(pairs.map(({version,...p})=>p)));
+    console.log(JSON.stringify(pairs.map(({version,...p})=>p),null,2));
+  } else if (mode==='diagnose') {
+    const rows = readDiagnostics(root);
+    auditDiagnostics(readPairs(process.argv[4]),rows);
+    console.log(JSON.stringify(rows.map(({version,...p})=>p),null,2));
   } else {
     assert.equal(mode,'replay');
     console.log(JSON.stringify(replay(JSON.parse(readFileSync(root,'utf8')))));

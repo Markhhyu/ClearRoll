@@ -74,7 +74,7 @@ def launch():
     env.update(CLEARROLL_HOST_DIR=str(Path(sys.argv[4]).resolve()), CLEARROLL_TEST_BRIDGE="1",
                WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=f"--remote-debugging-port={port} "
                "--disable-background-timer-throttling --disable-renderer-backgrounding "
-               "--disable-backgrounding-occluded-windows")
+               '--disable-backgrounding-occluded-windows --host-resolver-rules="MAP api.github.com ~NOTFOUND"')
     require_quiet()
     own_job()
     timeout = threading.Timer(900, os._exit, [124])

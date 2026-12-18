@@ -55,7 +55,16 @@ export async function trial({ exe, host, profile, study }, operation) {
     assert(page, 'no Tauri page');
     const errors = [];
     page.on('pageerror', err => errors.push(err.message));
-    await page.waitForFunction(() => !!window.__CLEARROLL_TEST__, undefined, { timeout: 60000 });
+    const diagnostics = [];
+    page.on('console', msg => { if (msg.type()==='error') diagnostics.push(msg.text().slice(0,300)); });
+    try {
+      await page.waitForFunction(() => !!window.__CLEARROLL_TEST__, undefined, { timeout: 10000 });
+    } catch (error) {
+      const info = await page.evaluate(() => [location.origin, document.body.innerText.slice(0,200),
+        !!window.__crBrowse, [...document.scripts].map(s=>s.src)]);
+      writeFileSync(join(profile,'bridge-error.json'), JSON.stringify({info,errors,diagnostics}));
+      throw error;
+    }
     const config = await page.evaluate(async () => ({
       ...await window.__TAURI_INTERNALS__.invoke('test_bridge_config'),
       probe: !!window.__crBrowse, url: location.origin,
