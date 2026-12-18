@@ -12,7 +12,8 @@ from raw_pairs import Reject, check
 ROOT = Path(__file__).resolve().parents[2]
 PIPELINE = Path("engine/src/pipeline")
 PINS = {
-    "engine.cpp": "c3f71f42f0a4320ca5936642cfa9f9e978d8d863ad438ebbd2c418d5ba5f466c",
+    # 881e9ab: PV2 map geometry is checked before the film/print miss path.
+    "engine.cpp": "3ff5cf7f5d1f70e7e01e86d381d0e32185a757a2a377e312b66f05f3f3469090",
     "view_process.cpp": "f9d4d690e7f232a02dd73ecab5dca8923299a66a91096ba9f0adadab26fbb78f",
 }
 # No device operations. The scope belongs to the recording thread, so

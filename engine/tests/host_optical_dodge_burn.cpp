@@ -571,18 +571,28 @@ void cache_plan() {
     require(plan.upload, "second matte identity did not upload");
 
     // An active subject layer with no matte aborts: never a fallback grid.
-    const std::vector<LocalLayer> subject_layer = parsed(single(layer_json("subject", 1.0)));
+    const auto subject_layer_json = single(layer_json("subject", 1.0));
+    const std::string subject_json = subject_layer_json.dump();
+    const std::vector<LocalLayer> subject_layer = parsed(subject_layer_json);
     const SubjectMask empty_subject;
-    require(!spkhost::prepare_dodge_burn_map(subject_layer, empty_subject, w, h, radial_json, "", state,
+    require(!spkhost::prepare_dodge_burn_map(subject_layer, empty_subject, w, h, subject_json, "", state,
                                              plan, error),
             "missing subject matte was accepted");
     require(error.find("subject mask is unavailable") != std::string::npos,
             "subject failure message: " + error);
     // ... and the same layer with a matte plans normally.
-    require(spkhost::prepare_dodge_burn_map(subject_layer, subject, w, h, radial_json, "matte",
-                                            PrintExposureMapState{}, plan, error),
+    PrintExposureMapState subject_state;
+    require(spkhost::prepare_dodge_burn_map(subject_layer, subject, w, h, subject_json, "matte",
+                                            subject_state, plan, error),
             error);
     require(plan.upload && plan.active && plan.ev.size() == size_t(w) * h, "subject plan");
+    // Layout changes invalidate the host key even if a symmetric matte gives
+    // the same EV bytes. The engine may deduplicate that upload.
+    const auto original = plan.ev;
+    spkhost::commit_dodge_burn_map(plan, subject_state);
+    require(spkhost::prepare_dodge_burn_map(subject_layer, subject, w, h, subject_json, "flipped",
+                                            subject_state, plan, error), error);
+    require(plan.upload && plan.active && plan.ev == original, "subject layout refresh");
 
     // Removing the layer clears an existing map exactly once.
     PrintExposureMapState active_state;
