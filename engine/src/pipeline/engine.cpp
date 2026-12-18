@@ -4187,6 +4187,15 @@ uint64_t print_exposure_map_hash(const float* ev, size_t count) {
 }
 }  // namespace
 
+bool spk::view::print_map_canvas(spk_session* session, uint32_t& w, uint32_t& h, std::string& error) {
+    w = h = 0;
+    if (!session) { error = "dodge/burn: session is null"; return false; }
+    std::lock_guard<std::mutex> guard(session->lock);
+    if (!session->params.film_render.overscan.active) return true;
+    if (!session->pipeline) { error = "dodge/burn: missing print pipeline"; return false; }
+    return session->pipeline->full_output_size(session->source.w, session->source.h, w, h, error);
+}
+
 bool spk::view::set_print_exposure_map(spk_session* session, const char* tier_name,
                                        const float* ev, uint32_t gw, uint32_t gh,
                                        std::string& error) {

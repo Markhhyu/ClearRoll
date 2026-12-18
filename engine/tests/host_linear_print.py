@@ -72,6 +72,39 @@ def exercise(host, photo, preview_edge):
           f"from {image['source_width']}x{image['source_height']}")
 
 
+def optical_canvas(host, photo):
+    """The first grid must use the same film canvas as subsequent renders."""
+    write_png(str(photo), 320, 214)
+    params = dict(film_stock="kodak_vision3_50d", print_stock="kodak_2393", grain_active=False,
+                  glare_active=False, halation_active=False, auto_exposure=False, overscan_active=True,
+                  overscan_format="135", overscan_frame_seed=7, overscan_camera_seed=3)
+    layer = dict(kind="brush", ev=1.5, strokes=[dict(points=[[.22, .28], [.26, .30]],
+                                                   radius=.08, feather=.35)])
+
+    def sequence(flips):
+        opened, _ = good(host, "open", dict(path=str(photo), process_version=2, params=params))
+        sid = opened["session"]
+        frames = []
+        for i, flip in enumerate(flips):
+            request = dict(session=sid, generation=i, geometry=dict(flipH=flip),
+                           adjustments=dict(opticalDodgeBurn=[layer]))
+            reply, data = good(host, "render_linear_print", request)
+            grid = reply["optical_dodge_burn"]
+            image = reply["image"]
+            w, h = image["source_width"], image["source_height"]
+            assert w > 320 and h > 214 and w > h, image
+            assert grid["active"] and (grid["width"], grid["height"]) == (320, round(320 * h / w)), grid
+            assert grid["uploaded"] == (i == 0), grid
+            assert reply["print_cached"] == (i > 0 and flip == flips[i - 1]), reply
+            frames.append(data)
+        good(host, "close", {"session": sid})
+        return frames
+
+    original, repeat, flipped, restored = sequence([False, False, True, False])
+    assert original == repeat == restored and flipped != original
+    assert flipped == sequence([True])[0]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", type=Path, required=True)
@@ -88,6 +121,7 @@ def main():
                 photo = Path(directory) / "chart.png"
                 write_png(str(photo), 127, 97)
             exercise(host, photo, args.preview_edge)
+            optical_canvas(host, Path(directory) / "gate.png")
         good(host, "shutdown")
         assert host.p.wait(timeout=15) == 0
     finally:
