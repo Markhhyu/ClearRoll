@@ -1,0 +1,1788 @@
+[
+  {
+    "group": "primary",
+    "index": 1,
+    "order": "AB",
+    "mode": "diagnostic",
+    "arms": [
+      {
+        "arm": "A",
+        "full": 100000,
+        "revision": 0,
+        "loadPages": 100,
+        "complete": true,
+        "persisted": true,
+        "native": true,
+        "first": {
+          "firstScreenMs": 353.10000014305115,
+          "listStableMs": 18006.10000014305,
+          "backgroundDrainMs": 18001.299999952316,
+          "firstCells": 25,
+          "finalCells": 25,
+          "inputs": 1,
+          "burstMs": 0,
+          "queryCalls": 40,
+          "finalPages": 40,
+          "skipped": 0,
+          "published": true,
+          "discardedPages": 0,
+          "discardedPageMs": 0,
+          "commits": 2,
+          "recomputes": 2,
+          "nativeRecomputes": 1,
+          "maxFrameMs": 87.40000009536743,
+          "longTasks": 1,
+          "longMs": 84,
+          "viewport": [
+            1600,
+            940,
+            1.5,
+            1031,
+            812
+          ],
+          "resources": {
+            "totals": {
+              "webview": {
+                "cpuMs": 1093.75,
+                "readBytes": 10096016,
+                "rssBefore": 381460480,
+                "rssAfter": 376725504,
+                "privateDelta": -138293248
+              },
+              "other": {
+                "cpuMs": 0,
+                "readBytes": 0,
+                "rssBefore": 8404992,
+                "rssAfter": 8404992,
+                "privateDelta": 0
+              },
+              "app": {
+                "cpuMs": 15781.25,
+                "readBytes": 2748896648,
+                "rssBefore": 40935424,
+                "rssAfter": 41926656,
+                "privateDelta": 868352
+              },
+              "renderer": {
+                "cpuMs": 2359.375,
+                "readBytes": 516648,
+                "rssBefore": 421634048,
+                "rssAfter": 417284096,
+                "privateDelta": -9752576
+              },
+              "host": {
+                "cpuMs": 31.25,
+                "readBytes": 0,
+                "rssBefore": 96260096,
+                "rssAfter": 96260096,
+                "privateDelta": 0
+              }
+            },
+            "changed": 0
+          },
+          "visibleSha256": "db75cf2c6521788c186db82e01d3f330aa8376022796bf3db6a9a8cc46790ebd"
+        },
+        "warm": {
+          "firstScreenMs": 84.40000009536743,
+          "listStableMs": 17500.799999952316,
+          "backgroundDrainMs": 17496.400000095367,
+          "firstCells": 25,
+          "finalCells": 25,
+          "inputs": 1,
+          "burstMs": 0,
+          "queryCalls": 40,
+          "finalPages": 40,
+          "skipped": 0,
+          "published": true,
+          "discardedPages": 0,
+          "discardedPageMs": 0,
+          "commits": 2,
+          "recomputes": 2,
+          "nativeRecomputes": 1,
+          "maxFrameMs": 82.70000004768372,
+          "longTasks": 1,
+          "longMs": 80,
+          "viewport": [
+            1600,
+            940,
+            1.5,
+            1031,
+            812
+          ],
+          "resources": {
+            "totals": {
+              "webview": {
+                "cpuMs": 796.875,
+                "readBytes": 9084248,
+                "rssBefore": 387731456,
+                "rssAfter": 387563520,
+                "privateDelta": 3371008
+              },
+              "other": {
+                "cpuMs": 0,
+                "readBytes": 0,
+                "rssBefore": 8384512,
+                "rssAfter": 8384512,
+                "privateDelta": 0
+              },
+              "app": {
+                "cpuMs": 15343.75,
+                "readBytes": 2748451232,
+                "rssBefore": 41893888,
+                "rssAfter": 41938944,
+                "privateDelta": 0
+              },
+              "renderer": {
+                "cpuMs": 1937.5,
+                "readBytes": 471368,
+                "rssBefore": 483581952,
+                "rssAfter": 377438208,
+                "privateDelta": -109678592
+              },
+              "host": {
+                "cpuMs": 31.25,
+                "readBytes": 0,
+                "rssBefore": 96296960,
+                "rssAfter": 96296960,
+                "privateDelta": 0
+              }
+            },
+            "changed": 0
+          },
+          "visibleSha256": "db75cf2c6521788c186db82e01d3f330aa8376022796bf3db6a9a8cc46790ebd"
+        },
+        "rapid": {
+          "firstScreenMs": 82,
+          "listStableMs": 19382.099999904633,
+          "backgroundDrainMs": 19379.5,
+          "firstCells": 25,
+          "finalCells": 25,
+          "inputs": 3,
+          "burstMs": 204.5,
+          "queryCalls": 42,
+          "finalPages": 40,
+          "skipped": 0,
+          "published": true,
+          "discardedPages": 2,
+          "discardedPageMs": 2415.2999999523163,
+          "commits": 4,
+          "recomputes": 4,
+          "nativeRecomputes": 1,
+          "maxFrameMs": 109.09999990463257,
+          "longTasks": 1,
+          "longMs": 78,
+          "viewport": [
+            1600,
+            940,
+            1.5,
+            1031,
+            812
+          ],
+          "resources": {
+            "totals": {
+              "webview": {
+                "cpuMs": 1109.375,
+                "readBytes": 9904364,
+                "rssBefore": 388550656,
+                "rssAfter": 383938560,
+                "privateDelta": 3153920
+              },
+              "other": {
+                "cpuMs": 0,
+                "readBytes": 0,
+                "rssBefore": 8384512,
+                "rssAfter": 8384512,
+                "privateDelta": 0
+              },
+              "app": {
+                "cpuMs": 16609.375,
+                "readBytes": 2886995590,
+                "rssBefore": 41926656,
+                "rssAfter": 41922560,
+                "privateDelta": -57344
+              },
+              "renderer": {
+                "cpuMs": 2406.25,
+                "readBytes": 524576,
+                "rssBefore": 499204096,
+                "rssAfter": 408317952,
+                "privateDelta": -94990336
+              },
+              "host": {
+                "cpuMs": 31.25,
+                "readBytes": 0,
+                "rssBefore": 96296960,
+                "rssAfter": 96342016,
+                "privateDelta": 0
+              }
+            },
+            "changed": 0
+          },
+          "visibleSha256": "db75cf2c6521788c186db82e01d3f330aa8376022796bf3db6a9a8cc46790ebd"
+        },
+        "selectionExportSha256": "d354e2b218624b600d5e50ad558b1af4abea3fe594ac6206654a2cc32b38b22e",
+        "exported": 3,
+        "staleResponses": 1
+      },
+      {
+        "arm": "B",
+        "full": 100000,
+        "revision": 0,
+        "loadPages": 100,
+        "complete": true,
+        "persisted": true,
+        "native": true,
+        "first": {
+          "firstScreenMs": 167.19999980926514,
+          "listStableMs": 167.19999980926514,
+          "backgroundDrainMs": 77.5,
+          "firstCells": 25,
+          "finalCells": 25,
+          "inputs": 1,
+          "burstMs": 0,
+          "queryCalls": 0,
+          "finalPages": 0,
+          "skipped": 1,
+          "published": false,
+          "discardedPages": 0,
+          "discardedPageMs": 0,
+          "commits": 1,
+          "recomputes": 1,
+          "nativeRecomputes": 0,
+          "maxFrameMs": 83.20000004768372,
+          "longTasks": 1,
+          "longMs": 79,
+          "viewport": [
+            1600,
+            940,
+            1.5,
+            1031,
+            812
+          ],
+          "resources": {
+            "totals": {
+              "webview": {
+                "cpuMs": 140.625,
+                "readBytes": 880296,
+                "rssBefore": 371068928,
+                "rssAfter": 375930880,
+                "privateDelta": 9805824
+              },
+              "host": {
+                "cpuMs": 0,
+                "readBytes": 0,
+                "rssBefore": 96153600,
+                "rssAfter": 96153600,
+                "privateDelta": 0
+              },
+              "renderer": {
+                "cpuMs": 234.375,
+                "readBytes": 69096,
+                "rssBefore": 416301056,
+                "rssAfter": 432287744,
+                "privateDelta": 14983168
+              },
+              "app": {
+                "cpuMs": 15.625,
+                "readBytes": 370628,
+                "rssBefore": 40722432,
+                "rssAfter": 40157184,
+                "privateDelta": -548864
+              },
+              "other": {
+                "cpuMs": 0,
+                "readBytes": 0,
+                "rssBefore": 8404992,
+                "rssAfter": 8404992,
+                "privateDelta": 0
+              }
+            },
+            "changed": 0
+          },
+          "visibleSha256": "db75cf2c6521788c186db82e01d3f330aa8376022796bf3db6a9a8cc46790ebd"
+        },
+        "warm": {
+          "firstScreenMs": 82.29999995231628,
+          "listStableMs": 82.29999995231628,
+          "backgroundDrainMs": 77.20000004768372,
+          "firstCells": 25,
+          "finalCells": 25,
+          "inputs": 1,
+          "burstMs": 0,
+          "queryCalls": 0,
+          "finalPages": 0,
+          "skipped": 1,
+          "published": false,
+          "discardedPages": 0,
+          "discardedPageMs": 0,
+          "commits": 1,
+          "recomputes": 1,
+          "nativeRecomputes": 0,
+          "maxFrameMs": 81.90000009536743,
+          "longTasks": 1,
+          "longMs": 78,
+          "viewport": [
+            1600,
+            940,
+            1.5,
+            1031,
+            812
+          ],
+          "resources": {
+            "totals": {
+              "webview": {
+                "cpuMs": 31.25,
+                "readBytes": 69760,
+                "rssBefore": 385871872,
+                "rssAfter": 385171456,
+                "privateDelta": -360448
+              },
+              "host": {
+                "cpuMs": 0,
+                "readBytes": 0,
+                "rssBefore": 96231424,
+                "rssAfter": 96231424,
+                "privateDelta": 0
+              },
+              "renderer": {
+                "cpuMs": 78.125,
+                "readBytes": 39624,
+                "rssBefore": 438669312,
+                "rssAfter": 442626048,
+                "privateDelta": 4538368
+              },
+              "app": {
+                "cpuMs": 0,
+                "readBytes": 224,
+                "rssBefore": 40071168,
+                "rssAfter": 40071168,
+                "privateDelta": 0
+              },
+              "other": {
+                "cpuMs": 0,
+                "readBytes": 0,
+                "rssBefore": 8404992,
+                "rssAfter": 8404992,
+                "privateDelta": 0
+              }
+            },
+            "changed": 0
+          },
+          "visibleSha256": "db75cf2c6521788c186db82e01d3f330aa8376022796bf3db6a9a8cc46790ebd"
+        },
+        "rapid": {
+          "firstScreenMs": 81.70000004768372,
+          "listStableMs": 81.70000004768372,
+          "backgroundDrainMs": 76.39999985694885,
+          "firstCells": 25,
+          "finalCells": 25,
+          "inputs": 3,
+          "burstMs": 172.10000014305115,
+          "queryCalls": 0,
+          "finalPages": 0,
+          "skipped": 3,
+          "published": false,
+          "discardedPages": 0,
+          "discardedPageMs": 0,
+          "commits": 3,
+          "recomputes": 3,
+          "nativeRecomputes": 0,
+          "maxFrameMs": 81,
+          "longTasks": 1,
+          "longMs": 77,
+          "viewport": [
+            1600,
+            940,
+            1.5,
+            1031,
+            812
+          ],
+          "resources": {
+            "totals": {
+              "webview": {
+                "cpuMs": 31.25,
+                "readBytes": 309960,
+                "rssBefore": 385781760,
+                "rssAfter": 385691648,
+                "privateDelta": -217088
+              },
+              "host": {
+                "cpuMs": 0,
+                "readBytes": 0,
+                "rssBefore": 96231424,
+                "rssAfter": 96231424,
+                "privateDelta": 0
+              },
+              "renderer": {
+                "cpuMs": 296.875,
+                "readBytes": 48728,
+                "rssBefore": 447008768,
+                "rssAfter": 459603968,
+                "privateDelta": 12488704
+              },
+              "app": {
+                "cpuMs": 31.25,
+                "readBytes": 43622,
+                "rssBefore": 40071168,
+                "rssAfter": 40112128,
+                "privateDelta": 40960
+              },
+              "other": {
+                "cpuMs": 0,
+                "readBytes": 0,
+                "rssBefore": 8404992,
+                "rssAfter": 8404992,
+                "privateDelta": 0
+              }
+            },
+            "changed": 0
+          },
+          "visibleSha256": "db75cf2c6521788c186db82e01d3f330aa8376022796bf3db6a9a8cc46790ebd"
+        },
+        "selectionExportSha256": "d354e2b218624b600d5e50ad558b1af4abea3fe594ac6206654a2cc32b38b22e",
+        "exported": 3,
+        "staleResponses": 1
+      }
+    ]
+  },
+  {
+    "group": "small",
+    "index": 1,
+    "order": "AB",
+    "mode": "diagnostic",
+    "arms": [
+      {
+        "arm": "A",
+        "full": 6000,
+        "revision": 0,
+        "loadPages": 6,
+        "complete": true,
+        "persisted": true,
+        "native": true,
+        "first": {
+          "firstScreenMs": 166.59999990463257,
+          "listStableMs": 166.59999990463257,
+          "backgroundDrainMs": 102.29999995231628,
+          "firstCells": 25,
+          "finalCells": 25,
+          "inputs": 1,
+          "burstMs": 0,
+          "queryCalls": 3,
+          "finalPages": 3,
+          "skipped": 0,
+          "published": true,
+          "discardedPages": 0,
+          "discardedPageMs": 0,
+          "commits": 2,
+          "recomputes": 2,
+          "nativeRecomputes": 1,
+          "maxFrameMs": 81.10000014305115,
+          "longTasks": 0,
+          "longMs": 0,
+          "viewport": [
+            1600,
+            940,
+            1.5,
+            1031,
+            812
+          ],
+          "resources": {
+            "totals": {
+              "webview": {
+                "cpuMs": 359.375,
+                "readBytes": 1682236,
+                "rssBefore": 334467072,
+                "rssAfter": 382799872,
+                "privateDelta": 144781312
+              },
+              "host": {
+                "cpuMs": 0,
+                "readBytes": 0,
+                "rssBefore": 95997952,
+                "rssAfter": 95997952,
+                "privateDelta": 0
+              },
+              "other": {
+                "cpuMs": 0,
+                "readBytes": 0,
+                "rssBefore": 8400896,
+                "rssAfter": 8400896,
+                "privateDelta": 0
+              },
+              "renderer": {
+                "cpuMs": 171.875,
+                "readBytes": 76744,
+                "rssBefore": 177033216,
+                "rssAfter": 184881152,
+                "privateDelta": 4755456
+              },
+              "app": {
+                "cpuMs": 62.5,
+                "readBytes": 12862416,
+                "rssBefore": 39079936,
+                "rssAfter": 39620608,
+                "privateDelta": 299008
+              }
+            },
+            "changed": 0
+          },
+          "visibleSha256": "f6d76b2616a39469fda727063b896ca4a47b305327fd4a214979232c27c9d2d0"
+        },
+        "warm": {
+          "firstScreenMs": 16.59999990463257,
+          "listStableMs": 49.09999990463257,
+          "backgroundDrainMs": 38.59999990463257,
+          "firstCells": 25,
+          "finalCells": 25,
+          "inputs": 1,
+          "burstMs": 0,
+          "queryCalls": 3,
+          "finalPages": 3,
+          "skipped": 0,
+          "published": true,
+          "discardedPages": 0,
+          "discardedPageMs": 0,
+          "commits": 2,
+          "recomputes": 2,
+          "nativeRecomputes": 1,
+          "maxFrameMs": 16.59999990463257,
+          "longTasks": 0,
+          "longMs": 0,
+          "viewport": [
+            1600,
+            940,
+            1.5,
+            1031,
+            812
+          ],
+          "resources": {
+            "totals": {
+              "webview": {
+                "cpuMs": 31.25,
+                "readBytes": 563480,
+                "rssBefore": 386285568,
+                "rssAfter": 386899968,
+                "privateDelta": 983040
+              },
+              "host": {
+                "cpuMs": 0,
+                "readBytes": 0,
+                "rssBefore": 95997952,
+                "rssAfter": 96002048,
+                "privateDelta": 0
+              },
+              "other": {
+                "cpuMs": 0,
+                "readBytes": 0,
+                "rssBefore": 8400896,
+                "rssAfter": 8400896,
+                "privateDelta": 0
+              },
+              "renderer": {
+                "cpuMs": 46.875,
+                "readBytes": 40920,
+                "rssBefore": 196247552,
+                "rssAfter": 198303744,
+                "privateDelta": 2449408
+              },
+              "app": {
+                "cpuMs": 31.25,
+                "readBytes": 12399488,
+                "rssBefore": 39493632,
+                "rssAfter": 39575552,
+                "privateDelta": 147456
+              }
+            },
+            "changed": 0
+          },
+          "visibleSha256": "f6d76b2616a39469fda727063b896ca4a47b305327fd4a214979232c27c9d2d0"
+        },
+        "rapid": {
+          "firstScreenMs": 17.59999990463257,
+          "listStableMs": 50.09999990463257,
+          "backgroundDrainMs": 39.59999990463257,
+          "firstCells": 25,
+          "finalCells": 25,
+          "inputs": 3,
+          "burstMs": 42.299999952316284,
+          "queryCalls": 5,
+          "finalPages": 3,
+          "skipped": 0,
+          "published": true,
+          "discardedPages": 2,
+          "discardedPageMs": 56.299999952316284,
+          "commits": 4,
+          "recomputes": 4,
+          "nativeRecomputes": 1,
+          "maxFrameMs": 17.40000009536743,
+          "longTasks": 0,
+          "longMs": 0,
+          "viewport": [
+            1600,
+            940,
+            1.5,
+            1031,
+            812
+          ],
+          "resources": {
+            "totals": {
+              "webview": {
+                "cpuMs": 0,
+                "readBytes": 1196864,
+                "rssBefore": 386629632,
+                "rssAfter": 388308992,
+                "privateDelta": 1875968
+              },
+              "host": {
+                "cpuMs": 0,
+                "readBytes": 0,
+                "rssBefore": 96002048,
+                "rssAfter": 96002048,
+                "privateDelta": 0
+              },
+              "other": {
+                "cpuMs": 0,
+                "readBytes": 0,
+                "rssBefore": 8400896,
+                "rssAfter": 8400896,
+                "privateDelta": 0
+              },
+              "renderer": {
+                "cpuMs": 125,
+                "readBytes": 51816,
+                "rssBefore": 208683008,
+                "rssAfter": 233390080,
+                "privateDelta": 24854528
+              },
+              "app": {
+                "cpuMs": 78.125,
+                "readBytes": 20779310,
+                "rssBefore": 40280064,
+                "rssAfter": 39809024,
+                "privateDelta": -581632
+              }
+            },
+            "changed": 0
+          },
+          "visibleSha256": "f6d76b2616a39469fda727063b896ca4a47b305327fd4a214979232c27c9d2d0"
+        },
+        "selectionExportSha256": "d354e2b218624b600d5e50ad558b1af4abea3fe594ac6206654a2cc32b38b22e",
+        "exported": 3,
+        "staleResponses": 1,
+        "noncanonicalMatches": 0
+      },
+      {
+        "arm": "B",
+        "full": 6000,
+        "revision": 0,
+        "loadPages": 6,
+        "complete": true,
+        "persisted": true,
+        "native": true,
+        "first": {
+          "firstScreenMs": 112.89999985694885,
+          "listStableMs": 112.89999985694885,
+          "backgroundDrainMs": 14.5,
+          "firstCells": 25,
+          "finalCells": 25,
+          "inputs": 1,
+          "burstMs": 0,
+          "queryCalls": 0,
+          "finalPages": 0,
+          "skipped": 1,
+          "published": false,
+          "discardedPages": 0,
+          "discardedPageMs": 0,
+          "commits": 1,
+          "recomputes": 1,
+          "nativeRecomputes": 0,
+          "maxFrameMs": 72.89999985694885,
+          "longTasks": 0,
+          "longMs": 0,
+          "viewport": [
+            1600,
+            940,
+            1.5,
+            1031,
+            812
+          ],
+          "resources": {
+            "totals": {
+              "host": {
+                "cpuMs": 0,
+                "readBytes": 0,
+                "rssBefore": 95952896,
+                "rssAfter": 95952896,
+                "privateDelta": 0
+              },
+              "webview": {
+                "cpuMs": 250,
+                "readBytes": 1142056,
+                "rssBefore": 372142080,
+                "rssAfter": 383176704,
+                "privateDelta": 82710528
+              },
+              "app": {
+                "cpuMs": 46.875,
+                "readBytes": 459560,
+                "rssBefore": 39092224,
+                "rssAfter": 39575552,
+                "privateDelta": 253952
+              },
+              "other": {
+                "cpuMs": 0,
+                "readBytes": 0,
+                "rssBefore": 8400896,
+                "rssAfter": 8400896,
+                "privateDelta": 0
+              },
+              "renderer": {
+                "cpuMs": 171.875,
+                "readBytes": 72112,
+                "rssBefore": 179462144,
+                "rssAfter": 187023360,
+                "privateDelta": 6643712
+              }
+            },
+            "changed": 0
+          },
+          "visibleSha256": "f6d76b2616a39469fda727063b896ca4a47b305327fd4a214979232c27c9d2d0"
+        },
+        "warm": {
+          "firstScreenMs": 16.399999856948853,
+          "listStableMs": 16.399999856948853,
+          "backgroundDrainMs": 11.799999952316284,
+          "firstCells": 25,
+          "finalCells": 25,
+          "inputs": 1,
+          "burstMs": 0,
+          "queryCalls": 0,
+          "finalPages": 0,
+          "skipped": 1,
+          "published": false,
+          "discardedPages": 0,
+          "discardedPageMs": 0,
+          "commits": 1,
+          "recomputes": 1,
+          "nativeRecomputes": 0,
+          "maxFrameMs": 17.09999990463257,
+          "longTasks": 0,
+          "longMs": 0,
+          "viewport": [
+            1600,
+            940,
+            1.5,
+            1031,
+            812
+          ],
+          "resources": {
+            "totals": {
+              "host": {
+                "cpuMs": 0,
+                "readBytes": 0,
+                "rssBefore": 95952896,
+                "rssAfter": 95956992,
+                "privateDelta": 0
+              },
+              "webview": {
+                "cpuMs": 0,
+                "readBytes": 67744,
+                "rssBefore": 382828544,
+                "rssAfter": 383725568,
+                "privateDelta": 1314816
+              },
+              "app": {
+                "cpuMs": 0,
+                "readBytes": 224,
+                "rssBefore": 39575552,
+                "rssAfter": 39575552,
+                "privateDelta": 0
+              },
+              "other": {
+                "cpuMs": 0,
+                "readBytes": 0,
+                "rssBefore": 8400896,
+                "rssAfter": 8400896,
+                "privateDelta": 0
+              },
+              "renderer": {
+                "cpuMs": 46.875,
+                "readBytes": 37480,
+                "rssBefore": 189255680,
+                "rssAfter": 190095360,
+                "privateDelta": 1077248
+              }
+            },
+            "changed": 0
+          },
+          "visibleSha256": "f6d76b2616a39469fda727063b896ca4a47b305327fd4a214979232c27c9d2d0"
+        },
+        "rapid": {
+          "firstScreenMs": 16.799999952316284,
+          "listStableMs": 16.799999952316284,
+          "backgroundDrainMs": 12.200000047683716,
+          "firstCells": 25,
+          "finalCells": 25,
+          "inputs": 3,
+          "burstMs": 41.09999990463257,
+          "queryCalls": 0,
+          "finalPages": 0,
+          "skipped": 3,
+          "published": false,
+          "discardedPages": 0,
+          "discardedPageMs": 0,
+          "commits": 3,
+          "recomputes": 3,
+          "nativeRecomputes": 0,
+          "maxFrameMs": 14.099999904632568,
+          "longTasks": 0,
+          "longMs": 0,
+          "viewport": [
+            1600,
+            940,
+            1.5,
+            1031,
+            812
+          ],
+          "resources": {
+            "totals": {
+              "host": {
+                "cpuMs": 0,
+                "readBytes": 0,
+                "rssBefore": 95956992,
+                "rssAfter": 95956992,
+                "privateDelta": 0
+              },
+              "webview": {
+                "cpuMs": 46.875,
+                "readBytes": 289032,
+                "rssBefore": 384110592,
+                "rssAfter": 383954944,
+                "privateDelta": -126976
+              },
+              "app": {
+                "cpuMs": 0,
+                "readBytes": 42726,
+                "rssBefore": 39575552,
+                "rssAfter": 39596032,
+                "privateDelta": 20480
+              },
+              "other": {
+                "cpuMs": 0,
+                "readBytes": 0,
+                "rssBefore": 8400896,
+                "rssAfter": 8400896,
+                "privateDelta": 0
+              },
+              "renderer": {
+                "cpuMs": 93.75,
+                "readBytes": 43768,
+                "rssBefore": 192643072,
+                "rssAfter": 201523200,
+                "privateDelta": 9269248
+              }
+            },
+            "changed": 0
+          },
+          "visibleSha256": "f6d76b2616a39469fda727063b896ca4a47b305327fd4a214979232c27c9d2d0"
+        },
+        "selectionExportSha256": "d354e2b218624b600d5e50ad558b1af4abea3fe594ac6206654a2cc32b38b22e",
+        "exported": 3,
+        "staleResponses": 1,
+        "noncanonicalMatches": 1
+      }
+    ]
+  },
+  {
+    "group": "sparse",
+    "index": 1,
+    "order": "AB",
+    "mode": "diagnostic",
+    "arms": [
+      {
+        "arm": "A",
+        "full": 100000,
+        "revision": 0,
+        "loadPages": 100,
+        "complete": true,
+        "persisted": true,
+        "native": true,
+        "first": {
+          "firstScreenMs": 266.19999980926514,
+          "listStableMs": 266.19999980926514,
+          "backgroundDrainMs": 238,
+          "firstCells": 25,
+          "finalCells": 25,
+          "inputs": 1,
+          "burstMs": 0,
+          "queryCalls": 4,
+          "finalPages": 4,
+          "skipped": 0,
+          "published": true,
+          "discardedPages": 0,
+          "discardedPageMs": 0,
+          "commits": 2,
+          "recomputes": 2,
+          "nativeRecomputes": 1,
+          "maxFrameMs": 88.70000004768372,
+          "longTasks": 1,
+          "longMs": 84,
+          "viewport": [
+            1600,
+            940,
+            1.5,
+            1031,
+            812
+          ],
+          "resources": {
+            "totals": {
+              "app": {
+                "cpuMs": 109.375,
+                "readBytes": 34070256,
+                "rssBefore": 41500672,
+                "rssAfter": 42049536,
+                "privateDelta": 516096
+              },
+              "webview": {
+                "cpuMs": 156.25,
+                "readBytes": 1959552,
+                "rssBefore": 370356224,
+                "rssAfter": 374652928,
+                "privateDelta": 5292032
+              },
+              "renderer": {
+                "cpuMs": 234.375,
+                "readBytes": 82488,
+                "rssBefore": 421330944,
+                "rssAfter": 438681600,
+                "privateDelta": 17211392
+              },
+              "other": {
+                "cpuMs": 0,
+                "readBytes": 0,
+                "rssBefore": 8409088,
+                "rssAfter": 8409088,
+                "privateDelta": 0
+              },
+              "host": {
+                "cpuMs": 0,
+                "readBytes": 0,
+                "rssBefore": 96006144,
+                "rssAfter": 96006144,
+                "privateDelta": 0
+              }
+            },
+            "changed": 0
+          },
+          "visibleSha256": "1cef74170b977cd6abf5389cf7d91d6f1a260c2e616873fa6abd071502d44248"
+        },
+        "warm": {
+          "firstScreenMs": 89.19999980926514,
+          "listStableMs": 165,
+          "backgroundDrainMs": 156.89999985694885,
+          "firstCells": 25,
+          "finalCells": 25,
+          "inputs": 1,
+          "burstMs": 0,
+          "queryCalls": 4,
+          "finalPages": 4,
+          "skipped": 0,
+          "published": true,
+          "discardedPages": 0,
+          "discardedPageMs": 0,
+          "commits": 2,
+          "recomputes": 2,
+          "nativeRecomputes": 1,
+          "maxFrameMs": 88.39999985694885,
+          "longTasks": 1,
+          "longMs": 84,
+          "viewport": [
+            1600,
+            940,
+            1.5,
+            1031,
+            812
+          ],
+          "resources": {
+            "totals": {
+              "app": {
+                "cpuMs": 46.875,
+                "readBytes": 33700196,
+                "rssBefore": 41930752,
+                "rssAfter": 40173568,
+                "privateDelta": -2015232
+              },
+              "webview": {
+                "cpuMs": 125,
+                "readBytes": 1092574,
+                "rssBefore": 372740096,
+                "rssAfter": 381497344,
+                "privateDelta": 6832128
+              },
+              "renderer": {
+                "cpuMs": 187.5,
+                "readBytes": 49864,
+                "rssBefore": 555249664,
+                "rssAfter": 567169024,
+                "privateDelta": 12013568
+              },
+              "other": {
+                "cpuMs": 0,
+                "readBytes": 0,
+                "rssBefore": 8409088,
+                "rssAfter": 8409088,
+                "privateDelta": 0
+              },
+              "host": {
+                "cpuMs": 0,
+                "readBytes": 0,
+                "rssBefore": 96083968,
+                "rssAfter": 96083968,
+                "privateDelta": 0
+              }
+            },
+            "changed": 0
+          },
+          "visibleSha256": "1cef74170b977cd6abf5389cf7d91d6f1a260c2e616873fa6abd071502d44248"
+        },
+        "rapid": {
+          "firstScreenMs": 84.80000019073486,
+          "listStableMs": 239.90000009536743,
+          "backgroundDrainMs": 231.10000014305115,
+          "firstCells": 25,
+          "finalCells": 25,
+          "inputs": 3,
+          "burstMs": 183.19999980926514,
+          "queryCalls": 6,
+          "finalPages": 4,
+          "skipped": 0,
+          "published": true,
+          "discardedPages": 2,
+          "discardedPageMs": 268.2999999523163,
+          "commits": 4,
+          "recomputes": 4,
+          "nativeRecomputes": 1,
+          "maxFrameMs": 85,
+          "longTasks": 1,
+          "longMs": 81,
+          "viewport": [
+            1600,
+            940,
+            1.5,
+            1031,
+            812
+          ],
+          "resources": {
+            "totals": {
+              "app": {
+                "cpuMs": 250,
+                "readBytes": 112139938,
+                "rssBefore": 41869312,
+                "rssAfter": 41967616,
+                "privateDelta": 0
+              },
+              "webview": {
+                "cpuMs": 62.5,
+                "readBytes": 1480632,
+                "rssBefore": 379826176,
+                "rssAfter": 381431808,
+                "privateDelta": 1466368
+              },
+              "renderer": {
+                "cpuMs": 281.25,
+                "readBytes": 54936,
+                "rssBefore": 683134976,
+                "rssAfter": 703614976,
+                "privateDelta": 21614592
+              },
+              "other": {
+                "cpuMs": 0,
+                "readBytes": 0,
+                "rssBefore": 8409088,
+                "rssAfter": 8409088,
+                "privateDelta": 0
+              },
+              "host": {
+                "cpuMs": 0,
+                "readBytes": 0,
+                "rssBefore": 96083968,
+                "rssAfter": 96083968,
+                "privateDelta": 0
+              }
+            },
+            "changed": 0
+          },
+          "visibleSha256": "1cef74170b977cd6abf5389cf7d91d6f1a260c2e616873fa6abd071502d44248"
+        },
+        "selectionExportSha256": "fe017682a3fdd209bd8843a13971c07d14d49441cb623d2511555cffd8c2d4bb",
+        "exported": 3,
+        "staleResponses": 1
+      },
+      {
+        "arm": "B",
+        "full": 100000,
+        "revision": 0,
+        "loadPages": 100,
+        "complete": true,
+        "persisted": true,
+        "native": true,
+        "first": {
+          "firstScreenMs": 254.5,
+          "listStableMs": 254.5,
+          "backgroundDrainMs": 80.29999995231628,
+          "firstCells": 25,
+          "finalCells": 25,
+          "inputs": 1,
+          "burstMs": 0,
+          "queryCalls": 0,
+          "finalPages": 0,
+          "skipped": 1,
+          "published": false,
+          "discardedPages": 0,
+          "discardedPageMs": 0,
+          "commits": 1,
+          "recomputes": 1,
+          "nativeRecomputes": 0,
+          "maxFrameMs": 85.40000009536743,
+          "longTasks": 1,
+          "longMs": 82,
+          "viewport": [
+            1600,
+            940,
+            1.5,
+            1031,
+            812
+          ],
+          "resources": {
+            "totals": {
+              "webview": {
+                "cpuMs": 171.875,
+                "readBytes": 1161616,
+                "rssBefore": 369389568,
+                "rssAfter": 375443456,
+                "privateDelta": 11677696
+              },
+              "other": {
+                "cpuMs": 0,
+                "readBytes": 0,
+                "rssBefore": 8404992,
+                "rssAfter": 8404992,
+                "privateDelta": 0
+              },
+              "host": {
+                "cpuMs": 0,
+                "readBytes": 0,
+                "rssBefore": 96096256,
+                "rssAfter": 96096256,
+                "privateDelta": 0
+              },
+              "app": {
+                "cpuMs": 62.5,
+                "readBytes": 470546,
+                "rssBefore": 40796160,
+                "rssAfter": 41062400,
+                "privateDelta": 405504
+              },
+              "renderer": {
+                "cpuMs": 375,
+                "readBytes": 79688,
+                "rssBefore": 419975168,
+                "rssAfter": 438251520,
+                "privateDelta": 17412096
+              }
+            },
+            "changed": 0
+          },
+          "visibleSha256": "1cef74170b977cd6abf5389cf7d91d6f1a260c2e616873fa6abd071502d44248"
+        },
+        "warm": {
+          "firstScreenMs": 84.89999985694885,
+          "listStableMs": 84.89999985694885,
+          "backgroundDrainMs": 79.09999990463257,
+          "firstCells": 25,
+          "finalCells": 25,
+          "inputs": 1,
+          "burstMs": 0,
+          "queryCalls": 0,
+          "finalPages": 0,
+          "skipped": 1,
+          "published": false,
+          "discardedPages": 0,
+          "discardedPageMs": 0,
+          "commits": 1,
+          "recomputes": 1,
+          "nativeRecomputes": 0,
+          "maxFrameMs": 81.20000004768372,
+          "longTasks": 1,
+          "longMs": 80,
+          "viewport": [
+            1600,
+            940,
+            1.5,
+            1031,
+            812
+          ],
+          "resources": {
+            "totals": {
+              "webview": {
+                "cpuMs": 15.625,
+                "readBytes": 208552,
+                "rssBefore": 386187264,
+                "rssAfter": 385355776,
+                "privateDelta": -946176
+              },
+              "other": {
+                "cpuMs": 0,
+                "readBytes": 0,
+                "rssBefore": 8404992,
+                "rssAfter": 8404992,
+                "privateDelta": 0
+              },
+              "host": {
+                "cpuMs": 0,
+                "readBytes": 0,
+                "rssBefore": 96174080,
+                "rssAfter": 96174080,
+                "privateDelta": 0
+              },
+              "app": {
+                "cpuMs": 0,
+                "readBytes": 71210,
+                "rssBefore": 41009152,
+                "rssAfter": 41009152,
+                "privateDelta": 0
+              },
+              "renderer": {
+                "cpuMs": 125,
+                "readBytes": 43008,
+                "rssBefore": 444116992,
+                "rssAfter": 448659456,
+                "privateDelta": 4923392
+              }
+            },
+            "changed": 0
+          },
+          "visibleSha256": "1cef74170b977cd6abf5389cf7d91d6f1a260c2e616873fa6abd071502d44248"
+        },
+        "rapid": {
+          "firstScreenMs": 84.79999995231628,
+          "listStableMs": 84.79999995231628,
+          "backgroundDrainMs": 79.20000004768372,
+          "firstCells": 25,
+          "finalCells": 25,
+          "inputs": 3,
+          "burstMs": 178.60000014305115,
+          "queryCalls": 0,
+          "finalPages": 0,
+          "skipped": 3,
+          "published": false,
+          "discardedPages": 0,
+          "discardedPageMs": 0,
+          "commits": 3,
+          "recomputes": 3,
+          "nativeRecomputes": 0,
+          "maxFrameMs": 85.29999995231628,
+          "longTasks": 1,
+          "longMs": 80,
+          "viewport": [
+            1600,
+            940,
+            1.5,
+            1031,
+            812
+          ],
+          "resources": {
+            "totals": {
+              "webview": {
+                "cpuMs": 46.875,
+                "readBytes": 239272,
+                "rssBefore": 385830912,
+                "rssAfter": 385454080,
+                "privateDelta": -425984
+              },
+              "other": {
+                "cpuMs": 0,
+                "readBytes": 0,
+                "rssBefore": 8404992,
+                "rssAfter": 8404992,
+                "privateDelta": 0
+              },
+              "host": {
+                "cpuMs": 0,
+                "readBytes": 0,
+                "rssBefore": 96174080,
+                "rssAfter": 96174080,
+                "privateDelta": 0
+              },
+              "app": {
+                "cpuMs": 0,
+                "readBytes": 14466,
+                "rssBefore": 41009152,
+                "rssAfter": 41009152,
+                "privateDelta": 0
+              },
+              "renderer": {
+                "cpuMs": 343.75,
+                "readBytes": 45544,
+                "rssBefore": 454090752,
+                "rssAfter": 467038208,
+                "privateDelta": 12369920
+              }
+            },
+            "changed": 0
+          },
+          "visibleSha256": "1cef74170b977cd6abf5389cf7d91d6f1a260c2e616873fa6abd071502d44248"
+        },
+        "selectionExportSha256": "fe017682a3fdd209bd8843a13971c07d14d49441cb623d2511555cffd8c2d4bb",
+        "exported": 3,
+        "staleResponses": 1
+      }
+    ]
+  },
+  {
+    "group": "cluster",
+    "index": 1,
+    "order": "AB",
+    "mode": "diagnostic",
+    "arms": [
+      {
+        "arm": "A",
+        "full": 100000,
+        "revision": 0,
+        "loadPages": 100,
+        "complete": true,
+        "persisted": true,
+        "native": true,
+        "first": {
+          "firstScreenMs": 258,
+          "listStableMs": 7676,
+          "backgroundDrainMs": 7673.300000190735,
+          "firstCells": 25,
+          "finalCells": 25,
+          "inputs": 1,
+          "burstMs": 0,
+          "queryCalls": 120,
+          "finalPages": 120,
+          "skipped": 0,
+          "published": true,
+          "discardedPages": 0,
+          "discardedPageMs": 0,
+          "commits": 2,
+          "recomputes": 2,
+          "nativeRecomputes": 1,
+          "maxFrameMs": 87.20000004768372,
+          "longTasks": 1,
+          "longMs": 84,
+          "viewport": [
+            1600,
+            940,
+            1.5,
+            1031,
+            812
+          ],
+          "resources": {
+            "totals": {
+              "host": {
+                "cpuMs": 0,
+                "readBytes": 0,
+                "rssBefore": 96034816,
+                "rssAfter": 96112640,
+                "privateDelta": 196608
+              },
+              "other": {
+                "cpuMs": 0,
+                "readBytes": 0,
+                "rssBefore": 8409088,
+                "rssAfter": 8409088,
+                "privateDelta": 0
+              },
+              "app": {
+                "cpuMs": 7046.875,
+                "readBytes": 5037201640,
+                "rssBefore": 40677376,
+                "rssAfter": 42004480,
+                "privateDelta": 1290240
+              },
+              "webview": {
+                "cpuMs": 781.25,
+                "readBytes": 26414996,
+                "rssBefore": 369561600,
+                "rssAfter": 374497280,
+                "privateDelta": -113963008
+              },
+              "renderer": {
+                "cpuMs": 1093.75,
+                "readBytes": 364496,
+                "rssBefore": 419057664,
+                "rssAfter": 445190144,
+                "privateDelta": 23097344
+              }
+            },
+            "changed": 0
+          },
+          "visibleSha256": "220b0a656b8caba0ba46cb961f3f63d0a70ce8e024cb79d05aade1a645f41236"
+        },
+        "warm": {
+          "firstScreenMs": 89.30000019073486,
+          "listStableMs": 7427.700000047684,
+          "backgroundDrainMs": 7422.100000143051,
+          "firstCells": 25,
+          "finalCells": 25,
+          "inputs": 1,
+          "burstMs": 0,
+          "queryCalls": 120,
+          "finalPages": 120,
+          "skipped": 0,
+          "published": true,
+          "discardedPages": 0,
+          "discardedPageMs": 0,
+          "commits": 2,
+          "recomputes": 2,
+          "nativeRecomputes": 1,
+          "maxFrameMs": 87.20000004768372,
+          "longTasks": 1,
+          "longMs": 85,
+          "viewport": [
+            1600,
+            940,
+            1.5,
+            1031,
+            812
+          ],
+          "resources": {
+            "totals": {
+              "host": {
+                "cpuMs": 0,
+                "readBytes": 0,
+                "rssBefore": 96112640,
+                "rssAfter": 96112640,
+                "privateDelta": 0
+              },
+              "other": {
+                "cpuMs": 0,
+                "readBytes": 0,
+                "rssBefore": 8409088,
+                "rssAfter": 8409088,
+                "privateDelta": 0
+              },
+              "app": {
+                "cpuMs": 6937.5,
+                "readBytes": 5036629888,
+                "rssBefore": 41984000,
+                "rssAfter": 42151936,
+                "privateDelta": 167936
+              },
+              "webview": {
+                "cpuMs": 468.75,
+                "readBytes": 25058456,
+                "rssBefore": 375414784,
+                "rssAfter": 375316480,
+                "privateDelta": 786432
+              },
+              "renderer": {
+                "cpuMs": 906.25,
+                "readBytes": 316568,
+                "rssBefore": 517312512,
+                "rssAfter": 522788864,
+                "privateDelta": 6258688
+              }
+            },
+            "changed": 0
+          },
+          "visibleSha256": "220b0a656b8caba0ba46cb961f3f63d0a70ce8e024cb79d05aade1a645f41236"
+        },
+        "rapid": {
+          "firstScreenMs": 86.5,
+          "listStableMs": 7395,
+          "backgroundDrainMs": 7392.299999952316,
+          "firstCells": 25,
+          "finalCells": 25,
+          "inputs": 3,
+          "burstMs": 179.80000019073486,
+          "queryCalls": 122,
+          "finalPages": 120,
+          "skipped": 0,
+          "published": true,
+          "discardedPages": 2,
+          "discardedPageMs": 192.39999985694885,
+          "commits": 4,
+          "recomputes": 4,
+          "nativeRecomputes": 1,
+          "maxFrameMs": 85,
+          "longTasks": 1,
+          "longMs": 82,
+          "viewport": [
+            1600,
+            940,
+            1.5,
+            1031,
+            812
+          ],
+          "resources": {
+            "totals": {
+              "host": {
+                "cpuMs": 15.625,
+                "readBytes": 0,
+                "rssBefore": 96112640,
+                "rssAfter": 96223232,
+                "privateDelta": 114688
+              },
+              "other": {
+                "cpuMs": 0,
+                "readBytes": 0,
+                "rssBefore": 8409088,
+                "rssAfter": 8388608,
+                "privateDelta": -36864
+              },
+              "app": {
+                "cpuMs": 7000,
+                "readBytes": 5106667616,
+                "rssBefore": 41984000,
+                "rssAfter": 42037248,
+                "privateDelta": 12288
+              },
+              "webview": {
+                "cpuMs": 578.125,
+                "readBytes": 25605432,
+                "rssBefore": 375693312,
+                "rssAfter": 384675840,
+                "privateDelta": -22982656
+              },
+              "renderer": {
+                "cpuMs": 937.5,
+                "readBytes": 322520,
+                "rssBefore": 575848448,
+                "rssAfter": 624881664,
+                "privateDelta": 55312384
+              }
+            },
+            "changed": 0
+          },
+          "visibleSha256": "220b0a656b8caba0ba46cb961f3f63d0a70ce8e024cb79d05aade1a645f41236"
+        },
+        "selectionExportSha256": "9ad45d5d57afa4d1204ad65c84d2b280348eae930ad63c3ca547b257949bca4b",
+        "exported": 3,
+        "staleResponses": 1
+      },
+      {
+        "arm": "B",
+        "full": 100000,
+        "revision": 0,
+        "loadPages": 100,
+        "complete": true,
+        "persisted": true,
+        "native": true,
+        "first": {
+          "firstScreenMs": 277.60000014305115,
+          "listStableMs": 277.60000014305115,
+          "backgroundDrainMs": 83,
+          "firstCells": 25,
+          "finalCells": 25,
+          "inputs": 1,
+          "burstMs": 0,
+          "queryCalls": 0,
+          "finalPages": 0,
+          "skipped": 1,
+          "published": false,
+          "discardedPages": 0,
+          "discardedPageMs": 0,
+          "commits": 1,
+          "recomputes": 1,
+          "nativeRecomputes": 0,
+          "maxFrameMs": 86.59999990463257,
+          "longTasks": 1,
+          "longMs": 85,
+          "viewport": [
+            1600,
+            940,
+            1.5,
+            1031,
+            812
+          ],
+          "resources": {
+            "totals": {
+              "renderer": {
+                "cpuMs": 312.5,
+                "readBytes": 78984,
+                "rssBefore": 422875136,
+                "rssAfter": 439300096,
+                "privateDelta": 16232448
+              },
+              "webview": {
+                "cpuMs": 15.625,
+                "readBytes": 1145824,
+                "rssBefore": 370102272,
+                "rssAfter": 376557568,
+                "privateDelta": 11567104
+              },
+              "app": {
+                "cpuMs": 31.25,
+                "readBytes": 456080,
+                "rssBefore": 40996864,
+                "rssAfter": 39702528,
+                "privateDelta": -1363968
+              },
+              "host": {
+                "cpuMs": 0,
+                "readBytes": 0,
+                "rssBefore": 96088064,
+                "rssAfter": 96088064,
+                "privateDelta": 0
+              },
+              "other": {
+                "cpuMs": 0,
+                "readBytes": 0,
+                "rssBefore": 8409088,
+                "rssAfter": 8409088,
+                "privateDelta": 0
+              }
+            },
+            "changed": 0
+          },
+          "visibleSha256": "220b0a656b8caba0ba46cb961f3f63d0a70ce8e024cb79d05aade1a645f41236"
+        },
+        "warm": {
+          "firstScreenMs": 85.40000009536743,
+          "listStableMs": 85.40000009536743,
+          "backgroundDrainMs": 80.10000014305115,
+          "firstCells": 25,
+          "finalCells": 25,
+          "inputs": 1,
+          "burstMs": 0,
+          "queryCalls": 0,
+          "finalPages": 0,
+          "skipped": 1,
+          "published": false,
+          "discardedPages": 0,
+          "discardedPageMs": 0,
+          "commits": 1,
+          "recomputes": 1,
+          "nativeRecomputes": 0,
+          "maxFrameMs": 86.10000014305115,
+          "longTasks": 1,
+          "longMs": 81,
+          "viewport": [
+            1600,
+            940,
+            1.5,
+            1031,
+            812
+          ],
+          "resources": {
+            "totals": {
+              "renderer": {
+                "cpuMs": 93.75,
+                "readBytes": 39400,
+                "rssBefore": 446263296,
+                "rssAfter": 451133440,
+                "privateDelta": 3608576
+              },
+              "webview": {
+                "cpuMs": 0,
+                "readBytes": 69536,
+                "rssBefore": 385466368,
+                "rssAfter": 384823296,
+                "privateDelta": -679936
+              },
+              "app": {
+                "cpuMs": 0,
+                "readBytes": 224,
+                "rssBefore": 39608320,
+                "rssAfter": 39608320,
+                "privateDelta": 0
+              },
+              "host": {
+                "cpuMs": 0,
+                "readBytes": 0,
+                "rssBefore": 96165888,
+                "rssAfter": 96165888,
+                "privateDelta": 0
+              },
+              "other": {
+                "cpuMs": 0,
+                "readBytes": 0,
+                "rssBefore": 8409088,
+                "rssAfter": 8409088,
+                "privateDelta": 0
+              }
+            },
+            "changed": 0
+          },
+          "visibleSha256": "220b0a656b8caba0ba46cb961f3f63d0a70ce8e024cb79d05aade1a645f41236"
+        },
+        "rapid": {
+          "firstScreenMs": 88,
+          "listStableMs": 88,
+          "backgroundDrainMs": 82.59999990463257,
+          "firstCells": 25,
+          "finalCells": 25,
+          "inputs": 3,
+          "burstMs": 179,
+          "queryCalls": 0,
+          "finalPages": 0,
+          "skipped": 3,
+          "published": false,
+          "discardedPages": 0,
+          "discardedPageMs": 0,
+          "commits": 3,
+          "recomputes": 3,
+          "nativeRecomputes": 0,
+          "maxFrameMs": 86,
+          "longTasks": 1,
+          "longMs": 83,
+          "viewport": [
+            1600,
+            940,
+            1.5,
+            1031,
+            812
+          ],
+          "resources": {
+            "totals": {
+              "renderer": {
+                "cpuMs": 265.625,
+                "readBytes": 45800,
+                "rssBefore": 456740864,
+                "rssAfter": 472621056,
+                "privateDelta": 16515072
+              },
+              "webview": {
+                "cpuMs": 15.625,
+                "readBytes": 205096,
+                "rssBefore": 385138688,
+                "rssAfter": 382476288,
+                "privateDelta": -149016576
+              },
+              "app": {
+                "cpuMs": 0,
+                "readBytes": 448,
+                "rssBefore": 39608320,
+                "rssAfter": 39608320,
+                "privateDelta": 0
+              },
+              "host": {
+                "cpuMs": 0,
+                "readBytes": 0,
+                "rssBefore": 96165888,
+                "rssAfter": 96165888,
+                "privateDelta": 0
+              },
+              "other": {
+                "cpuMs": 0,
+                "readBytes": 0,
+                "rssBefore": 8409088,
+                "rssAfter": 8409088,
+                "privateDelta": 0
+              }
+            },
+            "changed": 0
+          },
+          "visibleSha256": "220b0a656b8caba0ba46cb961f3f63d0a70ce8e024cb79d05aade1a645f41236"
+        },
+        "selectionExportSha256": "9ad45d5d57afa4d1204ad65c84d2b280348eae930ad63c3ca547b257949bca4b",
+        "exported": 3,
+        "staleResponses": 1
+      }
+    ]
+  }
+]

@@ -133,6 +133,17 @@ export function replay(pairs) {
   }
   return {verdict:check.verdict, primarySignal:check.primarySignal, guardPass:check.guardPass, table};
 }
+// A checked-in, human-readable view. Decisions always use unrounded inputs.
+export function csv(pairs) {
+  const rows = ['group,phase,metric,order,n,improved,A_P50,A_P95,B_P50,B_P95,delta_P50,delta_P95,pct_P50,pct_P95,pct_low,pct_high'];
+  for (const t of replay(pairs).table) {
+    rows.push([t.group,t.phase,t.metric,t.order,t.n,t.improved,
+      ...[...t.a,...t.b,...t.ms,...t.pct,...(t.interval ?? [null,null])].map(x=>x?.toFixed(3) ?? '')
+    ].join(','));
+  }
+  return rows.join('\n')+'\n';
+}
+
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const [mode,root] = process.argv.slice(2);
   if (mode==='collect') {
@@ -145,6 +156,8 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
     const rows = readDiagnostics(root);
     auditDiagnostics(readPairs(process.argv[4]),rows);
     console.log(JSON.stringify(rows.map(({version,...p})=>p),null,2));
+  } else if (mode==='csv') {
+    process.stdout.write(csv(JSON.parse(readFileSync(root,'utf8'))));
   } else {
     assert.equal(mode,'replay');
     console.log(JSON.stringify(replay(JSON.parse(readFileSync(root,'utf8')))));

@@ -1,0 +1,446 @@
+{
+  "group": "primary",
+  "index": 1,
+  "order": "AB",
+  "mode": "diagnostic",
+  "arms": [
+    {
+      "arm": "A",
+      "full": 100000,
+      "revision": 0,
+      "loadPages": 100,
+      "complete": true,
+      "persisted": true,
+      "native": true,
+      "first": {
+        "firstScreenMs": 182,
+        "listStableMs": 2436,
+        "backgroundDrainMs": 2433.399999856949,
+        "firstCells": 25,
+        "finalCells": 25,
+        "inputs": 1,
+        "burstMs": 0,
+        "queryCalls": 40,
+        "finalPages": 40,
+        "skipped": 0,
+        "published": true,
+        "discardedPages": 0,
+        "discardedPageMs": 0,
+        "commits": 2,
+        "recomputes": 2,
+        "nativeRecomputes": 1,
+        "maxFrameMs": 89.70000004768372,
+        "longTasks": 1,
+        "longMs": 87,
+        "viewport": [
+          1600,
+          940,
+          1.5,
+          1031,
+          812
+        ],
+        "resources": {
+          "totals": {
+            "app": {
+              "cpuMs": 2218.75,
+              "readBytes": 2748877160,
+              "rssBefore": 39583744,
+              "rssAfter": 41029632,
+              "privateDelta": 1339392
+            },
+            "webview": {
+              "cpuMs": 265.625,
+              "readBytes": 9658032,
+              "rssBefore": 376315904,
+              "rssAfter": 375361536,
+              "privateDelta": -1769472
+            },
+            "other": {
+              "cpuMs": 0,
+              "readBytes": 0,
+              "rssBefore": 8404992,
+              "rssAfter": 8404992,
+              "privateDelta": 0
+            },
+            "renderer": {
+              "cpuMs": 578.125,
+              "readBytes": 167856,
+              "rssBefore": 421638144,
+              "rssAfter": 462217216,
+              "privateDelta": 40562688
+            },
+            "host": {
+              "cpuMs": 31.25,
+              "readBytes": 0,
+              "rssBefore": 96018432,
+              "rssAfter": 96096256,
+              "privateDelta": 196608
+            }
+          },
+          "changed": 0
+        },
+        "visibleSha256": "db75cf2c6521788c186db82e01d3f330aa8376022796bf3db6a9a8cc46790ebd"
+      },
+      "warm": {
+        "firstScreenMs": 120.39999985694885,
+        "listStableMs": 2450.5,
+        "backgroundDrainMs": 2444.7999999523163,
+        "firstCells": 25,
+        "finalCells": 25,
+        "inputs": 1,
+        "burstMs": 0,
+        "queryCalls": 40,
+        "finalPages": 40,
+        "skipped": 0,
+        "published": true,
+        "discardedPages": 0,
+        "discardedPageMs": 0,
+        "commits": 2,
+        "recomputes": 2,
+        "nativeRecomputes": 1,
+        "maxFrameMs": 120.60000014305115,
+        "longTasks": 1,
+        "longMs": 114,
+        "viewport": [
+          1600,
+          940,
+          1.5,
+          1031,
+          812
+        ],
+        "resources": {
+          "totals": {
+            "app": {
+              "cpuMs": 2171.875,
+              "readBytes": 2748419680,
+              "rssBefore": 40960000,
+              "rssAfter": 41410560,
+              "privateDelta": 507904
+            },
+            "webview": {
+              "cpuMs": 296.875,
+              "readBytes": 8838624,
+              "rssBefore": 384888832,
+              "rssAfter": 383619072,
+              "privateDelta": -146001920
+            },
+            "other": {
+              "cpuMs": 0,
+              "readBytes": 0,
+              "rssBefore": 8404992,
+              "rssAfter": 8404992,
+              "privateDelta": 0
+            },
+            "renderer": {
+              "cpuMs": 500,
+              "readBytes": 137304,
+              "rssBefore": 581914624,
+              "rssAfter": 616357888,
+              "privateDelta": 35491840
+            },
+            "host": {
+              "cpuMs": 0,
+              "readBytes": 0,
+              "rssBefore": 96096256,
+              "rssAfter": 96096256,
+              "privateDelta": 0
+            }
+          },
+          "changed": 0
+        },
+        "visibleSha256": "db75cf2c6521788c186db82e01d3f330aa8376022796bf3db6a9a8cc46790ebd"
+      },
+      "rapid": {
+        "firstScreenMs": 89.80000019073486,
+        "listStableMs": 2350.300000190735,
+        "backgroundDrainMs": 2347.2000000476837,
+        "firstCells": 25,
+        "finalCells": 25,
+        "inputs": 3,
+        "burstMs": 192.5,
+        "queryCalls": 42,
+        "finalPages": 40,
+        "skipped": 0,
+        "published": true,
+        "discardedPages": 2,
+        "discardedPageMs": 241.59999990463257,
+        "commits": 4,
+        "recomputes": 4,
+        "nativeRecomputes": 1,
+        "maxFrameMs": 83.20000004768372,
+        "longTasks": 1,
+        "longMs": 81,
+        "viewport": [
+          1600,
+          940,
+          1.5,
+          1031,
+          812
+        ],
+        "resources": {
+          "totals": {
+            "app": {
+              "cpuMs": 2250,
+              "readBytes": 2886974310,
+              "rssBefore": 40955904,
+              "rssAfter": 41164800,
+              "privateDelta": 180224
+            },
+            "webview": {
+              "cpuMs": 390.625,
+              "readBytes": 9795160,
+              "rssBefore": 380878848,
+              "rssAfter": 382791680,
+              "privateDelta": 14389248
+            },
+            "other": {
+              "cpuMs": 0,
+              "readBytes": 0,
+              "rssBefore": 8404992,
+              "rssAfter": 8404992,
+              "privateDelta": 0
+            },
+            "renderer": {
+              "cpuMs": 640.625,
+              "readBytes": 155512,
+              "rssBefore": 740630528,
+              "rssAfter": 783634432,
+              "privateDelta": 44646400
+            },
+            "host": {
+              "cpuMs": 0,
+              "readBytes": 0,
+              "rssBefore": 96096256,
+              "rssAfter": 96096256,
+              "privateDelta": 0
+            }
+          },
+          "changed": 0
+        },
+        "visibleSha256": "db75cf2c6521788c186db82e01d3f330aa8376022796bf3db6a9a8cc46790ebd"
+      },
+      "selectionExportSha256": "d354e2b218624b600d5e50ad558b1af4abea3fe594ac6206654a2cc32b38b22e",
+      "exported": 3,
+      "staleResponses": 1
+    },
+    {
+      "arm": "B",
+      "full": 100000,
+      "revision": 0,
+      "loadPages": 100,
+      "complete": true,
+      "persisted": true,
+      "native": true,
+      "first": {
+        "firstScreenMs": 183.20000004768372,
+        "listStableMs": 183.20000004768372,
+        "backgroundDrainMs": 83.10000014305115,
+        "firstCells": 25,
+        "finalCells": 25,
+        "inputs": 1,
+        "burstMs": 0,
+        "queryCalls": 0,
+        "finalPages": 0,
+        "skipped": 1,
+        "published": false,
+        "discardedPages": 0,
+        "discardedPageMs": 0,
+        "commits": 1,
+        "recomputes": 1,
+        "nativeRecomputes": 0,
+        "maxFrameMs": 90.89999985694885,
+        "longTasks": 1,
+        "longMs": 85,
+        "viewport": [
+          1600,
+          940,
+          1.5,
+          1031,
+          812
+        ],
+        "resources": {
+          "totals": {
+            "webview": {
+              "cpuMs": 140.625,
+              "readBytes": 1236928,
+              "rssBefore": 365142016,
+              "rssAfter": 373121024,
+              "privateDelta": 12038144
+            },
+            "app": {
+              "cpuMs": 31.25,
+              "readBytes": 455968,
+              "rssBefore": 39870464,
+              "rssAfter": 40054784,
+              "privateDelta": 225280
+            },
+            "other": {
+              "cpuMs": 0,
+              "readBytes": 0,
+              "rssBefore": 8409088,
+              "rssAfter": 8409088,
+              "privateDelta": 0
+            },
+            "host": {
+              "cpuMs": 0,
+              "readBytes": 0,
+              "rssBefore": 96022528,
+              "rssAfter": 96022528,
+              "privateDelta": 0
+            },
+            "renderer": {
+              "cpuMs": 296.875,
+              "readBytes": 80616,
+              "rssBefore": 445456384,
+              "rssAfter": 465235968,
+              "privateDelta": 19574784
+            }
+          },
+          "changed": 0
+        },
+        "visibleSha256": "db75cf2c6521788c186db82e01d3f330aa8376022796bf3db6a9a8cc46790ebd"
+      },
+      "warm": {
+        "firstScreenMs": 86.69999980926514,
+        "listStableMs": 86.69999980926514,
+        "backgroundDrainMs": 80.69999980926514,
+        "firstCells": 25,
+        "finalCells": 25,
+        "inputs": 1,
+        "burstMs": 0,
+        "queryCalls": 0,
+        "finalPages": 0,
+        "skipped": 1,
+        "published": false,
+        "discardedPages": 0,
+        "discardedPageMs": 0,
+        "commits": 1,
+        "recomputes": 1,
+        "nativeRecomputes": 0,
+        "maxFrameMs": 87.10000014305115,
+        "longTasks": 1,
+        "longMs": 82,
+        "viewport": [
+          1600,
+          940,
+          1.5,
+          1031,
+          812
+        ],
+        "resources": {
+          "totals": {
+            "webview": {
+              "cpuMs": 109.375,
+              "readBytes": 231112,
+              "rssBefore": 382337024,
+              "rssAfter": 382332928,
+              "privateDelta": 479232
+            },
+            "app": {
+              "cpuMs": 0,
+              "readBytes": 0,
+              "rssBefore": 40054784,
+              "rssAfter": 40054784,
+              "privateDelta": 0
+            },
+            "other": {
+              "cpuMs": 0,
+              "readBytes": 0,
+              "rssBefore": 8409088,
+              "rssAfter": 8409088,
+              "privateDelta": 0
+            },
+            "host": {
+              "cpuMs": 0,
+              "readBytes": 0,
+              "rssBefore": 96100352,
+              "rssAfter": 96100352,
+              "privateDelta": 0
+            },
+            "renderer": {
+              "cpuMs": 156.25,
+              "readBytes": 43800,
+              "rssBefore": 472961024,
+              "rssAfter": 479006720,
+              "privateDelta": 5779456
+            }
+          },
+          "changed": 0
+        },
+        "visibleSha256": "db75cf2c6521788c186db82e01d3f330aa8376022796bf3db6a9a8cc46790ebd"
+      },
+      "rapid": {
+        "firstScreenMs": 89.79999995231628,
+        "listStableMs": 89.79999995231628,
+        "backgroundDrainMs": 79.59999990463257,
+        "firstCells": 25,
+        "finalCells": 25,
+        "inputs": 3,
+        "burstMs": 181.29999995231628,
+        "queryCalls": 0,
+        "finalPages": 0,
+        "skipped": 3,
+        "published": false,
+        "discardedPages": 0,
+        "discardedPageMs": 0,
+        "commits": 3,
+        "recomputes": 3,
+        "nativeRecomputes": 0,
+        "maxFrameMs": 83.39999985694885,
+        "longTasks": 1,
+        "longMs": 80,
+        "viewport": [
+          1600,
+          940,
+          1.5,
+          1031,
+          812
+        ],
+        "resources": {
+          "totals": {
+            "webview": {
+              "cpuMs": 78.125,
+              "readBytes": 766432,
+              "rssBefore": 382705664,
+              "rssAfter": 382787584,
+              "privateDelta": -57344
+            },
+            "app": {
+              "cpuMs": 0,
+              "readBytes": 42950,
+              "rssBefore": 40054784,
+              "rssAfter": 40054784,
+              "privateDelta": 0
+            },
+            "other": {
+              "cpuMs": 0,
+              "readBytes": 0,
+              "rssBefore": 8409088,
+              "rssAfter": 8409088,
+              "privateDelta": 0
+            },
+            "host": {
+              "cpuMs": 0,
+              "readBytes": 0,
+              "rssBefore": 96100352,
+              "rssAfter": 96100352,
+              "privateDelta": 0
+            },
+            "renderer": {
+              "cpuMs": 312.5,
+              "readBytes": 62264,
+              "rssBefore": 484429824,
+              "rssAfter": 498601984,
+              "privateDelta": 14622720
+            }
+          },
+          "changed": 0
+        },
+        "visibleSha256": "db75cf2c6521788c186db82e01d3f330aa8376022796bf3db6a9a8cc46790ebd"
+      },
+      "selectionExportSha256": "d354e2b218624b600d5e50ad558b1af4abea3fe594ac6206654a2cc32b38b22e",
+      "exported": 3,
+      "staleResponses": 1
+    }
+  ]
+}

@@ -17,6 +17,7 @@ node "$d/node_modules/vitest/vitest.mjs" run --config oracle/vitest.config.mjs
 $env:CR65F_MODE = 'overlay'
 node "$d/node_modules/vitest/vitest.mjs" run --config oracle/vitest.config.mjs
 node report.mjs replay pairs.json
+node report.mjs csv pairs.json
 ```
 
 ## Windows x64
@@ -48,6 +49,8 @@ node desktop.mjs timing "$out/formal" "$out/study.exe" $hostDir
 node report.mjs collect "$out/formal" > "$out/measurements.json"
 node report.mjs diagnose "$out/diagnosis" "$out/formal" > "$out/diagnostics.json"
 node report.mjs replay "$out/measurements.json"
+# Additional diagnostic only. Match the absolute path length of the formal root.
+node desktop.mjs diagnostic "$out/retest" "$out/study.exe" $hostDir primary
 ```
 
 Check each exit status before continuing. The ordinary executable should expose the repository test bridge with no study probe. The pilot uses a fresh process for each arm and a further reopen to test a deliberately noncanonical metadata value. The full diagnostic run also checks the cursor and path of every response, observes process counters and exports three selected JPEGs per arm. Keep all raw files, native logs, process details, profiles and exports local. Only validated numeric summaries and synthetic basename digests belong in the portable replay.
