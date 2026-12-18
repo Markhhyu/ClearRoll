@@ -42,7 +42,7 @@ def truth(case):
     return count, len(trace), hashlib.sha256(data).hexdigest()
 
 
-def validate(row, slot):
+def validate(row, slot, *, mode="path"):
     case, _, order = slot
     require(set(row) == {"case", "pair", "order", "arms"} and
             (row["case"], row["pair"], row["order"]) == slot and
@@ -51,7 +51,14 @@ def validate(row, slot):
     common = None
     byte_counts = {}
     for arm, result in zip(order, row["arms"], strict=True):
-        require(set(result) == {"ms", "bytes", "count", "pages", "trace", "meta"}, "result shape")
+        fields = {"ms", "bytes", "count", "pages", "trace", "meta"}
+        if mode != "path":
+            fields.update(("mode", "wire"))
+            if mode == "visit":
+                fields.add("counters")
+            require(result["mode"] == mode and re.fullmatch("[0-9a-f]{64}", result["wire"]),
+                    "wrong build or response digest")
+        require(set(result) == fields, "result shape")
         require((result["count"], result["pages"], result["trace"]) == (count, pages, trace),
                 "walk identity")
         m = result["meta"].copy()
@@ -64,17 +71,25 @@ def validate(row, slot):
         require(len(m["plan"]) == 2 and all(isinstance(p, list) and p and all(
             isinstance(x, str) and x and "entries_flag_path" not in x for x in p)
             for p in m["plan"]), "plan")
-        require(common is None or common == m, "different databases or plans")
+        if mode != "path":
+            plan = (["SEARCH e USING INDEX entries_flag (flag=?)", "USE TEMP B-TREE FOR ORDER BY"]
+                    if arm == "A" else ["SEARCH e USING INDEX sqlite_autoindex_entries_1 (path>?)"])
+            require(m.pop("plan") == [plan, plan], "unexpected scan plan")
+            m["wire"] = result["wire"]
+        require(common is None or common == m, "different databases, plans or responses")
         common = m
         ms, sizes = result["ms"], result["bytes"]
         require(len(ms) == len(sizes) == 3 and all(type(x) in (float, int) and math.isfinite(x)
                 and x > 0 for x in ms) and all(type(x) is int and x > 0 for x in sizes), "measurements")
         require(ms[2] >= ms[0] + ms[1] and sizes[2] >= sizes[0] + sizes[1], "incomplete walk")
         byte_counts[arm] = sizes
-    require(all(a > b for a, b in zip(byte_counts["A"], byte_counts["B"])), "wrong response size order")
+    if mode == "path":
+        require(all(a > b for a, b in zip(byte_counts["A"], byte_counts["B"])), "wrong response size order")
+    else:
+        require(byte_counts["A"] == byte_counts["B"], "different response sizes")
 
 
-def run(slot, profile, deadline):
+def run(slot, profile, deadline, *, mode="path"):
     case, index, order = slot
     binary = executable(profile).resolve(strict=True)
     if profile == "release":
@@ -87,11 +102,11 @@ def run(slot, profile, deadline):
     # for teardown before the outer watchdog intervenes on a stuck runtime.
     try:
         proc = subprocess.run(["node", HERE / "walk.mjs", binary, case, order,
-                               str(max(1, int(budget * 1000)))],
+                               str(max(1, int(budget * 1000))), mode],
                               stdout=subprocess.PIPE, check=True, timeout=budget + 10)
         require(time.monotonic() - started <= budget, "pair timeout")
         row = dict(case=case, pair=index, order=order, arms=json.loads(proc.stdout))
-        validate(row, slot)
+        validate(row, slot, mode=mode)
         return row
     except Exception as error:
         print(json.dumps(dict(slot=slot, failure=type(error).__name__,
@@ -132,13 +147,17 @@ def summarize(rows):
     return {unit: {field: metric(unit, i) for i, field in enumerate(FIELDS)} for unit in ("ms", "bytes")}
 
 
+def check_runtime():
+    node = subprocess.check_output(["node", "--version"], text=True, timeout=10).strip()
+    package = ROOT / "desktop/node_modules/tsx/package.json"
+    require(node == RUNTIME["node"] and json.loads(package.read_text(encoding="utf-8"))
+            ["version"] == RUNTIME["tsx"], "install pinned Node and desktop dependencies")
+
+
 def main(cmd):
     check_dependencies()
     if cmd in ("check", "measure"):
-        node = subprocess.check_output(["node", "--version"], text=True, timeout=10).strip()
-        package = ROOT / "desktop/node_modules/tsx/package.json"
-        require(node == RUNTIME["node"] and json.loads(package.read_text(encoding="utf-8"))
-                ["version"] == RUNTIME["tsx"], "install pinned Node and desktop dependencies")
+        check_runtime()
     if cmd == "replay":
         print(json.dumps(replay(json.load(sys.stdin)), indent=2))
     elif cmd == "check":
