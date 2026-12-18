@@ -40,3 +40,6 @@ jobs:
       - run: cargo +1.100.1 test --locked
       - run: python -B test_study.py -v
       - run: python -B study.py check
+      - name: Verify recorded synthetic pairs without timing gates
+        shell: bash
+        run: python -B study.py replay < pairs.json > /dev/null

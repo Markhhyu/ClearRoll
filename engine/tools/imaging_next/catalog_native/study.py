@@ -219,6 +219,25 @@ def summarize(records):
     return report
 
 
+def replay(archive):
+    """Expand only the fixed study schedule, then verify every original decoded record."""
+    import hashlib
+
+    rows = []
+    for expected, sample in zip(schedule(), archive["samples"], strict=True):
+        case, batch, order, variant, metrics, cost = sample
+        require(expected == (case, batch, order, variant), "sample schedule")
+        result = dict(archive["templates"][case + "." + variant], metrics=metrics)
+        if variant == "B":
+            result["index_build"] = dict(result["index_build"], ms=cost)
+        else:
+            require(cost is None, "unexpected build cost")
+        rows.append([case, batch, order, variant, result])
+    encoded = json.dumps(rows, sort_keys=True, separators=(",", ":")).encode()
+    require(hashlib.sha256(encoded).hexdigest() == archive["sha256"], "archive digest")
+    return summarize(rows)
+
+
 def check():
     check_dependencies()
     binary = executable("debug")
@@ -238,5 +257,7 @@ if __name__ == "__main__":
             measure()
         case ["summarize"]:
             print(json.dumps(summarize(map(json.loads, sys.stdin)), allow_nan=False, indent=2))
+        case ["replay"]:
+            print(json.dumps(replay(json.load(sys.stdin)), allow_nan=False, indent=2))
         case _:
-            sys.exit("use check, measure or summarize")
+            sys.exit("use check, measure, summarize or replay")

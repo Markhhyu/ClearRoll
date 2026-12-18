@@ -50,6 +50,14 @@ class Pairing(unittest.TestCase):
         self.assertTrue(report["small.flip"]["risk"])
         self.assertEqual(study.p95(list(range(1, 39))), 37)
 
+    def test_archive_tamper(self):
+        import json
+        data = json.loads((study.HERE / "pairs.json").read_text(encoding="utf8"))
+        study.replay(data)
+        data["samples"][0][4]["walk"][1] += 1
+        with self.assertRaisesRegex(ValueError, "archive digest"):
+            study.replay(data)
+
     def test_reject(self):
         original = list(records())
         for change in (
