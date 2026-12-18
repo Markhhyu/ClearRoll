@@ -99,22 +99,36 @@ export async function createRealDesktopAdapter(arm, options = {}) {
     globalThis.window = globalThis;
   }
 
-  // Isolate module-level singletons (libraryStore, browseGeneration, saveQueue, visibleCache, sqliteReady)
+  // Isolate module-level singletons AND overlay global registry Symbol per adapter instance.
+  const regKey = Symbol.for('clearroll.crBrowse.reg');
+  const prevReg = globalThis[regKey];
   const prevCrBrowse = globalThis.window.__crBrowse;
+  const prevGlobalCrBrowse = globalThis.__crBrowse;
+  delete globalThis[regKey];
   delete globalThis.window.__crBrowse;
+  delete globalThis.__crBrowse;
   vi.resetModules();
 
-  const [catalogShared, catalogPortMod, sqliteMod, libraryMod, settingsMod] = await Promise.all([
-    import('../../../../../desktop/src/shared/catalog'),
-    import('../../../../../desktop/src/ports/catalog'),
-    import('../../../../../desktop/src/adapters/catalog/sqliteCatalog'),
-    import('../../../../../desktop/src/state/library'),
-    import('../../../../../desktop/src/state/settings'),
-  ]);
+  // Sequential import ensures sqliteCatalog.ts and library.ts bind to the SAME fresh __crReg.
+  const catalogShared = await import('../../../../../desktop/src/shared/catalog');
+  const catalogPortMod = await import('../../../../../desktop/src/ports/catalog');
+  const sqliteMod = await import('../../../../../desktop/src/adapters/catalog/sqliteCatalog');
+  const libraryMod = await import('../../../../../desktop/src/state/library');
+  const settingsMod = await import('../../../../../desktop/src/state/settings');
 
-  const ownCrBrowse = globalThis.window.__crBrowse ?? null;
-  if (prevCrBrowse !== undefined) {
-    globalThis.window.__crBrowse = prevCrBrowse;
+  const ownReg = globalThis[regKey] ?? null;
+  const ownCrBrowse = globalThis.window.__crBrowse ?? globalThis.__crBrowse ?? null;
+  if (prevReg !== undefined) globalThis[regKey] = prevReg;
+  else delete globalThis[regKey];
+  if (prevCrBrowse !== undefined) globalThis.window.__crBrowse = prevCrBrowse;
+  else delete globalThis.window.__crBrowse;
+  if (prevGlobalCrBrowse !== undefined) globalThis.__crBrowse = prevGlobalCrBrowse;
+  else delete globalThis.__crBrowse;
+
+  if (mode === 'overlay' && !ownCrBrowse) {
+    throw new Error(
+      `Overlay mode active but __crBrowse was not registered. refreshCatalogBrowse=${libraryMod.refreshCatalogBrowse.toString().slice(0, 140)}`,
+    );
   }
 
   const realMod = realCatalogMod ?? catalogShared;
@@ -150,8 +164,12 @@ export async function createRealDesktopAdapter(arm, options = {}) {
   }
 
   function syncCrBrowse() {
+    if (ownReg !== null) {
+      globalThis[regKey] = ownReg;
+    }
     if (ownCrBrowse) {
       globalThis.window.__crBrowse = ownCrBrowse;
+      globalThis.__crBrowse = ownCrBrowse;
       ownCrBrowse.arm = currentArm;
     }
   }
