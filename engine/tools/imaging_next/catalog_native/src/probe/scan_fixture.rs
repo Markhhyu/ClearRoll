@@ -3,6 +3,8 @@
 use super::*;
 
 pub(super) fn check(db: &Path, b: bool, queries: Vec<Value>) -> Result<Value, String> {
+    checkpoint_truncate(db)?;
+    let initial = image(db)?;
     let pool = Arc::new(CatalogDbPool::default());
     let indexes = pool.with_conn(db, |conn| {
         let mut stmt = conn
@@ -38,6 +40,11 @@ pub(super) fn check(db: &Path, b: bool, queries: Vec<Value>) -> Result<Value, St
         }
     }
     let changes = pool.with_conn(db, |conn| Ok(conn.total_changes()))?;
+    drop(pool);
+    // A failed final query evicts the connection and loses its change count.
+    if changes != 0 || image(db)? != initial {
+        return Err("scan fixture changed the database".into());
+    }
     Ok(
         json!({"arm":if b {"B"}else{"A"},"sqlite":rusqlite::version(),
         "indexes":indexes,"totalChanges":changes,"replies":replies}),

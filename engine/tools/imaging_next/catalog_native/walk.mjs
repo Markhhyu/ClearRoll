@@ -64,6 +64,7 @@ async function run(binary, name, order, timeout, mode) {
       expected ??= expectedPaths(name, meta.rows, meta.picks);
       const deep = Math.floor(expected.length * 0.75 / limit);
       const wire = mode === 'path' ? null : createHash('sha256');
+      let verificationMs = 0;
       const request = async (after, paths, warm = false) => {
         // Exactly one reply per request. Rust waits for another request or an
         // acknowledgement before writing again. Count bytes without re-encoding.
@@ -89,9 +90,13 @@ async function run(binary, name, order, timeout, mode) {
         const ms = end - start;
         const bytes = child.stdout.bytesRead - before - 1; // exclude LF
         if (warm) assert.equal(bytes, Buffer.byteLength(line));
-        // Include an identical rolling digest in both full walks, outside
-        // each page's timer. No retained response strings or decoded objects.
-        if (!warm && wire) wire.update(line).update('\n');
+        // Pause the walk clock around verification. Do not retain the full
+        // response strings across pages, which would alter memory pressure.
+        if (!warm && wire) {
+          const pause = performance.now();
+          wire.update(line).update('\n');
+          verificationMs += performance.now() - pause;
+        }
         return { after, paths: sequence, nextCursor, bytes, ms,
           clientNs: received ? Math.round((end - received) * 1e6) : null };
       };
@@ -112,7 +117,7 @@ async function run(binary, name, order, timeout, mode) {
         }
         if (pages.length > Math.ceil(expected.length / limit)) throw new Error('too many pages');
       } while (after !== null);
-      const walk = performance.now() - start;
+      const walk = performance.now() - start - verificationMs;
       const trace = verify(pages, expected, 0);
       assert.deepEqual([...paths], expected);
       const sizes = pages.map(p => p.bytes);

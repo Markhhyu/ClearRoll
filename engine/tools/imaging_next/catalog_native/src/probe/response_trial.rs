@@ -131,7 +131,7 @@ pub(crate) fn run(db: &Path, order: &str, case: &str, trial: Trial) -> Result<Va
                         |r| r.get(0),
                     )
                     .map_err(|e| e.to_string())?;
-                if enabled != (trial == Trial::Visits) {
+                if enabled != cfg!(stmt_scanstatus) || enabled != (trial == Trial::Visits) {
                     return Err("scan timing and NVISIT require separate builds".into());
                 }
             }
