@@ -2,8 +2,9 @@
 // for the CR-65F-ISNET-80D7 independent acceptance oracle.
 
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -979,4 +980,204 @@ test('Bootstrap determinism: identical seed 65080 yields bit-identical CI across
   assert.deepEqual(r1, r2);
   assert.ok(r1.lower <= r1.upper);
   assert.ok(r1.upper < -5.0);
+});
+
+// ============================================================================
+// PART 4: Real-Subprocess CLI Positive & Negative Integration Tests (O1 / O3)
+// ============================================================================
+
+const RUN_ORACLE_CLI = join(import.meta.dirname, 'run_oracle.mjs');
+const STATS_ORACLE_CLI = join(import.meta.dirname, 'stats_oracle.mjs');
+
+function execCli(scriptPath, args) {
+  return spawnSync(process.execPath, [scriptPath, ...args], {
+    encoding: 'utf8',
+    timeout: 30_000,
+    windowsHide: true,
+  });
+}
+
+function writeRunFixtureDir(dataDir, report, outputs, { writeJoined = true, writeRawReport = true } = {}) {
+  mkdirSync(dataDir, { recursive: true });
+  for (const f of outputs) {
+    writeFileSync(join(dataDir, `${f.position}.prob`), Buffer.from(f.prob.buffer));
+    writeFileSync(join(dataDir, `${f.position}.mask`), Buffer.from(f.mask.buffer));
+    writeFileSync(join(dataDir, `${f.position}.sdf`), Buffer.from(f.sdf.buffer));
+  }
+  if (writeJoined) {
+    writeFileSync(join(dataDir, 'joined.json'), JSON.stringify(report, null, 2));
+  }
+  if (writeRawReport) {
+    // Raw probe report.json lacks outer-wrapper fields (arm, outerWallMs, ortDllSha256, model.sha256).
+    const raw = structuredClone(report);
+    delete raw.arm;
+    delete raw.exitCode;
+    delete raw.timeoutTriggered;
+    delete raw.inheritedEnv;
+    delete raw.startedAtMs;
+    delete raw.runtime.ortDllSha256;
+    delete raw.model.sha256;
+    delete raw.timing.outerWallMs;
+    writeFileSync(join(dataDir, 'report.json'), JSON.stringify(raw, null, 2));
+  }
+}
+
+test('CLI integration (O1/O3): joined.json default, strict pins & arms, real batch layout, and 11 CLI negatives', () => {
+  const root = mkdtempSync(join(tmpdir(), 'cr65f-cli-'));
+  try {
+    const pinsPath = join(root, 'pins.json');
+    writeFileSync(pinsPath, JSON.stringify(PINS, null, 2));
+
+    const badPinsPath = join(root, 'bad-pins.json');
+    writeFileSync(badPinsPath, JSON.stringify({ ortDllSha256: 'not-a-sha', modelSha256: PINS.modelSha256 }));
+
+    const wrongPinsPath = join(root, 'wrong-pins.json');
+    writeFileSync(wrongPinsPath, JSON.stringify({ ortDllSha256: '0'.repeat(64), modelSha256: PINS.modelSha256 }));
+
+    const order0 = '010101010101';
+    const order1 = '101010101010';
+    const outs0 = makeOutputsForOrder(order0);
+    const outs1 = makeOutputsForOrder(order1);
+
+    const dirA = join(root, 'A1-A', 'data');
+    const dirB = join(root, 'A1-B', 'data');
+    const dirA24 = join(root, 'A24-1-A', 'data');
+    const dirRawOnly = join(root, 'raw-only', 'data');
+    const dirBOrder1 = join(root, 'A2-B', 'data');
+    const dirBDrift = join(root, 'drift-B', 'data');
+    const dirASpoof = join(root, 'spoof-A', 'data');
+
+    const repA = makeValidRunReport({ arm: 'A', order: order0 });
+    const repB = makeValidRunReport({ arm: 'B', order: order0, runMsBase: 380.0 });
+    const repA24 = makeValidRunReport({ arm: 'A24', order: order0 });
+    const repBOrder1 = makeValidRunReport({ arm: 'B', order: order1, runMsBase: 380.0 });
+
+    writeRunFixtureDir(dirA, repA, outs0);
+    writeRunFixtureDir(dirB, repB, outs0);
+    writeRunFixtureDir(dirA24, repA24, outs0);
+    writeRunFixtureDir(dirRawOnly, repA, outs0, { writeJoined: false, writeRawReport: true });
+    writeRunFixtureDir(dirBOrder1, repBOrder1, outs1);
+
+    // Drift B: flip 1 mask pixel -> parity failure.
+    const driftOuts = makeOutputsForOrder(order0);
+    for (let i = 0; i < driftOuts.length; i += 2) {
+      driftOuts[i].mask[500] = driftOuts[i].mask[500] ? 0 : 1;
+    }
+    writeRunFixtureDir(dirBDrift, repB, driftOuts);
+
+    // Spoof A: valid A threads, but self-claims arm='B' in joined.json.
+    const repASpoof = structuredClone(repA);
+    repASpoof.arm = 'B';
+    writeRunFixtureDir(dirASpoof, repASpoof, outs0);
+
+    // --- CLI_P01: Positive single-run & pair comparisons using default joined.json ---
+    const pRunA = execCli(RUN_ORACLE_CLI, ['--run-dir', dirA, '--pins', pinsPath, '--arm', 'A', '--mode', 'measure']);
+    assert.equal(pRunA.status, 0, pRunA.stdout + pRunA.stderr);
+    const jRunA = JSON.parse(pRunA.stdout);
+    assert.equal(jRunA.ok, true);
+    assert.equal(jRunA.reportFile, 'joined.json');
+
+    const pCmp = execCli(RUN_ORACLE_CLI, ['--compare-a', dirA, '--compare-b', dirB, '--pins', pinsPath]);
+    assert.equal(pCmp.status, 0, pCmp.stdout + pCmp.stderr);
+    const jCmp = JSON.parse(pCmp.stdout);
+    assert.equal(jCmp.ok, true);
+    assert.equal(jCmp.expectedArmA, 'A');
+    assert.equal(jCmp.expectedArmB, 'B');
+
+    const pCmp24 = execCli(RUN_ORACLE_CLI, [
+      '--compare-a', dirA24, '--compare-b', dirB, '--pins', pinsPath, '--arm-a', 'A24',
+    ]);
+    assert.equal(pCmp24.status, 0, pCmp24.stdout + pCmp24.stderr);
+    assert.equal(JSON.parse(pCmp24.stdout).ok, true);
+
+    // --- CLI_N01: Missing --pins rejected on both --run-dir and --compare ---
+    const n01a = execCli(RUN_ORACLE_CLI, ['--run-dir', dirA, '--arm', 'A']);
+    assert.equal(n01a.status, 2);
+    assert.match(n01a.stderr, /missing required --pins/);
+
+    const n01b = execCli(RUN_ORACLE_CLI, ['--compare-a', dirA, '--compare-b', dirB]);
+    assert.equal(n01b.status, 2);
+    assert.match(n01b.stderr, /missing required --pins/);
+
+    // --- CLI_N02: Invalid pins.json rejected ---
+    const n02 = execCli(RUN_ORACLE_CLI, ['--run-dir', dirA, '--pins', badPinsPath, '--arm', 'A']);
+    assert.equal(n02.status, 2);
+    assert.match(n02.stderr, /valid 64-hex ortDllSha256 and modelSha256/);
+
+    // --- CLI_N03: Missing joined.json MUST NOT silently fall back to report.json ---
+    const n03 = execCli(RUN_ORACLE_CLI, ['--run-dir', dirRawOnly, '--pins', pinsPath, '--arm', 'A']);
+    assert.equal(n03.status, 1);
+    const jN03 = JSON.parse(n03.stdout);
+    assert.equal(jN03.ok, false);
+    assert.match(jN03.errors.join(' | '), /ENOENT|joined\.json/);
+
+    // --- CLI_N04: Explicit --report-file report.json rejects missing outer fields ---
+    const n04 = execCli(RUN_ORACLE_CLI, [
+      '--run-dir', dirA, '--pins', pinsPath, '--arm', 'A', '--report-file', 'report.json',
+    ]);
+    assert.equal(n04.status, 1);
+    const jN04 = JSON.parse(n04.stdout);
+    assert.equal(jN04.ok, false);
+    assert.match(jN04.errors.join(' | '), /ortDllSha256|outerWallMs|arm mismatch/);
+
+    // --- CLI_N05: Missing --arm on --run-dir rejected ---
+    const n05 = execCli(RUN_ORACLE_CLI, ['--run-dir', dirA, '--pins', pinsPath]);
+    assert.equal(n05.status, 2);
+    assert.match(n05.stderr, /missing or invalid --arm/);
+
+    // --- CLI_N06: Swapped arms (--compare-a=B, --compare-b=A) strictly rejected ---
+    const n06 = execCli(RUN_ORACLE_CLI, ['--compare-a', dirB, '--compare-b', dirA, '--pins', pinsPath]);
+    assert.equal(n06.status, 1);
+    const jN06 = JSON.parse(n06.stdout);
+    assert.equal(jN06.ok, false);
+    assert.match(jN06.errorsA.join(' | '), /arm mismatch: report\.arm=B, expected A/);
+    assert.match(jN06.errorsB.join(' | '), /arm mismatch: report\.arm=A, expected B/);
+
+    // --- CLI_N07: Self-claimed arm spoof in joined.json rejected ---
+    const n07 = execCli(RUN_ORACLE_CLI, ['--compare-a', dirASpoof, '--compare-b', dirB, '--pins', pinsPath]);
+    assert.equal(n07.status, 1);
+    const jN07 = JSON.parse(n07.stdout);
+    assert.equal(jN07.ok, false);
+    assert.match(jN07.errorsA.join(' | '), /arm mismatch: report\.arm=B, expected A/);
+
+    // --- CLI_N08: Mismatched start/order between A and B in pair rejected ---
+    const n08 = execCli(RUN_ORACLE_CLI, ['--compare-a', dirA, '--compare-b', dirBOrder1, '--pins', pinsPath]);
+    assert.equal(n08.status, 1);
+    const jN08 = JSON.parse(n08.stdout);
+    assert.equal(jN08.ok, false);
+    assert.match(jN08.pairErrors.join(' | '), /pair order mismatch/);
+
+    // --- CLI_N09: Wrong pins.json digest rejected ---
+    const n09 = execCli(RUN_ORACLE_CLI, ['--compare-a', dirA, '--compare-b', dirB, '--pins', wrongPinsPath]);
+    assert.equal(n09.status, 1);
+    const jN09 = JSON.parse(n09.stdout);
+    assert.equal(jN09.ok, false);
+    assert.match(jN09.errorsA.join(' | '), /unpinned onnxruntime\.dll/);
+
+    // --- CLI_N10: Cross-arm mask drift rejected by CLI ---
+    const n10 = execCli(RUN_ORACLE_CLI, ['--compare-a', dirA, '--compare-b', dirBDrift, '--pins', pinsPath]);
+    assert.equal(n10.status, 1);
+    const jN10 = JSON.parse(n10.stdout);
+    assert.equal(jN10.ok, false);
+    assert.match([...jN10.errorsB, ...jN10.parity.errors].join(' | '), /smoothed threshold mask/);
+
+    // --- CLI_N11: stats_oracle.mjs CLI positive & negative on batch.json ---
+    const batchPath = join(root, 'batch.json');
+    const verdictOut = join(root, 'oracle-verdict.json');
+    const goodBatch = makeValidBatch({ includeReportedSummary: true });
+    writeFileSync(batchPath, JSON.stringify(goodBatch));
+    const sOk = execCli(STATS_ORACLE_CLI, ['--input', batchPath, '--report', verdictOut]);
+    assert.equal(sOk.status, 0, sOk.stdout + sOk.stderr);
+    assert.equal(JSON.parse(sOk.stdout).verdict, 'VALID_EXPLORATORY_SIGNAL');
+
+    const badBatchPath = join(root, 'bad-batch.json');
+    const badBatch = structuredClone(goodBatch);
+    badBatch.abPairs[0].order = 'BA';
+    writeFileSync(badBatchPath, JSON.stringify(badBatch));
+    const sBad = execCli(STATS_ORACLE_CLI, ['--input', badBatchPath]);
+    assert.equal(sBad.status, 1);
+    assert.equal(JSON.parse(sBad.stdout).verdict, 'INVALID_HARD_FAIL');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

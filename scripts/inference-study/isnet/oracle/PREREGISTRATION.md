@@ -11,7 +11,7 @@
   - `engine/host/subject_mask.hpp`、`engine/host/subject_mask.cpp`
   - `engine/host/subject_prediction_cache.hpp`
   - `engine/third_party/onnxruntime/include/onnxruntime_c_api.h`（`ORT_API_VERSION == 24`）
-- **外部隔离输出目录**：`../cr65f-isnet-80d7-evidence/antigravity/`
+- **外部隔离输出目录**：仓外临时目录（所有测试与构建输出均写入仓外隔离目录，不写入仓库工作树或原片目录）
 - **禁止范围**：不修改产品源码、不写候选实现（`native/`）、不接触私人素材或其他任务、不改全局环境/配置/身份、不上传模型/DLL/日志/秘密、不推送/建 PR；**本研究为单机探索性实验，绝不据此推荐或授权修改产品默认值**。
 
 ---
@@ -68,7 +68,7 @@
 2. `normalizeProbability`（对齐 `segmentation_model.cpp:218-256`，严格检查原始形状 `[1, 1, 1024, 1024]`、全元素有限、`span > 1e-6` 的 minmax 归一化）。
 3. `maskFromProbability` + `ellipseMaskSdf` + `chamferDistance`（对齐 `subject_mask.cpp:162-410`，双线性 1024→384、3×3 盒式平滑、`>=0.5f` 阈值蒙版、`<2%` 跳过开运算、3×3 闭运算、8 连通分量 `>= max(16, llround(0.15*largest))`、4 连通边界填洞、面积 `[16 px, 0.1%..95%]` 椭圆回退、3-4 Chamfer 归一化 SDF）。
 
-**独立 C++ 生产一致性实证**（在 `../cr65f-isnet-80d7-evidence/antigravity/` 外部编译链接未修改的 `engine/host/subject_mask.cpp`，GCC `-std=c++20 -O2 -DNDEBUG`）：
+**独立 C++ 生产一致性实证**（在仓外临时目录编译链接未修改的 `engine/host/subject_mask.cpp`，GCC `-std=c++20 -O2 -DNDEBUG`）：
 - `img0`（1024×1024 -> 384×384）：`count=147456 diff_count=0 max_abs=0`
 - `img1`（1024×1024 -> 384×384）：`count=147456 diff_count=0 max_abs=0`
 - `zero_ellipse`（全零回退椭圆）：`count=147456 diff_count=0 max_abs=0`
@@ -124,16 +124,29 @@
 
 ## 6. R2 冻结版复验与复算命令
 
+> **R1a 复核指引对齐说明**：R1 原始预登记提交 `a8952c519f81bd9bc93f4c5c370abb75c37e5830`（原 `PREREGISTRATION.md` SHA-256 `1546102935c3c6fd78e5d8d59376c1d732f5a1dedc934eb50e4670c655d0bc81`）的所有判据、阈值、配对序列与统计方法均冻结不变；R1a 仅泛化仓外临时目录称谓，并对齐集成批次实际目录布局与 `run_oracle.mjs` CLI 强制参数。
+
+实际批次仓外目录布局：`<batch-root>/pins.json`（含 `ortDllSha256`、`modelSha256`）、`<batch-root>/<run-id>/launch.json`、`<batch-root>/<run-id>/data/{joined.json,report.json,N.prob,N.mask,N.sdf}`（如 `A1-A/data`、`A1-B/data`）、`<batch-root>/batch.json`。`run_oracle.mjs` 默认严格读取 `<data-dir>/joined.json`（不向 `report.json` 静默回退；可用 `--report-file` 显式指定文件名），且强制校验 `--pins` 与显式 `--arm` / `--arm-a` / `--arm-b`（绝不以报告自称的 `arm` 代替）。
+
 ```powershell
-# 1. 运行本冻结真值器与 60 项变异自证（71 项全量）
+# 1. 运行本冻结真值器、60 项变异与 CLI 正反例自证
 node --test scripts/inference-study/isnet/oracle/oracle.test.mjs
 
-# 2. 独立核验单次 probe 输出目录（二进制全元素 + report.json + 引脚）
-node scripts/inference-study/isnet/oracle/run_oracle.mjs --run-dir <run-dir> --pins <pins.json> --arm A --mode measure
+# 2. 独立核验单次运行数据目录（默认读 joined.json + 全元素二进制 + 强制引脚与臂别）
+node scripts/inference-study/isnet/oracle/run_oracle.mjs `
+  --run-dir <batch-root>/A1-A/data `
+  --pins <batch-root>/pins.json `
+  --arm A --mode measure
 
-# 3. 独立核验单对 A/B 跨臂一致性（prob <=1e-5, 0 flips, SDF <=0.002）
-node scripts/inference-study/isnet/oracle/run_oracle.mjs --compare-a <dirA> --compare-b <dirB> --pins <pins.json>
+# 3. 独立核验单对 A/B（或补充 24 vs 12 加 --arm-a A24）跨臂一致性（prob <=1e-5, 0 flips, SDF <=0.002）
+node scripts/inference-study/isnet/oracle/run_oracle.mjs `
+  --compare-a <batch-root>/A1-A/data `
+  --compare-b <batch-root>/A1-B/data `
+  --pins <batch-root>/pins.json `
+  --arm-a A --arm-b B --mode measure
 
 # 4. 独立复算整批统计、配对序列、保护项、长停顿与最终裁决
-node scripts/inference-study/isnet/oracle/stats_oracle.mjs --input <batch.json> --report <oracle-verdict.json>
+node scripts/inference-study/isnet/oracle/stats_oracle.mjs `
+  --input <batch-root>/batch.json `
+  --report <out-dir>/oracle-verdict.json
 ```
