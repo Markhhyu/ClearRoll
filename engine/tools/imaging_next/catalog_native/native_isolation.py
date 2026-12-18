@@ -22,6 +22,9 @@ class Isolation(unittest.TestCase):
 
             refuse("smoke", "A", "../escape.sqlite")
             refuse("../escape", "A")
+            refuse("path-smoke", "AB", "../escape.sqlite")
+            refuse("path-primary", "BA")  # release only
+            refuse("path-fixture", "AB")
             self.assertFalse(scratch.exists())
             proc = subprocess.run([binary, "fixture", "A"], input=b'{"path":"../old.sqlite"}',
                                   capture_output=True, timeout=15)
@@ -32,6 +35,8 @@ class Isolation(unittest.TestCase):
             sentinel = scratch / "new.sqlite"
             sentinel.write_bytes(b"never-open")
             refuse("smoke", "A")
+            refuse("path-fixture", "B")
+            refuse("path-smoke", "BA")
             self.assertEqual(sentinel.read_bytes(), b"never-open")
             self.assertEqual(list(scratch.iterdir()), [sentinel])
             scratch.rename(root / "protected")
@@ -43,6 +48,7 @@ class Isolation(unittest.TestCase):
                 scratch.symlink_to(root / "protected", target_is_directory=True)
             try:
                 refuse("smoke", "B")
+                refuse("path-smoke", "AB")
                 self.assertEqual((root / "protected/new.sqlite").read_bytes(), b"never-open")
             finally:
                 if os.name == "nt":
