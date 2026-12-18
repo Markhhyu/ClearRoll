@@ -58,7 +58,7 @@ def arm(binary, case, variant, deadline):
         require(shutil.disk_usage(binary.parent).free >= 12 * 2**30, "disk reserve")
     remaining = deadline - time.monotonic()
     require(remaining > 0, "session deadline")
-    output = subprocess.run([binary, case, variant], check=True, timeout=min(180, remaining),
+    output = subprocess.run([binary, case, variant], check=True, timeout=min(180 if case == 'smoke' else 5400, remaining),
                             stdout=subprocess.PIPE, stdin=subprocess.DEVNULL).stdout
     require(len(output.splitlines()) == 1, "unexpected stdout")
     return json.loads(output)
@@ -140,7 +140,7 @@ def schedule():
 
 def measure():
     check_dependencies()
-    deadline = time.monotonic() + 5400
+    deadline = time.monotonic() + 43200
     binary = executable("release")
     for case, batch, order, variant in schedule():
         result = arm(binary, case, variant, deadline)
