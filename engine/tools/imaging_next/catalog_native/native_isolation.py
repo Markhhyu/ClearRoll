@@ -10,6 +10,16 @@ import study
 
 
 class Isolation(unittest.TestCase):
+    def test_reject_instrumented_timings_and_missing_counters(self):
+        with tempfile.TemporaryDirectory() as folder:
+            binary = Path(shutil.copy2(study.executable("debug"), folder))
+            instrumented = "SQLITE_ENABLE_STMT_SCANSTATUS" in os.getenv("LIBSQLITE3_FLAGS", "")
+            wrong = "scan-smoke" if instrumented else "visit-smoke"
+            proc = subprocess.run([binary, wrong, "AB"], input=b"", capture_output=True, timeout=30)
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertFalse(proc.stdout)
+            self.assertIn(b"separate builds", proc.stderr)
+
     def test_refuse_old_and_redirected(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -25,6 +35,11 @@ class Isolation(unittest.TestCase):
             refuse("path-smoke", "AB", "../escape.sqlite")
             refuse("path-primary", "BA")  # release only
             refuse("path-fixture", "AB")
+            refuse("scan-fixture", "AB")
+            refuse("visit-fixture", "A")
+            for mode in ("scan", "visit"):
+                refuse(mode + "-smoke", "AB", "../escape.sqlite")
+                refuse(mode + "-primary", "BA")
             self.assertFalse(scratch.exists())
             proc = subprocess.run([binary, "fixture", "A"], input=b'{"path":"../old.sqlite"}',
                                   capture_output=True, timeout=15)
@@ -37,6 +52,9 @@ class Isolation(unittest.TestCase):
             refuse("smoke", "A")
             refuse("path-fixture", "B")
             refuse("path-smoke", "BA")
+            refuse("scan-fixture", "B")
+            refuse("scan-smoke", "BA")
+            refuse("visit-smoke", "AB")
             self.assertEqual(sentinel.read_bytes(), b"never-open")
             self.assertEqual(list(scratch.iterdir()), [sentinel])
             scratch.rename(root / "protected")
@@ -49,6 +67,8 @@ class Isolation(unittest.TestCase):
             try:
                 refuse("smoke", "B")
                 refuse("path-smoke", "AB")
+                refuse("scan-smoke", "AB")
+                refuse("visit-smoke", "BA")
                 self.assertEqual((root / "protected/new.sqlite").read_bytes(), b"never-open")
             finally:
                 if os.name == "nt":

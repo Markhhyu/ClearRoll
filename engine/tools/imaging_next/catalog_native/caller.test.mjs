@@ -19,13 +19,14 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: mock.invoke }));
 const bin = resolve(process.env.CARGO_TARGET_DIR || resolve(import.meta.dirname, 'target'), 'debug',
   process.platform === 'win32' ? 'catalog_native.exe' : 'catalog_native');
 
-function native(arm, { entries, collections, patches, queries }) {
-  const run = spawnSync(bin, ['path-fixture', arm], {
+function native(arm, { entries, collections, patches, queries }, trial = 'path') {
+  const run = spawnSync(bin, [trial + '-fixture', arm], {
     input: JSON.stringify({ entries, collections, patches, queries }),
     encoding: 'utf8', timeout: 30000, maxBuffer: 32 * 1024 * 1024,
   });
   expect(run.status, run.stderr).toBe(0);
-  return JSON.parse(run.stdout);
+  const value = JSON.parse(run.stdout);
+  return trial === 'scan' ? value.replies.map(r => r.page) : value;
 }
 
 it('checks the timed JS decoder against every independent native fixture', () => {
@@ -46,13 +47,13 @@ const patches = entries.map(({ path }, i) => ({
   path, json: JSON.stringify(i === 500 ? { path: '\uFEFF 照片 ' } : { path: null }),
 }));
 
-for (const arm of ['A', 'B']) {
-  describe(arm, () => {
+for (const trial of ['path', 'scan']) for (const arm of ['A', 'B']) {
+  describe(trial + ' ' + arm, () => {
     let pages, partial;
     beforeAll(() => {
-      pages = native(arm, { entries, collections: [], patches, queries }).map(r => r.ok);
+      pages = native(arm, { entries, collections: [], patches, queries }, trial).map(r => r.ok);
       expect(pages.map(p => p.nextCursor)).toEqual(['key-499', null]);
-      partial = native(arm, { entries, collections: [], patches: patches.slice(1), queries })[0].ok;
+      partial = native(arm, { entries, collections: [], patches: patches.slice(1), queries }, trial)[0].ok;
     });
     beforeEach(() => {
       mock.query.mockReset();
@@ -62,7 +63,7 @@ for (const arm of ['A', 'B']) {
         filters: { ...FILTERS_DEFAULT, flag: 'pick' } });
     });
     async function decode(page, q) {
-      if (arm === 'B') return compactPage(page);
+      if (trial === 'path' && arm === 'B') return compactPage(page);
       mock.invoke.mockResolvedValueOnce(page);
       const result = await createSqliteCatalogPort().query(q);
       expect(mock.invoke).toHaveBeenLastCalledWith('catalog_db_query', { query: q });
@@ -94,6 +95,25 @@ for (const arm of ['A', 'B']) {
     });
   });
 }
+
+it('preserves lookahead, exact errors and recovery after a failed scan page', () => {
+  const q = { flag: 'pick', limit: 2 };
+  const fixture = {
+    entries: entries.slice(0, 4), collections: [],
+    patches: [
+      { path: 'key-000', json: '{"path":"earlier","path":"later"}' },
+      { path: 'key-002', json: '{"path":"bad","value":1e999}' },
+    ],
+    queries: [q, { ...q, after: 'key-001' }, q, { ...q, editedOnly: false },
+      { ...q, flag: ' PICK ' }, { ...q, folder: null }],
+  };
+  const replies = native('B', fixture, 'scan');
+  expect(replies).toEqual(native('A', fixture, 'scan'));
+  expect(replies[0].ok.nextCursor).toBe('key-001');
+  expect(replies[0].ok.entries[0].path).toBe('later');
+  expect(replies[1].error).toContain('number out of range');
+  expect(replies[2]).toEqual(replies[0]);
+});
 
 it('rejects malformed compact responses and can repeat on A', () => {
   for (const paths of [undefined, [null], [12]]) {

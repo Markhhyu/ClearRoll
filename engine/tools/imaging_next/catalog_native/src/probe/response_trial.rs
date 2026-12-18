@@ -1,6 +1,16 @@
-//! Compact responses only. Both arms retain the existing SQL and schema.
+//! Same fresh database and read-only controls for independent experiments.
 use super::*;
 use std::io::{self, BufRead, Read, Write};
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) enum Trial {
+    Paths,
+    Scan,
+    Visits,
+}
+
+#[path = "scan_fixture.rs"]
+mod scan_fixture;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -27,7 +37,7 @@ fn page(db: &Path, pool: &Arc<CatalogDbPool>, b: bool, q: CatalogQuery) -> Resul
     .map_err(|e| e.to_string())
 }
 
-pub(crate) fn fixture(db: &Path, b: bool, input: &[u8]) -> Result<Value, String> {
+pub(crate) fn fixture(db: &Path, b: bool, input: &[u8], trial: Trial) -> Result<Value, String> {
     let f: Input = serde_json::from_slice(input).map_err(|e| e.to_string())?;
     if f.entries.len() > 4000
         || f.collections.len() > 64
@@ -58,6 +68,10 @@ pub(crate) fn fixture(db: &Path, b: bool, input: &[u8]) -> Result<Value, String>
         }
         tx.commit().map_err(|e| e.to_string())
     })?;
+    if trial == Trial::Scan {
+        drop(pool);
+        return scan_fixture::check(db, b, f.queries);
+    }
     let mut replies = Vec::new();
     for query in f.queries {
         replies.push(match decode(&query).and_then(|q| page(db, &pool, b, q)) {
@@ -92,7 +106,7 @@ fn image(db: &Path) -> Result<String, String> {
     Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
-pub(crate) fn run(db: &Path, order: &str, case: &str) -> Result<Value, String> {
+pub(crate) fn run(db: &Path, order: &str, case: &str, trial: Trial) -> Result<Value, String> {
     ensure_fresh_db_path(db)?;
     let spec = case_spec(case)?;
     let Fixture {
@@ -109,6 +123,18 @@ pub(crate) fn run(db: &Path, order: &str, case: &str) -> Result<Value, String> {
     for arm in order.chars() {
         let pool = Arc::new(CatalogDbPool::default());
         let schema = pool.with_conn(db, |conn| {
+            if trial != Trial::Paths {
+                let enabled: bool = conn
+                    .query_row(
+                        "SELECT sqlite_compileoption_used('ENABLE_STMT_SCANSTATUS')",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .map_err(|e| e.to_string())?;
+                if enabled != cfg!(stmt_scanstatus) || enabled != (trial == Trial::Visits) {
+                    return Err("scan timing and NVISIT require separate builds".into());
+                }
+            }
             if index_exists(conn, INDEX_NAME)? || !index_exists(conn, "entries_flag")? {
                 return Err("wrong indexes".into());
             }
@@ -116,14 +142,23 @@ pub(crate) fn run(db: &Path, order: &str, case: &str) -> Result<Value, String> {
                 .map_err(|e| e.to_string())?;
             schema_master_digest(conn)
         })?;
-        let plan = [explain(db, &pool, &first)?, explain(db, &pool, &later)?];
+        let b = arm == 'B';
+        let plan_for = |args: &Value| {
+            if trial == Trial::Paths {
+                explain(db, &pool, args)
+            } else {
+                scan::plan(db, &pool, &decode(args)?, b)
+            }
+        };
+        let plan = [plan_for(&first)?, plan_for(&later)?];
         emit(
             &json!({"case":case,"arm":arm,"seed":SEED,"schema":schema,"image":initial,
             "rows":spec.rows,"picks":pick_keys.len(),"plan":plan,"sqlite":rusqlite::version()})
             .to_string(),
         )?;
         // Two warmup pages and a new walk. Requests come from the JS caller.
-        for _ in 0..pages + 2 {
+        let mut diagnostics = Vec::new();
+        for request in 0..pages + 2 {
             let mut line = String::new();
             (&mut stdin)
                 .take(4097)
@@ -133,7 +168,22 @@ pub(crate) fn run(db: &Path, order: &str, case: &str) -> Result<Value, String> {
                 return Err("missing or oversized request".into());
             }
             let q = serde_json::from_str(&line).map_err(|e| e.to_string())?;
-            emit(&page(db, &pool, arm == 'B', q)?)?;
+            let wire = match trial {
+                Trial::Paths => page(db, &pool, b, q)?,
+                Trial::Scan => serde_json::to_string(&scan::query(db, &pool, q, b)?)
+                    .map_err(|e| e.to_string())?,
+                Trial::Visits => {
+                    let (result, mut stats) = scan::diagnose(db, &pool, &q, b)?;
+                    let start = Instant::now();
+                    let text = serde_json::to_string(&result).map_err(|e| e.to_string())?;
+                    stats["serializeNs"] = json!(start.elapsed().as_nanos());
+                    if request >= 2 {
+                        diagnostics.push(stats);
+                    }
+                    text
+                }
+            };
+            emit(&wire)?;
         }
         let mut ack = String::new();
         (&mut stdin)
@@ -155,6 +205,9 @@ pub(crate) fn run(db: &Path, order: &str, case: &str) -> Result<Value, String> {
         drop(pool);
         if image(db)? != initial {
             return Err("database changed".into());
+        }
+        if trial == Trial::Visits {
+            emit(&json!({"arm":arm,"counters":diagnostics}).to_string())?;
         }
     }
     Ok(json!({"done":order,"image":initial}))
