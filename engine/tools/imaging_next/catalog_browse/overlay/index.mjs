@@ -24,7 +24,10 @@ type __CrPageLog = { afterRow: number; count: number; nextRow: number | null; ag
 type __CrProof = {
   source: string; complete: boolean; inProgress: boolean; inTauri: boolean; sqliteReady: boolean;
   pages: number; rawRows: number; decodedEntries: number; droppedRows: number;
-  nextRowTerminated: boolean; revisionStable: boolean; agentRevision: number | null;
+  rawUniquePaths: number; duplicateRows: number; invalidRows: number;
+  nextRowTerminated: boolean; revisionStable: boolean; revisionValid: boolean;
+  cursorValid: boolean; pageLengthsValid: boolean; pathsStable: boolean; anomalies: string[];
+  agentRevision: number | null;
   updatedAt: number | null; durationMs: number; t: number; error: string | null;
   pageLog: __CrPageLog[]; catalogTag: number | null;
 };
@@ -32,6 +35,7 @@ type __CrAdapter = {
   inTauri: boolean; sqliteReady: boolean; snapshotComplete: boolean; persistedRef: object | null;
   conflictStale: boolean; latestLoad: __CrProof | null; completeProof: __CrProof | null;
   lineage: string | null; queryAdapter: string | null; queryCount: number;
+  portIdentity: object | null; portSupportsNative: unknown;
 };
 type __CrReg = {
   seq: number; events: Record<string, unknown>[]; commits: Record<string, unknown>[];
@@ -58,6 +62,8 @@ const __crReg = (__crHost[__crKey] ??= {
     lineage: null,
     queryAdapter: null,
     queryCount: 0,
+    portIdentity: null,
+    portSupportsNative: null,
   },
   currentGen: 0,
   currentArm: 'A',
@@ -98,9 +104,7 @@ const SQLITE_LOAD = () => `    async load() {
       const __crInTauri = inTauri();
       __crReg.adapter.inTauri = __crInTauri;
       __crReg.adapter.sqliteReady = false;
-      __crReg.adapter.snapshotComplete = false;
-      __crReg.adapter.persistedRef = null;
-      __crReg.adapter.lineage = null;
+      __crInvalidateSnapshotProof();
       const __crProof: __CrProof = {
         source: __crInTauri ? 'none' : 'browser-json',
         complete: false,
@@ -111,8 +115,16 @@ const SQLITE_LOAD = () => `    async load() {
         rawRows: 0,
         decodedEntries: 0,
         droppedRows: 0,
+        rawUniquePaths: 0,
+        duplicateRows: 0,
+        invalidRows: 0,
         nextRowTerminated: false,
         revisionStable: false,
+        revisionValid: false,
+        cursorValid: true,
+        pageLengthsValid: true,
+        pathsStable: false,
+        anomalies: [],
         agentRevision: null,
         updatedAt: null,
         durationMs: 0,
@@ -122,6 +134,11 @@ const SQLITE_LOAD = () => `    async load() {
         catalogTag: null,
       };
       __crReg.adapter.latestLoad = __crProof;
+      const __crAnomaly = (reason: string): void => {
+        if (!__crProof.anomalies.includes(reason)) __crProof.anomalies.push(reason);
+      };
+      const __crValidRevision = (value: unknown): value is number =>
+        typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
       const __crFinishProof = (catalog: Catalog | null, complete: boolean, source: string, error: string | null): void => {
         __crProof.inProgress = false;
         __crProof.complete = complete;
@@ -144,14 +161,30 @@ const SQLITE_LOAD = () => `    async load() {
         try {
           const __t0 = __crNow();
           document = await invoke<CatalogSnapshotPage | null>('catalog_db_load', { limit: CATALOG_PAGE_SIZE });
-          __crProof.pages = 1;
-          __crProof.pageLog.push({
-            afterRow: 0,
-            count: document?.entries.length ?? 0,
-            nextRow: document?.nextRow ?? null,
-            agentRevision: typeof document?.agentRevision === 'number' ? document.agentRevision : null,
-            ms: __crNow() - __t0,
-          });
+          if (document) {
+            __crProof.pages = 1;
+            const __firstEntries = (document as unknown as { entries?: unknown }).entries;
+            const __firstArray = Array.isArray(__firstEntries);
+            const __firstCount = __firstArray ? __firstEntries.length : 0;
+            if (!__firstArray) {
+              __crProof.pageLengthsValid = false;
+              __crAnomaly('first-page-entries-not-array');
+            } else if (__firstCount > CATALOG_PAGE_SIZE) {
+              __crProof.pageLengthsValid = false;
+              __crAnomaly('page-length-exceeds-limit');
+            }
+            if (__firstArray && document.nextRow != null && __firstCount !== CATALOG_PAGE_SIZE) {
+              __crProof.pageLengthsValid = false;
+              __crAnomaly('non-final-page-not-full');
+            }
+            __crProof.pageLog.push({
+              afterRow: 0,
+              count: __firstCount,
+              nextRow: typeof document.nextRow === 'number' ? document.nextRow : null,
+              agentRevision: __crValidRevision(document.agentRevision) ? document.agentRevision : null,
+              ms: __crNow() - __t0,
+            });
+          }
         } catch {
           // An older shell without the command falls through to the JSON store.
         }
@@ -159,17 +192,21 @@ const SQLITE_LOAD = () => `    async load() {
           const entries = [...document.entries];
           let afterRow = 0;
           let nextRow = document.nextRow;
+          let __lastNextRow: unknown = document.nextRow;
           __crProof.source = 'sqlite';
           __crProof.rawRows = entries.length;
-          __crProof.agentRevision = typeof document.agentRevision === 'number' && Number.isFinite(document.agentRevision)
-            ? document.agentRevision : null;
+          __crProof.revisionValid = __crValidRevision(document.agentRevision);
+          __crProof.revisionStable = __crProof.revisionValid;
+          __crProof.agentRevision = __crProof.revisionValid ? document.agentRevision : null;
+          if (!__crProof.revisionValid) __crAnomaly('invalid-agent-revision');
           const __docMeta = document as unknown as Record<string, unknown>;
           __crProof.updatedAt = typeof __docMeta.updatedAt === 'number' && Number.isFinite(__docMeta.updatedAt)
             ? __docMeta.updatedAt : null;
-          __crProof.revisionStable = true;
           try {
             while (nextRow != null) {
               if (!Number.isSafeInteger(nextRow) || nextRow <= afterRow) {
+                __crProof.cursorValid = false;
+                __crAnomaly('invalid-cursor');
                 throw new Error('Invalid catalogue snapshot cursor');
               }
               afterRow = nextRow;
@@ -179,47 +216,127 @@ const SQLITE_LOAD = () => `    async load() {
                 __crProof.pageLog.push({
                   afterRow, count: 0, nextRow: null, agentRevision: null, ms: __crNow() - __t0,
                 });
+                __crAnomaly('missing-page');
                 throw new Error('The catalogue snapshot disappeared during loading');
+              }
+              const __pageEntries = (page as unknown as { entries?: unknown }).entries;
+              const __pageArray = Array.isArray(__pageEntries);
+              const __pageCount = __pageArray ? __pageEntries.length : 0;
+              if (!__pageArray) {
+                __crProof.pageLengthsValid = false;
+                __crAnomaly('page-entries-not-array');
+              } else if (__pageCount > CATALOG_PAGE_SIZE) {
+                __crProof.pageLengthsValid = false;
+                __crAnomaly('page-length-exceeds-limit');
+              }
+              if (__pageArray && page.nextRow != null && __pageCount !== CATALOG_PAGE_SIZE) {
+                __crProof.pageLengthsValid = false;
+                __crAnomaly('non-final-page-not-full');
+              }
+              if (__pageArray && page.nextRow === null && __pageCount === 0) {
+                __crProof.pageLengthsValid = false;
+                __crAnomaly('empty-final-page-after-cursor');
               }
               if (page.agentRevision !== document.agentRevision) {
                 __crProof.revisionStable = false;
                 __crProof.pageLog.push({
                   afterRow,
-                  count: page.entries.length,
-                  nextRow: page.nextRow ?? null,
-                  agentRevision: typeof page.agentRevision === 'number' ? page.agentRevision : null,
+                  count: __pageCount,
+                  nextRow: typeof page.nextRow === 'number' ? page.nextRow : null,
+                  agentRevision: __crValidRevision(page.agentRevision) ? page.agentRevision : null,
                   ms: __crNow() - __t0,
                 });
+                __crAnomaly(__crValidRevision(page.agentRevision) ? 'revision-changed' : 'invalid-page-revision');
                 throw new Error('Agent changed catalogue during loading');
+              }
+              if (!__crValidRevision(page.agentRevision)) {
+                __crProof.revisionValid = false;
+                __crProof.revisionStable = false;
+                __crAnomaly('invalid-page-revision');
               }
               entries.push(...page.entries);
               __crProof.rawRows = entries.length;
               __crProof.pages += 1;
               __crProof.pageLog.push({
                 afterRow,
-                count: page.entries.length,
-                nextRow: page.nextRow ?? null,
-                agentRevision: typeof page.agentRevision === 'number' ? page.agentRevision : null,
+                count: __pageCount,
+                nextRow: typeof page.nextRow === 'number' ? page.nextRow : null,
+                agentRevision: __crValidRevision(page.agentRevision) ? page.agentRevision : null,
                 ms: __crNow() - __t0,
               });
+              __lastNextRow = page.nextRow;
               nextRow = page.nextRow;
             }
           } catch (e) {
             __crFinishProof(null, false, 'sqlite', String(e));
             throw e;
           }
-          __crProof.nextRowTerminated = true;
+          __crProof.nextRowTerminated = __lastNextRow === null;
+          if (!__crProof.nextRowTerminated) __crAnomaly('final-next-row-not-null');
           sqliteReady = true;
           __crReg.adapter.sqliteReady = true;
           __crReg.adapter.inTauri = inTauri();
           const decoded = decodeCatalog({ ...document, entries });
           __crProof.decodedEntries = decoded.entries.length;
           __crProof.droppedRows = Math.max(0, entries.length - decoded.entries.length);
-          __crFinishProof(decoded, true, 'sqlite', null);
-          __crReg.adapter.snapshotComplete = true;
-          __crReg.adapter.persistedRef = decoded;
-          __crReg.adapter.conflictStale = false;
-          __crReg.adapter.lineage = 'load';
+          const __rawKeys = new Set<string>();
+          let __rawInvalid = 0;
+          let __rawDuplicate = 0;
+          for (const raw of entries) {
+            if (!raw || typeof raw !== 'object') {
+              __rawInvalid += 1;
+              continue;
+            }
+            const rawPath = (raw as unknown as Record<string, unknown>).path;
+            if (typeof rawPath !== 'string' || rawPath.trim() === '') {
+              __rawInvalid += 1;
+              continue;
+            }
+            const key = rawPath.toLowerCase();
+            if (__rawKeys.has(key)) __rawDuplicate += 1;
+            else __rawKeys.add(key);
+          }
+          __crProof.rawUniquePaths = __rawKeys.size;
+          __crProof.duplicateRows = __rawDuplicate;
+          __crProof.invalidRows = __rawInvalid;
+          if (__rawInvalid > 0) __crAnomaly('invalid-raw-rows');
+          if (__rawDuplicate > 0) __crAnomaly('duplicate-raw-paths');
+          if (__crProof.rawRows !== __crProof.decodedEntries) __crAnomaly('raw-decoded-count-mismatch');
+          if (__crProof.droppedRows !== 0) __crAnomaly('rows-dropped-by-decode');
+          const __decodedKeys = new Set<string>();
+          for (const item of decoded.entries) {
+            const key = item.path.toLowerCase();
+            if (__decodedKeys.has(key)) __crAnomaly('decoded-duplicate-paths');
+            else __decodedKeys.add(key);
+          }
+          let __pathsStable = __decodedKeys.size === __rawKeys.size;
+          if (__pathsStable) {
+            for (const key of __rawKeys) {
+              if (!__decodedKeys.has(key)) {
+                __pathsStable = false;
+                break;
+              }
+            }
+          }
+          __crProof.pathsStable = __pathsStable;
+          if (!__pathsStable) __crAnomaly('path-set-changed');
+          const __proofComplete = __crProof.revisionValid && __crProof.revisionStable &&
+            __crProof.nextRowTerminated && __crProof.cursorValid && __crProof.pageLengthsValid &&
+            __crProof.pathsStable && __crProof.rawRows === __crProof.decodedEntries &&
+            __crProof.droppedRows === 0 && __crProof.duplicateRows === 0 && __crProof.invalidRows === 0 &&
+            __crProof.anomalies.length === 0;
+          __crFinishProof(decoded, __proofComplete, 'sqlite', null);
+          if (__proofComplete) {
+            __crReg.adapter.snapshotComplete = true;
+            __crReg.adapter.persistedRef = decoded;
+            __crReg.adapter.conflictStale = false;
+            __crReg.adapter.lineage = 'load';
+            __crReg.adapter.portIdentity = __crPortToken;
+            __crReg.adapter.portSupportsNative = __crSupportsNativeQuery;
+          } else {
+            __crInvalidateSnapshotProof();
+            __crReg.adapter.conflictStale = false;
+          }
           return decoded;
         }
         __crProof.source = 'legacy-json';
@@ -230,16 +347,29 @@ const SQLITE_LOAD = () => `    async load() {
           __crReg.adapter.inTauri = inTauri();
         }
         __crProof.decodedEntries = migrated.entries.length;
+        __crProof.pathsStable = false;
         __crFinishProof(migrated, false, 'legacy-json', null);
+        __crInvalidateSnapshotProof();
         return migrated;
       } catch (e) {
         if (__crProof.inProgress) {
-          __crReg.adapter.sqliteReady = false;
+          __crReg.adapter.sqliteReady = sqliteReady;
           __crFinishProof(null, false, __crProof.source, String(e));
         }
         throw e;
       }
     },
+`;
+
+const SQLITE_HELPERS = `
+function __crInvalidateSnapshotProof(): void {
+  __crReg.adapter.snapshotComplete = false;
+  __crReg.adapter.persistedRef = null;
+  __crReg.adapter.completeProof = null;
+  __crReg.adapter.lineage = null;
+  __crReg.adapter.portIdentity = null;
+  __crReg.adapter.portSupportsNative = null;
+}
 `;
 
 const SQLITE_QUERY = () => `    async query(query) {
@@ -257,58 +387,54 @@ const SQLITE_QUERY = () => `    async query(query) {
 const SQLITE_SAVE = () => `    async save(catalog: Catalog) {
       if (!inTauri()) {
         __crReg.adapter.inTauri = false;
-        return legacy.save(catalog);
+        const result = await legacy.save(catalog);
+        __crInvalidateSnapshotProof();
+        __crReg.adapter.conflictStale = false;
+        return result;
       }
       await invoke('catalog_db_save', { catalog: encodeCatalog(catalog) });
       sqliteReady = true;
       __crReg.adapter.inTauri = true;
       __crReg.adapter.sqliteReady = true;
-      __crReg.adapter.snapshotComplete = true;
-      __crReg.adapter.persistedRef = catalog;
+      __crInvalidateSnapshotProof();
       __crReg.adapter.conflictStale = false;
-      __crReg.adapter.lineage = 'save';
-      const __crProof: __CrProof = {
-        source: 'sqlite-save',
-        complete: true,
-        inProgress: false,
-        inTauri: true,
-        sqliteReady: true,
-        pages: 0,
-        rawRows: catalog.entries.length,
-        decodedEntries: catalog.entries.length,
-        droppedRows: 0,
-        nextRowTerminated: true,
-        revisionStable: true,
-        agentRevision: catalog.agentRevision ?? 0,
-        updatedAt: catalog.updatedAt,
-        durationMs: 0,
-        t: __crNow(),
-        error: null,
-        pageLog: [],
-        catalogTag: __crTag(catalog),
-      };
-      __crReg.adapter.completeProof = __crProof;
     },
 `;
 
 const LIBRARY_HELPERS = `
 let __crRefreshInFlight = 0;
 let __crQueryInFlight = 0;
-function __crWasCompletePersisted(persisted: Catalog | null): boolean {
-  const ad = __crReg.adapter;
-  return persisted !== null && ad.snapshotComplete === true && ad.conflictStale !== true && ad.persistedRef === persisted;
+const __crPortSymbol = Symbol.for('clearroll.crBrowse.portIdentity');
+function __crPortTokenOf(port: unknown): object | null {
+  if (!port || (typeof port !== 'object' && typeof port !== 'function')) return null;
+  const token = (port as unknown as Record<PropertyKey, unknown>)[__crPortSymbol];
+  return token && typeof token === 'object' ? token as object : null;
 }
-function __crMarkFullSave(catalog: Catalog): void {
+function __crPortMatchesProof(): boolean {
   const ad = __crReg.adapter;
-  ad.snapshotComplete = true;
-  ad.persistedRef = catalog;
-  ad.conflictStale = false;
-  ad.lineage = 'save';
-  if (ad.inTauri) ad.sqliteReady = true;
+  if (ad.portIdentity === null) return false;
+  const port = catalogPort();
+  const token = __crPortTokenOf(port);
+  if (token !== null && token === ad.portIdentity) return true;
+  return typeof ad.portSupportsNative === 'function' &&
+    port.supportsNativeQuery === (ad.portSupportsNative as () => boolean);
 }
-function __crMarkPersistedRef(catalog: Catalog): void {
-  __crReg.adapter.persistedRef = catalog;
-  __crReg.adapter.lineage = 'evolved';
+function __crProofBound(catalog: Catalog): boolean {
+  const ad = __crReg.adapter;
+  return ad.snapshotComplete === true && ad.conflictStale !== true &&
+    ad.persistedRef === catalog && ad.sqliteReady === true && __crPortMatchesProof();
+}
+function __crInvalidateLibraryProof(): void {
+  __crReg.adapter.conflictStale = true;
+  __crInvalidateProofForPort();
+}
+function __crInvalidateProofForPort(): void {
+  __crReg.adapter.snapshotComplete = false;
+  __crReg.adapter.persistedRef = null;
+  __crReg.adapter.completeProof = null;
+  __crReg.adapter.portIdentity = null;
+  __crReg.adapter.portSupportsNative = null;
+  __crReg.adapter.lineage = null;
 }
 `;
 
@@ -322,6 +448,11 @@ const LIBRARY_REFRESH = `export async function refreshCatalogBrowse(): Promise<v
   try {
     const { catalog, filters, open, persistedCatalog, browseResult } = store();
     const port = catalogPort();
+    let __crPortMismatch = false;
+    if (__crReg.adapter.portIdentity !== null && !__crPortMatchesProof()) {
+      __crPortMismatch = true;
+      __crInvalidateProofForPort();
+    }
     const { folder, ratingMin, collectionId, flag, label, editedOnly, lens, iso, filmStock } = filters;
     const hasFlag = flag !== 'all';
     const hasLabel = label !== 'all';
@@ -344,15 +475,20 @@ const LIBRARY_REFRESH = `export async function refreshCatalogBrowse(): Promise<v
     let __crShortcutBlocked: string | null = null;
     if (__crEligible && __crArm === 'B') {
       const __crAd = __crReg.adapter;
-      if (__crAd.snapshotComplete === true && __crAd.conflictStale !== true && __crAd.persistedRef === catalog && __crAd.sqliteReady === true) {
+      if (__crAd.snapshotComplete === true && __crAd.conflictStale !== true &&
+          __crAd.persistedRef === catalog && __crAd.sqliteReady === true && __crPortMatchesProof()) {
         __crShortcut = true;
         __crSkip = 'arm-b-snapshot';
-      } else if (__crAd.snapshotComplete !== true || __crAd.sqliteReady !== true) {
-        __crShortcutBlocked = 'no-complete-snapshot';
       } else if (__crAd.conflictStale === true) {
         __crShortcutBlocked = 'conflict-stale';
+      } else if (__crPortMismatch) {
+        __crShortcutBlocked = 'active-port-changed';
+      } else if (__crAd.snapshotComplete !== true || __crAd.sqliteReady !== true) {
+        __crShortcutBlocked = 'no-complete-snapshot';
       } else if (__crAd.persistedRef !== catalog) {
         __crShortcutBlocked = 'snapshot-object-mismatch';
+      } else if (!__crPortMatchesProof()) {
+        __crShortcutBlocked = 'active-port-changed';
       } else {
         __crShortcutBlocked = 'not-persisted';
       }
@@ -409,9 +545,9 @@ const LIBRARY_REFRESH = `export async function refreshCatalogBrowse(): Promise<v
     };
     const paths = new Set<string>();
     const cursors = new Set<string>();
+    let __crPageIndex = 0;
     try {
       let after: string | null = null;
-      let __crPageIndex = 0;
       do {
         __crPageIndex += 1;
         const __crPageAfter = after;
@@ -431,7 +567,7 @@ const LIBRARY_REFRESH = `export async function refreshCatalogBrowse(): Promise<v
         if (!current()) {
           __crPush({
             type: 'dropped', gen: generation, arm: __crArm, reason: 'stale-response',
-            stage: 'after-page', pages: paths.size, currentGen: browseGeneration,
+            stage: 'after-page', pages: __crPageIndex, entries: paths.size, currentGen: browseGeneration,
           });
           return;
         }
@@ -439,7 +575,10 @@ const LIBRARY_REFRESH = `export async function refreshCatalogBrowse(): Promise<v
         after = page.nextCursor;
         if (after !== null) {
           if (cursors.has(after)) {
-            __crPush({ type: 'dropped', gen: generation, arm: __crArm, reason: 'cursor-loop', after });
+            __crPush({
+              type: 'dropped', gen: generation, arm: __crArm, reason: 'cursor-loop',
+              pages: __crPageIndex, after,
+            });
             return;
           }
           cursors.add(after);
@@ -453,7 +592,8 @@ const LIBRARY_REFRESH = `export async function refreshCatalogBrowse(): Promise<v
     } catch (e) {
       __crPush({
         type: 'dropped', gen: generation, arm: __crArm, reason: 'query-error',
-        message: String(e), pages: paths.size, adapter: __crReg.adapter.queryAdapter ?? 'unknown',
+        message: String(e), pages: __crPageIndex, entries: paths.size,
+        adapter: __crReg.adapter.queryAdapter ?? 'unknown',
       });
     }
   } finally {
@@ -513,21 +653,23 @@ const __crBuildLoadProof = (): Record<string, unknown> => {
   const currentTag = __crTag(state.catalog);
   const base = ad.completeProof;
   const latest = ad.latestLoad;
-  const bound = ad.snapshotComplete === true && ad.conflictStale !== true &&
-    ad.persistedRef === state.catalog && ad.sqliteReady === true;
+  const bound = __crProofBound(state.catalog);
   const stats = __crCloneProof((bound && base ? base : latest) ?? base);
   return {
     ...(stats ?? {
       source: 'none', complete: false, inProgress: false, inTauri: ad.inTauri, sqliteReady: ad.sqliteReady,
       pages: 0, rawRows: 0, decodedEntries: 0, droppedRows: 0, nextRowTerminated: false,
-      revisionStable: false, agentRevision: null, updatedAt: null, durationMs: 0, t: __crNow(),
+      rawUniquePaths: 0, duplicateRows: 0, invalidRows: 0, revisionStable: false, revisionValid: false,
+      cursorValid: true, pageLengthsValid: true, pathsStable: false, anomalies: [],
+      agentRevision: null, updatedAt: null, durationMs: 0, t: __crNow(),
       error: null, pageLog: [], catalogTag: null,
     }),
     complete: bound,
     bound,
     persisted: bound && state.catalog === state.persistedCatalog,
     persistedRefMatch: ad.persistedRef === state.catalog,
-    lineage: ad.lineage,
+    portBound: __crPortMatchesProof(),
+    lineage: bound ? ad.lineage : null,
     conflictStale: ad.conflictStale,
     snapshotComplete: ad.snapshotComplete,
     sqliteReady: ad.sqliteReady,
@@ -542,8 +684,7 @@ const __crBuildState = (): Record<string, unknown> => {
   const state = store();
   const ad = __crReg.adapter;
   const port = catalogPort();
-  const bound = ad.snapshotComplete === true && ad.conflictStale !== true &&
-    ad.persistedRef === state.catalog && ad.sqliteReady === true;
+  const bound = __crProofBound(state.catalog);
   return {
     t: __crNow(),
     arm: __crReadArm(),
@@ -570,8 +711,9 @@ const __crBuildState = (): Record<string, unknown> => {
     snapshotComplete: bound,
     snapshotBound: ad.persistedRef === state.catalog,
     persistedRefMatch: ad.persistedRef === state.catalog,
+    portBound: __crPortMatchesProof(),
     conflictStale: ad.conflictStale,
-    lineage: ad.lineage,
+    lineage: bound ? ad.lineage : null,
     sqliteReady: ad.sqliteReady,
     inTauri: ad.inTauri,
     supportsNative: !!port.supportsNativeQuery?.(),
@@ -604,8 +746,13 @@ if (typeof window !== 'undefined') {
 const LIBRARYVIEW_COMMIT = `function __crRecordReactCommit(entries: readonly CatalogEntry[]): void {
   if (__crReg.lastCommitEntries === entries) return;
   __crReg.lastCommitEntries = entries;
+  // gen is the latest browse generation observed in the registry when React
+  // commits this entries reference. A native apply sets currentGen before its
+  // commit; the immediate B memory render happens before the following refresh
+  // effect, so its gen is the preceding generation (0 before any refresh).
   const event = __crPush({
     type: 'react-commit',
+    gen: __crReg.currentGen,
     arm: __crReadArm(),
     entries: entries.length,
     first: entries[0]?.path ?? null,
@@ -649,7 +796,40 @@ function transformSqlite(text) {
     'src/adapters/catalog/sqliteCatalog.ts',
     "import { createPlatformCatalogPort, type CatalogPage, type CatalogPort } from '../../ports/catalog';\n",
     "import { createPlatformCatalogPort, type CatalogPage, type CatalogPort } from '../../ports/catalog';\n"
-      + REGISTRY,
+      + REGISTRY + SQLITE_HELPERS,
+  );
+  out = replaceOnce(
+    out,
+    'src/adapters/catalog/sqliteCatalog.ts',
+    '  let sqliteReady = false;\n  return {\n',
+    '  let sqliteReady = false;\n  const __crPortToken = {};\n'
+      + '  const __crSupportsNativeQuery = () => inTauri() && sqliteReady;\n'
+      + '  const __crPort: CatalogPort = {\n',
+  );
+  out = replaceOnce(
+    out,
+    'src/adapters/catalog/sqliteCatalog.ts',
+    '    supportsNativeQuery: () => inTauri() && sqliteReady,\n',
+    '    supportsNativeQuery: __crSupportsNativeQuery,\n',
+  );
+  out = replaceOnce(
+    out,
+    'src/adapters/catalog/sqliteCatalog.ts',
+    '    thumbSave: legacy.thumbSave,\n'
+      + '    thumbRead: legacy.thumbRead,\n'
+      + '    thumbRemove: legacy.thumbRemove,\n'
+      + '  };\n'
+      + '}\n',
+    '    thumbSave: legacy.thumbSave,\n'
+      + '    thumbRead: legacy.thumbRead,\n'
+      + '    thumbRemove: legacy.thumbRemove,\n'
+      + '  };\n'
+      + "  Object.defineProperty(__crPort, Symbol.for('clearroll.crBrowse.portIdentity'), {\n"
+      + '    value: __crPortToken,\n'
+      + '    enumerable: false,\n'
+      + '  });\n'
+      + '  return __crPort;\n'
+      + '}\n',
   );
   out = replaceRange(
     out,
@@ -672,6 +852,20 @@ function transformSqlite(text) {
     '    async upsertEntries(entries, updatedAt, agentRevision) {\n',
     SQLITE_SAVE(),
   );
+  out = replaceOnce(
+    out,
+    'src/adapters/catalog/sqliteCatalog.ts',
+    "      await invoke('catalog_db_upsert_entries', { entries, updatedAt: Math.trunc(updatedAt), ...(agentRevision && { agentRevision }) });\n",
+    "      await invoke('catalog_db_upsert_entries', { entries, updatedAt: Math.trunc(updatedAt), ...(agentRevision && { agentRevision }) });\n"
+      + '      __crInvalidateSnapshotProof();\n',
+  );
+  out = replaceOnce(
+    out,
+    'src/adapters/catalog/sqliteCatalog.ts',
+    "      await invoke('catalog_db_delete_entries', { paths, updatedAt: Math.trunc(updatedAt), ...(agentRevision && { agentRevision }) });\n",
+    "      await invoke('catalog_db_delete_entries', { paths, updatedAt: Math.trunc(updatedAt), ...(agentRevision && { agentRevision }) });\n"
+      + '      __crInvalidateSnapshotProof();\n',
+  );
   return out;
 }
 
@@ -682,106 +876,13 @@ function transformLibrary(text) {
     "import { t } from '../i18n';\n",
     "import { t } from '../i18n';\n" + REGISTRY + LIBRARY_HELPERS,
   );
-  out = replaceRange(
+  out = replaceOnce(
     out,
     'src/state/library.ts',
-    'function saveError(catalog: Catalog, error: unknown) {\n',
-    'function persist() {\n',
-    `function saveError(catalog: Catalog, error: unknown) {
-  const message = String(error);
-  const { persistedCatalog } = store();
-  // A rejected optimistic write never reached disk. Allow the clean baseline
-  // to reload after the form closes. The form itself retains unsaved text.
-  if (message.includes('Agent changed the library') && store().catalog === catalog && persistedCatalog) {
-    __crReg.adapter.conflictStale = true;
-    set({ catalog: persistedCatalog, browseResult: null });
-  }
-  set({ error: \`Could not save the catalog: \${message}\` });
-}
-`,
-  );
-  out = replaceRange(
-    out,
-    'src/state/library.ts',
-    'function persist() {\n',
-    'function persistEntries(paths: readonly string[]) {\n',
-    `function persist() {
-  const catalog = store().catalog;
-  saveQueue = saveQueue
-    .then(async () => {
-      await catalogPort().save(catalog);
-      __crMarkFullSave(catalog);
-      set({ persistedCatalog: catalog });
-    })
-    .catch((e: unknown) => saveError(catalog, e));
-  return saveQueue;
-}
-`,
-  );
-  out = replaceRange(
-    out,
-    'src/state/library.ts',
-    'function persistEntries(paths: readonly string[]) {\n',
-    'function persistDeletedEntries(paths: readonly string[]) {\n',
-    `function persistEntries(paths: readonly string[]) {
-  if (paths.length === 0) return Promise.resolve();
-  const catalog = store().catalog;
-  const wanted = new Set(paths);
-  const entries = catalog.entries.filter((entry) => wanted.has(entry.path));
-  if (entries.length === 0) return Promise.resolve();
-  const __crWasComplete = __crWasCompletePersisted(store().persistedCatalog);
-  saveQueue = saveQueue
-    .then(async () => {
-      const port = catalogPort();
-      if (port.supportsNativeQuery?.() && port.upsertEntries) {
-        try {
-          await port.upsertEntries(entries, catalog.updatedAt || Date.now(), catalog.agentRevision ?? 0);
-          if (__crWasComplete) __crMarkPersistedRef(catalog);
-          set({ persistedCatalog: catalog });
-          return;
-        } catch {
-          // An older shell or non-incremental mock falls back to full document save.
-        }
-      }
-      await port.save(catalog);
-      __crMarkFullSave(catalog);
-      set({ persistedCatalog: catalog });
-    })
-    .catch((e: unknown) => saveError(catalog, e));
-  return saveQueue;
-}
-`,
-  );
-  out = replaceRange(
-    out,
-    'src/state/library.ts',
-    'function persistDeletedEntries(paths: readonly string[]) {\n',
-    'function bytesToDataUrl(bytes: Uint8Array, mime = \'image/jpeg\'): string {\n',
-    `function persistDeletedEntries(paths: readonly string[]) {
-  if (paths.length === 0) return Promise.resolve();
-  const catalog = store().catalog;
-  const __crWasComplete = __crWasCompletePersisted(store().persistedCatalog);
-  saveQueue = saveQueue
-    .then(async () => {
-      const port = catalogPort();
-      if (port.supportsNativeQuery?.() && port.deleteEntries) {
-        try {
-          await port.deleteEntries(paths, catalog.updatedAt || Date.now(), catalog.agentRevision ?? 0);
-          if (__crWasComplete) __crMarkPersistedRef(catalog);
-          set({ persistedCatalog: catalog });
-          return;
-        } catch {
-          // An older shell or non-incremental mock falls back to full document save.
-        }
-      }
-      await port.save(catalog);
-      __crMarkFullSave(catalog);
-      set({ persistedCatalog: catalog });
-    })
-    .catch((e: unknown) => saveError(catalog, e));
-  return saveQueue;
-}
-`,
+    '  const message = String(error);\n  const { persistedCatalog } = store();\n',
+    '  const message = String(error);\n'
+      + "  if (message.includes('Agent changed the library')) __crInvalidateLibraryProof();\n"
+      + '  const { persistedCatalog } = store();\n',
   );
   out = replaceRange(
     out,
