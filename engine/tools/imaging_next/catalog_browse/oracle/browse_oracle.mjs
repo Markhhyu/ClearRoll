@@ -1195,7 +1195,9 @@ export async function createReferenceAdapter(arm, options = {}) {
     saveQueue = saveQueue
       .then(async () => {
         await port.save(catalog);
-        persistedSnapshotRef = catalog;
+        // R1a: snapshot binding is strictly limited to the exact Catalog object
+        // returned by a complete SQLite load(); a newly saved object falls back to A.
+        if (mutant === 'M29_armB_skips_post_save_new_object') persistedSnapshotRef = catalog;
         set({ persistedCatalog: catalog });
       })
       .catch((e) => saveError(catalog, e));
@@ -1213,12 +1215,12 @@ export async function createReferenceAdapter(arm, options = {}) {
       .then(async () => {
         if (port.supportsNativeQuery()) {
           await port.upsertEntries(entries, catalog.updatedAt || Date.now(), catalog.agentRevision ?? 0);
-          if (wasComplete) persistedSnapshotRef = catalog;
+          if (mutant === 'M29_armB_skips_post_save_new_object' && wasComplete) persistedSnapshotRef = catalog;
           set({ persistedCatalog: catalog });
           return;
         }
         await port.save(catalog);
-        persistedSnapshotRef = catalog;
+        if (mutant === 'M29_armB_skips_post_save_new_object') persistedSnapshotRef = catalog;
         set({ persistedCatalog: catalog });
       })
       .catch((e) => saveError(catalog, e));
@@ -1233,12 +1235,12 @@ export async function createReferenceAdapter(arm, options = {}) {
       .then(async () => {
         if (port.supportsNativeQuery()) {
           await port.deleteEntries(paths, catalog.updatedAt || Date.now(), catalog.agentRevision ?? 0);
-          if (wasComplete) persistedSnapshotRef = catalog;
+          if (mutant === 'M29_armB_skips_post_save_new_object' && wasComplete) persistedSnapshotRef = catalog;
           set({ persistedCatalog: catalog });
           return;
         }
         await port.save(catalog);
-        persistedSnapshotRef = catalog;
+        if (mutant === 'M29_armB_skips_post_save_new_object') persistedSnapshotRef = catalog;
         set({ persistedCatalog: catalog });
       })
       .catch((e) => saveError(catalog, e));
@@ -2386,7 +2388,9 @@ export function buildAcceptanceScenarios(realMod) {
           await pair.b.refreshCatalogBrowse();
           assertArmsMatchTruth({ a: pair.a, b: pair.b, realMod, expectQueryA: false, expectSkipB: false, expectedPagesA: 0 });
 
-          // Now finish saves -> catalog === persistedCatalog again
+          // Now finish saves -> catalog === persistedCatalog again, BUT this is a newly saved
+          // object (not the exact object returned by complete load()), so R1a requires Arm B
+          // to fall back to Arm A until a fresh complete load() returns the snapshot!
           pair.a.queryHooks.deferredSaves[0].finish();
           pair.b.queryHooks.deferredSaves[0].finish();
           await saveA;
@@ -2394,8 +2398,8 @@ export function buildAcceptanceScenarios(realMod) {
 
           await pair.a.refreshCatalogBrowse();
           await pair.b.refreshCatalogBrowse();
-          assertArmsMatchTruth({ a: pair.a, b: pair.b, realMod, expectQueryA: true, expectSkipB: true, expectedPagesA: 1 });
-          assertEq(pair.b.visiblePaths(), ['/edit/b.ARW'], 'Post-save exact visible paths');
+          assertArmsMatchTruth({ a: pair.a, b: pair.b, realMod, expectQueryA: true, expectSkipB: false, expectedPagesA: 1 });
+          assertEq(pair.b.visiblePaths(), ['/edit/b.ARW'], 'Post-save exact visible paths (fallback to A)');
         } finally {
           pair.close();
         }
@@ -2546,31 +2550,32 @@ export function buildAcceptanceScenarios(realMod) {
           await pair.b.refreshCatalogBrowse();
           assertArmsMatchTruth({ a: pair.a, b: pair.b, realMod, expectQueryA: true, expectSkipB: true, expectedPagesA: 1 });
 
-          // 1. Flip b into pick, a out of pick
+          // 1. Flip b into pick, a out of pick -> new saved object falls back to Arm A until fresh complete load()
           await pair.a.setFlag('pick', ['/mut/b.ARW']);
           await pair.b.setFlag('pick', ['/mut/b.ARW']);
           await pair.a.setFlag('none', ['/mut/a.ARW']);
           await pair.b.setFlag('none', ['/mut/a.ARW']);
           await pair.a.refreshCatalogBrowse();
           await pair.b.refreshCatalogBrowse();
-          assertArmsMatchTruth({ a: pair.a, b: pair.b, realMod, expectQueryA: true, expectSkipB: true, expectedPagesA: 1 });
+          assertArmsMatchTruth({ a: pair.a, b: pair.b, realMod, expectQueryA: true, expectSkipB: false, expectedPagesA: 1 });
 
-          // 2. Rename /mut/b.ARW -> /mut/b_renamed.ARW
+          // 2. Rename /mut/b.ARW -> /mut/b_renamed.ARW (new saved object -> fallback to Arm A)
           await pair.a.renameEntryFile('/mut/b.ARW', '/mut/b_renamed.ARW');
           await pair.b.renameEntryFile('/mut/b.ARW', '/mut/b_renamed.ARW');
           await pair.a.refreshCatalogBrowse();
           await pair.b.refreshCatalogBrowse();
-          assertArmsMatchTruth({ a: pair.a, b: pair.b, realMod, expectQueryA: true, expectSkipB: true, expectedPagesA: 1 });
+          assertArmsMatchTruth({ a: pair.a, b: pair.b, realMod, expectQueryA: true, expectSkipB: false, expectedPagesA: 1 });
 
-          // 3. Remove /mut/c.ARW
+          // 3. Remove /mut/c.ARW (new saved object -> fallback to Arm A)
           await pair.a.removeFromCatalog(['/mut/c.ARW']);
           await pair.b.removeFromCatalog(['/mut/c.ARW']);
           await pair.a.refreshCatalogBrowse();
           await pair.b.refreshCatalogBrowse();
-          assertArmsMatchTruth({ a: pair.a, b: pair.b, realMod, expectQueryA: true, expectSkipB: true, expectedPagesA: 1 });
+          assertArmsMatchTruth({ a: pair.a, b: pair.b, realMod, expectQueryA: true, expectSkipB: false, expectedPagesA: 1 });
           assertEq(pair.b.visiblePaths(), ['/mut/b_renamed.ARW'], 'Post-rename & remove exact');
 
           // 4. External agent adds a new picked entry & bumps revision -> refreshAgentProjects
+          //    loads a fresh complete SQLite snapshot, so Arm B resumes skipping!
           const addEntry = (doc) => ({
             ...doc,
             entries: [...doc.entries, makeEntry('/mut/agent_new.ARW', { flag: 'pick', mtimeMs: 999 })],
@@ -2719,6 +2724,7 @@ export const MUTANTS = [
   { id: 'M26_reopen_retains_stale_browseResult', description: 'Closing library fails to clear stale browseResult', targets: ['T22_close_and_reopen_lifecycle'] },
   { id: 'M27_aba_rollback_leaks_state', description: 'A -> B -> A rollback leaks Arm B skip into Arm A', targets: ['T25_aba_rollback_and_anti_cheat_proof'] },
   { id: 'M28_unicode_case_collection_miss', description: 'Collection filter misses case-folded Unicode paths', targets: ['T11_unicode_case_windows_paths_and_folder_prefix'] },
+  { id: 'M29_armB_skips_post_save_new_object', description: 'Arm B skips on a newly saved Catalog object instead of falling back to A without complete load() proof', targets: ['T20_unsaved_local_edits_and_inflight_race', 'T23_data_changes_mutations_and_external_reload'] },
 ];
 
 // ---------------------------------------------------------------------------
