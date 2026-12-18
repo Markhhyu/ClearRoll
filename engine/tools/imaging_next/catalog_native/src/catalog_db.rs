@@ -1,5 +1,8 @@
 include!(concat!(env!("OUT_DIR"), "/catalog.rs"));
 
+#[path = "paths.rs"]
+mod paths;
+
 #[path = "probe.rs"]
 pub(crate) mod probe;
 

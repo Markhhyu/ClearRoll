@@ -8,6 +8,9 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::time::Instant;
 
+#[path = "probe/response_trial.rs"]
+pub(crate) mod response_trial;
+
 const SEED: u64 = 65080;
 const PICK_PAGE: usize = 500;
 const SNAPSHOT_PAGE: usize = 1000;

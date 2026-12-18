@@ -26,14 +26,22 @@ fn execute() -> Result<(), String> {
     let [case, arm] = args.as_slice() else {
         return Err("expected case and arm".into());
     };
+    let trial = case.strip_prefix("path-");
+    let name = trial.unwrap_or(case);
+    let pair = trial.is_some() && name != "fixture";
+    let valid_arm = if pair {
+        matches!(arm.as_str(), "AB" | "BA")
+    } else {
+        matches!(arm.as_str(), "A" | "B")
+    };
     if !matches!(
-        case.as_str(),
+        name,
         "fixture" | "smoke" | "small" | "primary" | "sparse" | "cluster"
-    ) || !matches!(arm.as_str(), "A" | "B")
+    ) || !valid_arm
     {
         return Err("invalid case or arm".into());
     }
-    if cfg!(debug_assertions) && !matches!(case.as_str(), "fixture" | "smoke") {
+    if cfg!(debug_assertions) && !matches!(name, "fixture" | "smoke") {
         return Err("timing requires release".into());
     }
     let exe = env::current_exe().map_err(|e| e.to_string())?;
@@ -51,7 +59,7 @@ fn execute() -> Result<(), String> {
         .create_new(true)
         .open(&db)
         .map_err(|e| e.to_string())?;
-    let result = if case == "fixture" {
+    let result = if name == "fixture" {
         let mut input = Vec::new();
         io::stdin()
             .take(8_388_609)
@@ -60,7 +68,13 @@ fn execute() -> Result<(), String> {
         if input.len() > 8_388_608 {
             return Err("fixture too large".into());
         }
-        catalog_db::fixture(&db, arm == "B", &input)?
+        if trial.is_some() {
+            catalog_db::probe::response_trial::fixture(&db, arm == "B", &input)?
+        } else {
+            catalog_db::fixture(&db, arm == "B", &input)?
+        }
+    } else if pair {
+        catalog_db::probe::response_trial::run(&db, arm, name)?
     } else {
         catalog_db::probe::run(&db, arm == "B", case)?
     };
