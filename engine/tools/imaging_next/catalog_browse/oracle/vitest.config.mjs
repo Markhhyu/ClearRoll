@@ -59,6 +59,9 @@ export default {
       '@tauri-apps/api/core': resolve(desktopDir, 'node_modules/@tauri-apps/api/core.js'),
     },
   },
+  optimizeDeps: {
+    noDiscovery: true,
+  },
   test: {
     globals: true,
     include: ['real_browse.test.mjs'],
@@ -67,5 +70,7 @@ export default {
     maxWorkers: 1,
     fileParallelism: false,
     testTimeout: 15000,
+    fsModuleCache: false,
+    cache: false,
   },
 };

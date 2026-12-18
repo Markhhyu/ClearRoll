@@ -334,8 +334,10 @@ export async function createRealDesktopAdapter(arm, options = {}) {
     return ctxStorage.run(ctx, fn);
   };
 
-  // Install REAL createSqliteCatalogPort() into REAL ports/catalog.ts
+  // Install REAL createSqliteCatalogPort() into REAL ports/catalog.ts,
+  // explicitly forwarding the non-enumerable portIdentity Symbol token.
   const rawPort = runInCtx(() => sqliteMod.createSqliteCatalogPort());
+  const portIdKey = Symbol.for('clearroll.crBrowse.portIdentity');
   const wrappedPort = {
     ...rawPort,
     supportsNativeQuery: () => (supportsNativeOverride !== null ? supportsNativeOverride : rawPort.supportsNativeQuery()),
@@ -346,6 +348,14 @@ export async function createRealDesktopAdapter(arm, options = {}) {
     upsertEntries: (e, u, r) => runInCtx(() => rawPort.upsertEntries(e, u, r)),
     deleteEntries: (p, u, r) => runInCtx(() => rawPort.deleteEntries(p, u, r)),
   };
+  if (Object.prototype.hasOwnProperty.call(rawPort, portIdKey)) {
+    Object.defineProperty(wrappedPort, portIdKey, {
+      value: rawPort[portIdKey],
+      enumerable: false,
+      configurable: false,
+      writable: false,
+    });
+  }
   catalogPortMod.installCatalogPort(wrappedPort);
 
   const readBrowseGeneration = () => {
@@ -380,6 +390,13 @@ export async function createRealDesktopAdapter(arm, options = {}) {
     },
     get crBrowse() {
       return ownCrBrowse;
+    },
+    /** Expose real modules strictly for F2-F5 overlay regression probes. */
+    _internals: {
+      libraryMod,
+      catalogPortMod,
+      wrappedPort,
+      runInCtx,
     },
     setArm(nextArm) {
       currentArm = nextArm;
