@@ -24,10 +24,18 @@ int main() {
     }
     spkhost::DodgeBurnMapPlan plan;
     const auto key = request.at("adjustments").at("opticalDodgeBurn").dump();
-    if (!spkhost::prepare_dodge_burn_map(layers, {}, 320, 240, key, "", {}, plan, error) ||
-        !plan.active || !plan.upload || plan.ev.size() != 320 * 240) {
+    // Original synthetic probe expects only the 320x240 plane on stdout.
+    const bool raw = request.at("with_coverage").as_bool(false);
+    const int w = raw ? request.at("width").as_int(0) : 320;
+    const int h = raw ? request.at("height").as_int(0) : 240;
+    if (w < 1 || h < 1 || w > 4096 || h > 4096 ||
+        !spkhost::prepare_dodge_burn_map(layers, {}, w, h, key, "", {}, plan, error) ||
+        !plan.active || !plan.upload || plan.ev.size() != size_t(w) * h) {
         std::cerr << error;
         return 1;
     }
-    return std::fwrite(plan.ev.data(), sizeof(float), plan.ev.size(), stdout) == plan.ev.size() ? 0 : 1;
+    if (std::fwrite(plan.ev.data(), sizeof(float), plan.ev.size(), stdout) != plan.ev.size()) return 1;
+    if (!raw) return 0;
+    const auto mask = spkhost::mask_coverage(layers.front(), w, h, {});
+    return std::fwrite(mask.data(), 1, mask.size(), stdout) == mask.size() ? 0 : 1;
 }
