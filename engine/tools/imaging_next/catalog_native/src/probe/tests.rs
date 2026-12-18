@@ -349,3 +349,236 @@ fn canonical_json_is_order_independent_and_change_sensitive() {
         &["entries", "nextCursor"]
     ));
 }
+
+#[test]
+fn wal_frames_for_bytes_checks_header_and_frame_alignment() {
+    assert_eq!(wal_frames_for_bytes(0, 4096).unwrap(), 0);
+    assert_eq!(wal_frames_for_bytes(32, 4096).unwrap(), 0);
+    assert_eq!(wal_frames_for_bytes(32 + 2 * (4096 + 24), 4096).unwrap(), 2);
+    assert!(wal_frames_for_bytes(16, 4096).is_err());
+    assert!(wal_frames_for_bytes(33, 4096).is_err());
+    assert!(wal_frames_for_bytes(32 + 4120, 0).is_err());
+}
+
+#[test]
+fn pool_cache_helpers_track_empty_and_cached_path() {
+    let pool = CatalogDbPool::default();
+    assert!(pool_cache_is_empty(&pool));
+    assert_eq!(pool_cache_path(&pool), None);
+    {
+        let mut guard = pool.inner.lock().unwrap();
+        *guard = Some(CachedConn {
+            path: PathBuf::from(":memory:"),
+            conn: Connection::open_in_memory().unwrap(),
+        });
+    }
+    assert!(!pool_cache_is_empty(&pool));
+    assert_eq!(pool_cache_path(&pool), Some(PathBuf::from(":memory:")));
+    *pool.inner.lock().unwrap() = None;
+    assert!(pool_cache_is_empty(&pool));
+}
+
+#[test]
+fn metric_validation_requires_wal_flip_bytes_and_exact_lengths() {
+    let valid = json!({
+        "first_seen": [1.0],
+        "first": [1.0, 2.0, 3.0],
+        "deep": [1.0, 2.0, 3.0],
+        "walk": [1.0, 2.0, 3.0],
+        "snapshot": [1.0, 2.0, 3.0],
+        "control": [1.0, 2.0, 3.0],
+        "insert": [1.0, 2.0, 3.0],
+        "update": [1.0, 2.0, 3.0],
+        "flip": [1.0, 2.0, 3.0],
+        "db_bytes": [100],
+        "wal_bytes": [100],
+        "wal_flip_bytes": [100],
+    });
+    check_metric_values(&valid).unwrap();
+    let mut missing = valid.clone();
+    missing.as_object_mut().unwrap().remove("wal_flip_bytes");
+    assert!(check_metric_values(&missing).is_err());
+    let mut zero = valid.clone();
+    zero["wal_flip_bytes"] = json!([0]);
+    assert!(check_metric_values(&zero).is_err());
+    let mut wrong_len = valid.clone();
+    wrong_len["wal_flip_bytes"] = json!([1, 2]);
+    assert!(check_metric_values(&wrong_len).is_err());
+    let mut wrong_steady = valid.clone();
+    wrong_steady["walk"] = json!([1.0, 2.0]);
+    assert!(check_metric_values(&wrong_steady).is_err());
+    let mut negative = valid;
+    negative["wal_flip_bytes"] = json!([-1]);
+    assert!(check_metric_values(&negative).is_err());
+}
+
+fn walk_sample_for(oracle: &Oracle, query: &Value, reverse_keys: bool) -> WalkSample {
+    let filters = oracle.parse_filters(query).unwrap();
+    let paths = oracle.matching_paths_for(&filters);
+    let page_count = if paths.is_empty() {
+        1
+    } else {
+        paths.len().div_ceil(filters.limit)
+    };
+    let mut pages = Vec::new();
+    let mut page_keys = Vec::new();
+    for index in 0..page_count {
+        let start = index * filters.limit;
+        let end = ((index + 1) * filters.limit).min(paths.len());
+        let cursor = if end < paths.len() {
+            Value::String(paths[end - 1].to_string())
+        } else {
+            Value::Null
+        };
+        pages.push(WalkBoundary {
+            len: end - start,
+            cursor,
+        });
+        let mut keys = vec!["entries".to_string(), "nextCursor".to_string()];
+        if reverse_keys {
+            keys.reverse();
+        }
+        page_keys.push(keys);
+    }
+    let entries = paths
+        .iter()
+        .map(|path| oracle.entries[*path].value.clone())
+        .collect();
+    WalkSample {
+        ms: 1.0,
+        entries,
+        pages,
+        page_keys,
+    }
+}
+
+fn snapshot_sample_for(oracle: &Oracle, reverse_keys: bool) -> SnapshotSample {
+    let total = oracle.order.len();
+    let page_count = if total == 0 {
+        1
+    } else {
+        total.div_ceil(SNAPSHOT_PAGE)
+    };
+    let entries = oracle
+        .order
+        .iter()
+        .map(|path| oracle.entries[path].value.clone())
+        .collect();
+    let first_keys = vec![
+        "version",
+        "folders",
+        "entries",
+        "collections",
+        "smartCollections",
+        "lastView",
+        "lastSelection",
+        "updatedAt",
+        "agentRevision",
+        "nextRow",
+    ];
+    let later_keys = ["entries", "nextRow", "agentRevision"];
+    let mut pages = Vec::new();
+    let mut page_keys = Vec::new();
+    for index in 0..page_count {
+        let start = index * SNAPSHOT_PAGE;
+        let end = ((index + 1) * SNAPSHOT_PAGE).min(total);
+        let next_row = if end < total {
+            json!(end as i64)
+        } else {
+            Value::Null
+        };
+        pages.push(SnapshotBoundary {
+            len: end - start,
+            next_row,
+            agent_revision: json!(oracle.agent_revision),
+        });
+        let mut keys: Vec<String> = if index == 0 {
+            first_keys.iter().map(|key| key.to_string()).collect()
+        } else {
+            later_keys.iter().map(|key| key.to_string()).collect()
+        };
+        if reverse_keys {
+            keys.reverse();
+        } else {
+            keys.sort_unstable();
+        }
+        page_keys.push(keys);
+    }
+    SnapshotSample {
+        ms: 2.0,
+        entries,
+        pages,
+        page_keys,
+        first_meta: oracle.document_meta(),
+    }
+}
+
+#[test]
+fn walk_validation_sorts_captured_keys_after_timing_and_keeps_strict_truth() {
+    let smoke = build_fixture("smoke", &case_spec("smoke").unwrap()).unwrap();
+    let query = json!({"flag": "pick", "limit": 500});
+    let (unsorted_digest, unsorted_pages) = validate_walk_sample(
+        walk_sample_for(&smoke.oracle, &query, true),
+        &smoke.oracle,
+        &query,
+        "unsorted keys",
+    )
+    .unwrap();
+    let (sorted_digest, sorted_pages) = validate_walk_sample(
+        walk_sample_for(&smoke.oracle, &query, false),
+        &smoke.oracle,
+        &query,
+        "sorted keys",
+    )
+    .unwrap();
+    assert_eq!(unsorted_digest, sorted_digest);
+    assert_eq!(unsorted_pages, sorted_pages);
+
+    let mut extra_key = walk_sample_for(&smoke.oracle, &query, true);
+    extra_key.page_keys[0].push("extra".to_string());
+    assert!(validate_walk_sample(extra_key, &smoke.oracle, &query, "extra key").is_err());
+    let mut wrong_content = walk_sample_for(&smoke.oracle, &query, false);
+    wrong_content.entries[0]["rating"] = json!(99);
+    assert!(validate_walk_sample(wrong_content, &smoke.oracle, &query, "content").is_err());
+    let mut wrong_boundary = walk_sample_for(&smoke.oracle, &query, false);
+    wrong_boundary.pages[0].len -= 1;
+    assert!(validate_walk_sample(wrong_boundary, &smoke.oracle, &query, "boundary").is_err());
+}
+
+#[test]
+fn snapshot_validation_sorts_captured_keys_after_timing_and_keeps_strict_truth() {
+    let smoke = build_fixture("smoke", &case_spec("smoke").unwrap()).unwrap();
+    let (unsorted_digest, unsorted_pages) = validate_snapshot_sample(
+        snapshot_sample_for(&smoke.oracle, true),
+        &smoke.oracle,
+        "unsorted keys",
+    )
+    .unwrap();
+    let (sorted_digest, sorted_pages) = validate_snapshot_sample(
+        snapshot_sample_for(&smoke.oracle, false),
+        &smoke.oracle,
+        "sorted keys",
+    )
+    .unwrap();
+    assert_eq!(unsorted_digest, sorted_digest);
+    assert_eq!(unsorted_pages, sorted_pages);
+
+    let mut extra_key = snapshot_sample_for(&smoke.oracle, true);
+    extra_key.page_keys[1].push("extra".to_string());
+    assert!(validate_snapshot_sample(extra_key, &smoke.oracle, "extra key").is_err());
+    let mut wrong_next = snapshot_sample_for(&smoke.oracle, false);
+    wrong_next.pages[0].next_row = json!(999);
+    assert!(validate_snapshot_sample(wrong_next, &smoke.oracle, "next row").is_err());
+    let mut wrong_content = snapshot_sample_for(&smoke.oracle, false);
+    wrong_content.entries[0]["flag"] = json!("bogus");
+    assert!(validate_snapshot_sample(wrong_content, &smoke.oracle, "content").is_err());
+}
+
+#[test]
+fn warmed_names_are_frozen_in_diagnostics_order() {
+    assert_eq!(WARMED, ["first", "deep", "walk", "snapshot", "control"]);
+    assert_eq!(
+        json!(WARMED),
+        json!(["first", "deep", "walk", "snapshot", "control"])
+    );
+}

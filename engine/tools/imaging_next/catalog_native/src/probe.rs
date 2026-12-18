@@ -15,6 +15,7 @@ const INDEX_NAME: &str = "entries_flag_path";
 const DROP_INDEX: &str = "DROP INDEX entries_flag_path";
 const INITIAL_UPDATED_AT: i64 = 1_800_000_000_000;
 const EXPECTED_SQLITE_VERSION: &str = "3.55.0";
+const WARMED: [&str; 5] = ["first", "deep", "walk", "snapshot", "control"];
 
 struct CaseSpec {
     rows: usize,
@@ -972,19 +973,19 @@ fn collect_walk_sample(
             query["after"] = Value::String(cursor.clone());
         }
         let page = query_wire(db, pool, &query)?;
-        let obj = page.as_object().ok_or("walk page is not an object")?;
-        let mut keys: Vec<String> = obj.keys().cloned().collect();
-        keys.sort_unstable();
+        let Value::Object(mut obj) = page else {
+            return Err("walk page is not an object".to_string());
+        };
+        let keys: Vec<String> = obj.keys().cloned().collect();
         page_keys.push(keys);
-        let array = page
-            .get("entries")
-            .and_then(Value::as_array)
-            .ok_or("walk page missing entries")?;
-        let len = array.len();
-        entries.extend(array.iter().cloned());
-        let cursor = page
-            .get("nextCursor")
-            .cloned()
+        let entries_value = obj.remove("entries").ok_or("walk page missing entries")?;
+        let Value::Array(mut page_entries) = entries_value else {
+            return Err("walk page entries is not an array".to_string());
+        };
+        let len = page_entries.len();
+        entries.append(&mut page_entries);
+        let cursor = obj
+            .remove("nextCursor")
             .ok_or("walk page missing nextCursor")?;
         let next = match &cursor {
             Value::Null => None,
@@ -1015,7 +1016,7 @@ fn collect_walk_sample(
 }
 
 fn validate_walk_sample(
-    sample: WalkSample,
+    mut sample: WalkSample,
     oracle: &Oracle,
     query: &Value,
     label: &str,
@@ -1042,6 +1043,9 @@ fn validate_walk_sample(
     }
     if sample.page_keys.len() != expected_pages {
         return Err(format!("{label}: walk key count mismatch"));
+    }
+    for keys in &mut sample.page_keys {
+        keys.sort_unstable();
     }
     let expected_keys = vec!["entries".to_string(), "nextCursor".to_string()];
     let mut page_sum = 0usize;
@@ -1136,33 +1140,29 @@ fn collect_snapshot_sample(db: &Path, pool: &Arc<CatalogDbPool>) -> Result<Snaps
             None => json!({"limit": SNAPSHOT_PAGE}),
         };
         let page = load_wire(db, pool, &args)?;
-        let obj = page.as_object().ok_or("snapshot page is not an object")?;
-        let mut keys: Vec<String> = obj.keys().cloned().collect();
-        keys.sort_unstable();
+        let Value::Object(mut obj) = page else {
+            return Err("snapshot page is not an object".to_string());
+        };
+        let keys: Vec<String> = obj.keys().cloned().collect();
         page_keys.push(keys);
-        if first_meta.is_none() {
-            let mut meta = serde_json::Map::new();
-            for (key, value) in obj {
-                if key != "entries" && key != "nextRow" {
-                    meta.insert(key.clone(), value.clone());
-                }
-            }
-            first_meta = Some(Value::Object(meta));
-        }
-        let array = page
-            .get("entries")
-            .and_then(Value::as_array)
+        let entries_value = obj
+            .remove("entries")
             .ok_or("snapshot page missing entries")?;
-        let len = array.len();
-        entries.extend(array.iter().cloned());
-        let next_row = page
-            .get("nextRow")
-            .cloned()
+        let Value::Array(mut page_entries) = entries_value else {
+            return Err("snapshot page entries is not an array".to_string());
+        };
+        let len = page_entries.len();
+        entries.append(&mut page_entries);
+        let next_row = obj
+            .remove("nextRow")
             .ok_or("snapshot page missing nextRow")?;
-        let agent_revision = page
-            .get("agentRevision")
-            .cloned()
+        let agent_revision = obj
+            .remove("agentRevision")
             .ok_or("snapshot page missing agentRevision")?;
+        if first_meta.is_none() {
+            obj.insert("agentRevision".to_string(), agent_revision.clone());
+            first_meta = Some(Value::Object(obj));
+        }
         pages.push(SnapshotBoundary {
             len,
             next_row: next_row.clone(),
@@ -1193,7 +1193,7 @@ fn collect_snapshot_sample(db: &Path, pool: &Arc<CatalogDbPool>) -> Result<Snaps
 }
 
 fn validate_snapshot_sample(
-    sample: SnapshotSample,
+    mut sample: SnapshotSample,
     oracle: &Oracle,
     label: &str,
 ) -> Result<(String, usize), String> {
@@ -1229,6 +1229,9 @@ fn validate_snapshot_sample(
     let mut later_keys = vec!["entries", "nextRow", "agentRevision"];
     later_keys.sort_unstable();
     let later_keys: Vec<String> = later_keys.into_iter().map(str::to_string).collect();
+    for keys in &mut sample.page_keys {
+        keys.sort_unstable();
+    }
     let mut page_sum = 0usize;
     for (index, boundary) in sample.pages.iter().enumerate() {
         let expected_keys = if index == 0 { &first_keys } else { &later_keys };
@@ -1549,6 +1552,80 @@ fn checkpoint_full(sqlite_path: &Path) -> Result<(i64, i64, i64), String> {
     .map_err(|e| e.to_string())
 }
 
+fn checkpoint_truncate(sqlite_path: &Path) -> Result<(i64, i64, i64, u64), String> {
+    let wal_bytes_before = file_len(&wal_path(sqlite_path));
+    let conn = open_at(sqlite_path)?;
+    let journal: String = conn
+        .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+        .map_err(|e| e.to_string())?;
+    if journal != "wal" {
+        return Err(format!("TRUNCATE checkpoint journal_mode={journal}"));
+    }
+    let (busy, log_frames, checkpointed_frames) = conn
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
+        })
+        .map_err(|e| e.to_string())?;
+    if busy != 0 {
+        return Err(format!("TRUNCATE checkpoint busy: {busy}"));
+    }
+    if log_frames != checkpointed_frames {
+        return Err(format!(
+            "TRUNCATE checkpoint did not drain WAL: log={log_frames}, checkpointed={checkpointed_frames}"
+        ));
+    }
+    let wal_len = file_len(&wal_path(sqlite_path));
+    if wal_len != 0 {
+        return Err(format!(
+            "TRUNCATE checkpoint left WAL at {wal_len} bytes instead of 0"
+        ));
+    }
+    Ok((busy, log_frames, checkpointed_frames, wal_bytes_before))
+}
+
+fn pragma_i64(conn: &Connection, pragma: &str) -> Result<i64, String> {
+    conn.query_row(&format!("PRAGMA {pragma}"), [], |row| row.get(0))
+        .map_err(|e| e.to_string())
+}
+
+fn wal_frames_for_bytes(wal_bytes: u64, page_size: u64) -> Result<u64, String> {
+    if page_size == 0 {
+        return Err("page_size must be positive".to_string());
+    }
+    if wal_bytes == 0 {
+        return Ok(0);
+    }
+    let frame_size = page_size.checked_add(24).ok_or("WAL frame size overflow")?;
+    let payload = wal_bytes
+        .checked_sub(32)
+        .ok_or_else(|| format!("WAL {wal_bytes} bytes is shorter than its header"))?;
+    if payload % frame_size != 0 {
+        return Err(format!(
+            "WAL {wal_bytes} bytes is not aligned to {frame_size}-byte frames"
+        ));
+    }
+    Ok(payload / frame_size)
+}
+
+fn pool_cache_is_empty(pool: &CatalogDbPool) -> bool {
+    pool.inner
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .is_none()
+}
+
+fn pool_cache_path(pool: &CatalogDbPool) -> Option<PathBuf> {
+    pool.inner
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .map(|cached| cached.path.clone())
+}
+
 fn page_count(sqlite_path: &Path) -> Result<i64, String> {
     let conn = open_at(sqlite_path)?;
     conn.query_row("PRAGMA page_count", [], |row| row.get(0))
@@ -1793,13 +1870,22 @@ fn check_metric_values(metrics: &Value) -> Result<(), String> {
         "flip",
         "db_bytes",
         "wal_bytes",
+        "wal_flip_bytes",
     ] {
         let array = obj
             .get(key)
             .and_then(Value::as_array)
             .ok_or_else(|| format!("metric {key} is not an array"))?;
-        if array.is_empty() {
-            return Err(format!("metric {key} is empty"));
+        let expected_len = match key {
+            "first_seen" | "db_bytes" | "wal_bytes" | "wal_flip_bytes" => 1,
+            "first" | "deep" | "walk" | "snapshot" | "control" | "insert" | "update" | "flip" => 3,
+            _ => 0,
+        };
+        if expected_len > 0 && array.len() != expected_len {
+            return Err(format!(
+                "metric {key} has length {}, expected {expected_len}",
+                array.len()
+            ));
         }
         for value in array {
             let number = value
@@ -1847,13 +1933,19 @@ pub(crate) fn run(db: &Path, b: bool, case: &str) -> Result<Value, String> {
     catalog_db_save(db, &pool, catalog)?;
 
     let fast_before = check_fast_path(db, &sqlite_path, &oracle, "old-v3 fast path before index")?;
-    let (busy0, log0, checkpoint0) = checkpoint_full(&sqlite_path)?;
-    if busy0 != 0 {
-        return Err(format!("initial checkpoint busy: {busy0}"));
-    }
+    let (busy0, log0, checkpoint0, wal_before0) = checkpoint_truncate(&sqlite_path)?;
+    let setup_before = json!({
+        "mode": "TRUNCATE",
+        "busy": busy0,
+        "log_frames": log0,
+        "checkpointed_frames": checkpoint0,
+        "wal_bytes_before": wal_before0,
+        "wal_bytes_after": 0,
+    });
     let before_bytes = file_len(&sqlite_path);
     let before_pages = page_count(&sqlite_path)?;
     let mut index_build = Value::Null;
+    let setup_after: Value;
     if b {
         let started = Instant::now();
         pool.with_conn(&sqlite_path, |conn| -> Result<(), String> {
@@ -1861,10 +1953,19 @@ pub(crate) fn run(db: &Path, b: bool, case: &str) -> Result<Value, String> {
             Ok(())
         })?;
         let ms = elapsed_ms(started)?;
-        let (busy1, log1, checkpoint1) = checkpoint_full(&sqlite_path)?;
-        if busy1 != 0 {
-            return Err(format!("post-index checkpoint busy: {busy1}"));
+        let index_wal_bytes = file_len(&wal_path(&sqlite_path));
+        if index_wal_bytes == 0 {
+            return Err("index build left WAL at 0 bytes before truncate".to_string());
         }
+        let (busy1, log1, checkpoint1, wal_before1) = checkpoint_truncate(&sqlite_path)?;
+        setup_after = json!({
+            "mode": "TRUNCATE",
+            "busy": busy1,
+            "log_frames": log1,
+            "checkpointed_frames": checkpoint1,
+            "wal_bytes_before": wal_before1,
+            "wal_bytes_after": 0,
+        });
         let after_bytes = file_len(&sqlite_path);
         let after_pages = page_count(&sqlite_path)?;
         if after_bytes <= before_bytes || after_pages <= before_pages {
@@ -1881,14 +1982,21 @@ pub(crate) fn run(db: &Path, b: bool, case: &str) -> Result<Value, String> {
             "pages_before": before_pages,
             "pages_after": after_pages,
             "page_delta": after_pages - before_pages,
-            "wal_checkpoint_before": {"busy": busy0, "log_frames": log0, "checkpointed_frames": checkpoint0},
-            "wal_checkpoint_after": {"busy": busy1, "log_frames": log1, "checkpointed_frames": checkpoint1},
+            "wal_bytes": index_wal_bytes,
+            "wal_bytes_after_truncate": 0,
+            "wal_checkpoint_before": {"mode": "TRUNCATE", "busy": busy0, "log_frames": log0, "checkpointed_frames": checkpoint0, "wal_bytes_before": wal_before0},
+            "wal_checkpoint_after": {"mode": "TRUNCATE", "busy": busy1, "log_frames": log1, "checkpointed_frames": checkpoint1, "wal_bytes_before": wal_before1},
         });
     } else {
-        let (busy1, _log1, _checkpoint1) = checkpoint_full(&sqlite_path)?;
-        if busy1 != 0 {
-            return Err(format!("baseline checkpoint busy: {busy1}"));
-        }
+        let (busy1, log1, checkpoint1, wal_before1) = checkpoint_truncate(&sqlite_path)?;
+        setup_after = json!({
+            "mode": "TRUNCATE",
+            "busy": busy1,
+            "log_frames": log1,
+            "checkpointed_frames": checkpoint1,
+            "wal_bytes_before": wal_before1,
+            "wal_bytes_after": 0,
+        });
     }
     let index_present = {
         let conn = open_at(&sqlite_path)?;
@@ -1907,23 +2015,43 @@ pub(crate) fn run(db: &Path, b: bool, case: &str) -> Result<Value, String> {
     let (ms, page) = timed_single_page(db, &pool, &first_query)?;
     let first_digest = validate_single_page(&page, &oracle, &first_query, "first_seen")?;
     first_seen_ms.push(ms);
-    let warmup_page = query_wire(db, &pool, &first_query)?;
-    let warmup_digest = validate_single_page(&warmup_page, &oracle, &first_query, "warmup")?;
-    if warmup_digest != first_digest {
+
+    // Warm each measured operation once in full and validate it before the
+    // three steady rounds (F2).
+    let warm_first_page = query_wire(db, &pool, &first_query)?;
+    let warm_first_digest =
+        validate_single_page(&warm_first_page, &oracle, &first_query, "warmup first")?;
+    if warm_first_digest != first_digest {
         return Err("warmup first page digest differs from first_seen".to_string());
     }
+    let warm_deep_page = query_wire(db, &pool, &deep_query)?;
+    let warm_deep_digest =
+        validate_single_page(&warm_deep_page, &oracle, &deep_query, "warmup deep")?;
+    let warm_walk_sample = collect_walk_sample(db, &pool, &first_query)?;
+    let (warm_walk_digest, warm_walk_pages) =
+        validate_walk_sample(warm_walk_sample, &oracle, &first_query, "warmup walk")?;
+    let warm_snapshot_sample = collect_snapshot_sample(db, &pool)?;
+    let (warm_snapshot_digest, warm_snapshot_pages) =
+        validate_snapshot_sample(warm_snapshot_sample, &oracle, "warmup snapshot")?;
+    let warm_control_page = query_wire(db, &pool, &control_query)?;
+    let warm_control_digest = validate_single_page(
+        &warm_control_page,
+        &oracle,
+        &control_query,
+        "warmup control",
+    )?;
 
     let mut first_ms = Vec::new();
     let mut deep_ms = Vec::new();
     let mut walk_ms = Vec::new();
     let mut snapshot_ms = Vec::new();
     let mut control_ms = Vec::new();
-    let mut deep_digest: Option<String> = None;
-    let mut walk_digest: Option<String> = None;
-    let mut walk_pages: Option<usize> = None;
-    let mut snapshot_digest: Option<String> = None;
-    let mut snapshot_pages: Option<usize> = None;
-    let mut control_digest: Option<String> = None;
+    let mut deep_digest: Option<String> = Some(warm_deep_digest);
+    let mut walk_digest: Option<String> = Some(warm_walk_digest);
+    let mut walk_pages: Option<usize> = Some(warm_walk_pages);
+    let mut snapshot_digest: Option<String> = Some(warm_snapshot_digest);
+    let mut snapshot_pages: Option<usize> = Some(warm_snapshot_pages);
+    let mut control_digest: Option<String> = Some(warm_control_digest);
     for round in 0..3 {
         let (ms, page) = timed_single_page(db, &pool, &first_query)?;
         let digest =
@@ -1958,6 +2086,9 @@ pub(crate) fn run(db: &Path, b: bool, case: &str) -> Result<Value, String> {
             }
             _ => {}
         }
+        if walk_pages != Some(pages) {
+            return Err(format!("walk[{round}] page count changed between rounds"));
+        }
         walk_ms.push(sample_ms);
 
         let sample = collect_snapshot_sample(db, &pool)?;
@@ -1973,6 +2104,11 @@ pub(crate) fn run(db: &Path, b: bool, case: &str) -> Result<Value, String> {
                 snapshot_pages = Some(pages);
             }
             _ => {}
+        }
+        if snapshot_pages != Some(pages) {
+            return Err(format!(
+                "snapshot[{round}] page count changed between rounds"
+            ));
         }
         snapshot_ms.push(sample_ms);
 
@@ -1995,6 +2131,25 @@ pub(crate) fn run(db: &Path, b: bool, case: &str) -> Result<Value, String> {
     let first_plan_uses_index = first_plan.iter().any(|line| line.contains(INDEX_NAME));
     let deep_plan_uses_index = deep_plan.iter().any(|line| line.contains(INDEX_NAME));
     let control_plan_uses_index = control_plan.iter().any(|line| line.contains(INDEX_NAME));
+
+    // Isolate the timed write phase from database creation, index build and
+    // read-phase state with a verified TRUNCATE checkpoint (F1).
+    let (writes_busy, writes_log, writes_checkpoint, writes_wal_before) =
+        checkpoint_truncate(&sqlite_path)?;
+    let writes_wal_after = file_len(&wal_path(&sqlite_path));
+    if writes_wal_after != 0 {
+        return Err(format!(
+            "write phase started with non-empty WAL: {writes_wal_after} bytes"
+        ));
+    }
+    let write_phase_checkpoint = json!({
+        "mode": "TRUNCATE",
+        "busy": writes_busy,
+        "log_frames": writes_log,
+        "checkpointed_frames": writes_checkpoint,
+        "wal_bytes_before": writes_wal_before,
+        "wal_bytes_after": writes_wal_after,
+    });
 
     // Write metrics: real production upserts in three batches per operation.
     let mut revision: u64 = 0;
@@ -2071,6 +2226,136 @@ pub(crate) fn run(db: &Path, b: bool, case: &str) -> Result<Value, String> {
         ));
     }
 
+    // Untimed independent WAL traffic diagnostic: truncate, disable only the
+    // pool connection's auto-checkpoint, apply one production flag-flip batch
+    // and restore the original rows through a second production batch, then
+    // verify FULL frames, restored values/meta and restored pragma (F1).
+    let flip_start = 3 * spec.write_batch;
+    let flip_end = 4 * spec.write_batch;
+    let diag_paths: Vec<String> = oracle
+        .order
+        .get(flip_start..flip_end)
+        .ok_or("wal flip diagnostic range out of bounds")?
+        .to_vec();
+    let mut diag_original_rows: Vec<(String, Value)> = Vec::with_capacity(diag_paths.len());
+    let mut diag_flip_batch: Vec<Value> = Vec::with_capacity(diag_paths.len());
+    let mut diag_restore_batch: Vec<Value> = Vec::with_capacity(diag_paths.len());
+    for path in &diag_paths {
+        let row = oracle
+            .entries
+            .get(path)
+            .ok_or_else(|| format!("wal flip path missing: {path}"))?;
+        let original = row.value.clone();
+        let mut toggled = original.clone();
+        let new_flag = if row.flag == "pick" { "none" } else { "pick" };
+        toggled
+            .as_object_mut()
+            .ok_or("wal flip entry is not an object")?
+            .insert("flag".to_string(), json!(new_flag));
+        diag_original_rows.push((path.clone(), original.clone()));
+        diag_flip_batch.push(toggled);
+        diag_restore_batch.push(original);
+    }
+    let (diag_trunc_busy, diag_trunc_log, diag_trunc_cp, diag_trunc_wal_before) =
+        checkpoint_truncate(&sqlite_path)?;
+    let wal_flip_start_len = file_len(&wal_path(&sqlite_path));
+    if wal_flip_start_len != 0 {
+        return Err(format!(
+            "wal flip diagnostic started with WAL {wal_flip_start_len} bytes"
+        ));
+    }
+    let original_autocheckpoint = pool.with_conn(&sqlite_path, |conn| -> Result<i64, String> {
+        let original = pragma_i64(conn, "wal_autocheckpoint")?;
+        conn.pragma_update(None, "wal_autocheckpoint", 0)
+            .map_err(|e| e.to_string())?;
+        let current = pragma_i64(conn, "wal_autocheckpoint")?;
+        if current != 0 {
+            return Err(format!("failed to disable wal_autocheckpoint: {current}"));
+        }
+        Ok(original)
+    })?;
+    if original_autocheckpoint <= 0 {
+        return Err(format!(
+            "unexpected original wal_autocheckpoint: {original_autocheckpoint}"
+        ));
+    }
+    let diag_flip_ts = oracle.updated_at + 1_000_000;
+    catalog_db_upsert_entries(db, &pool, diag_flip_batch, diag_flip_ts, Some(revision))?;
+    catalog_db_upsert_entries(
+        db,
+        &pool,
+        diag_restore_batch,
+        oracle.updated_at,
+        Some(revision),
+    )?;
+    let wal_flip_len = file_len(&wal_path(&sqlite_path));
+    if wal_flip_len == 0 {
+        return Err("wal flip diagnostic produced an empty WAL".to_string());
+    }
+    let (diag_full_busy, diag_full_log, diag_full_cp) = checkpoint_full(&sqlite_path)?;
+    if diag_full_busy != 0 || diag_full_log != diag_full_cp {
+        return Err(format!(
+            "wal flip FULL checkpoint inconsistent: busy={diag_full_busy}, log={diag_full_log}, checkpointed={diag_full_cp}"
+        ));
+    }
+    let wal_flip_len_after_full = file_len(&wal_path(&sqlite_path));
+    if wal_flip_len_after_full != wal_flip_len {
+        return Err(format!(
+            "FULL checkpoint changed retained WAL length: {wal_flip_len} -> {wal_flip_len_after_full}"
+        ));
+    }
+    let diag_page_size = {
+        let conn = open_at(&sqlite_path)?;
+        pragma_i64(&conn, "page_size")? as u64
+    };
+    let diag_frames_from_bytes = wal_frames_for_bytes(wal_flip_len, diag_page_size)?;
+    if diag_frames_from_bytes == 0 || diag_full_log as u64 != diag_frames_from_bytes {
+        return Err(format!(
+            "FULL checkpoint frames {diag_full_log} != frames from {wal_flip_len} WAL bytes / page {diag_page_size} = {diag_frames_from_bytes}"
+        ));
+    }
+    let (diag_pragma_during, diag_pragma_restored, diag_meta_updated, diag_readback) = pool
+        .with_conn(
+            &sqlite_path,
+            |conn| -> Result<(i64, i64, Option<String>, Vec<Value>), String> {
+                let during = pragma_i64(conn, "wal_autocheckpoint")?;
+                let meta_updated = meta_value(conn, "updatedAt")?;
+                let mut rows = Vec::with_capacity(diag_original_rows.len());
+                for (path, _) in &diag_original_rows {
+                    let row = read_entry_row_with(conn, path)?
+                        .ok_or_else(|| format!("wal flip row missing: {path}"))?;
+                    rows.push(row);
+                }
+                conn.pragma_update(None, "wal_autocheckpoint", original_autocheckpoint)
+                    .map_err(|e| e.to_string())?;
+                let restored = pragma_i64(conn, "wal_autocheckpoint")?;
+                Ok((during, restored, meta_updated, rows))
+            },
+        )?;
+    let diag_pragma_disabled = diag_pragma_during == 0;
+    let diag_pragma_restored_ok = diag_pragma_restored == original_autocheckpoint;
+    let diag_expected_updated = oracle.updated_at.to_string();
+    let diag_meta_restored = diag_meta_updated.as_deref() == Some(diag_expected_updated.as_str());
+    let mut diag_rows_restored = diag_readback.len() == diag_original_rows.len();
+    if diag_rows_restored {
+        for ((_, original), actual) in diag_original_rows.iter().zip(diag_readback.iter()) {
+            if original != actual {
+                diag_rows_restored = false;
+                break;
+            }
+        }
+    }
+    if !(diag_pragma_disabled
+        && diag_pragma_restored_ok
+        && diag_meta_restored
+        && diag_rows_restored)
+    {
+        return Err(format!(
+            "wal flip diagnostic restoration failed: pragma_disabled={diag_pragma_disabled}, pragma_restored={diag_pragma_restored_ok}, meta_restored={diag_meta_restored}, rows_restored={diag_rows_restored}"
+        ));
+    }
+    let wal_flip_bytes = vec![wal_flip_len];
+
     // Reopen with a fresh pool on the same database path.
     let fresh_pool = Arc::new(CatalogDbPool::default());
     let reopen_page = load_wire(db, &fresh_pool, &json!({"limit": SNAPSHOT_PAGE}))?;
@@ -2097,7 +2382,7 @@ pub(crate) fn run(db: &Path, b: bool, case: &str) -> Result<Value, String> {
         );
     let rollback_batch = vec![rollback_entry];
     let trigger_name = "probe_abort_meta";
-    let rollback_result = {
+    let (rollback_result, rollback_cache_empty_after_error) = {
         let ctl = open_at(&sqlite_path)?;
         ctl.execute_batch(
             "CREATE TRIGGER probe_abort_meta BEFORE UPDATE ON meta WHEN NEW.key='updatedAt' BEGIN SELECT RAISE(ABORT, 'probe injected mid-transaction failure'); END;",
@@ -2107,13 +2392,14 @@ pub(crate) fn run(db: &Path, b: bool, case: &str) -> Result<Value, String> {
         let failed_ts = next_updated_at;
         let result =
             catalog_db_upsert_entries(db, &pool, rollback_batch.clone(), failed_ts, Some(revision));
+        let cache_empty = pool_cache_is_empty(&pool);
         ctl.execute_batch("DROP TRIGGER probe_abort_meta")
             .map_err(|e| e.to_string())?;
         let trigger_left = trigger_exists(&ctl, trigger_name)?;
         if trigger_left {
             return Err("rollback trigger was not removed".to_string());
         }
-        result
+        (result, cache_empty)
     };
     let rollback_error = match rollback_result {
         Ok(()) => return Err("injected mid-transaction rollback write succeeded".to_string()),
@@ -2123,6 +2409,9 @@ pub(crate) fn run(db: &Path, b: bool, case: &str) -> Result<Value, String> {
         return Err(format!(
             "injected mid-transaction rollback unexpected error: {rollback_error}"
         ));
+    }
+    if !rollback_cache_empty_after_error {
+        return Err("rollback error did not evict the cached pool connection".to_string());
     }
     let after_rollback = read_entry_row(&sqlite_path, &rollback_path)?
         .ok_or_else(|| format!("rollback row missing: {rollback_path}"))?;
@@ -2147,6 +2436,10 @@ pub(crate) fn run(db: &Path, b: bool, case: &str) -> Result<Value, String> {
         next_updated_at,
         Some(revision),
     )?;
+    let rollback_cache_reopened_after_retry = pool_cache_path(&pool) == Some(sqlite_path.clone());
+    if !rollback_cache_reopened_after_retry {
+        return Err("rollback retry did not reopen and cache the pool connection".to_string());
+    }
     oracle.apply_upserts(&rollback_batch, next_updated_at)?;
     validate_query_page_once(db, &pool, &oracle, &control_query, "rollback retry control")?;
 
@@ -2336,6 +2629,7 @@ pub(crate) fn run(db: &Path, b: bool, case: &str) -> Result<Value, String> {
         next_updated_at,
         Some(revision),
     );
+    let lock_cache_empty_after_error = pool_cache_is_empty(&pool);
     let lock_wait_ms = lock_started.elapsed().as_millis();
     let lock_error = match lock_result {
         Ok(()) => {
@@ -2346,6 +2640,9 @@ pub(crate) fn run(db: &Path, b: bool, case: &str) -> Result<Value, String> {
     let lock_error_lower = lock_error.to_lowercase();
     if !(lock_error_lower.contains("locked") || lock_error_lower.contains("busy")) {
         return Err(format!("locked write unexpected error: {lock_error}"));
+    }
+    if !lock_cache_empty_after_error {
+        return Err("lock error did not evict the cached pool connection".to_string());
     }
     let lock_failed_before_busy_timeout = lock_wait_ms < 1_000;
     let during_lock = read_entry_row_with(&lock_reader, &lock_path)?
@@ -2369,6 +2666,10 @@ pub(crate) fn run(db: &Path, b: bool, case: &str) -> Result<Value, String> {
         next_updated_at,
         Some(revision),
     )?;
+    let lock_cache_reopened_after_retry = pool_cache_path(&pool) == Some(sqlite_path.clone());
+    if !lock_cache_reopened_after_retry {
+        return Err("lock retry did not reopen and cache the pool connection".to_string());
+    }
     oracle.apply_upserts(&lock_batch, next_updated_at)?;
     validate_query_walk(db, &pool, &oracle, &first_query, "lock retry walk")?;
 
@@ -2489,6 +2790,7 @@ pub(crate) fn run(db: &Path, b: bool, case: &str) -> Result<Value, String> {
         "flip": flip_ms,
         "db_bytes": [db_len],
         "wal_bytes": [wal_len],
+        "wal_flip_bytes": wal_flip_bytes,
     });
     check_metric_values(&metrics)?;
 
@@ -2537,6 +2839,12 @@ pub(crate) fn run(db: &Path, b: bool, case: &str) -> Result<Value, String> {
         "integrity_check": final_integrity,
         "foreign_key_faults": final_fk,
         "journal_mode": final_journal,
+        "warmed": WARMED,
+        "setup_checkpoints": {
+            "before_index": setup_before,
+            "after_index": setup_after,
+            "before_writes": write_phase_checkpoint,
+        },
         "old_v3_fast_path": {
             "before_index": fast_before.to_json(),
             "after_index": fast_after.to_json(),
@@ -2555,7 +2863,8 @@ pub(crate) fn run(db: &Path, b: bool, case: &str) -> Result<Value, String> {
             "integrity_ok": true,
             "trigger_removed": true,
             "retry_committed": true,
-            "pool_reopened_after_error": true,
+            "pool_cache_empty_after_error": rollback_cache_empty_after_error,
+            "pool_cache_reopened_after_retry": rollback_cache_reopened_after_retry,
         },
         "wal_snapshot_version": {
             "reader_open_during_write": true,
@@ -2578,7 +2887,8 @@ pub(crate) fn run(db: &Path, b: bool, case: &str) -> Result<Value, String> {
             "writer_failed_before_busy_timeout": lock_failed_before_busy_timeout,
             "blocked_write_rolled_back": true,
             "retry_after_unlock_committed": true,
-            "pool_reopened_after_error": true,
+            "pool_cache_empty_after_error": lock_cache_empty_after_error,
+            "pool_cache_reopened_after_retry": lock_cache_reopened_after_retry,
         },
         "index_revert": index_revert,
         "negative_control": negative_control,
@@ -2587,6 +2897,43 @@ pub(crate) fn run(db: &Path, b: bool, case: &str) -> Result<Value, String> {
             "deep_uses_entries_flag_path": deep_plan_uses_index,
             "control_uses_entries_flag_path": control_plan_uses_index,
             "planner_not_forced": true,
+        },
+        "wal_flip": {
+            "kind": "untimed_independent_diagnostic",
+            "truncate_before": {
+                "mode": "TRUNCATE",
+                "busy": diag_trunc_busy,
+                "log_frames": diag_trunc_log,
+                "checkpointed_frames": diag_trunc_cp,
+                "wal_bytes_before": diag_trunc_wal_before,
+                "wal_bytes_after": wal_flip_start_len,
+            },
+            "pool_autocheckpoint_original": original_autocheckpoint,
+            "pool_autocheckpoint_during_flips": diag_pragma_during,
+            "pool_autocheckpoint_restored": diag_pragma_restored,
+            "pragma_disabled_during_flips": diag_pragma_disabled,
+            "pragma_restored": diag_pragma_restored_ok,
+            "full_checkpoint": {
+                "mode": "FULL",
+                "busy": diag_full_busy,
+                "log_frames": diag_full_log,
+                "checkpointed_frames": diag_full_cp,
+            },
+            "wal_bytes": wal_flip_len,
+            "wal_bytes_after_full": wal_flip_len_after_full,
+            "page_size": diag_page_size,
+            "frames_from_wal_bytes": diag_frames_from_bytes,
+            "rows_restored": diag_rows_restored,
+            "meta_updated_at_restored": diag_meta_restored,
+            "truth_preserved": diag_rows_restored
+                && diag_meta_restored
+                && diag_pragma_restored_ok
+                && diag_pragma_disabled,
+        },
+        "wal_semantics": {
+            "wal_bytes": "retained WAL file length after timed writes and FULL checkpoint; production auto-checkpoint stayed active and WAL started from TRUNCATE before writes",
+            "wal_flip_bytes": "retained WAL file length from the untimed two-batch flag flip/restore diagnostic with pool connection PRAGMA wal_autocheckpoint=0 after TRUNCATE",
+            "wal_flip_frames": "FULL checkpoint actual frames cross-checked against WAL file size and restored rows/meta/pragma",
         },
         "space_checkpoint": {
             "mode": "FULL",
