@@ -37,6 +37,11 @@ class ResponsePairs(unittest.TestCase):
         data[0]["arms"][1]["bytes"] = data[0]["arms"][0]["bytes"]
         with self.assertRaisesRegex(ValueError, "size order"):
             replay(data)
+        data = deepcopy(self.data)
+        for arm in data[0]["arms"]:
+            arm["meta"]["image"] = "0"*64
+        with self.assertRaisesRegex(ValueError, "inconsistent"):
+            replay(data)
 
     def test_signed_pairs(self):
         self.assertEqual(stats(range(1, 39))["p95"], 37)

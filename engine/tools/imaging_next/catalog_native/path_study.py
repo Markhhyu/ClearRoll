@@ -106,8 +106,8 @@ def replay(data):
         validate(row, slot)
         for a in row["arms"]:
             key = (row["case"], a["meta"]["arm"])
-            fixed = (a["bytes"], a["meta"]["plan"], a["meta"]["schema"])
-            require(constants.setdefault(key, fixed) == fixed, "inconsistent bytes, plan or schema")
+            fixed = (a["bytes"], a["meta"]["plan"], a["meta"]["schema"], a["meta"]["image"])
+            require(constants.setdefault(key, fixed) == fixed, "inconsistent bytes, plan, schema or image")
     return {case: summarize([r for r in data if r["case"] == case]) for case in CASES}
 
 
@@ -153,7 +153,7 @@ def main(cmd):
             print(json.dumps(row, separators=(",", ":")), flush=True)
         replay(data)
     elif cmd == "collect":
-        data = [json.loads(line) for line in sys.stdin]
+        data = [json.loads(line) for line in sys.stdin if line.strip()]
         replay(data)
         print(json.dumps(data, indent=2))
     else:
