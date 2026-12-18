@@ -74,6 +74,10 @@ foreach ($i in 1..3) {
 
 [第二轮复跑](timing/README.md)补测整表淘汰、同白点坐标和六场景逐帧统计。另见 [B2 镜头逐段回放](../../tests/imaging_next/controls/LENS-STAGES.md) 和 [B2 完整材料夹具](../../tests/imaging_next/controls/pins/README.md)。
 
+## B5 · 逐路线证据缺口预检
+
+送审前可用[逐路线预检工具](B5-PREFLIGHT.md)检查 A1、P1、S1、C1、G1、L1、D1 和 D2 的记录。它只检查申报的路线，逐项列出缺口，不打开证据文件。记录齐全后仍需按[研发台账](../../../docs/imaging-next/WORK.md#route-signoff)独立复核。
+
 ## B5 · 跨构建复核
 
 先在两个独立工作树各自执行一次 B0 和 [B1](../../tests/imaging_next/baseline/README.md)。核对两份编译日志，确保没有复制构建目录。分别在所属工作树用 `freeze.py --check` 对照当前产物。两边复核时使用相同版本的工具。以下 `$a`、`$b2` 表示各自的实验目录，假设 B1 的 `$work` 在各自的 `replay` 下，使用独立取样目录而非同构建比较报告。
