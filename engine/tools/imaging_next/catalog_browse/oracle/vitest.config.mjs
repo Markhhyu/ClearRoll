@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -18,13 +18,14 @@ function cr65fOverlayPlugin() {
   return {
     name: 'cr65f-overlay-transform',
     enforce: 'pre',
-    async transform(code, id) {
+    async load(id) {
       if (!overlayPath) return null;
       const rawPath = id.split('?', 1)[0];
       if (!rawPath || rawPath.startsWith('\0')) return null;
       const cleanId = resolve(rawPath);
       const rel = relative(desktopDir, cleanId).replaceAll('\\', '/');
       if (!rel.startsWith('src/')) return null;
+      if (!existsSync(cleanId)) return null;
 
       if (!overlayPromise) {
         if (!existsSync(overlayPath)) {
@@ -38,11 +39,12 @@ function cr65fOverlayPlugin() {
         });
       }
       const mod = await overlayPromise;
-      const transformed = mod.transform(rel, code);
+      const source = readFileSync(cleanId, 'utf8');
+      const transformed = mod.transform(rel, source);
       if (typeof transformed !== 'string') {
         throw new Error(`Overlay transform(${rel}) must return a string`);
       }
-      if (transformed === code) return null;
+      if (transformed === source) return null;
       return { code: transformed, map: null };
     },
   };
