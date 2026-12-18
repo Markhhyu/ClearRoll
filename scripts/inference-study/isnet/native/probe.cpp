@@ -358,6 +358,24 @@ bool validate_input_buffer(const float* data, size_t count, std::string& error) 
     return true;
 }
 
+bool require_empty_directory(const fs::path& dir, std::string& error) {
+    std::error_code ec;
+    if (!fs::is_directory(dir, ec) || ec) {
+        error = "OUTPUT_DIR must be an existing directory";
+        return false;
+    }
+    fs::directory_iterator it(dir, ec);
+    if (ec) {
+        error = "OUTPUT_DIR cannot be read";
+        return false;
+    }
+    if (it != fs::directory_iterator()) {
+        error = "OUTPUT_DIR must be empty; refusing to overwrite or clean existing output";
+        return false;
+    }
+    return true;
+}
+
 bool load_input_file(const fs::path& file, std::vector<float>& out, std::string& error) {
     std::error_code ec;
     if (!fs::is_regular_file(file, ec)) {
@@ -843,8 +861,8 @@ int run_measure_or_reference(const Options& o, bool reference) {
         }
     }
     std::error_code ec;
-    if (!fs::is_directory(o.outputDir, ec)) {
-        std::fprintf(stderr, "probe: preflight: OUTPUT_DIR must exist\n");
+    if (!require_empty_directory(o.outputDir, error)) {
+        std::fprintf(stderr, "probe: preflight: %s\n", error.c_str());
         return 2;
     }
     if (!fs::is_regular_file(o.ortDir / "onnxruntime.dll", ec)) {
@@ -925,10 +943,11 @@ int run_measure_or_reference(const Options& o, bool reference) {
         std::fprintf(stderr, "probe: setters: %s\n", error.c_str());
         return 3;
     }
-    if (!openObs.openRecorded || openObs.provider != "CPU" || openObs.threads < 1 ||
-        openObs.threads > 256) {
-        std::fprintf(stderr, "probe: open observation invalid (provider=%s threads=%d)\n",
-                     openObs.provider.c_str(), openObs.threads);
+    if (openObs.openSuccesses != 1 || !openObs.openRecorded || openObs.provider != "CPU" ||
+        openObs.threads < 1 || openObs.threads > 256) {
+        std::fprintf(stderr,
+                     "probe: open observation invalid (opens=%lld provider=%s threads=%d)\n",
+                     openObs.openSuccesses, openObs.provider.c_str(), openObs.threads);
         return 3;
     }
     if (openObs.intra.value != openObs.threads) {
@@ -948,6 +967,7 @@ int run_measure_or_reference(const Options& o, bool reference) {
     for (size_t i = 0; i < o.order.size(); ++i) {
         const int imageId = o.order[i] - '0';
         const std::vector<float>& img = images[imageId];
+        const long long runsBefore = probe_obs::state().runSuccesses;
         CallResult c;
         c.position = int(i + 1);
         c.imageId = imageId;
@@ -1068,6 +1088,9 @@ int run_measure_or_reference(const Options& o, bool reference) {
             }
             c.runSucceeded = true;
         }
+        if (probe_obs::state().runSuccesses - runsBefore != 1) {
+            r.failures.push_back("call:" + std::to_string(i + 1) + ":run_success_increment");
+        }
         r.calls.push_back(std::move(c));
     }
 
@@ -1141,8 +1164,8 @@ int run_check(const Options& o) {
         return 2;
     }
     std::error_code ec;
-    if (!fs::is_directory(o.outputDir, ec)) {
-        std::fprintf(stderr, "probe: check preflight: OUTPUT_DIR must exist\n");
+    if (!require_empty_directory(o.outputDir, error)) {
+        std::fprintf(stderr, "probe: check preflight: %s\n", error.c_str());
         return 2;
     }
     if (!fs::is_regular_file(o.ortDir / "onnxruntime.dll", ec)) {
@@ -1160,16 +1183,18 @@ int run_check(const Options& o) {
         return 2;
     }
 
+    // Atomic fresh creation; refuse existing check-tmp and never remove temp evidence.
     const fs::path tmp = o.outputDir / "check-tmp";
-    fs::remove_all(tmp, ec);
-    fs::create_directories(tmp / "bad-ort", ec);
-    struct Cleanup {
-        fs::path dir;
-        ~Cleanup() {
-            std::error_code ec;
-            fs::remove_all(dir, ec);
-        }
-    } cleanup{tmp};
+    if (!fs::create_directory(tmp, ec) || ec) {
+        std::fprintf(stderr,
+                     "probe: check preflight: check-tmp must be newly created atomically "
+                     "(it already exists or cannot be created)\n");
+        return 2;
+    }
+    if (!fs::create_directory(tmp / "bad-ort", ec) || ec) {
+        std::fprintf(stderr, "probe: check preflight: check-tmp/bad-ort cannot be created new\n");
+        return 2;
+    }
 
     CaseRec missing, corrupt, wrongOrt, badShape, nonfinite, setterCheck;
 
@@ -1240,8 +1265,9 @@ int run_check(const Options& o) {
         probe_obs::begin_session();
         probe_obs::set_injected_failure(
             "intraOp",
-            "invalid thread count rejected by setter check (fault-injected setter status; real ORT "
-            "1.24.4 accepts all intra/inter op values)");
+            "invalid thread count rejected by setter check (simulated failing setter status "
+            "injected by generated-copy test hook; real ORT 1.24.4 accepted only the tested "
+            "integer values, not a claim for all integers)");
         spkhost::ai::OrtSessionConfig cfg;
         configure_strict_cpu(o, o.modelPath, o.ortDir, 0, false, cfg, error);
         spkhost::ai::OrtSessionWrapper s;
@@ -1256,8 +1282,9 @@ int run_check(const Options& o) {
         setterCheck.extra.push_back({"injected", "true"});
         setterCheck.extra.push_back(
             {"note",
-             jstr("fault-injected setter status exercises wrapper rejection; real ORT 1.24.4 "
-                  "SetIntraOpNumThreads/SetInterOpNumThreads accepted all tested int values")});
+             jstr("simulated fault-injected setter status exercises wrapper rejection; real ORT "
+                  "1.24.4 accepted tested integer values only (intra: -1,0,1,24,256,257,65536,"
+                  "1000000,INT_MIN,INT_MAX; inter: -1,0,1,256,100000)")});
         // Real ORT setter rejection observed on a throwaway options object.
         if (const OrtApi* api = spkhost::ai::OrtDllLoader::instance().api()) {
             OrtSessionOptions* options = nullptr;
@@ -1290,7 +1317,8 @@ int run_check(const Options& o) {
         probe_obs::begin_session();
         positiveOpen = session.open(cfg, positiveOpenError);
         const probe_obs::State obs = probe_obs::state();
-        positiveSettersOk = positiveOpen && setters_all_ok(obs, error);
+        positiveSettersOk =
+            positiveOpen && obs.openSuccesses == 1 && setters_all_ok(obs, error);
     }
     bool recovered = false;
     bool recoveryProviderCpu = false;
@@ -1410,6 +1438,7 @@ int run_check(const Options& o) {
         {
             probe_obs::begin_call_capture(false);
             probe_obs::begin_mask_capture();
+            const long long runsBefore = probe_obs::state().runSuccesses;
             const int64_t dims[4] = {1, 3, kEdge, kEdge};
             std::vector<float> prepared;
             std::vector<float> raw, prob;
@@ -1441,6 +1470,7 @@ int run_check(const Options& o) {
                 recoveryEllipse = emax <= kEllipseMatchEps;
                 if (!ok || pos == 0 || neg == 0 || recoveryEllipse) ok = false;
             }
+            if (probe_obs::state().runSuccesses - runsBefore != 1) ok = false;
             if (ok) {
                 const std::string prefix = "1";
                 ok = write_binary_file(o.outputDir / (prefix + ".prob"), recoveryProb.data(),
