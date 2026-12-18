@@ -27,11 +27,16 @@ class ResponsePairs(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 replay(data)
         for key, value in [("arm", "A"), ("image", "a"*64), ("seed", 5), ("schema", "b"*64),
+                           ("runtime", {"node": "v0", "tsx": "0"}),
                            ("plan", [["entries_flag_path"], ["scan"]])]:
             data = deepcopy(self.data)
             data[0]["arms"][1]["meta"][key] = value
             with self.subTest(key=key), self.assertRaises(ValueError):
                 replay(data)
+        data = deepcopy(self.data)
+        data[0]["arms"][1]["bytes"] = data[0]["arms"][0]["bytes"]
+        with self.assertRaisesRegex(ValueError, "size order"):
+            replay(data)
 
     def test_signed_pairs(self):
         self.assertEqual(stats(range(1, 39))["p95"], 37)

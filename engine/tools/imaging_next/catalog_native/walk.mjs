@@ -8,7 +8,9 @@ import { createInterface } from 'node:readline';
 import { compactPage } from './decode.mjs';
 
 const desktop = new URL('../../../../desktop/package.json', import.meta.url);
-const ts = createRequire(desktop)('tsx/cjs/api');
+const require = createRequire(desktop);
+const ts = require('tsx/cjs/api');
+const runtime = { node: process.version, tsx: require('tsx/package.json').version };
 const { decodeCatalog } = ts.require('./src/shared/catalog.ts', desktop.href);
 const limit = 500;
 const sha = (data) => createHash('sha256').update(JSON.stringify(data)).digest('hex');
@@ -39,9 +41,9 @@ function verify(pages, expected, start) {
   return sha(trace);
 }
 
-async function run(binary, name, order) {
+async function run(binary, name, order, timeout) {
   const child = spawn(binary, ['path-' + name, order], {
-    stdio: ['pipe', 'pipe', 'inherit'], timeout: 1800_000, windowsHide: true,
+    stdio: ['pipe', 'pipe', 'inherit'], timeout, windowsHide: true,
   });
   const closed = once(child, 'close');
   const lines = createInterface({ input: child.stdout, crlfDelay: Infinity })[Symbol.asyncIterator]();
@@ -55,11 +57,15 @@ async function run(binary, name, order) {
     let expected;
     for (const arm of order) {
       const meta = JSON.parse(await receive());
+      meta.runtime = runtime;
       assert.equal(meta.arm, arm);
       assert.equal(meta.case, name);
       expected ??= expectedPaths(name, meta.rows, meta.picks);
       const deep = Math.floor(expected.length * 0.75 / limit);
-      const request = async (after, paths) => {
+      const request = async (after, paths, warm = false) => {
+        // Exactly one reply per request. Rust waits for another request or an
+        // acknowledgement before writing again. Count bytes without re-encoding.
+        const before = child.stdout.bytesRead;
         const start = performance.now();
         const query = { flag: 'pick', limit };
         if (after !== null) query.after = after;
@@ -76,11 +82,13 @@ async function run(binary, name, order) {
           paths.add(e.path);
           sequence.push(e.path);
         }
-        return { after, paths: sequence, nextCursor, bytes: Buffer.byteLength(line),
-          ms: performance.now() - start };
+        const ms = performance.now() - start;
+        const bytes = child.stdout.bytesRead - before - 1; // exclude LF
+        if (warm) assert.equal(bytes, Buffer.byteLength(line));
+        return { after, paths: sequence, nextCursor, bytes, ms };
       };
       for (const offset of [0, deep * limit]) {
-        const page = await request(expected[offset - 1] ?? null, new Set());
+        const page = await request(expected[offset - 1] ?? null, new Set(), true);
         verify([page], expected, offset);
       }
       const start = performance.now();
@@ -111,9 +119,11 @@ async function run(binary, name, order) {
     assert.deepEqual(await closed, [0, null]);
     return results;
   } finally {
-    if (child.exitCode === null) child.kill();
+    if (child.exitCode === null && child.signalCode === null) child.kill();
+    await closed;
   }
 }
 
-const [binary, name, order] = process.argv.slice(2);
-console.log(JSON.stringify(await run(binary, name, order)));
+const [binary, name, order, timeout = '1800000'] = process.argv.slice(2);
+assert.ok(Number(timeout) > 0 && Number(timeout) <= 1800000);
+console.log(JSON.stringify(await run(binary, name, order, Number(timeout))));

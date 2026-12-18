@@ -15,6 +15,10 @@ from study import CASES, HERE, ORDERS, SHAPES, check_dependencies, executable, r
 DESIGN = [(case, i, order) for case in CASES
           for i, order in enumerate(ORDERS if case == "primary" else ORDERS[:2], 1)]
 FIELDS = ("first", "deep", "walk")
+ROOT = HERE.parents[3]
+RUNTIME = {"node": "v" + (ROOT / ".node-version").read_text().strip(),
+           "tsx": json.loads((ROOT / "desktop/package-lock.json").read_text(encoding="utf-8"))
+           ["packages"]["node_modules/tsx"]["version"]}
 
 
 @cache
@@ -45,13 +49,15 @@ def validate(row, slot):
             type(row["pair"]) is int and len(row["arms"]) == 2, "pair identity")
     count, pages, trace = truth(case)
     common = None
+    byte_counts = {}
     for arm, result in zip(order, row["arms"], strict=True):
         require(set(result) == {"ms", "bytes", "count", "pages", "trace", "meta"}, "result shape")
         require((result["count"], result["pages"], result["trace"]) == (count, pages, trace),
                 "walk identity")
         m = result["meta"].copy()
         require(m.pop("arm") == arm and set(m) == {
-            "seed", "schema", "case", "rows", "picks", "sqlite", "image", "plan"}, "arm identity")
+            "seed", "schema", "case", "rows", "picks", "sqlite", "image", "plan", "runtime"}, "arm identity")
+        require(m["runtime"] == RUNTIME, "Node or tsx version drift")
         require((m["seed"], m["case"], m["rows"], m["picks"], m["sqlite"]) ==
                 (65080, case, SHAPES[case][0], count, "3.55.0"), "fixture identity")
         require(all(re.fullmatch("[0-9a-f]{64}", m[k]) for k in ("image", "schema")), "fingerprint")
@@ -64,6 +70,8 @@ def validate(row, slot):
         require(len(ms) == len(sizes) == 3 and all(type(x) in (float, int) and math.isfinite(x)
                 and x > 0 for x in ms) and all(type(x) is int and x > 0 for x in sizes), "measurements")
         require(ms[2] >= ms[0] + ms[1] and sizes[2] >= sizes[0] + sizes[1], "incomplete walk")
+        byte_counts[arm] = sizes
+    require(all(a > b for a, b in zip(byte_counts["A"], byte_counts["B"])), "wrong response size order")
 
 
 def run(slot, profile, deadline):
@@ -71,14 +79,24 @@ def run(slot, profile, deadline):
     binary = executable(profile).resolve(strict=True)
     if profile == "release":
         require(shutil.disk_usage(binary.parent).free >= 12 * 2**30, "disk reserve")
-    remaining = deadline - time.monotonic()
-    require(remaining > 0, "study timeout")
+    started = time.monotonic()
+    budget = min(1800, deadline - started)
+    require(budget > 0, "study timeout")
     print("start", slot, time.strftime("%FT%T%z"), file=sys.stderr, flush=True)
-    proc = subprocess.run(["node", HERE / "walk.mjs", binary, case, order],
-                          stdout=subprocess.PIPE, check=True, timeout=min(1800, remaining))
-    row = dict(case=case, pair=index, order=order, arms=json.loads(proc.stdout))
-    validate(row, slot)
-    return row
+    # Node owns the native child's deadline and waits for close. Leave time
+    # for teardown before the outer watchdog intervenes on a stuck runtime.
+    try:
+        proc = subprocess.run(["node", HERE / "walk.mjs", binary, case, order,
+                               str(max(1, int(budget * 1000)))],
+                              stdout=subprocess.PIPE, check=True, timeout=budget + 10)
+        require(time.monotonic() - started <= budget, "pair timeout")
+        row = dict(case=case, pair=index, order=order, arms=json.loads(proc.stdout))
+        validate(row, slot)
+        return row
+    except Exception as error:
+        print(json.dumps(dict(slot=slot, failure=type(error).__name__,
+                              elapsed=time.monotonic() - started)), file=sys.stderr, flush=True)
+        raise
 
 
 def replay(data):
@@ -116,6 +134,11 @@ def summarize(rows):
 
 def main(cmd):
     check_dependencies()
+    if cmd in ("check", "measure"):
+        node = subprocess.check_output(["node", "--version"], text=True, timeout=10).strip()
+        package = ROOT / "desktop/node_modules/tsx/package.json"
+        require(node == RUNTIME["node"] and json.loads(package.read_text(encoding="utf-8"))
+                ["version"] == RUNTIME["tsx"], "install pinned Node and desktop dependencies")
     if cmd == "replay":
         print(json.dumps(replay(json.load(sys.stdin)), indent=2))
     elif cmd == "check":

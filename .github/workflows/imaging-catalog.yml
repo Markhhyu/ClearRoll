@@ -55,7 +55,7 @@ jobs:
       - name: Compare native pages with independent fixtures and reject mutants
         shell: bash
         run: |
-          bin=target/debug/catalog_native
+          bin="${CARGO_TARGET_DIR:-target}/debug/catalog_native"
           if [[ "$RUNNER_OS" == Windows ]]; then bin="$bin.exe"; fi
           node path_oracle.mjs --bin "$bin"
       - name: Check real browse caller with synthetic native replies

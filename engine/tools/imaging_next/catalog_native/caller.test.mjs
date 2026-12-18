@@ -16,7 +16,7 @@ vi.mock('../../../../desktop/src/host/transport', () => ({ inTauri: () => true }
 vi.mock('../../../../desktop/src/app/openCollection', () => ({ openCollectionFromLibrary: vi.fn() }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mock.invoke }));
 
-const bin = resolve(process.env.CARGO_TARGET_DIR || 'target', 'debug',
+const bin = resolve(process.env.CARGO_TARGET_DIR || resolve(import.meta.dirname, 'target'), 'debug',
   process.platform === 'win32' ? 'catalog_native.exe' : 'catalog_native');
 
 function native(arm, { entries, collections, patches, queries }) {
@@ -48,10 +48,11 @@ const patches = entries.map(({ path }, i) => ({
 
 for (const arm of ['A', 'B']) {
   describe(arm, () => {
-    let pages;
+    let pages, partial;
     beforeAll(() => {
       pages = native(arm, { entries, collections: [], patches, queries }).map(r => r.ok);
       expect(pages.map(p => p.nextCursor)).toEqual(['key-499', null]);
+      partial = native(arm, { entries, collections: [], patches: patches.slice(1), queries })[0].ok;
     });
     beforeEach(() => {
       mock.query.mockReset();
@@ -78,7 +79,10 @@ for (const arm of ['A', 'B']) {
       expect(visibleEntries().map(e => e.path)).toEqual(['照片']);
     });
     it.each(['repeated', 'rejected', 'stale'])('does not publish a partial set on %s', async mode => {
-      mock.query.mockImplementationOnce(q => decode(pages[0], q)).mockImplementationOnce(q => {
+      expect(await decode(partial, queries[0])).toEqual({
+        entries: [expect.objectContaining({ path: 'key-000' })], nextCursor: 'key-499',
+      });
+      mock.query.mockImplementationOnce(q => decode(partial, q)).mockImplementationOnce(q => {
         if (mode === 'rejected') throw new Error('interrupted');
         if (mode === 'stale') libraryStore.setState({ filters: { ...libraryStore.getState().filters } });
         return decode(mode === 'repeated' ? pages[0] : pages[1], q);
