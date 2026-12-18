@@ -46,7 +46,9 @@ pub(crate) fn query(
     b: bool,
 ) -> Result<CatalogPage, String> {
     if uses_forced_scan(&q, b) {
-        pool.with_conn(db, |conn| query_entries_forced(conn, &q))
+        let pool = Arc::clone(pool);
+        let path = db.to_owned();
+        pool.with_conn(&path, |conn| query_entries_forced(conn, &q))
     } else {
         catalog_db_query(db, pool, q)
     }
@@ -297,6 +299,38 @@ mod tests {
         serde_json::to_value(page).unwrap()
     }
 
+    fn page_wire(page: &CatalogPage) -> Result<Vec<u8>, String> {
+        serde_json::to_vec(page).map_err(|error| error.to_string())
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    struct SchemaRow {
+        kind: String,
+        name: String,
+        table: String,
+        sql: Option<String>,
+    }
+
+    fn schema_snapshot(path: &Path, pool: &Arc<CatalogDbPool>) -> Result<Vec<SchemaRow>, String> {
+        pool.with_conn(path, |conn| {
+            let mut stmt = conn
+                .prepare("SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name")
+                .map_err(|error| error.to_string())?;
+            let rows = stmt
+                .query_map([], |row| {
+                    Ok(SchemaRow {
+                        kind: row.get(0)?,
+                        name: row.get(1)?,
+                        table: row.get(2)?,
+                        sql: row.get(3)?,
+                    })
+                })
+                .map_err(|error| error.to_string())?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()
+                .map_err(|error| error.to_string())
+        })
+    }
+
     fn expect_err<T>(result: Result<T, String>) -> String {
         match result {
             Ok(_) => panic!("expected an error"),
@@ -477,18 +511,62 @@ mod tests {
     #[test]
     fn query_a_b_and_guarded_non_targets_match() -> Result<(), String> {
         let (pool, path) = seeded_pool()?;
+        let schema_before = schema_snapshot(path, &pool)?;
+        assert!(
+            schema_before
+                .iter()
+                .any(|row| row.kind == "index" && row.name == "entries_flag"),
+            "missing entries_flag index: {schema_before:?}"
+        );
+        assert!(
+            schema_before
+                .iter()
+                .any(|row| { row.kind == "index" && row.name == "sqlite_autoindex_entries_1" }),
+            "missing primary key autoindex: {schema_before:?}"
+        );
         for value in [
             json!({"flag": "pick"}),
             json!({"flag": "pick", "limit": 5}),
             json!({"flag": "pick", "after": "/lib/0008.ARW", "limit": 4}),
             json!({"flag": "pick", "limit": 500}),
         ] {
-            let a = query(path, &pool, query_from(value.clone()), false)?;
+            let a_plan_before = plan(path, &pool, &query_from(value.clone()), false)?;
+            assert!(
+                a_plan_before
+                    .iter()
+                    .any(|line| line.contains("entries_flag")),
+                "A plan must keep entries_flag for {value}: {a_plan_before:?}"
+            );
+            let a_before = query(path, &pool, query_from(value.clone()), false)?;
             let b = query(path, &pool, query_from(value.clone()), true)?;
+            let a_after = query(path, &pool, query_from(value.clone()), false)?;
+            let expected = page_wire(&a_before)?;
             assert_eq!(
-                page_value(&a),
-                page_value(&b),
-                "A/B page mismatch for {value}"
+                page_wire(&b)?,
+                expected,
+                "A/B full response mismatch for {value}"
+            );
+            assert_eq!(
+                page_wire(&a_after)?,
+                expected,
+                "A/B/A full response mismatch for {value}"
+            );
+            assert_eq!(
+                plan(path, &pool, &query_from(value.clone()), false)?,
+                a_plan_before,
+                "A plan changed after A-B-A for {value}"
+            );
+            let b_plan = plan(path, &pool, &query_from(value.clone()), true)?;
+            assert!(
+                b_plan
+                    .iter()
+                    .any(|line| line.contains("sqlite_autoindex_entries_1")),
+                "B plan must use the forced primary-key index for {value}: {b_plan:?}"
+            );
+            assert_eq!(
+                schema_snapshot(path, &pool)?,
+                schema_before,
+                "schema or indexes changed after A-B-A for {value}"
             );
         }
         let non = query_from(json!({"flag": "pick", "ratingMin": 3, "limit": 5}));
