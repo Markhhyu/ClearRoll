@@ -96,6 +96,25 @@ for (const trial of ['path', 'scan']) for (const arm of ['A', 'B']) {
   });
 }
 
+it('preserves lookahead, exact errors and recovery after a failed scan page', () => {
+  const q = { flag: 'pick', limit: 2 };
+  const fixture = {
+    entries: entries.slice(0, 4), collections: [],
+    patches: [
+      { path: 'key-000', json: '{"path":"earlier","path":"later"}' },
+      { path: 'key-002', json: '{"path":"bad","value":1e999}' },
+    ],
+    queries: [q, { ...q, after: 'key-001' }, q, { ...q, editedOnly: false },
+      { ...q, flag: ' PICK ' }, { ...q, folder: null }],
+  };
+  const replies = native('B', fixture, 'scan');
+  expect(replies).toEqual(native('A', fixture, 'scan'));
+  expect(replies[0].ok.nextCursor).toBe('key-001');
+  expect(replies[0].ok.entries[0].path).toBe('later');
+  expect(replies[1].error).toContain('number out of range');
+  expect(replies[2]).toEqual(replies[0]);
+});
+
 it('rejects malformed compact responses and can repeat on A', () => {
   for (const paths of [undefined, [null], [12]]) {
     expect(() => compactPage({ paths, nextCursor: null })).toThrow();
