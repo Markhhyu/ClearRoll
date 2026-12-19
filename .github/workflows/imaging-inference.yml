@@ -7,6 +7,9 @@ on:
       - 'scripts/inference-study/**'
       - '.github/workflows/imaging-inference.yml'
       - 'engine/host/ai/ort_*'
+      - 'engine/host/ai/ai_runtime.*'
+      - 'engine/host/segmentation_model.*'
+      - 'engine/host/subject_mask.*'
       - 'engine/setup-onnxruntime.ps1'
       - 'engine/resources_product/segmentation/isnet-general-use.onnx'
       - 'desktop/package.json'
@@ -28,6 +31,11 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
+      - name: Replay ISNet CPU study and reject invalid evidence (no model or speed gate)
+        working-directory: scripts/inference-study/isnet
+        run: |
+          node --check collect.mjs
+          node --test oracle/oracle.test.mjs replay.test.mjs
       - name: Validate pinned runtime files and guards without model weights
         working-directory: scripts/inference-study
         run: |
