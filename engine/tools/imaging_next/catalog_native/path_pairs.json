@@ -1,0 +1,1022 @@
+[
+  {
+    "case": "primary",
+    "pair": 1,
+    "order": "AB",
+    "arms": [
+      {
+        "meta": {
+          "case": "primary",
+          "arm": "A",
+          "seed": 65080,
+          "schema": "7e3a41103379c131825be3c6c4b0928fa49959fc1f8422861a1928fcba2b54b1",
+          "image": "2e5fb5405c3e3acb67bb8365a73c536953af7c8dbd27b14e79666b28fe1b40b3",
+          "rows": 100000,
+          "picks": 20000,
+          "plan": [
+            [
+              "SEARCH e USING INDEX entries_flag (flag=?)",
+              "USE TEMP B-TREE FOR ORDER BY"
+            ],
+            [
+              "SEARCH e USING INDEX entries_flag (flag=?)",
+              "USE TEMP B-TREE FOR ORDER BY"
+            ]
+          ],
+          "sqlite": "3.55.0",
+          "runtime": {
+            "node": "v26.15.0",
+            "tsx": "4.23.16"
+          }
+        },
+        "trace": "a051827e8d5963cc01ec45e1b07ec96491bb63406d616d736109724bed0fffe1",
+        "count": 20000,
+        "pages": 40,
+        "ms": [
+          521.3420000000042,
+          581.3435000000027,
+          16643.176799999987
+        ],
+        "bytes": [
+          313232,
+          313954,
+          12545482
+        ]
+      },
+      {
+        "meta": {
+          "case": "primary",
+          "arm": "B",
+          "seed": 65080,
+          "schema": "7e3a41103379c131825be3c6c4b0928fa49959fc1f8422861a1928fcba2b54b1",
+          "image": "2e5fb5405c3e3acb67bb8365a73c536953af7c8dbd27b14e79666b28fe1b40b3",
+          "rows": 100000,
+          "picks": 20000,
+          "plan": [
+            [
+              "SEARCH e USING INDEX entries_flag (flag=?)",
+              "USE TEMP B-TREE FOR ORDER BY"
+            ],
+            [
+              "SEARCH e USING INDEX entries_flag (flag=?)",
+              "USE TEMP B-TREE FOR ORDER BY"
+            ]
+          ],
+          "sqlite": "3.55.0",
+          "runtime": {
+            "node": "v26.15.0",
+            "tsx": "4.23.16"
+          }
+        },
+        "trace": "a051827e8d5963cc01ec45e1b07ec96491bb63406d616d736109724bed0fffe1",
+        "count": 20000,
+        "pages": 40,
+        "ms": [
+          661.8718999999983,
+          313.24289999999746,
+          16114.1731
+        ],
+        "bytes": [
+          27078,
+          27078,
+          1077845
+        ]
+      }
+    ]
+  },
+  {
+    "case": "primary",
+    "pair": 2,
+    "order": "BA",
+    "arms": [
+      {
+        "meta": {
+          "case": "primary",
+          "arm": "B",
+          "seed": 65080,
+          "schema": "7e3a41103379c131825be3c6c4b0928fa49959fc1f8422861a1928fcba2b54b1",
+          "image": "2e5fb5405c3e3acb67bb8365a73c536953af7c8dbd27b14e79666b28fe1b40b3",
+          "rows": 100000,
+          "picks": 20000,
+          "plan": [
+            [
+              "SEARCH e USING INDEX entries_flag (flag=?)",
+              "USE TEMP B-TREE FOR ORDER BY"
+            ],
+            [
+              "SEARCH e USING INDEX entries_flag (flag=?)",
+              "USE TEMP B-TREE FOR ORDER BY"
+            ]
+          ],
+          "sqlite": "3.55.0",
+          "runtime": {
+            "node": "v26.15.0",
+            "tsx": "4.23.16"
+          }
+        },
+        "trace": "a051827e8d5963cc01ec45e1b07ec96491bb63406d616d736109724bed0fffe1",
+        "count": 20000,
+        "pages": 40,
+        "ms": [
+          389.71119999999064,
+          301.3374999999942,
+          14930.348500000007
+        ],
+        "bytes": [
+          27078,
+          27078,
+          1077845
+        ]
+      },
+      {
+        "meta": {
+          "case": "primary",
+          "arm": "A",
+          "seed": 65080,
+          "schema": "7e3a41103379c131825be3c6c4b0928fa49959fc1f8422861a1928fcba2b54b1",
+          "image": "2e5fb5405c3e3acb67bb8365a73c536953af7c8dbd27b14e79666b28fe1b40b3",
+          "rows": 100000,
+          "picks": 20000,
+          "plan": [
+            [
+              "SEARCH e USING INDEX entries_flag (flag=?)",
+              "USE TEMP B-TREE FOR ORDER BY"
+            ],
+            [
+              "SEARCH e USING INDEX entries_flag (flag=?)",
+              "USE TEMP B-TREE FOR ORDER BY"
+            ]
+          ],
+          "sqlite": "3.55.0",
+          "runtime": {
+            "node": "v26.15.0",
+            "tsx": "4.23.16"
+          }
+        },
+        "trace": "a051827e8d5963cc01ec45e1b07ec96491bb63406d616d736109724bed0fffe1",
+        "count": 20000,
+        "pages": 40,
+        "ms": [
+          423.1286000000109,
+          285.1447000000044,
+          14087.733199999988
+        ],
+        "bytes": [
+          313232,
+          313954,
+          12545482
+        ]
+      }
+    ]
+  },
+  {
+    "case": "primary",
+    "pair": 3,
+    "order": "BA",
+    "arms": [
+      {
+        "meta": {
+          "case": "primary",
+          "arm": "B",
+          "seed": 65080,
+          "schema": "7e3a41103379c131825be3c6c4b0928fa49959fc1f8422861a1928fcba2b54b1",
+          "image": "2e5fb5405c3e3acb67bb8365a73c536953af7c8dbd27b14e79666b28fe1b40b3",
+          "rows": 100000,
+          "picks": 20000,
+          "plan": [
+            [
+              "SEARCH e USING INDEX entries_flag (flag=?)",
+              "USE TEMP B-TREE FOR ORDER BY"
+            ],
+            [
+              "SEARCH e USING INDEX entries_flag (flag=?)",
+              "USE TEMP B-TREE FOR ORDER BY"
+            ]
+          ],
+          "sqlite": "3.55.0",
+          "runtime": {
+            "node": "v26.15.0",
+            "tsx": "4.23.16"
+          }
+        },
+        "trace": "a051827e8d5963cc01ec45e1b07ec96491bb63406d616d736109724bed0fffe1",
+        "count": 20000,
+        "pages": 40,
+        "ms": [
+          475.16359999999986,
+          310.97060000000056,
+          16086.953800000003
+        ],
+        "bytes": [
+          27078,
+          27078,
+          1077845
+        ]
+      },
+      {
+        "meta": {
+          "case": "primary",
+          "arm": "A",
+          "seed": 65080,
+          "schema": "7e3a41103379c131825be3c6c4b0928fa49959fc1f8422861a1928fcba2b54b1",
+          "image": "2e5fb5405c3e3acb67bb8365a73c536953af7c8dbd27b14e79666b28fe1b40b3",
+          "rows": 100000,
+          "picks": 20000,
+          "plan": [
+            [
+              "SEARCH e USING INDEX entries_flag (flag=?)",
+              "USE TEMP B-TREE FOR ORDER BY"
+            ],
+            [
+              "SEARCH e USING INDEX entries_flag (flag=?)",
+              "USE TEMP B-TREE FOR ORDER BY"
+            ]
+          ],
+          "sqlite": "3.55.0",
+          "runtime": {
+            "node": "v26.15.0",
+            "tsx": "4.23.16"
+          }
+        },
+        "trace": "a051827e8d5963cc01ec45e1b07ec96491bb63406d616d736109724bed0fffe1",
+        "count": 20000,
+        "pages": 40,
+        "ms": [
+          443.4308000000019,
+          346.64809999999125,
+          15757.153399999996
+        ],
+        "bytes": [
+          313232,
+          313954,
+          12545482
+        ]
+      }
+    ]
+  },
+  {
+    "case": "primary",
+    "pair": 4,
+    "order": "AB",
+    "arms": [
+      {
+        "meta": {
+          "case": "primary",
+          "arm": "A",
+          "seed": 65080,
+          "schema": "7e3a41103379c131825be3c6c4b0928fa49959fc1f8422861a1928fcba2b54b1",
+          "image": "2e5fb5405c3e3acb67bb8365a73c536953af7c8dbd27b14e79666b28fe1b40b3",
+          "rows": 100000,
+          "picks": 20000,
+          "plan": [
+            [
+              "SEARCH e USING INDEX entries_flag (flag=?)",
+              "USE TEMP B-TREE FOR ORDER BY"
+            ],
+            [
+              "SEARCH e USING INDEX entries_flag (flag=?)",
+              "USE TEMP B-TREE FOR ORDER BY"
+            ]
+          ],
+          "sqlite": "3.55.0",
+          "runtime": {
+            "node": "v26.15.0",
+            "tsx": "4.23.16"
+          }
+        },
+        "trace": "a051827e8d5963cc01ec45e1b07ec96491bb63406d616d736109724bed0fffe1",
+        "count": 20000,
+        "pages": 40,
+        "ms": [
+          416.65980000000854,
+          322.64779999999155,
+          16285.829100000003
+        ],
+        "bytes": [
+          313232,
+          313954,
+          12545482
+        ]
+      },
+      {
+        "meta": {
+          "case": "primary",
+          "arm": "B",
+          "seed": 65080,
+          "schema": "7e3a41103379c131825be3c6c4b0928fa49959fc1f8422861a1928fcba2b54b1",
+          "image": "2e5fb5405c3e3acb67bb8365a73c536953af7c8dbd27b14e79666b28fe1b40b3",
+          "rows": 100000,
+          "picks": 20000,
+          "plan": [
+            [
+              "SEARCH e USING INDEX entries_flag (flag=?)",
+              "USE TEMP B-TREE FOR ORDER BY"
+            ],
+            [
+              "SEARCH e USING INDEX entries_flag (flag=?)",
+              "USE TEMP B-TREE FOR ORDER BY"
+            ]
+          ],
+          "sqlite": "3.55.0",
+          "runtime": {
+            "node": "v26.15.0",
+            "tsx": "4.23.16"
+          }
+        },
+        "trace": "a051827e8d5963cc01ec45e1b07ec96491bb63406d616d736109724bed0fffe1",
+        "count": 20000,
+        "pages": 40,
+        "ms": [
+          436.75509999999485,
+          329.7234000000026,
+          15701.19200000001
+        ],
+        "bytes": [
+          27078,
+          27078,
+          1077845
+        ]
+      }
+    ]
+  },
+  {
+    "case": "primary",
+    "pair": 5,
+    "order": "AB",
+    "arms": [
+      {
+        "meta": {
+          "case": "primary",
+          "arm": "A",
+          "seed": 65080,
+          "schema": "7e3a41103379c131825be3c6c4b0928fa49959fc1f8422861a1928fcba2b54b1",
+          "image": "2e5fb5405c3e3acb67bb8365a73c536953af7c8dbd27b14e79666b28fe1b40b3",
+          "rows": 100000,
+          "picks": 20000,
+          "plan": [
+            [
+              "SEARCH e USING INDEX entries_flag (flag=?)",
+              "USE TEMP B-TREE FOR ORDER BY"
+            ],
+            [
+              "SEARCH e USING INDEX entries_flag (flag=?)",
+              "USE TEMP B-TREE FOR ORDER BY"
+            ]
+          ],
+          "sqlite": "3.55.0",
+          "runtime": {
+            "node": "v26.15.0",
+            "tsx": "4.23.16"
+          }
+        },
+        "trace": "a051827e8d5963cc01ec45e1b07ec96491bb63406d616d736109724bed0fffe1",
+        "count": 20000,
+        "pages": 40,
+        "ms": [
+          438.72699999999895,
+          360.02479999999923,
+          16504.3842
+        ],
+        "bytes": [
+          313232,
+          313954,
+          12545482
+        ]
+      },
+      {
+        "meta": {
+          "case": "primary",
+          "arm": "B",
+          "seed": 65080,
+          "schema": "7e3a41103379c131825be3c6c4b0928fa49959fc1f8422861a1928fcba2b54b1",
+          "image": "2e5fb5405c3e3acb67bb8365a73c536953af7c8dbd27b14e79666b28fe1b40b3",
+          "rows": 100000,
+          "picks": 20000,
+          "plan": [
+            [
+              "SEARCH e USING INDEX entries_flag (flag=?)",
+              "USE TEMP B-TREE FOR ORDER BY"
+            ],
+            [
+              "SEARCH e USING INDEX entries_flag (flag=?)",
+              "USE TEMP B-TREE FOR ORDER BY"
+            ]
+          ],
+          "sqlite": "3.55.0",
+          "runtime": {
+            "node": "v26.15.0",
+            "tsx": "4.23.16"
+          }
+        },
+        "trace": "a051827e8d5963cc01ec45e1b07ec96491bb63406d616d736109724bed0fffe1",
+        "count": 20000,
+        "pages": 40,
+        "ms": [
+          410.2082999999984,
+          339.94100000000617,
+          16677.2969
+        ],
+        "bytes": [
+          27078,
+          27078,
+          1077845
+        ]
+      }
+    ]
+  },
+  {
+    "case": "primary",
+    "pair": 6,
+    "order": "BA",
+    "arms": [
+      {
+        "meta": {
+          "case": "primary",
+          "arm": "B",
+          "seed": 65080,
+          "schema": "7e3a41103379c131825be3c6c4b0928fa49959fc1f8422861a1928fcba2b54b1",
+          "image": "2e5fb5405c3e3acb67bb8365a73c536953af7c8dbd27b14e79666b28fe1b40b3",
+          "rows": 100000,
+          "picks": 20000,
+          "plan": [
+            [
+              "SEARCH e USING INDEX entries_flag (flag=?)",
+              "USE TEMP B-TREE FOR ORDER BY"
+            ],
+            [
+              "SEARCH e USING INDEX entries_flag (flag=?)",
+              "USE TEMP B-TREE FOR ORDER BY"
+            ]
+          ],
+          "sqlite": "3.55.0",
+          "runtime": {
+            "node": "v26.15.0",
+            "tsx": "4.23.16"
+          }
+        },
+        "trace": "a051827e8d5963cc01ec45e1b07ec96491bb63406d616d736109724bed0fffe1",
+        "count": 20000,
+        "pages": 40,
+        "ms": [
+          395.5130999999965,
+          314.3329000000085,
+          14584.097899999993
+        ],
+        "bytes": [
+          27078,
+          27078,
+          1077845
+        ]
+      },
+      {
+        "meta": {
+          "case": "primary",
+          "arm": "A",
+          "seed": 65080,
+          "schema": "7e3a41103379c131825be3c6c4b0928fa49959fc1f8422861a1928fcba2b54b1",
+          "image": "2e5fb5405c3e3acb67bb8365a73c536953af7c8dbd27b14e79666b28fe1b40b3",
+          "rows": 100000,
+          "picks": 20000,
+          "plan": [
+            [
+              "SEARCH e USING INDEX entries_flag (flag=?)",
+              "USE TEMP B-TREE FOR ORDER BY"
+            ],
+            [
+              "SEARCH e USING INDEX entries_flag (flag=?)",
+              "USE TEMP B-TREE FOR ORDER BY"
+            ]
+          ],
+          "sqlite": "3.55.0",
+          "runtime": {
+            "node": "v26.15.0",
+            "tsx": "4.23.16"
+          }
+        },
+        "trace": "a051827e8d5963cc01ec45e1b07ec96491bb63406d616d736109724bed0fffe1",
+        "count": 20000,
+        "pages": 40,
+        "ms": [
+          426.29730000000563,
+          305.33520000000135,
+          15486.578199999989
+        ],
+        "bytes": [
+          313232,
+          313954,
+          12545482
+        ]
+      }
+    ]
+  },
+  {
+    "case": "small",
+    "pair": 1,
+    "order": "AB",
+    "arms": [
+      {
+        "meta": {
+          "case": "small",
+          "arm": "A",
+          "seed": 65080,
+          "schema": "7e3a41103379c131825be3c6c4b0928fa49959fc1f8422861a1928fcba2b54b1",
+          "image": "9cb325a77ce6d73026f94e1c65841c9215befca892640436618878b88825bbc7",
+          "rows": 6000,
+          "picks": 1200,
+          "plan": [
+            [
+              "SEARCH e USING INDEX entries_flag (flag=?)",
+              "USE TEMP B-TREE FOR ORDER BY"
+            ],
+            [
+              "SEARCH e USING INDEX entries_flag (flag=?)",
+              "USE TEMP B-TREE FOR ORDER BY"
+            ]
+          ],
+          "sqlite": "3.55.0",
+          "runtime": {
+            "node": "v26.15.0",
+            "tsx": "4.23.16"
+          }
+        },
+        "trace": "bb89060b644255a16aedee01a354092b56ef3fc87d3c6e8d95868adf94930eb5",
+        "count": 1200,
+        "pages": 3,
+        "ms": [
+          10.636300000000006,
+          10.110199999999963,
+          26.08589999999998
+        ],
+        "bytes": [
+          311230,
+          311451,
+          746641
+        ]
+      },
+      {
+        "meta": {
+          "case": "small",
+          "arm": "B",
+          "seed": 65080,
+          "schema": "7e3a41103379c131825be3c6c4b0928fa49959fc1f8422861a1928fcba2b54b1",
+          "image": "9cb325a77ce6d73026f94e1c65841c9215befca892640436618878b88825bbc7",
+          "rows": 6000,
+          "picks": 1200,
+          "plan": [
+            [
+              "SEARCH e USING INDEX entries_flag (flag=?)",
+              "USE TEMP B-TREE FOR ORDER BY"
+            ],
+            [
+              "SEARCH e USING INDEX entries_flag (flag=?)",
+              "USE TEMP B-TREE FOR ORDER BY"
+            ]
+          ],
+          "sqlite": "3.55.0",
+          "runtime": {
+            "node": "v26.15.0",
+            "tsx": "4.23.16"
+          }
+        },
+        "trace": "bb89060b644255a16aedee01a354092b56ef3fc87d3c6e8d95868adf94930eb5",
+        "count": 1200,
+        "pages": 3,
+        "ms": [
+          8.29480000000001,
+          7.322099999999978,
+          19.92719999999997
+        ],
+        "bytes": [
+          26076,
+          26076,
+          62269
+        ]
+      }
+    ]
+  },
+  {
+    "case": "small",
+    "pair": 2,
+    "order": "BA",
+    "arms": [
+      {
+        "meta": {
+          "case": "small",
+          "arm": "B",
+          "seed": 65080,
+          "schema": "7e3a41103379c131825be3c6c4b0928fa49959fc1f8422861a1928fcba2b54b1",
+          "image": "9cb325a77ce6d73026f94e1c65841c9215befca892640436618878b88825bbc7",
+          "rows": 6000,
+          "picks": 1200,
+          "plan": [
+            [
+              "SEARCH e USING INDEX entries_flag (flag=?)",
+              "USE TEMP B-TREE FOR ORDER BY"
+            ],
+            [
+              "SEARCH e USING INDEX entries_flag (flag=?)",
+              "USE TEMP B-TREE FOR ORDER BY"
+            ]
+          ],
+          "sqlite": "3.55.0",
+          "runtime": {
+            "node": "v26.15.0",
+            "tsx": "4.23.16"
+          }
+        },
+        "trace": "bb89060b644255a16aedee01a354092b56ef3fc87d3c6e8d95868adf94930eb5",
+        "count": 1200,
+        "pages": 3,
+        "ms": [
+          8.19889999999998,
+          7.3075000000000045,
+          19.58359999999999
+        ],
+        "bytes": [
+          26076,
+          26076,
+          62269
+        ]
+      },
+      {
+        "meta": {
+          "case": "small",
+          "arm": "A",
+          "seed": 65080,
+          "schema": "7e3a41103379c131825be3c6c4b0928fa49959fc1f8422861a1928fcba2b54b1",
+          "image": "9cb325a77ce6d73026f94e1c65841c9215befca892640436618878b88825bbc7",
+          "rows": 6000,
+          "picks": 1200,
+          "plan": [
+            [
+              "SEARCH e USING INDEX entries_flag (flag=?)",
+              "USE TEMP B-TREE FOR ORDER BY"
+            ],
+            [
+              "SEARCH e USING INDEX entries_flag (flag=?)",
+              "USE TEMP B-TREE FOR ORDER BY"
+            ]
+          ],
+          "sqlite": "3.55.0",
+          "runtime": {
+            "node": "v26.15.0",
+            "tsx": "4.23.16"
+          }
+        },
+        "trace": "bb89060b644255a16aedee01a354092b56ef3fc87d3c6e8d95868adf94930eb5",
+        "count": 1200,
+        "pages": 3,
+        "ms": [
+          10.264599999999973,
+          9.325999999999908,
+          24.400499999999965
+        ],
+        "bytes": [
+          311230,
+          311451,
+          746641
+        ]
+      }
+    ]
+  },
+  {
+    "case": "sparse",
+    "pair": 1,
+    "order": "AB",
+    "arms": [
+      {
+        "meta": {
+          "case": "sparse",
+          "arm": "A",
+          "seed": 65080,
+          "schema": "7e3a41103379c131825be3c6c4b0928fa49959fc1f8422861a1928fcba2b54b1",
+          "image": "659df7d7cdf80096ce73fe9055851a7204b76e80dd990be0ceb1e969a6496759",
+          "rows": 100000,
+          "picks": 2000,
+          "plan": [
+            [
+              "SEARCH e USING INDEX entries_flag (flag=?)",
+              "USE TEMP B-TREE FOR ORDER BY"
+            ],
+            [
+              "SEARCH e USING INDEX entries_flag (flag=?)",
+              "USE TEMP B-TREE FOR ORDER BY"
+            ]
+          ],
+          "sqlite": "3.55.0",
+          "runtime": {
+            "node": "v26.15.0",
+            "tsx": "4.23.16"
+          }
+        },
+        "trace": "11d70a5ec9c11373b7b9a3ab8e98ad3d35eb0393a0e7acb1f1dfc91755a00fca",
+        "count": 2000,
+        "pages": 4,
+        "ms": [
+          65.98249999999825,
+          70.01450000000477,
+          297.2075999999943
+        ],
+        "bytes": [
+          314360,
+          313490,
+          1257005
+        ]
+      },
+      {
+        "meta": {
+          "case": "sparse",
+          "arm": "B",
+          "seed": 65080,
+          "schema": "7e3a41103379c131825be3c6c4b0928fa49959fc1f8422861a1928fcba2b54b1",
+          "image": "659df7d7cdf80096ce73fe9055851a7204b76e80dd990be0ceb1e969a6496759",
+          "rows": 100000,
+          "picks": 2000,
+          "plan": [
+            [
+              "SEARCH e USING INDEX entries_flag (flag=?)",
+              "USE TEMP B-TREE FOR ORDER BY"
+            ],
+            [
+              "SEARCH e USING INDEX entries_flag (flag=?)",
+              "USE TEMP B-TREE FOR ORDER BY"
+            ]
+          ],
+          "sqlite": "3.55.0",
+          "runtime": {
+            "node": "v26.15.0",
+            "tsx": "4.23.16"
+          }
+        },
+        "trace": "11d70a5ec9c11373b7b9a3ab8e98ad3d35eb0393a0e7acb1f1dfc91755a00fca",
+        "count": 2000,
+        "pages": 4,
+        "ms": [
+          78.05899999999383,
+          142.91539999999804,
+          371.8228999999992
+        ],
+        "bytes": [
+          26577,
+          26007,
+          105738
+        ]
+      }
+    ]
+  },
+  {
+    "case": "sparse",
+    "pair": 2,
+    "order": "BA",
+    "arms": [
+      {
+        "meta": {
+          "case": "sparse",
+          "arm": "B",
+          "seed": 65080,
+          "schema": "7e3a41103379c131825be3c6c4b0928fa49959fc1f8422861a1928fcba2b54b1",
+          "image": "659df7d7cdf80096ce73fe9055851a7204b76e80dd990be0ceb1e969a6496759",
+          "rows": 100000,
+          "picks": 2000,
+          "plan": [
+            [
+              "SEARCH e USING INDEX entries_flag (flag=?)",
+              "USE TEMP B-TREE FOR ORDER BY"
+            ],
+            [
+              "SEARCH e USING INDEX entries_flag (flag=?)",
+              "USE TEMP B-TREE FOR ORDER BY"
+            ]
+          ],
+          "sqlite": "3.55.0",
+          "runtime": {
+            "node": "v26.15.0",
+            "tsx": "4.23.16"
+          }
+        },
+        "trace": "11d70a5ec9c11373b7b9a3ab8e98ad3d35eb0393a0e7acb1f1dfc91755a00fca",
+        "count": 2000,
+        "pages": 4,
+        "ms": [
+          48.657299999991665,
+          60.43099999999686,
+          258.24779999999737
+        ],
+        "bytes": [
+          26577,
+          26007,
+          105738
+        ]
+      },
+      {
+        "meta": {
+          "case": "sparse",
+          "arm": "A",
+          "seed": 65080,
+          "schema": "7e3a41103379c131825be3c6c4b0928fa49959fc1f8422861a1928fcba2b54b1",
+          "image": "659df7d7cdf80096ce73fe9055851a7204b76e80dd990be0ceb1e969a6496759",
+          "rows": 100000,
+          "picks": 2000,
+          "plan": [
+            [
+              "SEARCH e USING INDEX entries_flag (flag=?)",
+              "USE TEMP B-TREE FOR ORDER BY"
+            ],
+            [
+              "SEARCH e USING INDEX entries_flag (flag=?)",
+              "USE TEMP B-TREE FOR ORDER BY"
+            ]
+          ],
+          "sqlite": "3.55.0",
+          "runtime": {
+            "node": "v26.15.0",
+            "tsx": "4.23.16"
+          }
+        },
+        "trace": "11d70a5ec9c11373b7b9a3ab8e98ad3d35eb0393a0e7acb1f1dfc91755a00fca",
+        "count": 2000,
+        "pages": 4,
+        "ms": [
+          89.02670000000217,
+          67.34419999999227,
+          307.37369999999646
+        ],
+        "bytes": [
+          314360,
+          313490,
+          1257005
+        ]
+      }
+    ]
+  },
+  {
+    "case": "cluster",
+    "pair": 1,
+    "order": "AB",
+    "arms": [
+      {
+        "meta": {
+          "case": "cluster",
+          "arm": "A",
+          "seed": 65080,
+          "schema": "7e3a41103379c131825be3c6c4b0928fa49959fc1f8422861a1928fcba2b54b1",
+          "image": "11695a4932cedc065148d8d42954f83957741c7822e0a01de49d0d09dd4f2ba5",
+          "rows": 100000,
+          "picks": 60000,
+          "plan": [
+            [
+              "SEARCH e USING INDEX entries_flag (flag=?)",
+              "USE TEMP B-TREE FOR ORDER BY"
+            ],
+            [
+              "SEARCH e USING INDEX entries_flag (flag=?)",
+              "USE TEMP B-TREE FOR ORDER BY"
+            ]
+          ],
+          "sqlite": "3.55.0",
+          "runtime": {
+            "node": "v26.15.0",
+            "tsx": "4.23.16"
+          }
+        },
+        "trace": "e06e9dae370122ec8ae2e9733f52ea00c838b2af4ea2d41bcdc311f18b1de170",
+        "count": 60000,
+        "pages": 120,
+        "ms": [
+          1103.830700000006,
+          476.3996000000043,
+          69122.55679999999
+        ],
+        "bytes": [
+          314053,
+          314053,
+          37686551
+        ]
+      },
+      {
+        "meta": {
+          "case": "cluster",
+          "arm": "B",
+          "seed": 65080,
+          "schema": "7e3a41103379c131825be3c6c4b0928fa49959fc1f8422861a1928fcba2b54b1",
+          "image": "11695a4932cedc065148d8d42954f83957741c7822e0a01de49d0d09dd4f2ba5",
+          "rows": 100000,
+          "picks": 60000,
+          "plan": [
+            [
+              "SEARCH e USING INDEX entries_flag (flag=?)",
+              "USE TEMP B-TREE FOR ORDER BY"
+            ],
+            [
+              "SEARCH e USING INDEX entries_flag (flag=?)",
+              "USE TEMP B-TREE FOR ORDER BY"
+            ]
+          ],
+          "sqlite": "3.55.0",
+          "runtime": {
+            "node": "v26.15.0",
+            "tsx": "4.23.16"
+          }
+        },
+        "trace": "e06e9dae370122ec8ae2e9733f52ea00c838b2af4ea2d41bcdc311f18b1de170",
+        "count": 60000,
+        "pages": 120,
+        "ms": [
+          768.7578000000212,
+          662.830099999992,
+          70352.24860000002
+        ],
+        "bytes": [
+          27078,
+          27078,
+          3249311
+        ]
+      }
+    ]
+  },
+  {
+    "case": "cluster",
+    "pair": 2,
+    "order": "BA",
+    "arms": [
+      {
+        "meta": {
+          "case": "cluster",
+          "arm": "B",
+          "seed": 65080,
+          "schema": "7e3a41103379c131825be3c6c4b0928fa49959fc1f8422861a1928fcba2b54b1",
+          "image": "11695a4932cedc065148d8d42954f83957741c7822e0a01de49d0d09dd4f2ba5",
+          "rows": 100000,
+          "picks": 60000,
+          "plan": [
+            [
+              "SEARCH e USING INDEX entries_flag (flag=?)",
+              "USE TEMP B-TREE FOR ORDER BY"
+            ],
+            [
+              "SEARCH e USING INDEX entries_flag (flag=?)",
+              "USE TEMP B-TREE FOR ORDER BY"
+            ]
+          ],
+          "sqlite": "3.55.0",
+          "runtime": {
+            "node": "v26.15.0",
+            "tsx": "4.23.16"
+          }
+        },
+        "trace": "e06e9dae370122ec8ae2e9733f52ea00c838b2af4ea2d41bcdc311f18b1de170",
+        "count": 60000,
+        "pages": 120,
+        "ms": [
+          1025.4544000000024,
+          482.55590000000666,
+          69152.957
+        ],
+        "bytes": [
+          27078,
+          27078,
+          3249311
+        ]
+      },
+      {
+        "meta": {
+          "case": "cluster",
+          "arm": "A",
+          "seed": 65080,
+          "schema": "7e3a41103379c131825be3c6c4b0928fa49959fc1f8422861a1928fcba2b54b1",
+          "image": "11695a4932cedc065148d8d42954f83957741c7822e0a01de49d0d09dd4f2ba5",
+          "rows": 100000,
+          "picks": 60000,
+          "plan": [
+            [
+              "SEARCH e USING INDEX entries_flag (flag=?)",
+              "USE TEMP B-TREE FOR ORDER BY"
+            ],
+            [
+              "SEARCH e USING INDEX entries_flag (flag=?)",
+              "USE TEMP B-TREE FOR ORDER BY"
+            ]
+          ],
+          "sqlite": "3.55.0",
+          "runtime": {
+            "node": "v26.15.0",
+            "tsx": "4.23.16"
+          }
+        },
+        "trace": "e06e9dae370122ec8ae2e9733f52ea00c838b2af4ea2d41bcdc311f18b1de170",
+        "count": 60000,
+        "pages": 120,
+        "ms": [
+          814.8491999999969,
+          427.89200000002165,
+          65224.03579999998
+        ],
+        "bytes": [
+          314053,
+          314053,
+          37686551
+        ]
+      }
+    ]
+  }
+]

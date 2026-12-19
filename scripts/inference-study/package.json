@@ -1,0 +1,14 @@
+{
+  "name": "clearroll-inference-study",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "mp-base": "npm:@mediapipe/tasks-vision@0.10.32",
+    "mp-next": "npm:@mediapipe/tasks-vision@1.4.0",
+    "mp-patch": "npm:@mediapipe/tasks-vision@0.10.35",
+    "ort-base": "npm:onnxruntime-web@1.22.0",
+    "ort-next": "npm:onnxruntime-web@1.31.1",
+    "playwright-core": "1.66.0"
+  }
+}

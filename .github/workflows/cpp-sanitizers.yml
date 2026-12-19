@@ -1,6 +1,11 @@
 name: C++ Sanitizers (ASan + UBSan)
 
 on:
+  workflow_call:
+    inputs:
+      raw_reopen:
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
@@ -29,9 +34,11 @@ jobs:
     # The core build grew with the Bayer demosaic, denoise, defringe and EXR
     # work; a cold sanitizer build plus the full CTest now needs more than the
     # old 20 minutes and was being cancelled mid-run.
-    timeout-minutes: 35
+    timeout-minutes: ${{ inputs.raw_reopen && 55 || 35 }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Install build tools
         run: |
@@ -72,6 +79,7 @@ jobs:
             -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
 
       - name: Build and run core + host CTest under ASan + UBSan
+        if: ${{ !inputs.raw_reopen }}
         env:
           ASAN_OPTIONS: "detect_leaks=0:halt_on_error=1:abort_on_error=1"
           UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=1"
@@ -85,3 +93,33 @@ jobs:
             exit 1
           fi
           ctest --test-dir build/asan-ubsan -E '_workflow$' --output-on-failure -j4
+
+      - name: Build the native RAW host and check the actual sanitizer suite
+        if: inputs.raw_reopen
+        shell: bash
+        env:
+          ASAN_OPTIONS: "detect_leaks=0:halt_on_error=1:abort_on_error=1"
+          UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=1"
+        run: |
+          sudo apt-get install -y --no-install-recommends vulkan-validationlayers
+          build=build/asan-ubsan
+          cmake --build "$build" --parallel 3 --target clearroll-host spk_raw_camera spk_raw_metadata_link \
+            spk_raw_decoder_errors spk_raw_headroom spk_raw_threads
+          host="$build/engine/host/clearroll-host"
+          ldd "$host" | tee "$RUNNER_TEMP/links"
+          grep -q libasan "$RUNNER_TEMP/links"
+          grep -q libubsan "$RUNNER_TEMP/links"
+          ctest --test-dir "$build" -R '^spk_raw_' --no-tests=error --output-on-failure --timeout 120 --output-junit raw.xml
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          cases = ET.parse('build/asan-ubsan/raw.xml').findall('testcase')
+          expected = {'camera','decoder_errors','metadata_link','headroom','threads','sensor_clipping'}
+          ran = {c.get('name') for c in cases if c.get('status') == 'run' and c.find('skipped') is None}
+          if not {'spk_raw_' + name for name in expected} <= ran:
+              raise SystemExit('Missing sanitizer tests')
+          PY
+          export VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation VK_LOADER_DEBUG=layer
+          export VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT
+          export SPEKTRAFILM_VULKAN_STRICT_LIMITS=1
+          timeout -k 10 540 python3 -B scripts/vulkan-study/reopen_smoke.py "$build" 2>&1 | tee "$RUNNER_TEMP/reopen.log"
+          if grep -Ei 'validation error|sync-hazard|VUID-|runtime error:|AddressSanitizer|UndefinedBehaviorSanitizer' "$RUNNER_TEMP/reopen.log"; then exit 1; fi

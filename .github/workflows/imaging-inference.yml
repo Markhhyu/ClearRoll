@@ -1,0 +1,126 @@
+name: Inference research
+
+on:
+  pull_request:
+    branches: [research/imaging-next]
+    paths:
+      - 'scripts/inference-study/**'
+      - '.github/workflows/imaging-inference.yml'
+      - 'engine/host/ai/ort_*'
+      - 'engine/host/ai/ai_runtime.*'
+      - 'engine/host/segmentation_model.*'
+      - 'engine/host/subject_mask.*'
+      - 'engine/setup-onnxruntime.ps1'
+      - 'engine/resources_product/segmentation/isnet-general-use.onnx'
+      - 'desktop/package.json'
+      - 'desktop/package-lock.json'
+      - 'desktop/scripts/portrait-assets.mjs'
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    name: Offline assets and rejection cases
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - name: Replay ISNet CPU study and reject invalid evidence (no model or speed gate)
+        working-directory: scripts/inference-study/isnet
+        run: |
+          node --check collect.mjs
+          node --test oracle/oracle.test.mjs replay.test.mjs
+      - name: Replay CPU decay crossovers and reject mutations (no speed gate)
+        working-directory: scripts/inference-study/isnet/decay
+        run: |
+          for f in *.mjs; do node --check "$f"; done
+          node --test oracle/decay_oracle.test.mjs replay.test.mjs diagnosis.test.mjs
+          node replay.mjs crossover.json > /dev/null
+          node diagnosis.mjs contrasts.json > /dev/null
+      - name: Replay CPU state series and test the classifier against the independent oracle
+        working-directory: scripts/inference-study/isnet/state
+        run: |
+          node --check series.mjs
+          node --test verify.test.mjs
+          node verify.mjs
+          python3 -B -m unittest discover -s oracle
+          CR65F_CLASSIFIER_SPEC=tools/group.py:classify python3 -B -m unittest discover -s oracle
+          python3 -B -m unittest discover -s .
+          python3 -B replay.py > /dev/null
+      - name: Reject invalid ISNet DirectML evidence without GPU or model weights
+        working-directory: scripts/inference-study/isnet/dml
+        run: |
+          node --test oracle/oracle.test.mjs
+          node privacy.mjs < paired.json
+          node privacy.mjs < metrics.json
+          python3 -B replay.py > /dev/null
+          node oracle/recompute.mjs
+          python3 -B -m unittest discover -s .
+          python3 -B -c 'import ast, pathlib; [ast.parse(p.read_text()) for p in pathlib.Path(".").glob("*.py")]'
+      - name: Validate pinned runtime files and guards without model weights
+        working-directory: scripts/inference-study
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          for f in *.mjs; do node --check "$f"; done
+          node --test study.test.mjs
+      - name: Check the desktop build against the independent browser study
+        run: |
+          npm --prefix desktop ci --no-audit --no-fund
+          npm --prefix desktop run build:web
+          node --test scripts/inference-study/desktop-assets.test.mjs
+
+  cpu:
+    name: Windows host loader and ISNet (CPU only)
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          lfs: true
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - name: Check process isolation and telemetry on synthetic children
+        shell: pwsh
+        working-directory: scripts/inference-study/isnet/decay/diagnostics
+        run: python -B selftest.py --work "$env:RUNNER_TEMP/decay-diagnostics"
+      - name: Check read-only CPU state tools with optional Windows counters
+        working-directory: scripts/inference-study/isnet/state
+        run: python -B -m unittest discover -s tools -v
+      - uses: msys2/setup-msys2@v2
+        id: msys
+        with:
+          msystem: UCRT64
+          update: false
+          install: mingw-w64-ucrt-x86_64-gcc
+      - name: Build separate loader and compare both CPU runtimes
+        shell: pwsh
+        env:
+          MSYS_ROOT: ${{ steps.msys.outputs.msys2-location }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $w = "$env:RUNNER_TEMP/study"
+          New-Item -ItemType Directory -Path $w | Out-Null
+          $env:PATH = "$env:MSYS_ROOT/ucrt64/bin;$env:PATH"
+          g++ --version
+          ./engine/setup-onnxruntime.ps1 -DependencyDirectory "$w/deps"
+          $p = 'microsoft.windows.ai.machinelearning'
+          Invoke-WebRequest "https://api.nuget.org/v3-flatcontainer/$p/2.6.93/$p.2.6.93.nupkg" -OutFile "$w/winml.nupkg" -TimeoutSec 120 -MaximumRetryCount 2
+          ./scripts/inference-study/prepare.ps1 -StudyDir $w -WinMLPackage "$w/winml.nupkg" -Runtime "$w/deps/onnxruntime/win-x64"
+          node scripts/inference-study/native.mjs $w "$w/cpu" --cpu-only
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: inference-cpu
+          path: |
+            ${{ runner.temp }}/study/cpu/report.json
+            ${{ runner.temp }}/study/cpu/0.f32
+          if-no-files-found: error
+          retention-days: 7

@@ -226,6 +226,10 @@ struct RetouchPatch {
 bool set_retouch_patches(spk_session* session,
                          const std::vector<RetouchPatch>& patches,
                          std::string& error);
+// Full film canvas for sizing an optical map before the first render.
+// Returns zero dimensions when overscan is off.
+bool print_map_canvas(spk_session* session, uint32_t& w, uint32_t& h, std::string& error);
+
 // WP-3E: the print-side optical dodge/burn map. One float32 EV grid per tier,
 // in the visible frame's normalised coordinates -- crop, rotation, pair layout
 // and flips already applied, exactly the frame a mask is drawn on. The engine

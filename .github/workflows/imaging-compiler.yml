@@ -1,0 +1,94 @@
+name: Imaging compiler study
+
+on:
+  pull_request:
+    branches: [research/imaging-next]
+    paths:
+      - 'scripts/imaging-next/**'
+      - '.github/workflows/imaging-compiler.yml'
+      - 'desktop/tsconfig*.json'
+      - 'desktop/package*.json'
+      - 'desktop/scripts/arch-check.mjs'
+      - 'engine/CMakeLists.txt'
+      - 'engine/tests/imaging_next/baseline/**'
+
+permissions:
+  contents: read
+
+jobs:
+  typescript:
+    name: TypeScript 6 and 7 (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - name: Install the desktop lock including both compilers
+        run: npm --prefix desktop ci --no-audit --no-fund
+      - name: Typecheck with native TS 7 and run desktop checks with the TS 6 API
+        run: npm --prefix desktop run check
+      - name: Compare project coverage and record six complete runs
+        run: node scripts/imaging-next/typescript.mjs
+      - name: Exercise menus, dialogs and tooltips with the in-page host
+        if: runner.os == 'Linux'
+        working-directory: desktop
+        run: |
+          npx playwright install --with-deps chromium
+          npm run test:e2e -- context-menus settings toolbar-feedback preview-controls --reporter=line
+
+  native:
+    name: GCC and Clang, C++20 and C++23 (lavapipe)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      TOOLCHAIN: engine/tools/imaging_next/toolchain
+      UV_PYTHON_DOWNLOADS: never
+      UV_PYTHON: '3.15.3'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.15.3'
+      - name: Set up native tools and the pinned research environment
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential clang cmake ninja-build glslang-tools libvulkan1 mesa-vulkan-drivers
+          python -m pip install --only-binary=:all: --require-hashes -r "$TOOLCHAIN/uv-requirements.txt"
+          export UV_PROJECT_ENVIRONMENT="$RUNNER_TEMP/compiler-python"
+          echo "UV_PROJECT_ENVIRONMENT=$UV_PROJECT_ENVIRONMENT" >> "$GITHUB_ENV"
+          uv sync --locked --no-build --project "$TOOLCHAIN"
+          bash scripts/imaging-next/headers.sh "$RUNNER_TEMP/headers"
+      - name: Check scripts and rejection cases
+        run: |
+          source "$UV_PROJECT_ENVIRONMENT/bin/activate"
+          ruff check --config "$TOOLCHAIN/pyproject.toml" scripts/imaging-next
+          ruff format --check --config "$TOOLCHAIN/pyproject.toml" scripts/imaging-next
+          python -B scripts/imaging-next/test_native.py -v
+      - name: Run all variants sequentially on one software Vulkan device
+        run: |
+          source "$UV_PROJECT_ENVIRONMENT/bin/activate"
+          python -B -u scripts/imaging-next/native.py --out "$RUNNER_TEMP/study" --headers "$RUNNER_TEMP/headers/include"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: compiler-study
+          path: |
+            ${{ runner.temp }}/study/study.json
+            ${{ runner.temp }}/study/*/tests.xml
+            ${{ runner.temp }}/study/gcc20/gcc-time.txt
+            ${{ runner.temp }}/study/clang20/cam16.json
+          if-no-files-found: warn
+          retention-days: 14
