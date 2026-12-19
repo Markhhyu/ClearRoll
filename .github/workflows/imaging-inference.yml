@@ -43,6 +43,16 @@ jobs:
           node --test oracle/decay_oracle.test.mjs replay.test.mjs diagnosis.test.mjs
           node replay.mjs crossover.json > /dev/null
           node diagnosis.mjs contrasts.json > /dev/null
+      - name: Replay CPU state series and test the classifier against the independent oracle
+        working-directory: scripts/inference-study/isnet/state
+        run: |
+          node --check series.mjs
+          node --test verify.test.mjs
+          node verify.mjs
+          python3 -B -m unittest discover -s oracle
+          CR65F_CLASSIFIER_SPEC=tools/group.py:classify python3 -B -m unittest discover -s oracle
+          python3 -B -m unittest discover -s .
+          python3 -B replay.py > /dev/null
       - name: Validate pinned runtime files and guards without model weights
         working-directory: scripts/inference-study
         run: |
@@ -71,6 +81,9 @@ jobs:
         shell: pwsh
         working-directory: scripts/inference-study/isnet/decay/diagnostics
         run: python -B selftest.py --work "$env:RUNNER_TEMP/decay-diagnostics"
+      - name: Check read-only CPU state tools with optional Windows counters
+        working-directory: scripts/inference-study/isnet/state
+        run: python -B -m unittest discover -s tools -v
       - uses: msys2/setup-msys2@v2
         id: msys
         with:
