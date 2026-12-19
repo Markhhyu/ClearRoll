@@ -35,6 +35,7 @@ jobs:
             engine/host/ai/{ort_session,inpaint_fast_ort,inpaint_worker_proc,inpaint_worker_client,ai_runtime}.cpp \
             -ldl -o "$RUNNER_TEMP/optical"
           "$RUNNER_TEMP/optical"
+          CLEARROLL_LOCAL_THREADS=1 "$RUNNER_TEMP/optical"
 
   offline:
     name: Research tests (${{ matrix.os }}, Python ${{ matrix.python }})

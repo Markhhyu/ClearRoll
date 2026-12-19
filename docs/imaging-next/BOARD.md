@@ -12,7 +12,7 @@
 - [x] B1 · 七组材料、默认与参考模式、双档回放、三张获准 RAW 副本的换片恢复与重开导出。
 - [x] B1/B2 · [普通偏心笔画冷热复现](../../engine/tests/imaging_next/baseline/COMPOSITION.md)。**一致性失败**。单幅 PV2 50D + 2393 在预览、打样、TIFF16 的翻转与等尺寸裁框平移中均复现暖印相偏移，还原后相同。暂停受影响的印相接入，B5 未签收，7A 仍暂停。
 - [x] B1/B2 · [构图变化后的局部印相缓存修复](../../engine/tests/imaging_next/baseline/COMPOSITION.md#修复复核)。基线 `7b2d5d0`，Codex 实现、编译与 GPU 实跑，Antigravity 独立预登记并从原始采集复算。候选 `881e9ab` 三端 12/12 组同目标零差，有笔变化时重印且不重传，无笔仍命中。135 片边首帧尺寸另修。限单机合成输入，保留上行历史失败和接入限制。
-- [ ] B1/B2 · [桌面主体与光学笔画](../../engine/tests/imaging_next/baseline/SUBJECT-DESKTOP.md)。#352 后实拍 ISNet CPU，两横两竖独立双层组合送显和 TIFF16 各 84 对零差。主体层内修整首幅停批，复跑远场最大差 467 / 433，合成网格可复现。保留失败，B5、7A 不变。
+- [x] B1/B2 · [桌面主体与光学笔画](../../engine/tests/imaging_next/baseline/SUBJECT-DESKTOP.md)。保留 #354 首幅修整停批（远场 467 / 433）。[局部修整复验](../../engine/tests/imaging_next/baseline/SUBJECT-LOCALITY.md)在 Windows ISNet CPU 两横两竖完整 144 步和独立双层对照 136 步均通过。修整远场严格为 0，送显和 TIFF16 每面分别 88、84 对同目标零差。仅限光学印相，不含独立 GPU 局部调色，B5、7A 不变。
 - [x] B1/B2 · [实拍 RAW 构图与普通笔画](../../engine/tests/imaging_next/baseline/RAW-COMPOSITION.md)。#351 后两横两竖，单机 Release Vulkan 三端有笔 48 对、无笔 48 对同目标零差，132 个负控均拒绝。首批检查器误读预览尺寸后停批，修正后整批重跑。保留既有接入限制。
 - [x] B2 · 原九项复跑，两档镜头像差分段与完整材料夹具。五项通过，四项历史判据仍失败。
 - [x] B3 · 分组规则、模拟清单、跨路线独立性与用途缺口审计、补拍计划。没有使用真实封存集。

@@ -1,7 +1,6 @@
 """Replay scalar observations only. CI never opens a photo or starts the app."""
 
 import json
-from copy import deepcopy
 from pathlib import Path
 
 import pytest
@@ -9,47 +8,21 @@ import subject_summary
 from raw_checks import Reject
 
 
-def recorded():
-    path = Path(__file__).with_name("subject_observations.jsonl")
+def recorded(name="subject_observations.jsonl"):
+    path = Path(__file__).with_name(name)
     return [json.loads(line) for line in path.read_text(encoding="utf8").splitlines()]
 
 
-def test_additive_observations():
-    result = subject_summary.summarize(recorded())
+@pytest.mark.parametrize("name", ["subject_observations.jsonl", "subject_paired.jsonl"])
+def test_additive_observations(name):
+    result = subject_summary.summarize(recorded(name))
     assert len(result) == 4 and all(row["steps"] == 34 for row in result)
     assert sum(row["tiff"]["exact"] for row in result) == 84
     assert sum(row["display"]["exact"] for row in result) == 84
 
 
-def synthetic_full():
-    """Exercise the verifier before collection. These invented steps are never evidence."""
-    rows = recorded()
-    rows[0]["scope"] = "including refinement"
-    result = []
-    for row in rows:
-        result.append(row)
-        if row.get("step") != "S0":
-            continue
-        start = result[-2]
-        stroke = {"peak": 256, "nz": 64, "pixels": 1024, "far": 0, "d": 0.08}
-        diagnostic = {"refinement": {"n": 64, "peak": 4}, "display": stroke, "tiff": stroke.copy()}
-        exact = {"maximum": 0, "unequal": 0}
-        reset = dict(row, step="reset", display=exact, tiff=exact.copy())
-        del reset["mask"]
-        result.extend(
-            [
-                dict(start, start="R0"),
-                diagnostic,
-                dict(row, step="R0", **deepcopy(diagnostic)),
-                dict(start, start="reset"),
-                reset,
-            ]
-        )
-    return result
-
-
 def test_full_order():
-    rows = synthetic_full()
+    rows = recorded("subject_refined.jsonl")
     groups = subject_summary.summarize(rows, paired=False)
     assert len(groups) == 4 and all(group["steps"] == 36 for group in groups)
     assert all(group[k]["exact"] == 22 for group in groups for k in ("display", "tiff"))
@@ -59,6 +32,22 @@ def test_full_order():
     for missing in (i - 1, i, i + 1, i + 2):
         with pytest.raises(Reject):
             subject_summary.summarize(rows[:missing] + rows[missing + 1 :], paired=False)
+
+
+def test_unchanged_controls():
+    # Preserve anonymous sample order and compare the common observable values,
+    # excluding timing-dependent counters. This cannot establish file identity.
+    def controls(rows):
+        return [
+            (r["sample"], r["cold"], r["step"], r["display"], r["tiff"], r.get("mask"), r["strips"])
+            for r in rows
+            if "step" in r and r["step"] not in ("R0", "reset")
+        ]
+
+    original = controls(recorded())
+    assert len(original) == 136
+    assert controls(recorded("subject_refined.jsonl")) == original
+    assert controls(recorded("subject_paired.jsonl")) == original
 
 
 @pytest.mark.parametrize(
@@ -74,7 +63,7 @@ def test_full_order():
     ],
 )
 def test_refinement_tampering(key, field, value):
-    rows = synthetic_full()
+    rows = recorded("subject_refined.jsonl")
     i = next(i for i, row in enumerate(rows) if row.get("step") == "R0")
     rows[i - 1][key][field] = value
     with pytest.raises(Reject, match="diagnostic"):
@@ -85,9 +74,10 @@ def test_refinement_tampering(key, field, value):
 
 
 @pytest.mark.parametrize("key", ["display", "tiff"])
-def test_reset_exact(key):
-    rows = synthetic_full()
-    next(row for row in rows if row.get("step") == "reset")[key]["unequal"] = 1
+@pytest.mark.parametrize("field", ["maximum", "unequal"])
+def test_reset_exact(key, field):
+    rows = recorded("subject_refined.jsonl")
+    next(row for row in rows if row.get("step") == "reset")[key][field] = 1
     with pytest.raises(Reject, match="exact"):
         subject_summary.summarize(rows, paired=False)
 
@@ -134,9 +124,10 @@ def test_incomplete():
             subject_summary.summarize(invalid)
 
 
-@pytest.mark.parametrize("name", subject_summary.steps(True))
+@pytest.mark.parametrize("name", subject_summary.steps(False))
 def test_consistently_forged_cache(name):
-    rows = recorded()
+    paired = name not in ("R0", "reset")
+    rows = recorded() if paired else recorded("subject_refined.jsonl")
     for row in rows:
         if row.get("sample") != 1 or row["cold"]:
             continue
@@ -145,7 +136,7 @@ def test_consistently_forged_cache(name):
         if row.get("step") == name:
             row["hit"] = not row["hit"]
     with pytest.raises(Reject, match="transition cache|repeat miss"):
-        subject_summary.summarize(rows)
+        subject_summary.summarize(rows, paired=paired)
 
 
 @pytest.mark.parametrize(
