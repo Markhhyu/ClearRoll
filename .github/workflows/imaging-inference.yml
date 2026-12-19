@@ -53,6 +53,16 @@ jobs:
           CR65F_CLASSIFIER_SPEC=tools/group.py:classify python3 -B -m unittest discover -s oracle
           python3 -B -m unittest discover -s .
           python3 -B replay.py > /dev/null
+      - name: Reject invalid ISNet DirectML evidence without GPU or model weights
+        working-directory: scripts/inference-study/isnet/dml
+        run: |
+          node --test oracle/oracle.test.mjs
+          node privacy.mjs < paired.json
+          node privacy.mjs < metrics.json
+          python3 -B replay.py > /dev/null
+          node oracle/recompute.mjs
+          python3 -B -m unittest discover -s .
+          python3 -B -c 'import ast, pathlib; [ast.parse(p.read_text()) for p in pathlib.Path(".").glob("*.py")]'
       - name: Validate pinned runtime files and guards without model weights
         working-directory: scripts/inference-study
         run: |
