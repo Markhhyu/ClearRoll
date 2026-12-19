@@ -6,6 +6,10 @@ on:
     paths:
       - 'engine/tools/imaging_next/**'
       - 'engine/tests/imaging_next/**'
+      - 'engine/tests/host_optical_dodge_burn.cpp'
+      - 'engine/host/local_adjust.*'
+      - 'engine/host/subject_mask.*'
+      - 'engine/host/optical_dodge_burn.*'
       - 'engine/resources/minilab/**'
       - 'engine/resources/profiles/**'
       - '.github/workflows/imaging-next.yml'
@@ -14,6 +18,25 @@ permissions:
   contents: read
 
 jobs:
+  optical:
+    name: Synthetic subject refinement (CPU)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Exercise the host rasterizer without a model or device
+        run: |
+          g++ -std=c++20 -O2 -pthread -Iengine/host -Iengine/include -Iengine/src \
+            -Iengine/src/core -Iengine/third_party/onnxruntime/include \
+            engine/tests/host_optical_dodge_burn.cpp engine/src/core/json.cpp \
+            engine/host/{local_adjust,subject_mask,segmentation_model,optical_dodge_burn}.cpp \
+            engine/host/ai/{ort_session,inpaint_fast_ort,inpaint_worker_proc,inpaint_worker_client,ai_runtime}.cpp \
+            -ldl -o "$RUNNER_TEMP/optical"
+          "$RUNNER_TEMP/optical"
+          CLEARROLL_LOCAL_THREADS=1 "$RUNNER_TEMP/optical"
+
   offline:
     name: Research tests (${{ matrix.os }}, Python ${{ matrix.python }})
     runs-on: ${{ matrix.os }}

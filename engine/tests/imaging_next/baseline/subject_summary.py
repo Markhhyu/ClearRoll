@@ -1,4 +1,4 @@
-"""Recompute the additive desktop batch from anonymous scalar observations."""
+"""Recompute the paired or full desktop batch from anonymous scalar observations."""
 
 import json
 import math
@@ -8,16 +8,18 @@ from raw_checks import check
 from subject_checks import ALIASES, COLD, cache, model, non_subject, steps
 
 
-def observations(rows):
+def observations(rows, *, paired):
     """Pair before/after evidence. Fail closed on a missing or truncated operation."""
     stream = iter(rows)
 
     def read():
         row = next(stream, None)
         check(isinstance(row, dict), "missing record")
+        check(not {"failure", "stop", "interrupted"}.intersection(row), "aborted operation")
         return row
 
-    check(read() == {"scope": "additive", "model": "ISNet", "version": "1.0.0"}, "batch")
+    scope = "additive" if paired else "including refinement"
+    check(read() == {"scope": scope, "model": "ISNet", "version": "1.0.0"}, "batch")
     completed = 0
     blind = 0
     for sample in range(1, len(rows) + 1):
@@ -25,10 +27,14 @@ def observations(rows):
             break
         accepted = []
         previous = None
-        order = [(False, name) for name in steps(True)] + [(True, name) for name in COLD]
+        order = [(False, name) for name in steps(paired)] + [(True, name) for name in COLD]
         for cold, name in order:
             start = read()
-            check((start["sample"], start["cold"], start["start"]) == (sample, cold, name), "step order")
+            check(
+                (start.get("sample"), start.get("cold"), start.get("start"))
+                == (sample, cold, name),
+                "step order",
+            )
             meta = start["receipt"]
             check(
                 all(
@@ -40,29 +46,37 @@ def observations(rows):
                 "presentation",
             )
             arm = "E" if name == "redo" else ALIASES.get(name, name)[0]
-            check(meta["readback"] == {"B": 0, "S": 1, "O": 1, "E": 2, "C": 2}[arm], "layers")
+            check(
+                meta["readback"] == {"B": 0, "S": 1, "R": 1, "O": 1, "E": 2, "C": 2}[arm], "layers"
+            )
             log = meta["log"]
             check(not log["fallback"], "fallback")
-            if arm in "SCE":
+            if arm in "SCER":
                 check(model(log, cold) == "CPU", "provider")
             non_subject(name, log, previous)
             prior = 0 if cold or previous is None else previous["inference"]
+            check(log["inference"] >= prior, "inference counter")
             cache(name, cold, meta["hit"], log["inference"] - prior)
             previous = log
             inference = log["inference"]
+            diagnostic = read() if name == "R0" else None
             result = read()
             if "blind" in result:
                 check(
                     not cold
-                    and arm == "S"
+                    and name in ("S0", "S1", "S2")
                     and result["blind"] == sample
-                    and (result["peak"] < 256 or not 0.02 <= result["nz"] / result["pixels"] <= 0.85),
+                    and (
+                        result["peak"] < 256 or not 0.02 <= result["nz"] / result["pixels"] <= 0.85
+                    ),
                     "blind",
                 )
                 blind += 1
                 break
             check(
-                (result["sample"], result["cold"], result["step"]) == (sample, cold, name), "result order"
+                (result.get("sample"), result.get("cold"), result.get("step"))
+                == (sample, cold, name),
+                "result order",
             )
             check(
                 result["version"] > 0
@@ -74,31 +88,49 @@ def observations(rows):
                 and result["inference"] == inference,
                 "trace",
             )
-            if arm in "SCE":
+            if arm in "SCER":
                 check(result["provider"] == "CPU", "model")
             else:
-                check("provider" not in result and "mask" not in result, "unexpected subject receipt")
-            if name[0] in "SC":
+                check(
+                    "provider" not in result and "mask" not in result, "unexpected subject receipt"
+                )
+            if name[0] in "SCR":
                 mask = result["mask"]
                 check(0 < mask["area"] < 1 and 0.001 < mask["asymmetric"] <= 1, "coverage")
+            if name == "R0":
+                change = result["refinement"]
+                check(4 <= change["peak"] <= 255 and change["n"] >= 64, "refinement")
+                check(
+                    diagnostic == {k: result[k] for k in ("refinement", "display", "tiff")}
+                    and all("failure" not in result[k] for k in ("display", "tiff")),
+                    "refinement diagnostic",
+                )
+            if name == "reset":
+                check("mask" not in result, "unexpected reset preview")
             accepted.append(result)
         else:
             completed += 1
             yield accepted
     check(
-        completed == 4 and read() == {"completed": [2, 2], "blind": blind} and next(stream, None) is None,
+        completed == 4
+        and read() == {"completed": [2, 2], "blind": blind}
+        and next(stream, None) is None,
         "incomplete",
     )
 
 
-def surface(group, key):
+def surface(group, key, *, paired):
     warm = {r["step"]: r[key] for r in group if not r["cold"]}
     same = [
         r[key]
         for r in group
         if r["cold"] or r["step"].endswith("3") or (r["step"] in ALIASES and r["step"] != "edit")
     ]
-    check(len(same) == 21 and all(row == {"maximum": 0, "unequal": 0} for row in same), "exact")
+    check(
+        len(same) == (21 if paired else 22)
+        and all(row == {"maximum": 0, "unequal": 0} for row in same),
+        "exact",
+    )
     means = warm["B1"]["means"] + warm["B2"]["means"]
     check(len(means) == 3 and all(math.isfinite(v) and v > 64 for v in means), "blank")
     subjects = [warm[f"S{i}"] for i in range(3)]
@@ -109,8 +141,12 @@ def surface(group, key):
         subjects[2]["pen"],
         warm["edit"],
     ]
+    if not paired:
+        pens.append(warm["R0"])
     signals = subjects + pens + [c[k] for c in combos for k in ("subject", "total")]
-    check(all(256 <= s["peak"] <= 65535 and 64 <= s["nz"] <= s["pixels"] for s in signals), "response")
+    check(
+        all(256 <= s["peak"] <= 65535 and 64 <= s["nz"] <= s["pixels"] for s in signals), "response"
+    )
     check(all(p["far"] == 0 and 0 <= p["d"] <= 0.08 for p in pens), "stroke")
     check(all(0.02 <= s["nz"] / s["pixels"] <= 0.85 for s in subjects), "subject")
     _, flip, pan = subjects
@@ -134,22 +170,28 @@ def surface(group, key):
     }
 
 
-def summarize(rows):
+def summarize(rows, *, paired=True):
     results = []
-    for group in observations(rows):
+    for group in observations(rows, paired=paired):
         results.append(
             {
                 "steps": len(group),
                 "dropped": sum(row["stale"] for row in group),
-                "display": surface(group, "display"),
-                "tiff": surface(group, "tiff"),
+                "display": surface(group, "display", paired=paired),
+                "tiff": surface(group, "tiff", paired=paired),
             }
         )
     return results
 
 
 if __name__ == "__main__":
-    data = Path(__file__).with_name("subject_observations.jsonl")
-    print(
-        json.dumps(summarize([json.loads(line) for line in data.read_text(encoding="utf8").splitlines()]))
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--full", action="store_true", help="require R0, its diagnostic and reset")
+    full = parser.parse_args().full
+    data = Path(__file__).with_name(
+        "subject_refined.jsonl" if full else "subject_observations.jsonl"
     )
+    rows = [json.loads(line) for line in data.read_text(encoding="utf8").splitlines()]
+    print(json.dumps(summarize(rows, paired=not full)))
