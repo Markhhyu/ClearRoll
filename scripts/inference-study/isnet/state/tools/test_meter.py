@@ -224,11 +224,28 @@ class TestMeterGrouping(unittest.TestCase):
 class TestMeterLive(unittest.TestCase):
     def test_short_interval_and_closed_behavior(self):
         with meter.Meter() as live:
-            first = live.sample()
+            # Deterministic clock: 0.01 s after the priming collect, so the
+            # first sample is short-interval regardless of scheduler latency.
+            with mock.patch.object(
+                meter.time,
+                "monotonic",
+                return_value=live._pdh.last_collect + 0.01,
+            ):
+                first = live.sample()
             self.assertFalse(first["processor"]["available"])
             self.assertFalse(first["energy"]["available"])
             self.assertIsNone(first["energy"]["powerMilliwatts"])
-            time.sleep(0.15)
+            self.assertIn("sample interval below", first["energy"]["error"])
+            # Wait on the real interval instead of assuming sleep duration.
+            deadline = time.monotonic() + 5.0
+            while (
+                live._pdh.elapsed_since_collect() < meter.MIN_COLLECT_INTERVAL_S
+                and time.monotonic() < deadline
+            ):
+                time.sleep(0.01)
+            self.assertGreaterEqual(
+                live._pdh.elapsed_since_collect(), meter.MIN_COLLECT_INTERVAL_S
+            )
             second = live.sample()
         closed = live.sample()
         self.assertFalse(closed["processor"]["available"])
@@ -238,13 +255,40 @@ class TestMeterLive(unittest.TestCase):
         self.assertEqual(second["schema"], meter.SCHEMA)
         for key in ("processor", "thermal", "energy", "powerScheme"):
             self.assertIn(key, second)
+        self.assertTrue(second["processor"]["available"])
+        self.assertTrue(second["thermal"]["available"])
+        self.assertTrue(second["energy"]["available"])
+        self.assertTrue(second["powerScheme"]["available"])
         processor = second["processor"]
-        if processor["classes"]:
-            total = sum(
-                block["logicalProcessorCount"]
-                for block in processor["classes"].values()
+        self.assertTrue(processor["classes"])
+        cores = [
+            core
+            for block in processor["classes"].values()
+            for core in block["cores"]
+        ]
+        self.assertGreaterEqual(len(cores), 1)
+        self.assertTrue(any(core["percentProcessorTime"] is not None for core in cores))
+        self.assertTrue(any(core["actualFrequencyMhz"] is not None for core in cores))
+        self.assertTrue(any(core["percentPerformanceLimit"] is not None for core in cores))
+        self.assertTrue(second["thermal"]["zones"])
+        self.assertTrue(
+            any(
+                zone["highPrecisionTemperatureRaw"] is not None
+                for zone in second["thermal"]["zones"]
             )
-            self.assertGreaterEqual(total, 1)
+        )
+        self.assertIsInstance(second["energy"]["powerMilliwatts"], (int, float))
+        self.assertGreaterEqual(second["energy"]["powerMilliwatts"], 0.0)
+        self.assertIn(
+            second["powerScheme"]["category"],
+            (
+                "balanced",
+                "high_performance",
+                "power_saver",
+                "ultimate_performance",
+                "custom",
+            ),
+        )
         dumped = json.dumps(second, allow_nan=False)
         self.assertIsNone(re.search(r"[A-Za-z]:[\\/]", dumped))
         self.assertNotIn("\\\\", dumped)
