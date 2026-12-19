@@ -76,7 +76,7 @@ python -B scripts/inference-study/isnet/decay/diagnostics/observe.py --disable-e
 #### 亲和性、优先级与 QoS
 
 - 亲和性来自 `GetProcessAffinityMask`，记录进程/系统掩码与位数；该 API 只覆盖处理器组 0，多处理器组时需注意范围，已在字段 `scope` 标注。
-- 优先级来自 `GetPriorityClass`，记录数值、十六进制和名称，未知值 `recognized=false`。
+- 优先级来自 `GetPriorityClass`，记录数值、十六进制和名称，未知值 `recognized=false`。自测由假子进程独立调用 `GetPriorityClass` 自读，与外部采样值/十六进制/名称映射（含 `recognized`）相符才通过，不假设 runner 的优先级为 `normal`。
 - QoS/节流来自 `GetProcessInformation(ProcessPowerThrottling=4)`：记录 `version`、`controlMask`、`stateMask`、各控制位/状态位解释和 `executionSpeed`（`systemManaged` / `enabled` / `disabled`）。这是读操作，默认不写。
 
 #### 有效频率计数或代理
@@ -136,20 +136,20 @@ python -B scripts/inference-study/isnet/decay/diagnostics/cpu_control.py `
 python -B scripts/inference-study/isnet/decay/diagnostics/selftest.py --work <fresh-external-dir>
 ```
 
-`--work` 必须是仓库外且不存在的目录（脚本拒绝仓库内路径与已存在目录）。自测在自身进程中建立带 `ActiveProcessLimit=16` 标记的 `KILL_ON_JOB_CLOSE` Job，验证 `observe.py` 与 `cpu_control.py` 在嵌套 Job 下能于建内层 Job 前读到继承 Job 限额。所有日志、假探针、输出都在 `--work` 下，不写仓库、不编译、不加载真实权重/DLL；假探针只 sleep 1.1 秒或立即退出；CPU 对照只跑 1.15 s×1（用于验证 1 秒分桶跨越）与 0.1 s×2 的极短合成负载。运行结束写 `--work/selftest-summary.json`。
+`--work` 必须是仓库外且不存在的目录（脚本拒绝仓库内路径与已存在目录）。自测在自身进程中建立带 `ActiveProcessLimit=16` 标记的 `KILL_ON_JOB_CLOSE` Job，验证 `observe.py` 与 `cpu_control.py` 在嵌套 Job 下能于建内层 Job 前读到继承 Job 限额。所有日志、假探针、输出都在 `--work` 下，不写仓库、不编译、不加载真实权重/DLL；假探针只 sleep 1.1 秒或立即退出；CPU 对照只跑 1.15 s×1（用于验证 1 秒分桶跨越）与 0.1 s×min(2, 逻辑CPU) 的极短合成负载。运行结束写 `--work/selftest-summary.json`。
 
 覆盖：
 
 - T01 静态契约：仅标准库导入、无禁止依赖、无 breakaway 标志、开关与输出名存在、class 15 查询与 PDH 英文计数存在、两个工具的高位 LimitFlags 映射与未知位保留（含 0x80000=IO_RATE_CONTROL）；
-- T02 默认 `observe.py`：环境隔离/清除、`launch.json` 六列行与字段、`env.json` 各区块、建内层 Job 前继承 Job 限额标记、子进程 Job 成员、匿名化（无路径/用户名/可执行名/原始 PID 字段）、周期代理按分母/实测快照/周期增量验证（零分母必须 `null`，正分母按实测复算；不要求速率为正或特定时延）、单次采样行速率契约、PDH `effectiveFrequency` 结构/可用性/未知标注（不设正数或时延门槛）、独立 class 15 CPU rate（继承/内层 Job 均查询且为 disabled）、AC/内存/后台负载、温度/功耗未知标注、默认不写 QoS 且子进程自读 QoS 不变；
+- T02 默认 `observe.py`：环境隔离/清除、`launch.json` 六列行与字段、`env.json` 各区块、建内层 Job 前继承 Job 限额标记、子进程 Job 成员、匿名化（无路径/用户名/可执行名/原始 PID 字段）、优先级由假子进程独立 `GetPriorityClass` 自读并与外部采样 value/hex/name/recognized 映射一致（不假设 `normal`）、周期代理按分母/实测快照/周期增量验证（零分母必须 `null`，正分母按实测复算；不要求速率为正或特定时延）、单次采样行速率契约、PDH `effectiveFrequency` 结构/可用性/未知标注（不设正数或时延门槛，CI 无计数时要求明确 `available=false`+原因）、独立 class 15 CPU rate（继承/内层 Job 均查询且为 disabled）、AC/内存/后台负载（无电池时仍校验 AC 原始值或明确不可用原因）、频率代理不可用时校验错误标注、温度/功耗未知标注、默认不写 QoS 且子进程自读 QoS 不变；
 - T03 臂映射与边界：`A24=24`、`B=12`、`A` 保留继承线程与 `basic`、清除变量与替身目录、快速退出子进程、7 参数拒绝；
 - T04 非法 `CLEARROLL_ORT_OPT_LEVEL` 在启动前拒绝且不写 `launch.json`（`effectiveFrequency` 明确标未知+原因）；probe 非零退出写 `launch.json`/`env.json` 并记录；
 - T05 缩短预算测试（仅在隔离 helper 中把模块级 `BUDGET_MS` 设为 1200 ms，不改生产默认）且传入 `--disable-execution-speed`：超限抛 `process budget exceeded`、写 `launch.json`/`env.json`、子进程确实被终止且未完成，并验证**活体恢复**路径（`restoreMode=live`、`stateBeforeRestore` 仍为 `controlMask=1,stateMask=0`、恢复后匹配原始状态），或如实记录 OS 拒绝；
 - T06 与 `launch.py` 直接对照：`launch.json` 字段顺序/类型/六列采样行、环境变量结果、快速退出边界；
 - T07 开关：本机实际关闭-读回-恢复可逆闭环与子进程自读 `controlMask=1,stateMask=0`；自然退出路径验证 `restoreMode=post_exit`、退出后状态已清除（`stateBeforeRestore=0/0`、`exitClearedStateObserved=true`）、`matchesBefore=true`；并验证默认不写、Job 成员未确认拒绝、前置状态不可读拒绝、OS 拒绝写入、无效句柄写入失败均被记录；
-- T08 `cpu_control.py`：1.15 s 单工作进程完成、约 1 秒分桶（不依赖 runner 性能的累计/增量/分母契约校验，含完整桶与可能的部分桶）、双工作进程完成、Job 成员与自包含、有界时长/参数与父目录校验、已存在目录拒绝、报告区块（`cycleProxy` 按分母/实测复算、PDH `effectiveFrequency` 不设正数或时延门槛、class 15 CPU rate）；直接 `--worker` 负例（超 240 s、NaN、越界索引、既存哨兵不改写、目录目标、缺失父目录）全部在工作前拒绝且未创建/改写目标（不设耗时阈值）；
+- T08 `cpu_control.py`：1.15 s 单工作进程完成、约 1 秒分桶（不依赖 runner 性能的累计/增量/分母契约校验，含完整桶与可能的部分桶）、短时多工作进程完成（工作数取 `min(2, 逻辑CPU)`，适配不同 CPU 数）、Job 成员与自包含、有界时长/参数与父目录校验、已存在目录拒绝、报告区块（`cycleProxy` 按分母/实测复算、PDH `effectiveFrequency` 不设正数或时延门槛、class 15 CPU rate）；直接 `--worker` 负例（超 240 s、NaN、越界索引、既存哨兵不改写、目录目标、缺失父目录）全部在工作前拒绝且未创建/改写目标（不设耗时阈值）；
 - T09 合成反例：独立未分配 Job 上 fresh=disabled，class 15 分别设置 50% 硬上限、权重 5、min-max 20..80% 后两个工具均正确读回，`LimitFlags` 保持 0 且 `limits` 无 cap 推断字段；无效句柄查询标记 `available=false`+错误；
-- T10 确定性正反变异：不依赖运行时延/性能，纯构造零分母与正分母夹具，验证合法零分母（`cyclesPerCpuSecond=null`）与合法正分母（按实测 `delta`/原始 CPU 时间增量复算）通过；变异零分母填速率、正分母置空/偏移/翻倍、`cpuDeltaMs` 与原始快照不符、`delta` 与起止不符、负分母/负增量、采样行与 CPU 对照汇总/分桶的同类错误均被拒绝；
+- T10 确定性正反变异：不依赖运行时延/性能，纯构造零分母与正分母夹具，验证合法零分母（`cyclesPerCpuSecond=null`）与合法正分母（按实测 `delta`/原始 CPU 时间增量复算）通过；变异零分母填速率、正分母置空/偏移/翻倍、`cpuDeltaMs` 与原始快照不符、`delta` 与起止不符、负分母/负增量、采样行与 CPU 对照汇总/分桶的同类错误均被拒绝；优先级部分验证 `normal`/非 `normal`（`below_normal`、`high`）及未知值正例通过，假子进程自读失败、内外数值/十六进制不一致、名称或 `recognized` 与映射不符、缺失值等负例均被拒绝；
 - T11 仓库干净（诊断目录无多余文件/`__pycache__`、README 不含本地任务分配或证据根路径）与自测进程 QoS 不变。
 
 ## 4. 限制与复核要点

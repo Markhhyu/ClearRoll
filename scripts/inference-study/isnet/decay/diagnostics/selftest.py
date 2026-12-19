@@ -63,6 +63,21 @@ def self_qos():
     except Exception as exc:
         return {"ok": False, "error": type(exc).__name__}
 
+def self_priority():
+    try:
+        k = c.WinDLL("kernel32", use_last_error=True)
+        k.GetCurrentProcess.restype = c.c_void_p
+        fn = k.GetPriorityClass
+        fn.argtypes = [c.c_void_p]
+        fn.restype = c.c_uint32
+        c.set_last_error(0)
+        value = int(fn(c.c_void_p(k.GetCurrentProcess())))
+        if value == 0:
+            return {"ok": False, "error": "WinError %d" % c.get_last_error()}
+        return {"ok": True, "value": value, "hex": "0x%x" % value}
+    except Exception as exc:
+        return {"ok": False, "error": type(exc).__name__}
+
 keys = ("CLEARROLL_ORT_EP", "CLEARROLL_ORT_THREADS", "SPEKTRALAB_ORT_THREADS",
         "CLEARROLL_ORT_OPT_LEVEL", "CLEARROLL_TEST_DATA_DIR", "APPDATA",
         "LOCALAPPDATA", "WEBVIEW2_USER_DATA_FOLDER", "TEMP", "TMP",
@@ -76,6 +91,7 @@ report = {
              ("CLEARROLL_TEST_DATA_DIR", "APPDATA", "LOCALAPPDATA",
               "WEBVIEW2_USER_DATA_FOLDER", "TEMP", "TMP")},
     "qosStart": self_qos(),
+    "priorityStart": self_priority(),
     "pid": os.getpid(),
 }
 if mode == "hang":
@@ -527,6 +543,44 @@ def validate_worker_buckets(result, context="worker"):
     return buckets
 
 
+PRIORITY_CLASS_NAMES = {
+    0x40: "idle",
+    0x4000: "below_normal",
+    0x20: "normal",
+    0x8000: "above_normal",
+    0x80: "high",
+    0x100: "realtime",
+}
+
+
+def validate_priority_consistency(external, self_read, context="priority"):
+    """External sampled priority value/name must match child self-read and mapping."""
+    checked(isinstance(external, dict), f"{context}: external priority snapshot missing")
+    checked(isinstance(self_read, dict) and self_read.get("ok") is True,
+            f"{context}: fake child GetPriorityClass self-read failed: {self_read}")
+    self_value = self_read.get("value")
+    checked(isinstance(self_value, int) and not isinstance(self_value, bool)
+            and self_value > 0, f"{context}: child self-read value invalid: {self_value!r}")
+    if "hex" in self_read:
+        checked(self_read["hex"] == f"0x{self_value:x}",
+                f"{context}: child self-read hex invalid: {self_read.get('hex')!r}")
+    value = external.get("value")
+    checked(isinstance(value, int) and not isinstance(value, bool) and value > 0,
+            f"{context}: external priority value invalid: {value!r}")
+    checked(value == self_value,
+            f"{context}: external value 0x{value:x} != child self-read 0x{self_value:x}")
+    checked(external.get("hex") == f"0x{value:x}",
+            f"{context}: external hex {external.get('hex')!r} != 0x{value:x}")
+    expected_name = PRIORITY_CLASS_NAMES.get(value)
+    checked(external.get("name") == expected_name,
+            f"{context}: external name {external.get('name')!r} != mapping {expected_name!r} "
+            f"for 0x{value:x}")
+    checked(external.get("recognized") is (expected_name is not None),
+            f"{context}: external recognized flag {external.get('recognized')!r} mismatches "
+            f"mapping for 0x{value:x}")
+    return f"0x{value:x}/{expected_name}"
+
+
 def t_static(ctx):
     for path in (OBSERVE, CPU_CONTROL, Path(__file__)):
         checked(path.is_file(), f"missing {path.name}")
@@ -686,7 +740,8 @@ def t_observe_default(ctx):
             "child QoS not read")
     checked(child["start"]["powerThrottling"]["executionSpeed"] == "systemManaged",
             "child default QoS not systemManaged")
-    checked(child["start"].get("priorityClass", {}).get("name") == "normal", "priority not normal")
+    priority_detail = validate_priority_consistency(
+        child["start"].get("priorityClass"), fake.get("priorityStart"), "observe-default priority")
     checked(child["start"].get("affinity", {}).get("processorCount", 0) > 0, "affinity missing")
     checked(child["start"].get("memory", {}).get("peakWorkingSetBytes", 0) > 0, "memory missing")
     checked(child["end"].get("available") is True, "child end snapshot unavailable")
@@ -736,14 +791,23 @@ def t_observe_default(ctx):
     checked(fake["qosEnd"]["ok"] is True and fake["qosEnd"]["controlMask"] == 0
             and fake["qosEnd"]["stateMask"] == 0, f"fake QoS modified by default: {fake['qosEnd']}")
     power = env["power"]
-    checked(power["start"].get("available") is True, "power start unavailable")
-    checked(power["start"]["acLineStatusRaw"] in (0, 1, 255), "AC raw invalid")
+    power_start = power["start"]
+    if power_start.get("available") is True:
+        checked(power_start.get("acLineStatusRaw") in (0, 1, 255), "AC raw invalid")
+    else:
+        checked(power_start.get("available") is False and bool(power_start.get("error")),
+                f"power start must be valid or marked unavailable with error: {power_start}")
     checked(power["temperature"]["available"] is False and power["temperature"]["reason"],
             "temperature must be marked unavailable with reason")
     checked(power["packagePower"]["available"] is False and power["packagePower"]["reason"],
             "package power must be marked unavailable with reason")
-    checked(power["frequencyLimitProxy"]["start"].get("available") in (True, False),
-            "frequency proxy availability missing")
+    freq_start = power["frequencyLimitProxy"]["start"]
+    if freq_start.get("available") is True:
+        checked(isinstance(freq_start.get("avgCurrentMhz"), (int, float)),
+                "frequency proxy available without MHz values")
+    else:
+        checked(freq_start.get("available") is False and bool(freq_start.get("error")),
+                f"frequency proxy must be valid or marked unavailable with error: {freq_start}")
     checked(env["systemMemory"]["start"].get("available") is True, "system memory unavailable")
     bg = env["backgroundLoad"]
     checked(bg["sampleCount"] == len(launch["samples"]) and bg["columns"][0] == "ms",
@@ -764,7 +828,7 @@ def t_observe_default(ctx):
                 if effective["available"] else "pdh=marked-unknown")
     return (f"samples={len(launch['samples'])} chain={chain['entryCount']} "
             f"cycles={'on ' + cycle_detail if cycles['available'] else 'marked-unknown'} {pdh_text} "
-            f"cpuRate=class15-disabled inheritedFlags={limits['limitFlagsHex']}")
+            f"priority={priority_detail} cpuRate=class15-disabled inheritedFlags={limits['limitFlagsHex']}")
 
 
 def t_arms_and_fast(ctx):
@@ -1128,16 +1192,19 @@ def t_cpu_control(ctx):
             and bool(report["power"]["temperature"]["reason"]), "cpu control temp marking")
     for name in ("cpu_control.json", "worker-0.json", "worker-0.log"):
         checked((out / name).exists(), f"missing {name}")
-    # Multi-worker short run.
+    # Short multi-worker run, capped by runner logical CPU count.
+    short_workers = min(2, max(1, os.cpu_count() or 1))
     out2 = ctx.work / "cpu-two"
     rc, log = ctx.run_logged(
         "cpu-control-two",
-        [ctx.py, "-B", str(CPU_CONTROL), "--out", str(out2), "--seconds", "0.1", "--workers", "2"],
+        [ctx.py, "-B", str(CPU_CONTROL), "--out", str(out2), "--seconds", "0.1",
+         "--workers", str(short_workers)],
         env=ctx.clean_env(), timeout=30)
-    checked(rc == 0, f"cpu 2 workers rc={rc} {ctx.log_tail(log)}")
+    checked(rc == 0, f"cpu {short_workers} workers rc={rc} {ctx.log_tail(log)}")
     report2 = read_json(out2 / "cpu_control.json")
-    checked(report2["status"] == "ok" and report2["aggregate"]["completedWorkers"] == 2,
-            "2-worker completion")
+    checked(report2["status"] == "ok"
+            and report2["aggregate"]["completedWorkers"] == short_workers,
+            f"{short_workers}-worker completion")
     checked(all(w["innerJobMember"] is True and w["exitCode"] == 0 for w in report2["workers"]),
             "2-worker Job membership")
     checked("cycleProxy" in report2 and "effectiveFrequency" in report2,
@@ -1146,7 +1213,8 @@ def t_cpu_control(ctx):
     for w in report2["workers"]:
         validate_worker_buckets(w["result"], f"cpu-control-two worker {w['index']}")
     total_iter = sum(w["result"]["iterations"] for w in report2["workers"])
-    checked(report2["aggregate"]["totalIterations"] == total_iter, "2-worker aggregate")
+    checked(report2["aggregate"]["totalIterations"] == total_iter,
+            f"{short_workers}-worker aggregate")
     # Parent argument validation and fresh-directory refusal.
     bad_out = ctx.work / "cpu-bad-seconds"
     rc, log = ctx.run_logged(
@@ -1205,7 +1273,8 @@ def t_cpu_control(ctx):
     checked(target_dir.is_dir() and not any(target_dir.iterdir()),
             "directory target was modified")
     checked(not (ctx.work / "worker-missing").exists(), "missing parent was created")
-    return (f"1x1.15s ok buckets={len(buckets)} {proxy_detail} {pdh_note}; 2x0.1s ok; "
+    return (f"1x1.15s ok buckets={len(buckets)} {proxy_detail} {pdh_note}; "
+            f"{short_workers}x0.1s ok; "
             f"{len(worker_cases)} direct-worker negatives rejected before work")
 
 
@@ -1460,8 +1529,38 @@ def t_cycle_contract_mutations(ctx):
     ):
         expect_invalid(lambda b=buckets: validate_worker_buckets(
             {**bucket_pos, "buckets": b, "bucketCount": len(b)}), label)
-    return (f"deterministic fixtures: zero/positive denominators accepted; "
-            f"{rejected} invalid mutations rejected")
+    # Priority self-read consistency: deterministic non-normal positives and bad readbacks.
+    rejected_before_priority = rejected
+    for value, name in ((0x20, "normal"), (0x4000, "below_normal"), (0x80, "high")):
+        external = {"value": value, "hex": f"0x{value:x}", "name": name, "recognized": True}
+        self_read = {"ok": True, "value": value, "hex": f"0x{value:x}"}
+        validate_priority_consistency(external, self_read, f"priority-positive-{name}")
+    validate_priority_consistency(
+        {"value": 0x1234, "hex": "0x1234", "name": None, "recognized": False},
+        {"ok": True, "value": 0x1234, "hex": "0x1234"}, "priority-positive-unknown")
+    base_external = {"value": 0x4000, "hex": "0x4000", "name": "below_normal",
+                     "recognized": True}
+    base_self = {"ok": True, "value": 0x4000, "hex": "0x4000"}
+    for label, external, self_read in (
+        ("priority self-read failed", base_external,
+         {"ok": False, "error": "WinError 5"}),
+        ("priority self-read value mismatch", base_external,
+         {"ok": True, "value": 0x20, "hex": "0x20"}),
+        ("priority self-read hex mismatch", base_external,
+         {"ok": True, "value": 0x4000, "hex": "0x20"}),
+        ("priority external name mismatch", {**base_external, "name": "normal"}, base_self),
+        ("priority external hex mismatch", {**base_external, "hex": "0x20"}, base_self),
+        ("priority external recognized false for known",
+         {**base_external, "recognized": False}, base_self),
+        ("priority external value zero", {**base_external, "value": 0}, base_self),
+        ("priority external missing", None, base_self),
+    ):
+        expect_invalid(
+            lambda e=external, s=self_read: validate_priority_consistency(e, s),
+            label)
+    priority_rejected = rejected - rejected_before_priority
+    return (f"deterministic fixtures: zero/positive denominators and non-normal priority accepted; "
+            f"{rejected} invalid mutations rejected (priority={priority_rejected})")
 
 
 def t_clean_and_qos(ctx, qos_before):
@@ -1513,7 +1612,7 @@ def main(argv=None):
         ("T07 ExecutionSpeed switch and refusals", lambda: t_switch_and_refusals(ctx)),
         ("T08 bounded non-ORT CPU control", lambda: t_cpu_control(ctx)),
         ("T09 synthetic Job limit/CPU-rate separation", lambda: t_cpu_rate_synthetic(ctx)),
-        ("T10 deterministic cycle/bucket contract mutations", lambda: t_cycle_contract_mutations(ctx)),
+        ("T10 deterministic cycle/bucket/priority contract mutations", lambda: t_cycle_contract_mutations(ctx)),
         ("T11 repo cleanliness and launcher QoS", lambda: t_clean_and_qos(ctx, qos_before)),
     ]
     for name, fn in checks:
