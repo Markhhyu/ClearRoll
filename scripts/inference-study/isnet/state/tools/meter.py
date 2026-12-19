@@ -118,7 +118,10 @@ def _load_observe() -> Any:
 def _safe_float(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    number = float(value)
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
     return number if math.isfinite(number) else None
 
 
@@ -288,6 +291,10 @@ class _PdhQuery:
         count = c.c_uint32(0)
         try:
             for _ in range(4):
+                # A retry after PDH_MORE_DATA must query the required size
+                # again with a null buffer and zeroed size/count.
+                size.value = 0
+                count.value = 0
                 status = int(
                     self._get_array(
                         counter,
