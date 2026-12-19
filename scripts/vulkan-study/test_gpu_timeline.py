@@ -59,6 +59,25 @@ class Controls(unittest.TestCase):
         with self.assertRaisesRegex(Reject, "pipeline source drift"):
             gpu_nodes.annotate(path.name, mutated)
 
+    def test_subject_packing_stays_in_view_scope(self):
+        path = gpu_nodes.PIPELINE / "view_process.cpp"
+        view = gpu_nodes.sources()[path]
+        markers = (
+            'cr_study::Scope trace_view("view");',
+            "pack_local_layers(req.local_layers, working_linear)",
+            '"spk_view_local_linear"',
+            "result.local_ms=ms(local_started);",
+            'cr_study::stage = "pack";',
+            "result.pack_ms += ms(pack_started);",
+        )
+        offsets = [view.index(marker) for marker in markers]
+        self.assertEqual(offsets, sorted(offsets))
+        source = (gpu_nodes.ROOT / path).read_text(encoding="utf8")
+        mutated = source.replace("l.refinements", "{}", 1)
+        self.assertNotEqual(source, mutated)
+        with self.assertRaisesRegex(Reject, "pipeline source drift"):
+            gpu_nodes.annotate(path.name, mutated)
+
     def test_union_does_not_count_overlap_twice(self):
         self.assertEqual(timeline.union([(3, 8), (1, 4), (2, 3), (10, 16), (16, 16)]), 13)
         with self.assertRaises(Reject):

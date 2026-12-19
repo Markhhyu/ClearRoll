@@ -14,7 +14,8 @@ PIPELINE = Path("engine/src/pipeline")
 PINS = {
     # 881e9ab: PV2 map geometry is checked before the film/print miss path.
     "engine.cpp": "3ff5cf7f5d1f70e7e01e86d381d0e32185a757a2a377e312b66f05f3f3469090",
-    "view_process.cpp": "f9d4d690e7f232a02dd73ecab5dca8923299a66a91096ba9f0adadab26fbb78f",
+    # 26a26b6: PV2 stroke packing changed, process() and both scope anchors are unchanged.
+    "view_process.cpp": "2fb6782052a5c1a0bb5f3699e11fe5c8fe2ef32b29f33003e01ac0f81888970f",
 }
 # No device operations. The scope belongs to the recording thread, so
 # submissions crossing a host boundary keep the original dispatch labels.
