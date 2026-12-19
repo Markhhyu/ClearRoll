@@ -126,7 +126,7 @@ def run_arm_b(build, work, ort, model, scenes, base_photo, stop):
         require(h.classify_slot_outcome(1, mark) == "same_image_prediction_cache_hit",
                 "b-prediction-cache")
         require(len(h.events_named("run_begin")) == 1, "b-no-run-on-pred-hit")
-        require(len(list(h.cache_dir.glob("*.crsp"))) >= 1, "b-cache-file-missing")
+        require(len(list(h.cache_dir.rglob("*.crsp"))) >= 1, "b-cache-file-missing")
 
         # 4. Different slot with distinct input: real Run, same resident session.
         mark = h.event_mark()

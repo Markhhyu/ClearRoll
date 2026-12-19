@@ -55,7 +55,7 @@ node scripts/inference-study/isnet/lifecycle/native/build.mjs $work/host-clean -
 - The build script creates only the fresh single-layer output directory
   (refusing an existing target or a parent inside the repository).
 - It generates the instrumented copies under `<out>/src/engine/` (11 files,
-  52 anchored patches at baseline `d109058`, including the generated
+  54 anchored patches at baseline `d109058`, including the generated
   `engine/src/gpu/vulkan_gpu.cpp` physical-device LUID record; any mismatch
   aborts before compiling), writes `<out>/build-manifest.json` and builds
   `<out>/build/engine/host/clearroll-host.exe` and
@@ -266,8 +266,9 @@ a synthetic base PNG.  Its phases are sequential fresh hosts:
    90 s, `configure_ai_runtime(idle_timeout_secs=120)` readback, explicit
    `ai_unload` then rebuild with a new session generation, invalid/missing
    slot rejection without session poisoning and subsequent valid Run, DXGI
-   memory events with positive local budget, provider log checks and full
-   event verification after close.
+   memory events with positive local budget and `luidMatch:true`, observed
+   `mem_stage("S1")`, provider log checks and full event verification after
+   close.
 2. Quality phase (`quality=True`): production source/probability/pre-morph
    mask/SDF export in the private cwd, read back through #359 `quality.read`,
    with ellipse fallback recorded false.
