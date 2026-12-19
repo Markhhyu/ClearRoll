@@ -8,6 +8,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 
@@ -44,6 +45,13 @@ void packing_limits() {
     s.refinements.back().points.push_back({0., 0.});
     require(rejected(), "too many points");
     s.refinements.back().points.pop_back();
+    auto& stroke = s.refinements.back();
+    stroke.points.back().second = std::numeric_limits<double>::quiet_NaN();
+    require(rejected(), "nonfinite point");
+    stroke.points.back().second = .5;
+    stroke.radius = std::numeric_limits<double>::infinity();
+    require(rejected(), "nonfinite radius");
+    stroke.radius = .04;
     s.refinements.emplace_back();
     require(rejected(), "too many strokes");
 }

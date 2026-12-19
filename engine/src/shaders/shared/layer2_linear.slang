@@ -529,6 +529,8 @@ float visibleShape(uint base, float2 uv, float aspect)
         const uint count = uint(masks[start]);
         record += 7 + count * 2;
         const float signedRadius = masks[start + 1];
+        if (signedRadius < 0 ? weight == 0 : weight == 1)
+            continue;
         const float radius = abs(signedRadius);
         const float2 pad = float2(radius, radius * aspect);
         const float2 lo = float2(masks[start + 3], masks[start + 4]);
@@ -537,9 +539,12 @@ float visibleShape(uint base, float2 uv, float aspect)
             continue;
 
         const float feather = masks[start + 2];
+        // Once a segment covers the pixel fully no later segment of this
+        // same stroke can increase coverage. Subsequent strokes still run.
+        const float inner = max(0.0, radius - feather);
         float2 prev = (float2(masks[start + 7], masks[start + 8]) - uv) * metric;
         float closest = dot(prev, prev);
-        for (uint j = 1; j < count; ++j)
+        for (uint j = 1; j < count && closest > inner * inner; ++j)
         {
             const uint i = start + 7 + j * 2;
             const float2 pt = (float2(masks[i], masks[i + 1]) - uv) * metric;

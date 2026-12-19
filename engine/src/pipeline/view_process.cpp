@@ -116,12 +116,17 @@ static void pack_refinements(float* dst, std::vector<float>& masks,
         constexpr size_t max_floats = (128u << 20) / sizeof(float);
         if (stroke.points.size() > 4096 || masks.size() > max_floats - 7 - 2 * stroke.points.size())
             throw std::runtime_error("view: subject stroke buffer limit");
+        if (!std::isfinite(stroke.radius) || !std::isfinite(stroke.feather) ||
+            stroke.radius < 0 || stroke.radius > 0.5 || stroke.feather < 0 || stroke.feather > 1)
+            throw std::runtime_error("view: invalid subject stroke radius or feather");
         const float radius = std::max(float(stroke.radius), 0.0005f);
         const float feather = std::max(float(stroke.feather) * radius, 1e-4f);
         const size_t pos = masks.size();
         masks.insert(masks.end(), {float(stroke.points.size()), stroke.erase ? -radius : radius,
                                    feather, 1.f, 1.f, 0.f, 0.f});
         for (auto [x, y] : stroke.points) {
+            if (!(x >= 0 && x <= 1 && y >= 0 && y <= 1))
+                throw std::runtime_error("view: invalid subject stroke point");
             masks[pos + 3] = std::min(masks[pos + 3], float(x));
             masks[pos + 4] = std::min(masks[pos + 4], float(y));
             masks[pos + 5] = std::max(masks[pos + 5], float(x));
