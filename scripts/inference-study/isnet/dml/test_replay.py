@@ -16,7 +16,8 @@ def fixture():
 class Replay(unittest.TestCase):
     def test_overlap(self):
         self.assertEqual(r.overlap_floor([(1, 3), (5, 7)], [(1, 3)], 4), 0)
-        self.assertEqual(r.overlap_floor([(0, 5), (7, 15)], [(1, 5)], 8), 2)
+        self.assertAlmostEqual(r.overlap_floor([(0, 5), (7, 15)], [(1, 5)], 8), 1.998)
+        self.assertGreater(r.overlap_floor([(0, 5)], [(1, 2), (1.999, 4)], 0), 2.99)
         with self.assertRaises(ValueError):
             r.overlap_floor([(0, 5), (4, 6)], [(1, 2)], 1)
 
@@ -29,6 +30,13 @@ class Replay(unittest.TestCase):
                 order = r.image_order(i, 4, real)
                 self.assertEqual(order, r.image_order(i + 1, 4, real))
                 self.assertEqual(order[0], "0" if i % 4 == 1 else "3" if real else "1")
+
+    def test_evidence_limits(self):
+        row = dict(fixture(), ticks=5000, local=4097, working=[600] * 5 + [665])
+        self.assertEqual(len(r.limitations(row)), 3)
+        self.assertFalse(r.regression(100, 125))
+        self.assertTrue(r.regression(100, 126))
+        self.assertTrue(r.regression(300, 351))
 
     def test_tail(self):
         self.assertEqual(r.stats(list(range(1, 39))), [38, 19.5, 37, 38])
@@ -58,6 +66,8 @@ class Replay(unittest.TestCase):
                 row["calls"] = [[10, 200, 2, 6, 220] for _ in range(6)]
             rows.append(row)
         result = r.summary(rows, False)
+        self.assertIn("missing-balanced-normal-state", result["limitations"])
+        self.assertTrue(result["diagnosticOnly"])
         self.assertEqual(result["warm"]["order"], [-50, -50])
         self.assertEqual(result["outer"]["ms"], -2100)
         self.assertEqual(result["tail"]["primary"], [-50, -50])

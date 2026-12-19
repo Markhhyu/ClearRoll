@@ -43,8 +43,10 @@ def overlap_floor(frames, windows, slack):
     for spans in (frames, windows):
         last = -1
         for a, b in spans:
-            check(0 <= a < b and last <= a)
+            check(0 <= a < b and last <= a + .001001)
             last = b
+    # Round both inferred ends inwards. The native clock is reported in ms.
+    windows = [(a + .001, b - .001) for a, b in windows if b - a > .002]
     # Piecewise linear. Slope changes only when two endpoints meet.
     shifts = {0, slack}
     for frame in frames:
@@ -125,6 +127,23 @@ def validate(row, ep, n):
     check(total <= row["outer"] + .01)
 
 
+def limitations(row):
+    out = []
+    if (row["local"] or 0) > 4096:
+        out.append("dedicated-memory")
+    if row["n"] >= 3 and row["working"][-1] - row["working"][2] > 64:
+        out.append("warm-working-set")
+    # Process-wide engine time includes setup and simultaneous engines.
+    # Treat an overrun as a reason to withhold attribution, not a kernel timer.
+    if (row["ticks"] or 0) > sum(c[1] for c in row["calls"]) + .5:
+        out.append("engine-time-exceeds-run")
+    return out
+
+
+def regression(before, after):
+    return after > 1.25 * before or (after > 1.15 * before and after - before > 50)
+
+
 def summary(rows, real):
     check(type(rows) is list and len(rows) == len(plan(real)))
     n = rows[0]["n"]
@@ -154,9 +173,25 @@ def summary(rows, real):
             peaks={k: max((r[k] for r in data if r[k] is not None), default=None)
                    for k in ("peakMiB", "systemMiB", "local", "shared", "offloadMax")})
     for name, key in (("warm", lambda r: median(c[-1] for c in r["calls"][1:])),
+                      ("coldFirst", lambda r: r["created"] + r["calls"][0][-1]),
+                      ("active", lambda r: r["created"] + sum(c[-1] for c in r["calls"])),
                       ("outer", lambda r: r["outer"]),
                       ("tail", lambda r: stats([c[-1] for c in r["calls"]])[2])):
         result[name] = paired(rows[1:-1], key)
+    issues = Counter(code for r in rows for code in limitations(r))
+    pairs = rows[1:-1]
+    if len(pairs) < 16:
+        issues["under-eight-pairs"] += 1
+    if any(r["state"] != "normal" for r in pairs):
+        issues["missing-balanced-normal-state"] += 1
+    if max(result["warm"]["order"]) >= 0:
+        issues["order-direction"] += 1
+    if max(result["warm"][seed][1] for seed in ("primary", "independentSeed")) >= -5:
+        issues["warm-interval"] += 1
+    if max(result["tail"][seed][1] for seed in ("primary", "independentSeed")) > 0:
+        issues["tail-regression"] += 1
+    result["diagnosticOnly"] = True
+    result["limitations"] = dict(issues)
     return result
 
 

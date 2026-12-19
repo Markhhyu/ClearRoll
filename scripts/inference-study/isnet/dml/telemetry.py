@@ -48,13 +48,22 @@ def exclusive(*allowed):
 
 
 def env(root):
-    clean = {k: os.environ[k] for k in ("SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "COMSPEC")
+    clean = {k: os.environ[k] for k in ("SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "COMSPEC",
+             "ProgramFiles", "ProgramFiles(x86)", "PROGRAMDATA", "ALLUSERSPROFILE",
+             "COMMONPROGRAMFILES", "COMMONPROGRAMFILES(X86)", "PROGRAMW6432",
+             "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS", "SESSIONNAME", "PATHEXT")
              if k in os.environ}
     clean["PATH"] = str(Path(os.environ["WINDIR"]) / "System32")
-    for key in ("TEMP", "TMP", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "HOME",
+    for key in ("USERPROFILE", "HOME",
                 "XDG_CACHE_HOME", "CLEARROLL_TEST_DATA_DIR", "WEBVIEW2_USER_DATA_FOLDER",
                 "__GL_SHADER_DISK_CACHE_PATH"):
         clean[key] = str(root)
+    # Preserve the profile hierarchy. Flattening these paths can stall D3D12 startup.
+    for key, suffix in (("APPDATA", "AppData/Roaming"), ("LOCALAPPDATA", "AppData/Local"),
+                        ("TEMP", "AppData/Local/Temp"), ("TMP", "AppData/Local/Temp")):
+        path = root / suffix
+        path.mkdir(parents=True, exist_ok=True)
+        clean[key] = str(path)
     return dict(clean, SPEKTRAFILM_VULKAN_PIPELINE_CACHE="off", __GL_SHADER_DISK_CACHE="0")
 
 

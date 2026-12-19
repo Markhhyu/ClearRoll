@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import subprocess
 import time
+import threading
 
 import numpy as np
 
@@ -31,7 +32,7 @@ def pins(ort):
 def adapter(r):
     dx = r["dxgi"]
     a = dx["adapters"][0]
-    check(dx["ok"] and a["index"] == 0 and not a["isSoftware"]
+    check(dx["ok"] and a["index"] == 0 and not a["isSoftware"] and a["adapterClass"] == "discrete"
           and (a["vendorId"], a["deviceId"]) != (0x1414, 0x8c)
           and not any(t in a["description"].lower() for t in ("basic render driver", "warp"))
           and a["luid"] == dx["requestedAdapterLuid"])
@@ -48,7 +49,8 @@ def identity(r, pid, ep, mode, order):
     check(r["model"]["kind"] == "isnet" and r["model"]["bytes"] == MODEL.stat().st_size)
     check(s["opened"] and s["provider"] == provider and not s["sessionFallbackOccurred"]
           and s["allowFallback"] == (ep == "auto") and s["epRequestConfig"] == ("" if ep == "auto" else ep)
-          and len(s["sessionCreates"]) == 1 and s["sessionCreates"][0]["ok"])
+          and len(s["sessionCreates"]) == 1 and s["sessionCreates"][0]["ok"] is True
+          and s["sessionCreates"][0]["provider"] == provider)
     check(s["effectiveIntraThreads"] == r["hardwareConcurrency"])
     check(not any(r["env"][k] for k in ("threadsEnvSet", "epEnvSet", "deviceEnvSet",
                                          "retouchCacheDirSet", "optLevelEnvSet")))
@@ -69,11 +71,17 @@ def identity(r, pid, ep, mode, order):
               and c["actualRunSuccessesTotal"] == i + 1 and not c["ellipseSubstituted"]
               and not c["midRunFallbackOccurred"] and not c["fallbackAttemptsDelta"])
         check(c["providerBefore"] == c["providerAfterRun"] == c["providerAfterCall"] == provider)
+        check(c["bufferReused"] is (i > 0) and c["runAttempts"] == [
+            dict(providerBefore=provider, success=True, bufferReused=i > 0)])
+        check(c["rawShape"] == [1, 1, 1024, 1024] and c["probShape"] == [1024, 1024])
     if mode in ("profile", "strict"):
         p = r["profile"]
         check(p["parseOk"] and p["totalNodes"] > 0 and not p["otherNodes"])
         if ep != "cpu":
-            check(p["dmlNodes"] and p["dmlNodeDurUs"] > 0)
+            check(p["dmlNodes"] and p["dmlNodeDurUs"] > 0 and p["dmlNodeEvents"] >= len(order))
+            check(p["dmlNodes"] >= .8 * p["totalNodes"] and
+                  p["dmlComputeNodes"] >= .9 * p["computeNodes"])
+            check(p["dmlNodeDurMs"] <= sum(c["timing"]["runSyncMs"] for c in r["calls"]) + .5)
         else:
             check(p["cpuNodes"] and not p["dmlNodes"])
 
@@ -102,6 +110,7 @@ class Study:
         self.root, self.build, self.probe, self.ort = root, build, probe, ort
         self.stop, self.end = stop, time.monotonic() + 3600
         self.monitor = telemetry.Monitor()
+        self.device = None
         self.inputs = root / "inputs"
         self.inputs.mkdir()
 
@@ -115,6 +124,7 @@ class Study:
         work = self.root / tag
         work.mkdir()
         out = work / "out"
+        out.mkdir()
         start = time.perf_counter()
         proc = subprocess.Popen([self.probe, ort or self.ort, model or MODEL,
                                  inputs or self.inputs, out, order, ep, mode],
@@ -138,6 +148,11 @@ class Study:
         report = json.loads((out / "report.json").read_bytes(), object_pairs_hook=replay.unique)
         if mode != "invalid":
             identity(report, proc.pid, ep, mode, order)
+            if ep != "cpu":
+                observed = adapter(report)
+                if self.device is None:
+                    self.device = observed
+                check(observed == self.device)
         else:
             s = report["session"]
             check(s["requestedDeviceId"] == 15 and s["provider"] == "CPU"
@@ -166,7 +181,9 @@ class Study:
         return rgb, [replay.stats(col) for col in zip(*rows)]
 
     def singles(self, photos):
+        check(self.device is not None)
         rows = {ep: [] for ep in ("auto", "cpu", "dml")}
+        failures = Counter()
         for i, photo in enumerate(photos):
             eps = list(rows)
             for ep in eps[i % 3:] + eps[:i % 3]:
@@ -175,19 +192,43 @@ class Study:
                 work.mkdir()
                 with host.Host(self.build, work, self.ort, MODEL, self.stop, ep) as h:
                     opened = h.open(photo)
-                    def local_memory():
+                    samples = []
+                    def sample():
                         g = telemetry.readings(self.monitor.query, [h.proc.pid])[h.proc.pid]
-                        readings = [x["local"] for x in g.values() if "local" in x]
-                        return sum(readings) if readings else None
-                    before = local_memory()
-                    elapsed = h.subject()
-                    after = local_memory()
+                        check(not any((v.get("ticks") or v.get("engine")) for k, v in g.items()
+                                      if k != self.device))
+                        samples.append(g.get(self.device, {}))
+                    done = threading.Event()
+                    def observe():
+                        while not done.wait(.1):
+                            sample()
+                    from concurrent.futures import ThreadPoolExecutor
+                    sample()
+                    with ThreadPoolExecutor(max_workers=1) as pool:
+                        task = pool.submit(observe)
+                        try:
+                            elapsed = h.subject()
+                        finally:
+                            done.set()
+                            task.result(timeout=5)
+                    sample()
+                    before, after = samples[0].get("local"), samples[-1].get("local")
+                    peak = max((v["local"] for v in samples if "local" in v), default=None)
+                    if ep != "cpu":
+                        check(peak and any(v.get("ticks", 0) > samples[0].get("ticks", 0)
+                                           or v.get("engine", 0) > 0 for v in samples[1:]))
+                        if before is None or after is None:
+                            failures["unknownResidual"] += 1
+                        elif after - before > 128:
+                            failures["residualAboveLimit"] += 1
+                        if peak > 4096:
+                            failures["peakAboveLimit"] += 1
                     telemetry.check_modules(h.proc, self.ort, ep != "cpu")
                 total = (time.perf_counter() - h.start) * 1000
                 rows[ep].append([opened, elapsed, total, *h.segment_times(ep),
-                                 h.peak / telemetry.MiB, before, after])
-        return {ep: [replay.stats(col) if None not in col else None for col in zip(*data)]
-                for ep, data in rows.items()}
+                                 h.peak / telemetry.MiB, before, after, peak])
+        return dict(stats={ep: [replay.stats(col) if None not in col else None for col in zip(*data)]
+                           for ep, data in rows.items()}, warnings=dict(failures))
 
     def paired(self, rgb, real):
         rows, outputs, seen = [], [], {}
@@ -211,6 +252,8 @@ class Study:
                 arrays = quality.read(out, j, dims)
                 digest = tuple(hashlib.sha256(v).digest() for v in arrays)
                 check(hashes.setdefault(digest[0], key) == key)
+                if not real:
+                    check(.05 <= (arrays[0] >= .5).mean() <= .80)
                 if seen.setdefault((ep, key), digest) != digest:
                     jitter[ep] += 1
                 values.append((key, j, dims))

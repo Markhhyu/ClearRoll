@@ -5,6 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 import time
 
@@ -12,7 +13,7 @@ import numpy as np
 from PIL import Image
 
 import host
-from replay import check, overlap_floor, stats, summary
+from replay import check, overlap_floor, regression, stats, summary
 import telemetry
 from trial import Study, MODEL, adapter, extract
 
@@ -74,7 +75,8 @@ def recovery(study):
     check(not list((study.root / "cancel").rglob("*.prob")))
     _, _, after = study.run("after", "dml", "0")
     check(digest(after) == digest(baseline))
-    return dict(rejected=answers, cpuFallbackIdentical=True, recovered=True, cancelMs=interrupted["cancelMs"])
+    return dict(preflightRejected=answers, cpuFallbackIdentical=True,
+                recovered=True, cancelMs=interrupted["cancelMs"])
 
 
 def compete(study, photo):
@@ -133,13 +135,27 @@ def compete(study, photo):
             overlap = overlap_floor(spans, windows, slack)
             if not together:
                 check(overlap == 0)
+        before, after = stats([v[2] for v in pre]), stats([v[2] for v in post])
         rows.append(dict(together=together, inference=row, vkPeak=h.peak / telemetry.MiB,
+                         regression=regression(before[1], after[1]),
                          windows=windows, slack=slack, overlapMs=overlap,
                          vkLocal=vk.get("local"), vkShared=vk.get("shared"),
-                         before=stats([v[2] for v in pre]), after=stats([v[2] for v in post]),
+                         before=before, after=after,
                          frames=[[1000 * (a - begin), 1000 * (b - begin), ms] for a, b, ms in frames],
                          blockMs=1000 * (end - begin)))
-    return rows
+    serial, concurrent = [stats([f[2] for r in rows if r["together"] == flag
+                                 for f in r["frames"]]) for flag in (False, True)]
+    return dict(rows=rows, serial=serial, concurrent=concurrent,
+                regression=regression(serial[1], concurrent[1]),
+                provenOverlap=all(r["overlapMs"] > 0 for r in rows if r["together"]))
+
+
+def save(result, target):
+    data = json.dumps(result, allow_nan=False).encode("ascii")
+    subprocess.run(["node", Path(__file__).with_name("privacy.mjs")], input=data,
+                   check=True, timeout=15)
+    with target.open("xb") as f:
+        f.write(data)
 
 
 def main():
@@ -163,6 +179,8 @@ def main():
                 check(r["session"]["strict"]["nodeCpuFallbackDisabled"])
                 result = extract(r, data)
             elif args.task == "host":
+                r, data, _ = s.run("anchor", "dml", "01", "profile")
+                extract(r, data)
                 result = dict(source=s.prepare(photos, False, False)[1], singles=s.singles(photos))
             elif args.task == "paired":
                 controls = [s.run(f"aa{i}", "cpu", "01") for i in range(2)]
@@ -174,8 +192,7 @@ def main():
                 result = compete(s, photos[0])
         finally:
             s.monitor.close()
-    with args.output.open("x", encoding="utf-8") as f:
-        json.dump(result, f, allow_nan=False)
+    save(result, args.output)
 
 
 if __name__ == "__main__":
