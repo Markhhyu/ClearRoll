@@ -2057,7 +2057,8 @@ def _public_error(exc, redactions):
 _INNER_JOB = None
 
 
-def run(exe, ort, model, inputs, output, order, mode, arm, disable_execution_speed=False):
+def run(exe, ort, model, inputs, output, order, mode, arm, disable_execution_speed=False,
+        *, on_sample=None):
     if c.sizeof(c.c_void_p) != 8:
         raise RuntimeError("requires x64 Python")
     t0 = time.perf_counter()
@@ -2184,6 +2185,8 @@ def run(exe, ort, model, inputs, output, order, mode, arm, disable_execution_spe
                             errors = telemetry["cycleSamples"]["errors"]
                             if len(errors) < 8:
                                 errors.append({"ms": ms, "error": _exc_text(exc)})
+                    if on_sample:
+                        on_sample(begin, rows, cur)
                     if ms > BUDGET_MS or cur[4] > WORKING_SET_BUDGET or log.tell() > LOG_BUDGET:
                         telemetry["budgetExceeded"] = True
                         raise RuntimeError("process budget exceeded")

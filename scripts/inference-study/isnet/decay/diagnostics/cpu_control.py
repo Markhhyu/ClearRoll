@@ -1003,6 +1003,7 @@ def worker_main(argv):
                         if end_cycles is not None and start_cycles is not None else None)
         result.update({
             "status": "ok",
+            "startPerfNs": start_perf,
             "startedAtMs": start_wall_ms,
             "endedAtMs": end_wall_ms,
             "elapsedMs": round(elapsed_ms, 3),
@@ -1237,7 +1238,7 @@ def _effective_frequency_document(telemetry):
     }
 
 
-def parent_main(argv):
+def parent_main(argv, *, on_sample=None):
     parser = argparse.ArgumentParser(
         description="Bounded non-ORT sustained CPU control (writes cpu_control.json).")
     parser.add_argument("--out", required=True, help="fresh output directory (must not exist)")
@@ -1358,6 +1359,10 @@ def parent_main(argv):
                             ])
                     except Exception as exc:
                         telemetry["pdhError"] = telemetry.get("pdhError") or _exc_text(exc)
+            if on_sample:
+                on_sample(begin, rows, cur)
+                if any(w["process"].poll() not in (None, 0) for w in workers):
+                    raise RuntimeError("worker failed during control")
             if ms > hard_wall_ms:
                 raise RuntimeError("worker overrun: hard wall bound exceeded")
             if cur[4] > WORKING_SET_BUDGET:
