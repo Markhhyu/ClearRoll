@@ -158,6 +158,6 @@ with Meter() as meter:
 python -B -m unittest discover -s scripts/inference-study/isnet/state/tools -p "test_*.py" -v
 ```
 
-- 离线用例覆盖 `classify` 的七类情形与精确边界，以及 `Meter` 的分组、缺失/无效值、热区动态枚举与匿名化、电源方案类别/变化和读取失败。
-- 本机轻量实测仅构造一次 `Meter` 做两次只读采样（约 0.15 s 间隔，无负载），核对 JSON 可序列化、结构键、无路径/GUID 泄漏与关闭后行为；不做负载或硬件探针。
+- 离线用例覆盖 `classify` 的七类情形与精确边界，以及 `Meter` 的分组、缺失/无效值、热区动态枚举与匿名化、电源方案类别/变化和读取失败；首样本短间隔跳过与采集失败降级使用独立模拟时钟/假 PDH 确定性验证，并验证 `observe` 绑定或 PDH query 不可用时的真实构造安全降级。
+- 实测仅做一次低开销只读 `Meter` 采样（无负载），按每个区块的 `available` 分别验证读回值或 `null`/错误缺失语义，不要求温区、RAPL、频率或电源方案等可选计数器一定可用；同时核对 JSON 可序列化、结构键、无路径/GUID 泄漏与关闭后行为，不做负载或硬件探针。
 - 冻结预登记真值套件可通过环境变量 `CR65F_CLASSIFIER_SPEC=<group.py路径>:classify` 载入 `group.py` 复验。

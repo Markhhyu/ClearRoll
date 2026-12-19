@@ -44,6 +44,25 @@ class TestGroupClassifier(unittest.TestCase):
             with self.subTest(sample=sample):
                 self.assertEqual(classify(sample), "uncertain")
 
+    def test_huge_integers_are_uncertain_without_overflow(self):
+        huge = 10**400
+        cases = [
+            [[500, huge]],
+            [[500, -huge]],
+            trace([180.0, 180.0, huge, 180.0, 180.0]),
+            [
+                [huge, 180.0],
+                [huge + 500, 180.0],
+                [huge + 1000, 180.0],
+                [huge + 1500, 180.0],
+                [huge + 2000, 180.0],
+            ],
+            [[0, 180.0], [500, 180.0], [1000, 180.0], [1500, 180.0], [2000, 180.0], [huge, 180.0]],
+        ]
+        for sample in cases:
+            with self.subTest(sample=sample):
+                self.assertEqual(classify(sample), "uncertain")
+
     def test_input_is_not_mutated(self):
         samples = trace([180.0, 180.0, 65.0, 180.0, 180.0, None, 180.0])
         snapshot = copy.deepcopy(samples)
