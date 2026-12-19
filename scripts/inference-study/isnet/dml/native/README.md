@@ -155,9 +155,13 @@ Shapes are explicitly repeated in each call's `maskShape`, `sdfShape`, `probShap
 ## `report.json` schema (`schema: "dml-native-probe/1"`)
 
 Privacy rule: the report and console contain **no** filesystem paths, input contents, hashes
-or raw logs. Runtime error text is reduced to short safe ASCII words plus extracted error
-codes (e.g. `runtime error (code 887A0002)`). Raw ORT profile files remain only under the
-synthetic output dir's `profile/` subdirectory and are never referenced by path in the report.
+or raw logs. External ORT/product runtime error text is **never echoed**: only fixed
+probe-authored labels are emitted (`setter failed`, `option call failed`, `config entry failed`,
+`provider append failed`, `CreateSession failed`, `session open failed`, `run failed`,
+`profiling failed`, and `session.status` is `ready (CPU)` / `ready (DirectML)` /
+`open failed`). `Redactor::apply` consumes full drive/UNC paths including embedded spaces for
+defense in depth. Raw ORT profile files remain only under the synthetic output dir's
+`profile/` subdirectory and are never referenced by path in the report.
 
 Top-level fields:
 
@@ -175,12 +179,16 @@ Top-level fields:
   (`disableMemPattern`/`executionSequential`/`appendDml`: `called`,`ok`,`error`), `strict`
   (`armed`,`nodeCpuFallbackDisabled`,`configSetAttempted`,`configSetOk`,`configSetError`,
   `configReadbackAttempted`,`configReadbackOk`,`configReadback`), `providerAttempts`
-  (`name`,`ok`,`detail`), `sessionCreates` (`provider`,`ok`,`error`), `status` (sanitized).
+  (`name`,`ok`,`detail`), `sessionCreates` (`provider`,`ok`,`error`), `status` (fixed
+  `ready (CPU)`/`ready (DirectML)`/`open failed` label). Whenever the actual provider is
+  `DirectML` (including `auto` selecting DirectML), the identity guard requires
+  `directmlLoaded=true`, `directmlFromOrtDir=true` and `directmlVersion` prefix `1.15.4`.
   `sessionCreates` records every real `OrtApi::CreateSession` call in the session
   lifecycle: the provider branch, the open_impl CPU/no-EP fallback branch (so CPU `measure`/
   `profile` and `invalid` device-15 fallback report `[{provider:"CPU", ok:true, error:""}]`)
   and `rebuild_cpu` mid-run retries. A failed `CreateSession` is recorded as `ok:false` with a
-  non-empty (sanitized) error and never as a success; a successful one has `error:""`.
+  fixed non-empty error (`CreateSession failed`) and never as a success; a successful one has
+  `error:""`.
   Normal successful open paths have exactly one successful `CreateSession` whose `provider`
   equals `session.provider` (a mid-run `rebuild_cpu` fallback would add a second, CPU entry
   together with `fallbackAttempts`/`midRunFallbackOccurred`); provider-append failure remains
@@ -199,15 +207,29 @@ Top-level fields:
 - `profile`: `enabled`, `rawFileWritten`, `rawFileInsideOutputDir`, `rawFileBytes`, `parseOk`,
   `parseError`, `eventCount`, `nodeEventCount`, `totalNodes`, `dmlNodes`, `cpuNodes`,
   `otherNodes`, `dmlNodeRatio`, `computeNodes`, `dmlComputeNodes`, `cpuComputeNodes`,
-  `fusedNodes`, `dmlFusedNodes`, `literalComputeOpNodes`, `dmlComputeRatio`,
-  `dmlNodeEvents`, `dmlNodeDurUs`, `dmlNodeDurMs`, `dmlExecutionObserved`, `providerCounts`,
-  `mixedProviderNodes[]`, `nodes[]` (`name`,`op`,`provider`,`executions`,`durUs`).
-  DirectML EP fuses the whole ISNet graph into one `DmlFusedNode_0_0` Node event: it is
-  reported as a fused DML node (`fusedNodes=1`, `literalComputeOpNodes=0`) and treated as
-  compute-covering for the compute ratio; CPU profiling exposes the individual ORT nodes
-  (e.g. 370 nodes / 119 literal Conv/MatMul/Gemm) with `CPUExecutionProvider`. Placement
-  thresholds themselves are left to the independent oracle; zero DML nodes/events/duration
-  in a DML arm fails self-checks.
+  `fusedNodes`, `dmlFusedNodes`, `literalComputeOpNodes`, `fusedCoreOpsUnobservable`,
+  `computeObservation` (`observable`|`unknown_fused`|`none`), `fusedCorePlacement`
+  (`unknown`|`none`), `dmlComputeRatio`, `nodePlacementGate` (`threshold:0.8`,
+  `ratio`, `status`), `computePlacementGate` (`threshold:0.9`, `ratio`, `status`),
+  `dmlNodeEvents`, `dmlNodeDurUs`, `dmlNodeDurMs`, `callRunSyncSumMs`,
+  `dmlExecutionObserved`, `providerCounts`, `mixedProviderNodes[]`, `nodes[]`
+  (`name`,`op`,`provider`,`executions`,`durUs`). Node keys combine the ORT event name,
+  `node_index` when present, and `op_name`, so multiple fused nodes sharing `op_name`
+  (e.g. several `DmlFusedNode` entries) remain distinct instead of collapsing into one key.
+  `computeNodes`/`dmlComputeNodes` count only observable literal `Conv`/`MatMul`/`Gemm` Node
+  events; a DirectML fused node hides its interior ops, so it is explicitly reported as
+  unobservable (`fusedNodes`/`dmlFusedNodes`, `fusedCoreOpsUnobservable:true`,
+  `computeObservation:"unknown_fused"`, `fusedCorePlacement:"unknown"`, `dmlComputeRatio:null`)
+  and is **not** guessed to cover core compute ops. CPU profiling exposes individual ORT
+  nodes (e.g. 370 nodes / 119 literal Conv/MatMul/Gemm) with `CPUExecutionProvider`.
+  Explicit gates in `profile`/`strict` modes: for `EP=dml` and for `EP=auto` when the actual
+  provider is `DirectML`, self-checks require `dmlNodes>0`, `dmlNodes/totalNodes >= 0.80`
+  (`nodePlacementGate`), DML node events and duration, and either observable compute nodes
+  with `dmlComputeNodes/computeNodes >= 0.90` (`computePlacementGate`) or fused nodes with
+  explicit unknown compute placement (warning, no fabricated ratio); observable compute
+  entries below 0.90 or no observable compute without fused evidence fail. Non-DML arms report
+  gate status `not_applicable`. `callRunSyncSumMs + 0.5 >= dmlNodeDurMs` is also checked as the
+  asynchronous undercount guard.
 - `summary`: `callCount`, `warmCallCount`, `coldSessionCreateMs`, `firstCallMs`,
   `coldPlusFirstMs`, `warmMedianMs`, `warmP95Ms`, `allMedianMs`, `allP95Ms`, `maxCallMs`,
   `preprocessMedianMs`, `runSyncMedianMs`, `normalizeMedianMs`, `maskSdfMedianMs`,
@@ -285,7 +307,7 @@ set <= 6 GiB.
                          "configReadback": ""},
               "providerAttempts": [{"name": "dml", "ok": true, "detail": "DirectML"}],
               "sessionCreates": [{"provider": "DirectML", "ok": true, "error": ""}],
-              "status": "ready DirectML intra-op threads"},
+              "status": "ready (DirectML)"},
   "timing": {"profilingEnabled": false, "validForPerformance": true},
   "dxgi": {"ok": true, "error": "", "adapterCount": 1, "requestedDeviceId": 0,
            "requestedAdapterLuid": "0x00000000-0x000111fd",
@@ -300,8 +322,13 @@ set <= 6 GiB.
               "nodeEventCount": 0, "totalNodes": 0, "dmlNodes": 0, "cpuNodes": 0,
               "otherNodes": 0, "dmlNodeRatio": null, "computeNodes": 0, "dmlComputeNodes": 0,
               "cpuComputeNodes": 0, "fusedNodes": 0, "dmlFusedNodes": 0,
-              "literalComputeOpNodes": 0, "dmlComputeRatio": null, "dmlNodeEvents": 0,
-              "dmlNodeDurUs": 0, "dmlNodeDurMs": 0, "dmlExecutionObserved": false,
+              "literalComputeOpNodes": 0, "fusedCoreOpsUnobservable": false,
+              "computeObservation": "none", "fusedCorePlacement": "none",
+              "dmlComputeRatio": null,
+              "nodePlacementGate": {"threshold": 0.8, "ratio": null, "status": "not_applicable"},
+              "computePlacementGate": {"threshold": 0.9, "ratio": null, "status": "not_applicable"},
+              "dmlNodeEvents": 0, "dmlNodeDurUs": 0, "dmlNodeDurMs": 0,
+              "callRunSyncSumMs": 58.7, "dmlExecutionObserved": false,
               "providerCounts": {}, "mixedProviderNodes": [], "nodes": []},
   "summary": {"callCount": 1, "warmCallCount": 0, "coldSessionCreateMs": 1027.6,
               "firstCallMs": 98.3, "coldPlusFirstMs": 1125.9, "warmMedianMs": null,
@@ -360,25 +387,32 @@ node scripts/inference-study/isnet/dml/native/selftest.mjs `
 - Runs probe child processes sequentially, one at a time, with timeout 120,000 ms each,
   clean `CLEARROLL_*`/`SPEKTRALAB_*`/`SPK_*` environment, and checks each report's peak
   working set against the 6 GiB budget. No parallel heavy load.
-- 32 cases: `measure` CPU/DML/auto, CPU↔DML numeric parity (probability/SDF/flips/IoU/
-  area thresholds from the frozen synthetic standard geometry), DML same-input repeat
-  stability, non-square and `encoded=1` and unscaled working-grid shapes, `profile` DML and
-  CPU node placement/execution evidence + raw profile only inside output dir, `strict` DML
-  (`disable_cpu_ep_fallback` readback + zero non-DML nodes), `invalid` device 15→CPU fallback
-  with bit-exact CPU output, plus 20 negative cases (CLI/ORDER/EP/MODE, sidecar width/
-  encoded/extra tokens, wrong `N.f32` size, non-finite input, missing input/model, LFS
-  pointer, missing ORT DLL, env thread/cache overrides, non-empty/missing output dir,
-  sentinel preservation). Every report/console is scanned for paths, 64-hex hashes and
-  forbidden private tokens. Successful runs assert exactly one successful `sessionCreates`
-  entry matching the actual provider (CPU `measure`/`profile` arms and `invalid` fallback
-  assert the single `CPU` create; DML arms assert `DirectML`), failed entries must carry an
-  error, and failed preflight reports assert `sessionCreates == []`.
+- 34 cases: `measure` CPU/DML/auto, CPU↔DML numeric parity (probability/SDF/flips/IoU/
+  area thresholds from the frozen synthetic standard geometry; `areaRel` uses the final
+  SDF-sign mask `sdf > 0`, not the pre-morphology `i.mask`), DML same-input repeat stability,
+  non-square and `encoded=1` and unscaled working-grid shapes, `profile` DML and CPU node
+  placement/execution evidence + explicit 0.80/0.90 gates (fused-only DML compute placement
+  must be reported `unknown_fused`, not guessed) + raw profile only inside output dir,
+  `strict` DML (`disable_cpu_ep_fallback` readback + zero non-DML nodes), `invalid` device
+  15→CPU fallback with bit-exact CPU output and fixed error labels, a synthetic
+  space/hostname/RAW-named ORT_DIR invalid-fallback counterexample, plus 21 negative cases
+  (CLI/ORDER/EP/MODE, sidecar width/encoded/extra tokens, wrong `N.f32` size, non-finite
+  input, missing input/model, sensitive space/hostname/RAW-like input path, LFS pointer,
+  missing ORT DLL, env thread/cache overrides, non-empty/missing output dir, sentinel
+  preservation). Every report/console is scanned for drive/UNC paths, 64-hex hashes,
+  hostnames (`DESKTOP-`/`LAPTOP-`/`WIN-`), RAW extensions/names, `file://` URIs, local config
+  names and forbidden private tokens. Successful runs assert exactly one successful
+  `sessionCreates` entry matching the actual provider (CPU `measure`/`profile` arms and
+  `invalid` fallback assert the single `CPU` create; DML arms assert `DirectML`), failed
+  entries must carry an error, and failed preflight reports assert `sessionCreates == []`;
+  whenever the actual provider is `DirectML` (including `auto`), `directmlLoaded`,
+  `directmlFromOrtDir` and DirectML version `1.15.4` are required.
 - Last local synthetic run before the CPU `CreateSession` observation addition: 32/32 passed
   (Windows x64, GCC 16.2.0, pinned ORT 1.24.4 / DirectML 1.15.4, synthetic inputs only).
-  This observation-only revision was statically checked (no new compile/model run in the
-  worker per coordinator isolation) and is re-verified by the coordinator. See the
-  coordinator for the official multi-run P50/P95 paired batch; the probe is only the
-  single-process collection tool.
+  The subsequent CPU-observation and review-fix revisions were statically checked only in the
+  worker (no compile/model run per coordinator isolation); the coordinator re-verifies the
+  34-case selftest. See the coordinator for the official multi-run P50/P95 paired batch; the
+  probe is only the single-process collection tool.
 
 ## Scope, gaps and risks
 
@@ -393,11 +427,13 @@ node scripts/inference-study/isnet/dml/native/selftest.mjs `
   `measure`/`strict`.
 - DirectML EP fuses ISNet into one DML node event in ORT profiling; per-op Conv/MatMul/Gemm
   placement inside the fused node cannot be separated by ORT profiling alone (reported
-  honestly via `fusedNodes`/`literalComputeOpNodes`). CPU profiling exposes per-node ops.
+  honestly as `unknown_fused` via `fusedNodes`/`fusedCorePlacement`, never guessed). CPU
+  profiling exposes per-node ops. The native selftest covers probability/mask/SDF parity but
+  not the stage-5 hair/far-field band metrics; those remain with the independent oracle.
 - Profile/strict timings include ORT profiling overhead and are marked
   `validForPerformance=false`; measure mode has `profilingEnabled=false`.
 - The threshold-mask copy hook adds sub-millisecond instrumentation overhead inside
   `subject_mask_from_probability`; no uninstrumented production timing claim is made.
-- Report/console privacy is enforced by whitelisting fields and reducing runtime error
-  messages to safe words plus error codes; raw ORT profile JSON is synthetic-only evidence
+- Report/console privacy is enforced by whitelisting fields and discarding external runtime
+  error text in favor of fixed labels; raw ORT profile JSON is synthetic-only evidence
   written inside the caller's fresh output dir and must not be shared publicly.

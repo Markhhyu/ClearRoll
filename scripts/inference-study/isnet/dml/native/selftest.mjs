@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { createReadStream, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, createReadStream, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
 import { scene } from '../../inputs.mjs';
 
@@ -81,6 +81,11 @@ function scanPrivate(text, ctx, where) {
   assert(!/[A-Za-z]:[\\/]/.test(text), `${where}: drive path leaked`);
   assert(!/\\\\[^\s]/.test(text), `${where}: UNC path leaked`);
   assert(!/\b[0-9a-f]{64}\b/i.test(text), `${where}: 64-hex digest leaked`);
+  assert(!/\b(?:DESKTOP|LAPTOP|WIN)-[A-Z0-9]{3,}\b/i.test(text), `${where}: hostname leaked`);
+  assert(!/\.(?:ARW|CR2|CR3|NEF|RAF|DNG|ORF|RW2)\b/i.test(text), `${where}: RAW extension leaked`);
+  assert(!/\b(?:DSC0\d{4}|IMG_\d{4,})\b/i.test(text), `${where}: RAW filename leaked`);
+  assert(!/file:\/\//i.test(text), `${where}: file URI leaked`);
+  assert(!/AGENTS\.local\.md/i.test(text), `${where}: local config filename leaked`);
   for (const token of ctx.forbidden) {
     if (token && token.length >= 4) assert(!text.includes(token), `${where}: private path/value leaked`);
   }
@@ -224,6 +229,11 @@ function checkSuccessRun(run, ctx, expect) {
   assert.equal(report.summary.fallbackAttempts, 0, `${name}: fallbackAttempts`);
   if (expect.ep !== 'auto' && expect.mode !== 'invalid') {
     assert.equal(report.summary.ellipseFallbacks, 0, `${name}: ellipse fallbacks`);
+  }
+  if (report.session.provider === 'DirectML') {
+    assert.equal(report.runtime.directmlLoaded, true, `${name}: DirectML.dll loaded for DirectML provider`);
+    assert.equal(report.runtime.directmlFromOrtDir, true, `${name}: DirectML.dll from ORT_DIR`);
+    assert.match(report.runtime.directmlVersion, /^1\.15\.4/, `${name}: DirectML version for DirectML provider`);
   }
   assert(report.peakWorkingSetBytesBeforeAnalysis > 0, `${name}: peak WS`);
   assert(report.peakWorkingSetBytes <= WS_BUDGET, `${name}: WS budget`);
@@ -388,8 +398,13 @@ function compareOutputs(runA, reportA, runB, reportB, imageId, { exact = false }
   sdfDiffs.sort();
   const p99Sdf = sdfDiffs[Math.min(nSdf - 1, Math.ceil(0.99 * nSdf) - 1)];
   const iou = uni > 0 ? inter / uni : 1;
-  const areaA = a.mask.reduce((x, y) => x + y, 0);
-  const areaB = b.mask.reduce((x, y) => x + y, 0);
+  // Area uses the final binary mask defined by SDF sign (sdf > 0), not the
+  // pre-morphology threshold mask stored in i.mask.
+  let areaA = 0, areaB = 0;
+  for (let i = 0; i < nSdf; ++i) {
+    if (a.sdf[i] > 0) ++areaA;
+    if (b.sdf[i] > 0) ++areaB;
+  }
   const areaRel = Math.abs(areaA - areaB) / Math.max(1, areaA);
   if (exact) {
     assert.equal(maxProb, 0, `image${imageId}: exact prob diff ${maxProb}`);
@@ -407,7 +422,7 @@ function compareOutputs(runA, reportA, runB, reportB, imageId, { exact = false }
     assert(areaRel <= 0.002, `image${imageId}: area_rel_diff ${areaRel}`);
     assert(maxSdf <= 1.5 / S, `image${imageId}: sdf_max_abs_diff ${maxSdf}`);
     assert(p99Sdf <= 0.5 / S, `image${imageId}: sdf_p99_abs_diff ${p99Sdf}`);
-    assert(meanSdf <= 0.05 / S, `image{imageId}: sdf_mean_abs_diff ${meanSdf}`);
+    assert(meanSdf <= 0.05 / S, `image${imageId}: sdf_mean_abs_diff ${meanSdf}`);
     assert(signFlips / nSdf <= 5e-4, `image${imageId}: sdf_sign_flip_rate ${signFlips / nSdf}`);
   }
   return { maxProb, meanProb, p99Prob, flips, highConfFlips, preFlips, iou, areaRel, maxSdf, meanSdf, p99Sdf, signFlips };
@@ -543,6 +558,15 @@ async function main() {
   writeFileSync(join(badModel, 'isnet-pointer.onnx'),
     'version https://git-lfs.github.com/spec/v1\noid sha256:' + '0'.repeat(64) + '\nsize 178648008\n');
   mkdirSync(join(out, 'bad-ort'));
+  // Synthetic privacy counterexample fixtures: space paths with hostname/RAW-like names.
+  const sensitiveInputDir = join(negInputs, 'Album Photos DESKTOP-ABC123 IMG_0001.CR3');
+  mkdirSync(sensitiveInputDir, { recursive: true });
+  const sensitiveOrtDir = join(out, 'synth ort DESKTOP-ABC123 IMG_0002.CR3');
+  mkdirSync(sensitiveOrtDir);
+  copyFileSync(join(ctx.ort, 'onnxruntime.dll'), join(sensitiveOrtDir, 'onnxruntime.dll'));
+  copyFileSync(join(ctx.ort, 'DirectML.dll'), join(sensitiveOrtDir, 'DirectML.dll'));
+  ctx.forbidden.push(sensitiveInputDir, sensitiveOrtDir, 'Album Photos', 'synth ort',
+    'DESKTOP-ABC123', 'IMG_0001.CR3', 'IMG_0002.CR3');
 
   const results = [];
   const record = async (name, fn) => {
@@ -734,10 +758,28 @@ async function main() {
     assert(rep.profile.eventCount > 0 && rep.profile.nodeEventCount >= 2, 'profile events');
     assert(rep.profile.totalNodes > 0 && rep.profile.dmlNodes > 0, 'profile nodes');
     assert(rep.profile.dmlNodeRatio >= 0.8, `dmlNodeRatio ${rep.profile.dmlNodeRatio}`);
-    assert(rep.profile.computeNodes > 0, 'profile compute nodes');
-    assert(rep.profile.dmlComputeRatio >= 0.9, `dmlComputeRatio ${rep.profile.dmlComputeRatio}`);
+    assert.equal(rep.profile.nodePlacementGate.threshold, 0.8);
+    assert.equal(rep.profile.nodePlacementGate.status, 'passed');
+    assert.equal(new Set(rep.profile.nodes.map((n) => n.name)).size, rep.profile.nodes.length,
+      'unique node keys');
+    assert.equal(rep.profile.literalComputeOpNodes, rep.profile.computeNodes, 'observable compute alias');
+    assert.equal(rep.profile.fusedCoreOpsUnobservable, rep.profile.fusedNodes > 0);
+    if (rep.profile.computeNodes > 0) {
+      assert(rep.profile.dmlComputeRatio >= 0.9, `dmlComputeRatio ${rep.profile.dmlComputeRatio}`);
+      assert.equal(rep.profile.computePlacementGate.threshold, 0.9);
+      assert.equal(rep.profile.computePlacementGate.status, 'passed');
+    } else {
+      assert(rep.profile.fusedNodes > 0, 'no observable compute nodes without fused evidence');
+      assert.equal(rep.profile.computeObservation, 'unknown_fused');
+      assert.equal(rep.profile.fusedCorePlacement, 'unknown');
+      assert.equal(rep.profile.dmlComputeRatio, null);
+      assert.equal(rep.profile.computePlacementGate.threshold, 0.9);
+      assert.equal(rep.profile.computePlacementGate.status, 'unknown_fused');
+    }
     assert(rep.profile.dmlNodeEvents > 0, 'dml node events');
     assert(rep.profile.dmlNodeDurUs > 0, 'dml node duration');
+    assert(rep.profile.callRunSyncSumMs > 0, 'profile call runSync sum');
+    assert(rep.profile.callRunSyncSumMs + 0.5 >= rep.profile.dmlNodeDurMs, 'async profile undercount');
     assert.equal(rep.profile.dmlExecutionObserved, true, 'dml execution observed');
     assert((rep.profile.providerCounts.DmlExecutionProvider ?? 0) >= 1, 'dml provider counts');
     assert.equal(rep.profile.mixedProviderNodes.length, 0, 'mixed nodes');
@@ -763,7 +805,11 @@ async function main() {
     assert(rep.profile.totalNodes > 0 && rep.profile.cpuNodes > 0, 'cpu nodes');
     assert.equal(rep.profile.dmlNodes, 0, 'cpu profile dml nodes');
     assert(rep.profile.literalComputeOpNodes > 0, 'cpu literal compute nodes');
-    assert(rep.profile.computeNodes >= rep.profile.literalComputeOpNodes, 'cpu compute count');
+    assert.equal(rep.profile.computeNodes, rep.profile.literalComputeOpNodes, 'cpu compute count');
+    assert.equal(rep.profile.computeObservation, 'observable');
+    assert.equal(rep.profile.dmlComputeRatio, 0);
+    assert.equal(rep.profile.nodePlacementGate.status, 'not_applicable');
+    assert.equal(rep.profile.computePlacementGate.status, 'not_applicable');
     assert(rep.profile.nodeEventCount >= rep.profile.totalNodes, 'cpu node events');
     assert.equal(rep.profile.dmlExecutionObserved, false, 'cpu profile dml execution');
     assert((rep.profile.providerCounts.CPUExecutionProvider ?? 0) > 0, 'cpu provider counts');
@@ -790,6 +836,15 @@ async function main() {
     assert.equal(rep.profile.otherNodes, 0, `strict other nodes ${rep.profile.otherNodes}`);
     assert.equal(rep.profile.dmlNodes, rep.profile.totalNodes, 'strict all dml nodes');
     assert(rep.profile.dmlNodes > 0, 'strict dml nodes');
+    assert(rep.profile.dmlNodeRatio >= 0.8, `strict dmlNodeRatio ${rep.profile.dmlNodeRatio}`);
+    assert.equal(rep.profile.nodePlacementGate.status, 'passed');
+    if (rep.profile.computeNodes > 0) {
+      assert.equal(rep.profile.computePlacementGate.status, 'passed');
+    } else {
+      assert(rep.profile.fusedNodes > 0, 'strict no observable compute nodes without fused evidence');
+      assert.equal(rep.profile.computePlacementGate.status, 'unknown_fused');
+      assert.equal(rep.profile.fusedCorePlacement, 'unknown');
+    }
     if (cpu0101) {
       for (const imageId of [0, 1]) compareOutputs(cpu0101, cpu0101.report, run, rep, imageId);
     }
@@ -810,18 +865,39 @@ async function main() {
     assert.equal(rep.session.dmlOptions.executionSequential.called, true);
     assert.equal(rep.session.dmlOptions.appendDml.called, true);
     assert.equal(rep.session.dmlOptions.appendDml.ok, false);
-    assert(rep.session.dmlOptions.appendDml.error.length > 0, 'append error not shown');
+    assert.equal(rep.session.dmlOptions.appendDml.error, 'option call failed');
     assert.equal(rep.session.providerAttempts.length, 1);
     assert.equal(rep.session.providerAttempts[0].name, 'dml');
     assert.equal(rep.session.providerAttempts[0].ok, false);
-    assert(rep.session.providerAttempts[0].detail.length > 0, 'attempt error not shown');
-    assert(rep.session.status.includes('CPU'), `fallback status ${rep.session.status}`);
+    assert.equal(rep.session.providerAttempts[0].detail, 'provider append failed');
+    assert.equal(rep.session.status, 'ready (CPU)');
     assert.equal(rep.timing.profilingEnabled, false);
     assert.equal(rep.timing.validForPerformance, true);
     assert.equal(rep.profile.enabled, false);
     if (cpu0101) {
       for (const imageId of [0, 1]) compareOutputs(cpu0101, cpu0101.report, run, rep, imageId, { exact: true });
     }
+  });
+
+  await record('invalid_dml_space_raw_ort_error_redaction', () => {
+    const run = runProbe(ctx, 'invalid_dml_space_raw_ort_error_redaction', {
+      order: '0', ep: 'dml', mode: 'invalid', ort: sensitiveOrtDir,
+    });
+    checkSuccessRun(run, ctx, { order: '0', ep: 'dml', mode: 'invalid', allowFallback: true });
+    const rep = run.report;
+    assert.equal(rep.session.provider, 'CPU');
+    assert.equal(rep.session.requestedDeviceId, 15);
+    assert.equal(rep.session.sessionFallbackOccurred, true);
+    assert.equal(rep.session.dmlOptions.appendDml.called, true);
+    assert.equal(rep.session.dmlOptions.appendDml.ok, false);
+    assert.equal(rep.session.dmlOptions.appendDml.error, 'option call failed');
+    assert.equal(rep.session.providerAttempts.length, 1);
+    assert.equal(rep.session.providerAttempts[0].detail, 'provider append failed');
+    assert.equal(rep.session.status, 'ready (CPU)');
+    assert.deepEqual(rep.session.sessionCreates, [{ provider: 'CPU', ok: true, error: '' }]);
+    assert.equal(rep.runtime.loadedFromOrtDir, true);
+    assert.equal(rep.runtime.ortModuleVerified, true);
+    if (cpu0101) compareOutputs(cpu0101, cpu0101.report, run, rep, 0, { exact: true });
   });
 
   // Preflight / CLI negatives.
@@ -853,6 +929,7 @@ async function main() {
     ['neg_missing_ort_dll', { order: '0', ep: 'cpu', mode: 'measure', ort: join(out, 'bad-ort') }, 'onnxruntime.dll'],
     ['neg_env_threads_set', { order: '0', ep: 'cpu', mode: 'measure', env: { CLEARROLL_ORT_THREADS: '12' } }, 'thread'],
     ['neg_env_cache_set', { order: '0', ep: 'cpu', mode: 'measure', env: { CLEARROLL_RETOUCH_CACHE_DIR: 'x' } }, 'CLEARROLL_RETOUCH_CACHE_DIR'],
+    ['neg_sensitive_space_input_preflight', { order: '5', ep: 'cpu', mode: 'measure', inputs: sensitiveInputDir }, 'missing'],
   ]) {
     await record(name, () => {
       const run = runProbe(ctx, name, opts);

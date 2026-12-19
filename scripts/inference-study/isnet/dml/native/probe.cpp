@@ -181,6 +181,8 @@ struct ProfileAnalysis {
     long long literalComputeOpNodes = 0;
     long long dmlNodeEvents = 0;
     double dmlNodeDurUs = 0.0;
+    double runSyncSumMs = 0.0;
+    bool fusedCoreOpsUnobservable = false;
     std::map<std::string, long long> providerCounts;
     bool dmlExecutionObserved = false;
     std::vector<std::string> mixedProviderNodes;
@@ -370,7 +372,9 @@ struct Redactor {
                 at += placeholder.size();
             }
         }
-        // Scrub any residual drive-letter or UNC path tokens.
+        // Scrub any residual drive-letter or UNC path tokens. Paths may contain
+        // spaces, so consume until a hard delimiter (quote/newline/end) instead
+        // of stopping at the first whitespace character.
         std::string out;
         out.reserve(text.size());
         for (size_t i = 0; i < text.size();) {
@@ -380,9 +384,9 @@ struct Redactor {
             const bool unc = i + 1 < text.size() && text[i] == '\\' && text[i + 1] == '\\';
             if (drive || unc) {
                 size_t end = i;
-                while (end < text.size() && !std::isspace(static_cast<unsigned char>(text[end])) &&
-                       text[end] != '"' && text[end] != '\'' && text[end] != '<' && text[end] != '>' &&
-                       text[end] != ')' && text[end] != ',' && text[end] != ';') {
+                while (end < text.size() && text[end] != '"' && text[end] != '\'' &&
+                       text[end] != '\n' && text[end] != '\r' && text[end] != '\t' &&
+                       text[end] != '<' && text[end] != '>' && text[end] != '|') {
                     ++end;
                 }
                 out += "<path>";
@@ -394,90 +398,13 @@ struct Redactor {
         return out;
     }
 
-    // Stronger reduction for text originating from ORT/product runtime errors:
-    // keep only short safe ASCII words plus extracted numeric error codes.
-    std::string runtime_summary(const std::string& raw) const {
-        if (raw.empty()) return {};
-        const std::string s = apply(raw);
-        std::string codes;
-        auto add_code = [&](const std::string& code) {
-            if (codes.find(code) != std::string::npos) return;
-            if (!codes.empty()) codes += ",";
-            codes += code;
-        };
-        for (size_t i = 0; i < s.size();) {
-            const bool prefixed = i + 2 < s.size() && s[i] == '0' && (s[i + 1] == 'x' || s[i + 1] == 'X');
-            if (prefixed) {
-                size_t j = i + 2;
-                size_t hex = 0;
-                while (j < s.size() && std::isxdigit(static_cast<unsigned char>(s[j]))) { ++j; ++hex; }
-                const bool boundary_end = j >= s.size() || !(std::isalnum(static_cast<unsigned char>(s[j])) || s[j] == '_');
-                if (hex >= 4 && hex <= 8 && boundary_end) {
-                    add_code(s.substr(i, j - i));
-                    i = j;
-                    continue;
-                }
-            } else if (std::isxdigit(static_cast<unsigned char>(s[i])) && i + 8 <= s.size()) {
-                bool all_hex = true;
-                bool has_alpha = false;
-                for (size_t k = 0; k < 8; ++k) {
-                    const unsigned char c = static_cast<unsigned char>(s[i + k]);
-                    if (!std::isxdigit(c)) { all_hex = false; break; }
-                    if (std::isalpha(c)) has_alpha = true;
-                }
-                const bool boundary_before = i == 0 || !std::isalnum(static_cast<unsigned char>(s[i - 1]));
-                const bool boundary_after = i + 8 >= s.size() ||
-                    !(std::isalnum(static_cast<unsigned char>(s[i + 8])) || s[i + 8] == '_');
-                if (all_hex && has_alpha && boundary_before && boundary_after) {
-                    add_code(s.substr(i, 8));
-                    i += 8;
-                    continue;
-                }
-            }
-            ++i;
-        }
-        std::string words;
-        size_t i = 0;
-        while (i < s.size()) {
-            while (i < s.size() && std::isspace(static_cast<unsigned char>(s[i]))) ++i;
-            const size_t start = i;
-            while (i < s.size() && !std::isspace(static_cast<unsigned char>(s[i]))) ++i;
-            if (i == start) break;
-            std::string tok = s.substr(start, i - start);
-            // Trim harmless surrounding punctuation only at the ends.
-            while (!tok.empty() && (tok.front() == '(' || tok.front() == '[' || tok.front() == '{' ||
-                                    tok.front() == '"' || tok.front() == '\'')) {
-                tok.erase(tok.begin());
-            }
-            while (!tok.empty() && (tok.back() == ')' || tok.back() == ']' || tok.back() == '}' ||
-                                    tok.back() == '"' || tok.back() == '\'' || tok.back() == ',' ||
-                                    tok.back() == ';' || tok.back() == ':' || tok.back() == '.')) {
-                tok.pop_back();
-            }
-            if (tok.empty() || tok.size() > 32) continue;
-            bool ok = true;
-            bool allows_alpha = false;
-            for (unsigned char c : tok) {
-                if (c >= 0x80) { ok = false; break; }
-                if (!(std::isalnum(c) || c == '_' || c == '-')) { ok = false; break; }
-                if (std::isalpha(c)) allows_alpha = true;
-            }
-            if (!ok || !allows_alpha) continue;
-            bool all_hex_token = true;
-            for (unsigned char c : tok) {
-                if (!std::isxdigit(c)) { all_hex_token = false; break; }
-            }
-            if (all_hex_token || tok == "caller" || tok == "tid" || tok == "Exception") continue;
-            if (words.size() < 160) {
-                if (!words.empty()) words += " ";
-                words += tok;
-            }
-        }
-        if (words.empty()) return codes.empty() ? std::string("runtime error") : "runtime error (code " + codes + ")";
-        if (!codes.empty()) words += " (code " + codes + ")";
-        return words;
-    }
 };
+
+std::string safe_provider_label(const std::string& text) {
+    if (text == "DirectML" || text == "CPU" || text == "CUDA" || text == "TensorRT" || text == "OpenVINO")
+        return text;
+    return "provider";
+}
 
 // ---------------------------------------------------------------------------
 // JSON helpers
@@ -521,7 +448,7 @@ std::string jnum(double v) {
 std::string jms(double v) {
     if (!std::isfinite(v)) return "null";
     char buf[64];
-    std::snprintf(buf, sizeof(buf), "%.6f", v);
+    std::snprintf(buf, sizeof(buf), "%.9f", v);
     return buf;
 }
 
@@ -1017,9 +944,10 @@ void analyze_profile_text(const std::string& text, ProfileAnalysis& a) {
         json_top_field(ev, "args", args);
         if (!cat.found || cat.type != 's' || cat.str != "Node") continue;
         ++a.nodeEventCount;
-        std::string node_key = name.found ? name.str : std::string("unnamed");
-        std::string event_name = node_key;
+        const std::string event_name =
+            (name.found && name.type == 's' && !name.str.empty()) ? name.str : std::string("unnamed");
         std::string op_name;
+        std::string node_index;
         JsonField provider;
         if (args.found && args.type == 'o') {
             JsonField p;
@@ -1028,25 +956,41 @@ void analyze_profile_text(const std::string& text, ProfileAnalysis& a) {
             }
             JsonField op;
             if (json_top_field(args.raw, "op_name", op) && op.type == 's') op_name = op.str;
-            JsonField node_index;
-            if (json_top_field(args.raw, "node_index", node_index) && node_index.type == 's' && !node_index.str.empty()) {
-                if (op_name.empty() || op_name.rfind("DmlFused", 0) == 0) node_key = op_name;
-            }
+            JsonField idx;
+            if (json_top_field(args.raw, "node_index", idx) && idx.type == 's') node_index = idx.str;
         }
         if (!provider.found || provider.type != 's') {
             JsonField p2;
             if (json_top_field(ev, "provider", p2) && p2.type == 's') provider = p2;
         }
         const std::string prov = provider.found && provider.type == 's' ? provider.str : std::string("unknown");
-        if (node_key.empty()) node_key = event_name;
+        // Unique key: never collapse distinct fused nodes that share op_name
+        // (e.g. multiple "DmlFusedNode" entries). The key combines the ORT event
+        // name, the node_index when present, and op_name; it is stable across
+        // repeated executions of the same node within one profile.
+        std::string node_key = event_name;
+        if (!node_index.empty()) node_key += "#" + node_index;
+        node_key += "|" + op_name;
+        std::string display_name = event_name;
+        const std::string kernel_suffix = "_kernel_time";
+        if (display_name.size() > kernel_suffix.size() &&
+            display_name.compare(display_name.size() - kernel_suffix.size(), kernel_suffix.size(),
+                                 kernel_suffix) == 0) {
+            display_name.resize(display_name.size() - kernel_suffix.size());
+        }
+        if (!node_index.empty()) display_name += "#" + node_index;
+        if (display_name.empty()) display_name = op_name.empty() ? std::string("unnamed") : op_name;
         NodePlacement& np = placements[node_key];
-        if (np.name.empty()) np.name = node_key;
+        if (np.name.empty()) np.name = display_name;
         if (np.op.empty() || np.op == "unknown") {
             np.op = !op_name.empty() ? op_name : event_name;
         }
         if (np.providers.empty()) np.provider = prov;
         np.providers.insert(prov);
-        if (is_dml_provider(prov) && np.op.rfind("DmlFused", 0) == 0) np.fused = true;
+        if (is_dml_provider(prov) &&
+            (np.op.rfind("DmlFused", 0) == 0 || event_name.find("DmlFused") != std::string::npos)) {
+            np.fused = true;
+        }
         ++np.executions;
         if (dur.found && dur.type == 'n') np.durUs += dur.num;
         if (is_dml_provider(prov)) {
@@ -1081,15 +1025,21 @@ void analyze_profile_text(const std::string& text, ProfileAnalysis& a) {
         else if (other && !dml && !cpu) ++a.otherNodes;
         else ++a.otherNodes;  // mixed provider families counted as other too
         const bool literal_compute = is_core_compute_op(np.op);
-        if (np.fused) ++a.fusedNodes;
-        if (literal_compute) ++a.literalComputeOpNodes;
-        if (literal_compute || np.fused) {
+        // Core compute counts only observable Conv/MatMul/Gemm node events.
+        // A DML fused node hides its interior ops: report it explicitly as
+        // unknown rather than guessing that it covers core compute ops.
+        if (np.fused) {
+            ++a.fusedNodes;
+            if (dml && !cpu && !other) ++a.dmlFusedNodes;
+        }
+        if (literal_compute) {
+            ++a.literalComputeOpNodes;
             ++a.computeNodes;
-            if (np.fused) ++a.dmlFusedNodes;
             if (dml && !cpu && !other) ++a.dmlComputeNodes;
             else if (cpu && !dml && !other) ++a.cpuComputeNodes;
         }
     }
+    a.fusedCoreOpsUnobservable = a.fusedNodes > 0;
     a.dmlExecutionObserved = a.dmlNodeEvents > 0 && a.dmlNodeDurUs > 0.0;
     a.parseOk = true;
 }
@@ -1196,14 +1146,14 @@ void write_env(std::ostream& o, const EnvFlags& e) {
       << ",\"ortDirEnvSet\":" << jbool(e.ortDirEnvSet) << "}";
 }
 
-void write_setter(std::ostream& o, const probe_obs::SetterRecord& s, const Redactor& red) {
+void write_setter(std::ostream& o, const probe_obs::SetterRecord& s) {
     o << "{\"called\":" << jbool(s.called) << ",\"ok\":" << jbool(s.ok) << ",\"value\":" << s.value
-      << ",\"error\":" << jstr(red.runtime_summary(s.error)) << "}";
+      << ",\"error\":" << jstr(s.ok || !s.called ? std::string() : std::string("setter failed")) << "}";
 }
 
-void write_option(std::ostream& o, const probe_obs::OptionRecord& s, const Redactor& red) {
+void write_option(std::ostream& o, const probe_obs::OptionRecord& s) {
     o << "{\"called\":" << jbool(s.called) << ",\"ok\":" << jbool(s.ok)
-      << ",\"error\":" << jstr(red.runtime_summary(s.error)) << "}";
+      << ",\"error\":" << jstr(s.ok || !s.called ? std::string() : std::string("option call failed")) << "}";
 }
 
 std::string report_json(const Report& r, const Redactor& red) {
@@ -1260,34 +1210,39 @@ std::string report_json(const Report& r, const Redactor& red) {
       << ",\"autoCpuSelected\":" << jbool(r.autoCpuSelected) << ",\n";
     o << "    \"effectiveIntraThreads\":" << r.obs.threads << ",\n";
     o << "    \"setters\":{\"intraOp\":";
-    write_setter(o, r.obs.intra, red);
+    write_setter(o, r.obs.intra);
     o << ",\"interOp\":";
-    write_setter(o, r.obs.inter, red);
+    write_setter(o, r.obs.inter);
     o << ",\"graphOpt\":";
-    write_setter(o, r.obs.graph, red);
+    write_setter(o, r.obs.graph);
     o << "},\n";
     o << "    \"dmlOptions\":{\"disableMemPattern\":";
-    write_option(o, r.obs.disableMemPattern, red);
+    write_option(o, r.obs.disableMemPattern);
     o << ",\"executionSequential\":";
-    write_option(o, r.obs.executionSequential, red);
+    write_option(o, r.obs.executionSequential);
     o << ",\"appendDml\":";
-    write_option(o, r.obs.appendDml, red);
+    write_option(o, r.obs.appendDml);
     o << "},\n";
     o << "    \"strict\":{\"armed\":" << jbool(r.obs.strictNodeNoCpu)
       << ",\"nodeCpuFallbackDisabled\":" << jbool(r.obs.strictConfigSetOk && r.obs.strictConfigReadbackOk &&
                                                  r.obs.strictConfigReadback == "1")
       << ",\"configSetAttempted\":" << jbool(r.obs.strictConfigAttempted)
       << ",\"configSetOk\":" << jbool(r.obs.strictConfigSetOk)
-      << ",\"configSetError\":" << jstr(red.runtime_summary(r.obs.strictConfigSetError))
+      << ",\"configSetError\":"
+      << jstr(r.obs.strictConfigSetError.empty() ? std::string() : std::string("config entry failed"))
       << ",\"configReadbackAttempted\":" << jbool(r.obs.strictConfigReadbackAttempted)
       << ",\"configReadbackOk\":" << jbool(r.obs.strictConfigReadbackOk)
-      << ",\"configReadback\":" << jstr(r.obs.strictConfigReadback) << "},\n";
+      << ",\"configReadback\":"
+      << jstr(r.obs.strictConfigReadback == "1" ? std::string("1")
+               : (r.obs.strictConfigReadback.empty() ? std::string() : std::string("unexpected")))
+      << "},\n";
     o << "    \"providerAttempts\": [";
     for (size_t i = 0; i < r.obs.providerAttempts.size(); ++i) {
         const auto& a = r.obs.providerAttempts[i];
         if (i) o << ",";
         o << "{\"name\":" << jstr(a.name) << ",\"ok\":" << jbool(a.ok)
-          << ",\"detail\":" << jstr(red.runtime_summary(a.detail)) << "}";
+          << ",\"detail\":"
+          << jstr(a.ok ? safe_provider_label(a.detail) : std::string("provider append failed")) << "}";
     }
     o << "],\n";
     o << "    \"sessionCreates\": [";
@@ -1295,14 +1250,15 @@ std::string report_json(const Report& r, const Redactor& red) {
         const auto& s = r.obs.sessionCreates[i];
         if (i) o << ",";
         o << "{\"provider\":" << jstr(s.provider) << ",\"ok\":" << jbool(s.ok)
-          << ",\"error\":" << jstr(red.runtime_summary(s.error)) << "}";
+          << ",\"error\":"
+          << jstr(s.ok ? std::string() : std::string("CreateSession failed")) << "}";
     }
     o << "],\n";
-    o << "    \"status\":" << jstr(red.runtime_summary(r.sessionStatus)) << "\n";
+    o << "    \"status\":" << jstr(r.sessionStatus) << "\n";
     o << "  },\n";
     o << "  \"timing\": {\"profilingEnabled\":" << jbool(r.profilingEnabled)
       << ",\"validForPerformance\":" << jbool(r.timingValidForPerformance) << "},\n";
-    o << "  \"dxgi\": {\"ok\":" << jbool(r.dxgiOk) << ",\"error\":" << jstr(red.runtime_summary(r.dxgiError))
+    o << "  \"dxgi\": {\"ok\":" << jbool(r.dxgiOk) << ",\"error\":" << jstr(r.dxgiError)
       << ",\"adapterCount\":" << r.adapters.size() << ",\"requestedDeviceId\":" << r.requestedDeviceId
       << ",\"requestedAdapterLuid\":"
       << (r.requestedAdapterLuid.empty() ? "null" : jstr(r.requestedAdapterLuid)) << ",\"adapters\":[";
@@ -1319,12 +1275,37 @@ std::string report_json(const Report& r, const Redactor& red) {
     }
     if (!r.adapters.empty()) o << "\n  ";
     o << "]},\n";
+    double profileRunSyncSumMs = 0.0;
+    for (const CallResult& c : r.calls) profileRunSyncSumMs += c.timing.runSyncMs;
+    const bool dmlProfileArm =
+        (r.ep == "dml") || (r.ep == "auto" && r.provider == "DirectML");
+    const double nodeRatio = r.profile.totalNodes > 0
+                                 ? double(r.profile.dmlNodes) / double(r.profile.totalNodes)
+                                 : 0.0;
+    const double computeRatio = r.profile.computeNodes > 0
+                                    ? double(r.profile.dmlComputeNodes) / double(r.profile.computeNodes)
+                                    : 0.0;
+    std::string nodeGateStatus = "not_applicable";
+    if (dmlProfileArm && r.profile.enabled) {
+        if (r.profile.totalNodes <= 0) nodeGateStatus = "unknown";
+        else nodeGateStatus = nodeRatio >= 0.80 ? "passed" : "failed";
+    }
+    std::string computeGateStatus = "not_applicable";
+    if (dmlProfileArm && r.profile.enabled) {
+        if (r.profile.computeNodes > 0) computeGateStatus = computeRatio >= 0.90 ? "passed" : "failed";
+        else if (r.profile.fusedNodes > 0) computeGateStatus = "unknown_fused";
+        else computeGateStatus = "unknown_none";
+    }
+    const std::string computeObservation = r.profile.computeNodes > 0
+                                               ? "observable"
+                                               : (r.profile.fusedNodes > 0 ? "unknown_fused" : "none");
+    const std::string fusedCorePlacement = r.profile.fusedNodes > 0 ? "unknown" : "none";
     o << "  \"profile\": {\"enabled\":" << jbool(r.profile.enabled)
       << ",\"rawFileWritten\":" << jbool(r.profile.rawFileWritten)
       << ",\"rawFileInsideOutputDir\":" << jbool(r.profile.rawFileInsideOutputDir)
       << ",\"rawFileBytes\":" << r.profile.rawFileBytes
       << ",\"parseOk\":" << jbool(r.profile.parseOk)
-      << ",\"parseError\":" << jstr(red.runtime_summary(r.profile.parseError))
+      << ",\"parseError\":" << jstr(r.profile.parseError)
       << ",\"eventCount\":" << r.profile.eventCount
       << ",\"nodeEventCount\":" << r.profile.nodeEventCount
       << ",\"totalNodes\":" << r.profile.totalNodes
@@ -1340,12 +1321,18 @@ std::string report_json(const Report& r, const Redactor& red) {
       << ",\"fusedNodes\":" << r.profile.fusedNodes
       << ",\"dmlFusedNodes\":" << r.profile.dmlFusedNodes
       << ",\"literalComputeOpNodes\":" << r.profile.literalComputeOpNodes
-      << ",\"dmlComputeRatio\":" << (r.profile.computeNodes > 0
-                                         ? jnum(double(r.profile.dmlComputeNodes) / double(r.profile.computeNodes))
-                                         : "null")
+      << ",\"fusedCoreOpsUnobservable\":" << jbool(r.profile.fusedCoreOpsUnobservable)
+      << ",\"computeObservation\":" << jstr(computeObservation)
+      << ",\"fusedCorePlacement\":" << jstr(fusedCorePlacement)
+      << ",\"dmlComputeRatio\":" << (r.profile.computeNodes > 0 ? jnum(computeRatio) : "null")
+      << ",\"nodePlacementGate\":{\"threshold\":0.8,\"ratio\":"
+      << (r.profile.totalNodes > 0 ? jnum(nodeRatio) : "null") << ",\"status\":" << jstr(nodeGateStatus) << "}"
+      << ",\"computePlacementGate\":{\"threshold\":0.9,\"ratio\":"
+      << (r.profile.computeNodes > 0 ? jnum(computeRatio) : "null") << ",\"status\":" << jstr(computeGateStatus) << "}"
       << ",\"dmlNodeEvents\":" << r.profile.dmlNodeEvents
       << ",\"dmlNodeDurUs\":" << jnum(r.profile.dmlNodeDurUs)
       << ",\"dmlNodeDurMs\":" << jnum(r.profile.dmlNodeDurUs / 1000.0)
+      << ",\"callRunSyncSumMs\":" << jms(profileRunSyncSumMs)
       << ",\"dmlExecutionObserved\":" << jbool(r.profile.dmlExecutionObserved)
       << ",\"providerCounts\":{";
     {
@@ -1712,7 +1699,8 @@ int main() {
     auto snapshot = probe_obs::state();
     rep.obs = snapshot;
     rep.provider = opened ? session.provider() : std::string();
-    rep.sessionStatus = session.status();
+    rep.sessionStatus = opened ? ("ready (" + safe_provider_label(rep.provider) + ")")
+                               : std::string("open failed");
     rep.wantEpResolved = snapshot.wantEp.empty() ? std::string() : snapshot.wantEp;
     rep.requestedDeviceId = snapshot.openRecorded ? snapshot.deviceId : (modeArg == "invalid" ? 15 : 0);
     rep.allowFallback = snapshot.openRecorded ? snapshot.allowFallback : rep.allowFallback;
@@ -1780,7 +1768,8 @@ int main() {
 
     if (!opened) {
         rep.sessionReleaseMs = 0.0;
-        rep.error = red.runtime_summary(openError.empty() ? session.status() : openError);
+        rep.sessionStatus = "open failed";
+        rep.error = "session open failed";
         return write_outputs_and_report(3, rep.error);
     }
 
@@ -1793,10 +1782,12 @@ int main() {
             why = "ORT version string unavailable";
         else if (!rep.loadedFromOrtDir || !rep.ortModuleVerified)
             why = "loaded onnxruntime.dll is not ORT_DIR/onnxruntime.dll";
-        else if (rep.allowFallback == false && epArg == "dml" && !rep.directmlLoaded)
-            why = "DirectML.dll is not loaded for DML session";
-        else if (rep.allowFallback == false && epArg == "dml" && !rep.directmlFromOrtDir)
+        else if (rep.provider == "DirectML" && !rep.directmlLoaded)
+            why = "DirectML.dll is not loaded for DirectML session";
+        else if (rep.provider == "DirectML" && !rep.directmlFromOrtDir)
             why = "loaded DirectML.dll is not ORT_DIR/DirectML.dll";
+        else if (rep.provider == "DirectML" && rep.directmlVersion.rfind("1.15.4", 0) != 0)
+            why = "DirectML version mismatch: expected 1.15.4";
         if (!why.empty()) {
             rep.sessionReleaseMs = 0.0;
             session.release();
@@ -1941,7 +1932,7 @@ int main() {
             call.timing.callCpuMs = process_cpu_ms() - cpuBefore;
             call.timing.workingSetBytes = current_working_set_bytes();
             rep.calls.push_back(std::move(call));
-            runError = red.runtime_summary(stageError.empty() ? "Run failed" : stageError);
+            runError = "run failed";
             exitCode = 3;
             break;
         }
@@ -2030,9 +2021,8 @@ int main() {
         const auto after = probe_obs::state();
         rep.profile.rawFileWritten = after.profileEndOk && !after.profilePathInternal.empty();
         if (after.profileEnableError.size() || after.profileEndError.size()) {
-            const std::string msg = after.profileEnableError.size() ? after.profileEnableError
-                                                                    : after.profileEndError;
-            rep.profile.parseError = red.apply("profiling error: " + msg);
+            // Never echo external ORT error text; use a fixed probe-authored label.
+            rep.profile.parseError = "profiling failed";
         }
         if (rep.profile.rawFileWritten) {
             std::error_code ec;
@@ -2094,7 +2084,7 @@ int main() {
         }
         if (c.runAttemptsDelta != 1 || c.runSuccessesDelta != 1)
             rep.failures.push_back(tag + "run_count_delta");
-        if (c.midRunFallbackOccurred && modeArg != "auto")
+        if (c.midRunFallbackOccurred && epArg != "auto")
             rep.failures.push_back(tag + "unexpected_mid_run_fallback");
         if (c.ellipseSubstituted) rep.failures.push_back(tag + "ellipse_substituted");
         const bool expectProvider = (modeArg == "invalid") ? true : (epArg == "cpu" ? (c.providerBefore == "CPU")
@@ -2166,11 +2156,34 @@ int main() {
         if (!rep.profile.parseOk) rep.failures.push_back("profile_parse_failed");
         if (rep.profile.nodeEventCount <= 0 || rep.profile.totalNodes <= 0)
             rep.failures.push_back("profile_no_node_events");
-        if (epArg == "dml") {
+        rep.profile.runSyncSumMs = 0.0;
+        for (const CallResult& c : rep.calls) rep.profile.runSyncSumMs += c.timing.runSyncMs;
+        if (rep.profile.dmlNodeDurUs > 0.0 &&
+            rep.profile.runSyncSumMs + 0.5 < rep.profile.dmlNodeDurUs / 1000.0)
+            rep.failures.push_back("profile_run_sync_below_dml_node_duration");
+        const bool requiresDml = (epArg == "dml") || (epArg == "auto" && rep.provider == "DirectML");
+        if (requiresDml) {
             if (rep.profile.dmlNodeEvents <= 0 || rep.profile.dmlNodes <= 0)
                 rep.failures.push_back("profile_no_dml_nodes");
             if (!(rep.profile.dmlNodeDurUs > 0.0))
                 rep.failures.push_back("profile_no_dml_execution_duration");
+            const double nodeRatio = rep.profile.totalNodes > 0
+                                         ? double(rep.profile.dmlNodes) / double(rep.profile.totalNodes)
+                                         : 0.0;
+            if (!(nodeRatio >= 0.80))
+                rep.failures.push_back("profile_dml_node_ratio_below_0.80");
+            if (rep.profile.computeNodes > 0) {
+                const double computeRatio = double(rep.profile.dmlComputeNodes) /
+                                            double(rep.profile.computeNodes);
+                if (!(computeRatio >= 0.90))
+                    rep.failures.push_back("profile_dml_compute_ratio_below_0.90");
+            } else if (rep.profile.fusedNodes > 0) {
+                // Fused nodes hide their interior Conv/MatMul/Gemm ops. Do not
+                // guess a compute ratio; record the observation as unknown.
+                rep.warnings.push_back("core_compute_placement_unknown_inside_fused_nodes");
+            } else {
+                rep.failures.push_back("profile_no_observable_compute_nodes");
+            }
             if (modeArg == "strict") {
                 if (rep.profile.cpuNodes != 0 || rep.profile.otherNodes != 0)
                     rep.failures.push_back("strict_profile_non_dml_nodes");
