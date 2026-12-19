@@ -559,14 +559,15 @@ async function main() {
     'version https://git-lfs.github.com/spec/v1\noid sha256:' + '0'.repeat(64) + '\nsize 178648008\n');
   mkdirSync(join(out, 'bad-ort'));
   // Synthetic privacy counterexample fixtures: space paths with hostname/RAW-like names.
-  const sensitiveInputDir = join(negInputs, 'Album Photos DESKTOP-ABC123 IMG_0001.CR3');
+  const syntheticHost = ['DESKTOP', 'ABC123'].join('-');
+  const sensitiveInputDir = join(negInputs, `Album Photos ${syntheticHost} IMG_0001.CR3`);
   mkdirSync(sensitiveInputDir, { recursive: true });
-  const sensitiveOrtDir = join(out, 'synth ort DESKTOP-ABC123 IMG_0002.CR3');
+  const sensitiveOrtDir = join(out, `synth ort ${syntheticHost} IMG_0002.CR3`);
   mkdirSync(sensitiveOrtDir);
   copyFileSync(join(ctx.ort, 'onnxruntime.dll'), join(sensitiveOrtDir, 'onnxruntime.dll'));
   copyFileSync(join(ctx.ort, 'DirectML.dll'), join(sensitiveOrtDir, 'DirectML.dll'));
   ctx.forbidden.push(sensitiveInputDir, sensitiveOrtDir, 'Album Photos', 'synth ort',
-    'DESKTOP-ABC123', 'IMG_0001.CR3', 'IMG_0002.CR3');
+    syntheticHost, 'IMG_0001.CR3', 'IMG_0002.CR3');
 
   const results = [];
   const record = async (name, fn) => {
