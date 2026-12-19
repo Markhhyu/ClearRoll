@@ -410,6 +410,7 @@ def run(options):
             check(original is not None, "insufficient")
             key = base.freeze.sha(original)
             if key in seen:
+                check(not options.gpu_local, "duplicate fixed sample")
                 continue
             seen.add(key)
             sample = len(seen)
@@ -426,6 +427,7 @@ def run(options):
                         pen = drive(options, path, source, sample, wanted, cold, history, pen)
                 except Blind as exc:
                     emit(blind=sample, **exc.numbers)
+                    check(not options.gpu_local, "blind fixed sample")
                     continue
                 finally:
                     check(base.freeze.sha(original) == key and before == inventory(), "original changed")
