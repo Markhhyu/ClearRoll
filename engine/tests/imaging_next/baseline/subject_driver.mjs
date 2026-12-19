@@ -11,7 +11,7 @@ const root = process.cwd();
 const desktop = resolve(import.meta.dirname, '../../../../desktop');
 const require = createRequire(join(desktop, 'package.json'));
 const { createServer } = await import(pathToFileURL(require.resolve('vite')));
-const { exe, source, cold, stroke, synthetic, paired, labels } = JSON.parse(readFileSync('config.json'));
+const { exe, source, cold, stroke, synthetic, paired, labels, gpu } = JSON.parse(readFileSync('config.json'));
 const input=createInterface({input:process.stdin})[Symbol.asyncIterator]();
 await input.next();
 const token=basename(process.env.CLEARROLL_TEST_DATA_DIR);
@@ -24,6 +24,11 @@ async function route(req,res,next){
   if(!req.url.startsWith('/__probe/')) return next();
   const key=req.url.slice(9);
   res.setHeader('Cache-Control','no-store');
+  if(gpu && key==='route.js' && req.method==='GET'){
+    res.setHeader('Content-Type','text/javascript');
+    res.end(readFileSync(join(import.meta.dirname,'subject_route.mjs'),'utf8'));
+    return;
+  }
   if(key==='probe.js' && req.method==='GET'){
     res.setHeader('Content-Type','text/javascript');
     res.end(client);
@@ -41,7 +46,7 @@ async function route(req,res,next){
   }
   const buffer=Buffer.concat(chunks);
   if(key==='setup'){
-    res.end(JSON.stringify({root,source,cold,stroke,synthetic,paired}));return;
+    res.end(JSON.stringify({root,source,cold,stroke,synthetic,paired,gpu}));return;
   }
   if(key==='done'||key==='failure'){
     if(key==='failure') writeFileSync('failure.json',buffer);

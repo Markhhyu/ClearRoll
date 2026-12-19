@@ -47,9 +47,9 @@ def steps(paired):
     return [s for s in STEPS if not paired or s not in ("R0", "reset")]
 
 
-def local_stats(rgb, base):
+def local_stats(rgb, base, *, zones=False):
     try:
-        return signal(rgb, base, brush=True)
+        return signal(rgb, base, brush=True, zones=zones)
     except Reject as error:
         return {"failure": str(error), **error.numbers}
 
@@ -102,7 +102,7 @@ def non_subject(label, log, previous):
         )
 
 
-def layers(label, observed, saved):
+def layers(label, observed, saved, *, gpu=False):
     arm = "E" if label == "redo" else ALIASES.get(label, label)[0]
     expected = []
     if arm in "SCER":
@@ -113,7 +113,7 @@ def layers(label, observed, saved):
     for layer, (kind, ev) in zip(observed, expected):
         check(
             layer["kind"] == kind
-            and layer["ev"] == ev
+            and layer.get("exposure" if gpu else "ev") == ev
             and layer["feather"] == 0.35
             and not layer.get("invert")
             and layer.get("enabled", True),
@@ -173,7 +173,7 @@ def equal(a, b):
     return dict(maximum=0, unequal=0)
 
 
-def signal(a, b, brush=False, subject=False):
+def signal(a, b, brush=False, subject=False, *, zones=False):
     w = weights(a, b)
     height, width = w.shape
     peak, nz = int(w.max()), int(np.count_nonzero(w))
@@ -181,16 +181,26 @@ def signal(a, b, brush=False, subject=False):
     stats = dict(peak=peak, nz=nz, pixels=w.size)
     if subject and (peak < limit or not 0.02 <= nz / w.size <= 0.85):
         raise Blind("subject signal", **stats)
-    check(peak >= limit and nz >= 64, "missing signal", **stats)
+    if not zones:
+        check(peak >= limit and nz >= 64, "missing signal", **stats)
     if brush:
         x = (np.arange(width) + 0.5) / width
         # Chunk the far-field check even for full-resolution TIFF16.
-        far = 0
+        far = far_n = near_peak = near_n = 0
         for j in range(0, height, 128):
             band = w[j : j + 128]
             y = (np.arange(j, j + len(band))[:, None] + 0.5) / height
-            outside = distance(x, y, height / width) > 0.08 + max(0.04, 6 / min(height, width))
+            dist = distance(x, y, height / width)
+            outside = dist > 0.08 + max(0.04, 6 / min(height, width))
+            if zones:
+                inside = band[dist <= 0.08]
+                near_peak = max(near_peak, int(inside.max(initial=0)))
+                near_n += int(np.count_nonzero(inside))
+                far_n += int(np.count_nonzero(band[outside]))
             far = max(far, int(band[outside].max(initial=0)))
+        if zones:
+            stats.update(near_peak=near_peak, near_n=near_n, far_n=far_n)
+            check(near_peak >= limit and near_n >= 64, "missing near signal", far=far, **stats)
         cx, cy = location(w)
         d = float(distance(cx, cy, height / width))
         check(far == 0 and d <= 0.08, "stroke location", far=far, d=d, **stats)
