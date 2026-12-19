@@ -7,7 +7,7 @@ import subprocess
 import threading
 import time
 
-import telemetry
+from replay import unique
 
 RECIPE = dict(film_stock="kodak_vision3_50d", print_stock="kodak_2383", auto_exposure=False,
               grain_active=False, halation_active=False, glare_active=False)
@@ -20,6 +20,7 @@ def require(condition, reason):
 
 class Host:
     def __init__(self, build, folder, ort, model, stop, ep="auto"):
+        import telemetry
         env = telemetry.env(folder)
         env.update(CLEARROLL_ORT_DIR=str(ort), CLEARROLL_SEGMENTATION_MODEL=str(model),
                    OMP_NUM_THREADS="4")
@@ -41,6 +42,7 @@ class Host:
         self.reader.start()
 
     def _watch(self):
+        import telemetry
         try:
             self.peak = 0
             previous = None
@@ -85,11 +87,16 @@ class Host:
         for _ in range(128):
             h, n = struct.unpack("<II", self.proc.stdout.read(8))
             require(0 < h <= 4 << 20 and n <= 64 << 20, "frame")
-            reply = json.loads(self.proc.stdout.read(h))
+            raw = self.proc.stdout.read(h)
+            require(len(raw) == h, "truncated-header")
+            reply = json.loads(raw, object_pairs_hook=unique)
             if "event" in reply:
-                require("id" not in reply and not n, "event")
+                require(not {"id", "ok", "result", "error"}.intersection(reply) and not n, "event")
                 continue
-            require(reply.get("id") == self.seq and reply.get("ok") is True, method)
+            require(type(reply.get("id")) is int and reply["id"] == self.seq
+                    and reply.get("ok") is True and "error" not in reply
+                    and type(reply.get("result")) is dict, method)
+            require(bool(n) == (method in ("render_view", "mask_preview")), "payload")
             payload = self.proc.stdout.read(n)
             require(len(payload) == n, "truncated")
             return reply["result"], payload, 1000 * (time.perf_counter() - start)
