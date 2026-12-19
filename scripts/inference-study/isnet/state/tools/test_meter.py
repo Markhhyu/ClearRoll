@@ -44,6 +44,7 @@ class TestMeterHelpers(unittest.TestCase):
         self.assertIsNone(meter._safe_float(float("inf")))
         self.assertIsNone(meter._safe_float("1"))
         self.assertEqual(meter._safe_float(0), 0.0)
+        self.assertIsNone(meter._safe_float(10**400))
         self.assertEqual(meter._round(None), None)
         self.assertEqual(meter._round(1.23456), 1.235)
         self.assertIsNone(meter._as_flag_int(None))
@@ -320,6 +321,42 @@ def _sample_with_patch(target, **kwargs):
     return sample
 
 class TestMeterSimulation(unittest.TestCase):
+    def test_read_array_retry_resets_size_and_count(self):
+        import ctypes as c
+
+        class Fmt(c.Structure):
+            _fields_ = [("CStatus", c.c_uint32), ("doubleValue", c.c_double)]
+
+        class Item(c.Structure):
+            _fields_ = [("szName", c.c_wchar_p), ("FmtValue", Fmt)]
+
+        query = meter._PdhQuery.__new__(meter._PdhQuery)
+        query.observe = mock.Mock(PDH_CSTATUS_VALID_DATA=0, PDH_CSTATUS_NEW_DATA=1)
+        query.observe._pdh_hex.side_effect = lambda s: f"0x{int(s) & 0xFFFFFFFF:08X}"
+        query.query, query.closed, query.error = object(), False, None
+        query.counters, query.errors, query._fmt, query._item_type = {"k": object()}, {}, 0x8200, Item
+        calls, name = [], c.create_unicode_buffer("0,0")
+
+        def fake_get_array(counter, fmt, size, count, buffer):
+            calls.append((size._obj.value, count._obj.value, buffer is None))
+            if len(calls) == 1:
+                size._obj.value, count._obj.value = 8, 1
+                return meter._PDH_MORE_DATA
+            if len(calls) == 2:
+                size._obj.value, count._obj.value = 64, 1
+                return meter._PDH_MORE_DATA
+            if buffer is None:
+                size._obj.value, count._obj.value = 64, 1
+                return meter._PDH_MORE_DATA
+            item = c.cast(buffer.value, c.POINTER(Item))[0]
+            item.szName = c.cast(name, c.c_wchar_p)
+            item.FmtValue.CStatus, item.FmtValue.doubleValue = 0, 42.5
+            return 0
+
+        query._get_array = fake_get_array
+        self.assertEqual(query.read_array("k"), ({"0,0": 42.5}, None))
+        self.assertEqual(calls, [(0, 0, True), (8, 1, False), (0, 0, True), (64, 1, False)])
+
     def test_short_interval_deterministic_then_readback(self):
         fake = _FakePdh(0.01)
         fake.arrays = _valid_arrays()
