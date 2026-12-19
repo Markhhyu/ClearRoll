@@ -54,9 +54,10 @@ node scripts/inference-study/isnet/lifecycle/native/build.mjs $work/host-clean -
   exclusive out-of-repository directory (for example a sibling `*-out` tree).
 - The build script creates only the fresh single-layer output directory
   (refusing an existing target or a parent inside the repository).
-- It generates the instrumented copies under `<out>/src/engine/host/` (10
-  files, 49 anchored patches at baseline `d109058`; any mismatch aborts before
-  compiling), writes `<out>/build-manifest.json` and builds
+- It generates the instrumented copies under `<out>/src/engine/` (11 files,
+  52 anchored patches at baseline `d109058`, including the generated
+  `engine/src/gpu/vulkan_gpu.cpp` physical-device LUID record; any mismatch
+  aborts before compiling), writes `<out>/build-manifest.json` and builds
   `<out>/build/engine/host/clearroll-host.exe` and
   `<out>/build/engine/resources`.
 - CMake arguments are fixed to `-G Ninja -DCMAKE_BUILD_TYPE=Release`,
@@ -111,7 +112,12 @@ Host(build, folder, ort, model, stop, arm, ep="auto", *,
   samples this process's DXGI adapter-0 LUID and
   `IDXGIAdapter3::QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL)` at
   stage points and adds `memOk/memUsage/memBudget/memAvailReserve/
-  memReservation/luidLow/luidHigh` fields.  Default off.
+  memReservation/luidMatch` fields.  `luidMatch` is the local equality result
+  between DXGI adapter 0 and the physical device actually selected by the
+  engine (`vkGetPhysicalDeviceProperties2` ->
+  `VkPhysicalDeviceIDProperties::deviceLUID`, recorded once in the generated
+  `engine/src/gpu/vulkan_gpu.cpp` copy).  Raw LUIDs never leave the host
+  process; only the equality boolean is serialized.  Default off.
 - `quality`: when `True` the child receives `CLEARROLL_LIFECYCLE_QUALITY=1`;
   production source RGB, normalized probability, pre-morphology
   `smooth>=0.5f` mask and final SDF are written under `folder/quality/<req>/`
@@ -197,6 +203,27 @@ gpu_mutex scope, for Vulkan serialization checks), `request_begin`/
 Failure responses record `request_end` with `success:false` and `errorCode`
 (fixed error code only; raw error text, logs, paths and pixel data are never
 included).
+
+### Memory stage S1 contract
+
+- Normal `mask_preview` does **not** call `trim_idle_memory` (the product path
+  is unchanged and the generated host adds no trim).  With the memory switch
+  on, `mem_stage("S1")` is recorded immediately after `ensure_subject_source`
+  succeeds (or after a research slot source is loaded) and before
+  `build_subject_mask` / any ONNX session creation.  An additional
+  `mem_stage("pre_session")` is recorded in `predict_subject_probability`
+  immediately before `with_ort_session` (after prediction-cache lookup).
+- Native `render_view` with a subject local layer uses `prepare_view_local`:
+  `ensure_subject_source` renders the source, production
+  `trim_idle_memory` runs only when `fresh_subject_source` is true, then
+  `mem_stage("S1")` is recorded after that trim and before
+  `prepare_gpu_local_layers`.  The export subject-source path records the
+  same post-trim S1.  When the source is already cached
+  (`fresh_subject_source == false`), production does not trim and S1 is still
+  recorded after the source step.
+- Memory events carry `memOk`, `memUsage`, `memBudget`, `memAvailReserve`,
+  `memReservation` and `luidMatch`; they never contain raw LUID fields, and
+  `driver.Host.verify_events()` rejects events with `luidLow`/`luidHigh`.
 
 ## Offline self-test (no device token)
 

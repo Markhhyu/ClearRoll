@@ -64,7 +64,7 @@ def event(name, req, slot, gen, extra=None):
     if mem_on:
         e.update({"memOk": True, "memUsage": 100, "memBudget": 1000,
                   "memAvailReserve": 50, "memReservation": 10,
-                  "luidLow": 1, "luidHigh": 0})
+                  "luidMatch": True})
     if extra:
         e.update(extra)
     pending.append(e)

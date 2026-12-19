@@ -203,10 +203,15 @@ def run_arm_b(build, work, ort, model, scenes, base_photo, stop):
         require(len(mem_events) > 0, "memory-diagnostic-missing")
         require(all(e.get("memBudget", 0) > 0 for e in mem_events[:4]),
                 "memory-budget-zero")
+        require(all(e.get("luidMatch") is True for e in mem_events),
+                "dxgi-vulkan-luid-mismatch")
         require(any(e["name"] == "mem_stage" for e in mem_events),
                 "memory-stage-missing")
+        require(any(e["name"] == "mem_stage" and e.get("stage") == "S1"
+                    for e in mem_events), "s1-stage-missing")
         checks["memory_diagnostic"] = True
         checks["mem_budget_positive"] = True
+        checks["luid_match"] = True
 
         # 9. Log provider line present and no CPU retry/fallback.
         require(wait_log(h, b"subject provider=DirectML", minimum=4),
