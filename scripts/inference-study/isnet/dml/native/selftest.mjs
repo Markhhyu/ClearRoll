@@ -414,7 +414,6 @@ function checkFailurePreflight(run, ctx, { expectReport = true, expectError } = 
     assert.equal(report.selfChecks.ok, false, `${name}: selfChecks.ok`);
     assert(report.error.length > 0, `${name}: error`);
     assert(report.calls.length === 0, `${name}: calls on failed preflight`);
-    assert(report.failures === undefined || true);
     scanReport(report, ctx, name);
     if (expectError) assert(report.error.includes(expectError), `${name}: error ${report.error}`);
   }
