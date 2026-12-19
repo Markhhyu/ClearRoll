@@ -40,7 +40,7 @@ node scripts/inference-study/isnet/dml/native/build.mjs <fresh-out-of-repo-build
 - Anchors (every find string is matched and counted; mismatch aborts before compiling):
   | Generated copy | Instrumentation |
   | --- | --- |
-  | `gen/ort_session.cpp` | observer include; observe and reject failures of the three real options-object setters (`SetIntraOpNumThreads`, `SetInterOpNumThreads`, `SetSessionGraphOptimizationLevel`); observe DML option calls (`DisableMemPattern`, `SetSessionExecutionMode(ORT_SEQUENTIAL)`, DML append) with return statuses; observe provider append and `CreateSession` attempts; record open provider/want/device/threads/fallback policy; record each real `api_->Run` outcome immediately with the persistent-output buffer-reuse flag; observe mid-run fallback attempts; when armed by the probe only, set `session.disable_cpu_ep_fallback=1` with `GetSessionConfigEntry` readback (strict) and call `EnableProfiling` with the output-dir prefix (profile/strict); call `SessionEndProfiling` before session release. |
+  | `gen/ort_session.cpp` | observer include; observe and reject failures of the three real options-object setters (`SetIntraOpNumThreads`, `SetInterOpNumThreads`, `SetSessionGraphOptimizationLevel`); observe DML option calls (`DisableMemPattern`, `SetSessionExecutionMode(ORT_SEQUENTIAL)`, DML append) with return statuses; observe provider append and every real `CreateSession` result — the DML/provider branch, the open_impl CPU/no-EP fallback branch (including `invalid` device 15 fallback and `auto`/`cpu` sessions) and `rebuild_cpu` — recording success only when the real call returns null and failure as `ok:false` with error text; record open provider/want/device/threads/fallback policy; record each real `api_->Run` outcome immediately with the persistent-output buffer-reuse flag; observe mid-run fallback attempts; when armed by the probe only, set `session.disable_cpu_ep_fallback=1` with `GetSessionConfigEntry` readback (strict) and call `EnableProfiling` with the output-dir prefix (profile/strict); call `SessionEndProfiling` before session release. Observation only: it does not alter the product provider/fallback branches or return values. |
   | `gen/subject_mask.cpp` | observer include; capture the product `smooth[i] >= 0.5f` threshold mask immediately after its loop (before morphology, connected components and hole fill); record any centred-ellipse fallback in `ellipse_mask`. |
   | `gen/segmentation_model.cpp` | add exported wrappers `probe_to_square_input` and `probe_normalize_probability` around the existing production functions; existing paths unchanged. |
 
@@ -176,6 +176,17 @@ Top-level fields:
   (`armed`,`nodeCpuFallbackDisabled`,`configSetAttempted`,`configSetOk`,`configSetError`,
   `configReadbackAttempted`,`configReadbackOk`,`configReadback`), `providerAttempts`
   (`name`,`ok`,`detail`), `sessionCreates` (`provider`,`ok`,`error`), `status` (sanitized).
+  `sessionCreates` records every real `OrtApi::CreateSession` call in the session
+  lifecycle: the provider branch, the open_impl CPU/no-EP fallback branch (so CPU `measure`/
+  `profile` and `invalid` device-15 fallback report `[{provider:"CPU", ok:true, error:""}]`)
+  and `rebuild_cpu` mid-run retries. A failed `CreateSession` is recorded as `ok:false` with a
+  non-empty (sanitized) error and never as a success; a successful one has `error:""`.
+  Normal successful open paths have exactly one successful `CreateSession` whose `provider`
+  equals `session.provider` (a mid-run `rebuild_cpu` fallback would add a second, CPU entry
+  together with `fallbackAttempts`/`midRunFallbackOccurred`); provider-append failure remains
+  in `providerAttempts` and `dmlOptions.appendDml`, and failed preflight reports have empty
+  `sessionCreates`. These hooks are observation-only and do not change the product fallback
+  branches, provider selection, status strings or return values.
 - `timing`: `profilingEnabled`, `validForPerformance`.
 - `dxgi`: `ok`, `error`, `adapterCount`, `requestedDeviceId`, `requestedAdapterLuid`,
   `adapters[]` with `index` (DXGI enumeration index), `luid`, `luidLow`, `luidHigh`,
@@ -358,10 +369,16 @@ node scripts/inference-study/isnet/dml/native/selftest.mjs `
   encoded/extra tokens, wrong `N.f32` size, non-finite input, missing input/model, LFS
   pointer, missing ORT DLL, env thread/cache overrides, non-empty/missing output dir,
   sentinel preservation). Every report/console is scanned for paths, 64-hex hashes and
-  forbidden private tokens.
-- Last local synthetic run: 32/32 passed (Windows x64, GCC 16.2.0, pinned ORT 1.24.4 /
-  DirectML 1.15.4, synthetic inputs only). See the coordinator for the official multi-run
-  P50/P95 paired batch; the probe is only the single-process collection tool.
+  forbidden private tokens. Successful runs assert exactly one successful `sessionCreates`
+  entry matching the actual provider (CPU `measure`/`profile` arms and `invalid` fallback
+  assert the single `CPU` create; DML arms assert `DirectML`), failed entries must carry an
+  error, and failed preflight reports assert `sessionCreates == []`.
+- Last local synthetic run before the CPU `CreateSession` observation addition: 32/32 passed
+  (Windows x64, GCC 16.2.0, pinned ORT 1.24.4 / DirectML 1.15.4, synthetic inputs only).
+  This observation-only revision was statically checked (no new compile/model run in the
+  worker per coordinator isolation) and is re-verified by the coordinator. See the
+  coordinator for the official multi-run P50/P95 paired batch; the probe is only the
+  single-process collection tool.
 
 ## Scope, gaps and risks
 

@@ -179,6 +179,19 @@ function checkSuccessRun(run, ctx, expect) {
   assert.equal(report.env.optLevelEnvSet, false, `${name}: optLevelEnvSet`);
   assert.equal(report.session.opened, true, `${name}: opened`);
   assert.equal(report.session.openSuccesses, 1, `${name}: openSuccesses`);
+  const creates = report.session.sessionCreates;
+  assert(Array.isArray(creates) && creates.length >= 1, `${name}: sessionCreates empty`);
+  for (const c of creates) {
+    assert(typeof c.provider === 'string' && c.provider.length > 0, `${name}: CreateSession provider`);
+    assert(typeof c.ok === 'boolean', `${name}: CreateSession ok type`);
+    if (c.ok) assert.equal(c.error, '', `${name}: successful CreateSession carries error`);
+    else assert(typeof c.error === 'string' && c.error.length > 0,
+      `${name}: failed CreateSession must carry error`);
+  }
+  const okCreates = creates.filter((c) => c.ok);
+  assert.equal(okCreates.length, 1, `${name}: expected exactly one successful CreateSession`);
+  assert.equal(okCreates[0].provider, report.session.provider,
+    `${name}: successful CreateSession provider mismatch`);
   assert.equal(report.session.allowFallback, expect.allowFallback, `${name}: allowFallback`);
   const s = report.session.setters;
   assert.equal(s.intraOp.called && s.intraOp.ok && s.intraOp.value === report.hardwareConcurrency, true,
@@ -414,6 +427,9 @@ function checkFailurePreflight(run, ctx, { expectReport = true, expectError } = 
     assert.equal(report.selfChecks.ok, false, `${name}: selfChecks.ok`);
     assert(report.error.length > 0, `${name}: error`);
     assert(report.calls.length === 0, `${name}: calls on failed preflight`);
+    assert.equal(report.session.opened, false, `${name}: failed preflight opened a session`);
+    assert.deepEqual(report.session.sessionCreates, [],
+      `${name}: failed preflight recorded a CreateSession`);
     scanReport(report, ctx, name);
     if (expectError) assert(report.error.includes(expectError), `${name}: error ${report.error}`);
   }
@@ -547,6 +563,7 @@ async function main() {
     checkSuccessRun(run, ctx, { order: '0101', ep: 'cpu', mode: 'measure', allowFallback: false });
     const rep = run.report;
     assert.equal(rep.session.provider, 'CPU');
+    assert.deepEqual(rep.session.sessionCreates, [{ provider: 'CPU', ok: true, error: '' }]);
     assert.equal(rep.runtime.directmlLoaded, false);
     assert.equal(rep.timing.profilingEnabled, false);
     assert.equal(rep.timing.validForPerformance, true);
@@ -589,9 +606,7 @@ async function main() {
     assert.equal(rep.session.dmlOptions.appendDml.ok, true);
     assert.equal(rep.session.providerAttempts.length, 1);
     assert.deepEqual(rep.session.providerAttempts[0], { name: 'dml', ok: true, detail: 'DirectML' });
-    assert.equal(rep.session.sessionCreates.length, 1);
-    assert.equal(rep.session.sessionCreates[0].provider, 'DirectML');
-    assert.equal(rep.session.sessionCreates[0].ok, true);
+    assert.deepEqual(rep.session.sessionCreates, [{ provider: 'DirectML', ok: true, error: '' }]);
     assert.equal(rep.session.requestedDeviceId, 0);
     assert.equal(rep.dxgi.requestedAdapterLuid, rep.dxgi.adapters[0].luid);
     assert.equal(rep.session.strict.armed, false);
@@ -631,6 +646,10 @@ async function main() {
     assert.equal(rep.session.epRequestConfig, '');
     assert.equal(rep.session.deviceDefault, true);
     assert.equal(rep.session.requestedDeviceId, 0);
+    assert(rep.session.sessionCreates.every((c) => c.provider === 'CPU' || c.provider === 'DirectML'),
+      'auto CreateSession provider');
+    assert(rep.session.sessionCreates.some((c) => c.ok && c.provider === rep.session.provider),
+      'auto successful CreateSession provider mismatch');
     if (rep.session.provider === 'DirectML') {
       assert.equal(rep.runtime.directmlLoaded, true);
       assert.equal(rep.runtime.directmlFromOrtDir, true);
@@ -648,6 +667,7 @@ async function main() {
     const run = runProbe(ctx, 'measure_cpu_23', { order: '23', ep: 'cpu', mode: 'measure' });
     checkSuccessRun(run, ctx, { order: '23', ep: 'cpu', mode: 'measure', allowFallback: false });
     const rep = run.report;
+    assert.deepEqual(rep.session.sessionCreates, [{ provider: 'CPU', ok: true, error: '' }]);
     const in2 = rep.inputs.find((x) => x.id === 2);
     const in3 = rep.inputs.find((x) => x.id === 3);
     assert.deepEqual([in2.width, in2.height, in2.encoded, in2.workingWidth, in2.workingHeight], [640, 360, 0, 384, 216]);
@@ -665,6 +685,7 @@ async function main() {
     const run = runProbe(ctx, 'measure_dml_23', { order: '23', ep: 'dml', mode: 'measure' });
     checkSuccessRun(run, ctx, { order: '23', ep: 'dml', mode: 'measure', allowFallback: false });
     assert.equal(run.report.session.provider, 'DirectML');
+    assert.deepEqual(run.report.session.sessionCreates, [{ provider: 'DirectML', ok: true, error: '' }]);
     assert(cpu23, 'missing cpu23');
     for (const imageId of [2, 3]) compareOutputs(cpu23, cpu23.report, run, run.report, imageId);
     dml23 = run;
@@ -675,6 +696,7 @@ async function main() {
     const run = runProbe(ctx, 'measure_cpu_small_ids47', { order: '47', ep: 'cpu', mode: 'measure' });
     checkSuccessRun(run, ctx, { order: '47', ep: 'cpu', mode: 'measure', allowFallback: false });
     const rep = run.report;
+    assert.deepEqual(rep.session.sessionCreates, [{ provider: 'CPU', ok: true, error: '' }]);
     const in4 = rep.inputs.find((x) => x.id === 4);
     const in7 = rep.inputs.find((x) => x.id === 7);
     assert.deepEqual([in4.width, in4.height, in4.encoded, in4.workingWidth, in4.workingHeight], [256, 192, 0, 256, 192]);
@@ -690,6 +712,7 @@ async function main() {
     const run = runProbe(ctx, 'measure_dml_small_ids47', { order: '47', ep: 'dml', mode: 'measure' });
     checkSuccessRun(run, ctx, { order: '47', ep: 'dml', mode: 'measure', allowFallback: false });
     assert.equal(run.report.session.provider, 'DirectML');
+    assert.deepEqual(run.report.session.sessionCreates, [{ provider: 'DirectML', ok: true, error: '' }]);
     assert(cpuSmall, 'missing cpuSmall');
     for (const imageId of [4, 7]) compareOutputs(cpuSmall, cpuSmall.report, run, run.report, imageId);
     dmlSmall = run;
@@ -700,6 +723,7 @@ async function main() {
     checkSuccessRun(run, ctx, { order: '01', ep: 'dml', mode: 'profile', allowFallback: false });
     const rep = run.report;
     assert.equal(rep.session.provider, 'DirectML');
+    assert.deepEqual(rep.session.sessionCreates, [{ provider: 'DirectML', ok: true, error: '' }]);
     assert.equal(rep.timing.profilingEnabled, true);
     assert.equal(rep.timing.validForPerformance, false);
     assert.equal(rep.profile.enabled, true);
@@ -731,6 +755,7 @@ async function main() {
     checkSuccessRun(run, ctx, { order: '0', ep: 'cpu', mode: 'profile', allowFallback: false });
     const rep = run.report;
     assert.equal(rep.session.provider, 'CPU');
+    assert.deepEqual(rep.session.sessionCreates, [{ provider: 'CPU', ok: true, error: '' }]);
     assert.equal(rep.timing.profilingEnabled, true);
     assert.equal(rep.timing.validForPerformance, false);
     assert.equal(rep.profile.enabled, true);
@@ -750,6 +775,7 @@ async function main() {
     checkSuccessRun(run, ctx, { order: '01', ep: 'dml', mode: 'strict', allowFallback: false });
     const rep = run.report;
     assert.equal(rep.session.provider, 'DirectML');
+    assert.deepEqual(rep.session.sessionCreates, [{ provider: 'DirectML', ok: true, error: '' }]);
     assert.equal(rep.session.allowFallback, false);
     assert.equal(rep.session.strict.armed, true);
     assert.equal(rep.session.strict.configSetAttempted, true);
@@ -777,6 +803,7 @@ async function main() {
     assert.equal(rep.session.requestedDeviceId, 15);
     assert.equal(rep.session.deviceDefault, false);
     assert.equal(rep.session.provider, 'CPU');
+    assert.deepEqual(rep.session.sessionCreates, [{ provider: 'CPU', ok: true, error: '' }]);
     assert.equal(rep.session.sessionFallbackOccurred, true);
     assert.equal(rep.session.autoCpuSelected, false);
     assert.equal(rep.session.dmlOptions.disableMemPattern.called, true);
