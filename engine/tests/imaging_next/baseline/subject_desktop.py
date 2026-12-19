@@ -17,6 +17,7 @@ from pathlib import Path
 import composition as base
 import numpy as np
 import subject_checks as gates
+import subject_gpu as gpu
 from raw_checks import Blind, Reject, check, crop, decode_tiff
 from raw_composition import candidates, emit
 
@@ -54,6 +55,7 @@ def prepare(folder, options, source, cold, stroke):
         stroke=stroke,
         synthetic=options.synthetic,
         paired=options.paired,
+        gpu=options.gpu_local,
         labels=gates.STEPS,
     )
     (folder / "config.json").write_text(json.dumps(config), encoding="utf8")
@@ -156,7 +158,7 @@ def images(folder, label, m, profile):
     return (pixels[:, :, :3], rgb), strips
 
 
-def receipt(row, label, cold, saved, synthetic):
+def receipt(row, label, cold, saved, synthetic, *, local=False):
     a, b = row["prev"], row["after"]
     m = row["meta"]
     gates.fresh(a, b)
@@ -166,9 +168,12 @@ def receipt(row, label, cold, saved, synthetic):
     check(
         len(events) == b["count"] - a["count"] and events[-1] == [b["tier"], "presented", b["hit"]], "trace"
     )
-    if not synthetic:
+    if not synthetic or local:
         check(b["tier"] == "full", "intermediate")
-    pen = gates.layers(label, m["layers"], saved)
+    if local:
+        gpu.path(label, gpu.evidence(m), hit=b["hit"])
+        check(m["format"] == "rgba16", "GPU display precision")
+    pen = gates.layers(label, m["layers"], saved, gpu=local)
     if label == "O0" and not cold:
         check(min(m["trusted"]) >= 1, "pointer events")
     before, obs, final = row["before"], row["observed"], row["final"]
@@ -185,8 +190,12 @@ def receipt(row, label, cold, saved, synthetic):
     if m["maskWidth"] or any(l["kind"] == "subject" for l in m["layers"]):
         stats["provider"] = gates.model(obs, cold)
         check(gates.model(final, cold) == stats["provider"], "provider change")
+    if local:
+        check(final == obs, "additional export inference")
+        check(stats.get("provider", "CPU") == "CPU", "ISNet CPU")
+        gates.non_subject(label, final, before)
     gates.non_subject(label, obs, before)
-    gates.cache(label, cold, b["hit"], obs["inference"] - before["inference"])
+    (gpu.cache if local else gates.cache)(label, cold, b["hit"], obs["inference"] - before["inference"])
     return pen, stats
 
 
@@ -269,10 +278,12 @@ def drive(options, tmp, source, sample, wanted, cold, history, pen):
             if options.synthetic:
                 emit(pilot=label, hit=row["after"]["hit"], events=m["events"], log=row["observed"])
                 try:
-                    receipt(row, label, bool(cold), pen, True)
+                    receipt(row, label, bool(cold), pen, True, local=options.gpu_local)
                     images(folder, label, m, options.profile)
                 except Reject as error:
                     emit(pilot_gate=str(error))
+                    if options.gpu_local:
+                        raise
                 if label == "O0":
                     pen = m["layers"][0]["strokes"][0]
                 continue
@@ -293,9 +304,10 @@ def drive(options, tmp, source, sample, wanted, cold, history, pen):
                     srgb=m["srgb"],
                     rgba16=m["format"] == "rgba16",
                     log=row["observed"],
+                    **({"gpu": gpu.evidence(m)} if options.gpu_local else {}),
                 ),
             )
-            pen, metrics = receipt(row, label, bool(cold), pen, False)
+            pen, metrics = receipt(row, label, bool(cold), pen, False, local=options.gpu_local)
             if m["maskWidth"]:
                 mask = np.fromfile(folder / (label + ".mask"), np.uint8).reshape(-1, m["maskWidth"])
                 metrics["mask"] = gates.mask_check(mask)
@@ -310,13 +322,23 @@ def drive(options, tmp, source, sample, wanted, cold, history, pen):
             frames, metrics["strips"] = images(folder, label, m, options.profile)
             if label == "R0":
                 # Report both already-captured surfaces before stopping on the first failed gate.
-                emit(
+                diagnostic = dict(
                     refinement=metrics["refinement"],
+                    **({"mask": metrics["mask"]} if options.gpu_local else {}),
                     **{
-                        name: gates.local_stats(rgb, history[name]["S0"])
+                        name: gates.local_stats(rgb, history[name]["S0"], zones=options.gpu_local)
                         for name, rgb in zip(("display", "tiff"), frames)
                     },
                 )
+                emit(**diagnostic)
+                if options.gpu_local:
+                    for key in ("display", "tiff"):
+                        result = diagnostic[key]
+                        if "failure" in result:
+                            raise Reject(
+                                result["failure"], **{k: v for k, v in result.items() if k != "failure"}
+                            )
+                    gpu.zones(diagnostic, failed=False)
             for name, rgb in zip(("display", "tiff"), frames):
                 metrics[name] = gates.surface(history[name], label, rgb, bool(cold))
                 if not cold and (
@@ -373,7 +395,12 @@ def run(options):
         }
 
     before = inventory()
-    emit(scope="additive" if options.paired else "including refinement", model="ISNet", version=VERSION)
+    emit(
+        scope="additive" if options.paired else "including refinement",
+        model="ISNet",
+        version=VERSION,
+        **({"route": "local-pv2"} if options.gpu_local else {}),
+    )
     groups = candidates(root)
     seen = set()
     completed = [0, 0]
@@ -416,6 +443,9 @@ def main():
         "--paired",
         action="store_true",
         help="Separate additive arms only. Does not test or clear the refinement failure.",
+    )
+    parser.add_argument(
+        "--gpu-local", action="store_true", help="PV2 Layer 2 exposure instead of optical EV"
     )
     parser.add_argument("--synthetic", action="store_true")
     options = parser.parse_args()
