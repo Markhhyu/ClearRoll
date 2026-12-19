@@ -12,7 +12,7 @@ async function send(key,value) {
   return response;
 }
 const save=(key,value)=>send(key+'.json',value);
-const {root,source,cold,stroke,synthetic,paired}=await (await send('setup',{})).json();
+const {root,source,cold,stroke,synthetic,paired,gpu}=await (await send('setup',{})).json();
 const state = () => call(() => {
   const s = window.__CLEARROLL_TEST__.getState();
   const t = window.snap();
@@ -38,32 +38,38 @@ async function settle(prev) {
   }
   throw new Error('settle');
 }
+let route;
+
 const action = (op, arg) => call(([op,arg]) => {
   const b = window.__CLEARROLL_TEST__;
   // beginGesture pushes a snapshot and clears redo. Only start edits with it.
   if (op!=='undo' && op!=='redo') b.beginGesture();
-  const layers = () => b.getFullSidecar().adjustments.dodgeBurn ?? [];
+  const layers = () => b.getFullSidecar().adjustments[gpu?'local':'dodgeBurn'] ?? [];
+  const add=gpu?b.addLocalMask:b.addDodgeBurnLayer;
+  const update=gpu?b.updateLocalMask:b.updateDodgeBurnLayer;
+  const exposure=gpu?'exposure':'ev';
   const brush = () => layers().find(l => l.kind === 'brush').id;
-  const subject = {ev:-1, feather:0.35, invert:false};
+  const subject = {[exposure]:-1, feather:0.35, invert:false};
   if (op === 'setup') {
     b.setProcessVersion(2);
     b.selectFilmStock('kodak_vision3_50d');
     b.selectPrintStock('kodak_2393');
     b.setParams(window.recipe);
-    if (arg.subject) b.addDodgeBurnLayer('subject',subject);
-    if (arg.stroke) b.addDodgeBurnLayer('brush',{ev:1.5, radius:.08, feather:.35, strokes:[arg.stroke]});
+    if (arg.subject) add('subject',subject);
+    if (arg.stroke) add('brush',{[exposure]:1.5, radius:.08, feather:.35, strokes:[arg.stroke]});
     b.setGeometry(arg.geo); b.applyCrop();
   } else if (op === 'geometry') { b.setGeometry(arg); b.applyCrop(); }
-  else if (op === 'add') b.addDodgeBurnLayer('subject',subject);
-  else if (op === 'prepare') b.updateDodgeBurnLayer(brush(),{radius:.08, feather:.35, ev:1.5});
+  else if (op === 'add') add('subject',subject);
+  else if (op === 'prepare') update(brush(),{radius:.08, feather:.35, [exposure]:1.5});
   else if (op === 'refine') {
     const w=window.maskWidth, h=window.rawMask.length/w;
     const erase=window.rawMask[Math.floor(.29*h)*w+Math.floor(.24*w)]>=128;
-    b.updateDodgeBurnLayer(layers()[0].id,{strokes:[{...arg,erase}]});
-  } else if (op==='remove') b.removeDodgeBurnLayer(brush());
-  else if (op === 'edit') b.updateDodgeBurnLayer(brush(),{ev:.75});
-  else if (op === 'repeat') b.updateDodgeBurnLayer(brush(),{name:'Repeat'});
-  else if (op === 'combine') b.addDodgeBurnLayer('brush',{ev:1.5,radius:.08,feather:.35,strokes:[arg]});
+    update(layers()[0].id,{strokes:[{...arg,erase}]});
+  } else if (op==='remove') (gpu?b.removeLocalMask:b.removeDodgeBurnLayer)(brush());
+  else if (op === 'edit') update(brush(),{[exposure]:.75});
+  else if (op === 'repeat') update(brush(),{name:'Repeat'});
+  else if (op === 'combine') add('brush',{[exposure]:1.5,radius:.08,feather:.35,strokes:[arg]});
+  else if(gpu && op==='clearDodgeBurn') b.clearLocalMasks();
   else b[op]();
 },[op,arg]);
 
@@ -92,6 +98,13 @@ async function boot() {
   },root+'\\'+token);
   await save('environment',valid);
   assert(Object.values(valid).every(Boolean),'environment');
+  if(gpu) {
+    const {observe}=await import('/__probe/route.js');
+    const {host}=await import('/src/host/client.ts');
+    const {gradeRequest,isNeutral}=await import('/src/shared/adjustments.ts');
+    const backend=(await host().state()).hello?.backend;
+    route=observe(host().transport,backend,window.__CLEARROLL_TEST__,window.snap,gradeRequest,isNeutral);
+  }
   stage = 'open';
   const prev=await state();
   await call(async path=>{
@@ -124,11 +137,11 @@ async function paint() {
     }
     throw new Error('control '+selector);
   };
-  const section=await find('[data-section="opticalDodgeBurn"] .disclosure');
+  const section=await find(gpu?'[data-section="local"] .disclosure':'[data-section="opticalDodgeBurn"] .disclosure');
   if (section.getAttribute('aria-expanded')==='false') section.click();
-  (await find('[data-testid="dodge-burn-add-brush"]')).click();
+  (await find(gpu?'[data-testid="local-add-brush"]':'[data-testid="dodge-burn-add-brush"]')).click();
   await action('prepare');
-  const place=await find('[data-testid="dodge-burn-brush-place"]');
+  const place=await find(gpu?'[data-testid="local-brush-place"]':'[data-testid="dodge-burn-brush-place"]');
   if (place.getAttribute('aria-pressed')!=='true') place.click();
   const overlay=await find('[data-testid="brush-overlay"]');
   await delay(500);
@@ -153,6 +166,7 @@ async function take(label,op,arg,index=0) {
   await save('position',{step:label});
   const g=geometry(index);
   const before=await logs();
+  const since=route?.mark();
   let prev=await state();
   if (op==='paint') prev=await paint();
   else await action(op,op==='geometry'?g:arg);
@@ -162,7 +176,7 @@ async function take(label,op,arg,index=0) {
   const meta=await call(async ({g,subject,start})=>{
     const b=window.__CLEARROLL_TEST__, s=b.getState(), sc=b.getFullSidecar(), p=sc.params;
     const frame=window.framesForTest.print;
-    const layers=sc.adjustments.dodgeBurn??[];
+    const layers=sc.adjustments[gpu?'local':'dodgeBurn']??[];
     const matches=(p,x)=>Object.entries(x).every(([k,v])=>typeof v==='object'?matches(p[k],v):p[k]===v);
     const okGeo=v=>matches(v,g)&&!v.flipV&&!v.angle&&!v.quarterTurns;
     const events=window.snap().recentRenders.slice(start-window.snap().renderCount);
@@ -178,20 +192,23 @@ async function take(label,op,arg,index=0) {
     return {w:frame.width,h:frame.height,format:frame.format,srgb:frame.colorSpace==='sRGB',
       native:[s.nativeSize.width,s.nativeSize.height],trusted:window.trusted,
       params:matches(p,window.recipe)&&sc.processVersion===2&&p.filmStock==='kodak_vision3_50d'
-        &&p.printStock==='kodak_2393'&&!sc.noFilm&&!sc.adjustments.local?.length,
+        &&p.printStock==='kodak_2393'&&!sc.noFilm&&!sc.adjustments[gpu?'dodgeBurn':'local']?.length,
       geometry:okGeo(sc.geometry)&&okGeo(frame.processedGeometry),
-      layers:layers.map(({kind,ev,feather,invert,enabled,strokes})=>({kind,ev,feather,invert,enabled,strokes})),
+      layers:gpu?layers:layers.map(({kind,ev,feather,invert,enabled,strokes})=>({kind,ev,feather,invert,enabled,strokes})),
       events:events.map(e=>[e.tier,e.status,e.reprinted]), maskWidth:subject?Math.round(frame.width*512/Math.max(frame.width,frame.height)):0};
   },{g,subject:['S','C','R'].includes(label[0]),start:prev.count});
+  if(gpu) meta.display=route.display(window.rawBytes,since,window.snap().recentRenders.at(-1));
   await send(label+'.rgba',window.rawBytes);
   if(meta.maskWidth) await send(label+'.mask',window.rawMask);
   stage=label+' export';
   const dir=root+'\\'+label;
   await send('prepare',{label});
+  const prior=route?.mark();
   const exported=await call(dir=>window.__CLEARROLL_TEST__.exportCurrent({
     dir,format:'tiff',bitDepth:16,colorSpace:'sRGB',longEdge:0,instantFrame:false,existing:'overwrite'
   }),dir);
   assert(exported.kind==='written','export');
+  if(gpu) meta.tiff=route.tiff(prior,exported.path);
   await send('export',{label,path:exported.path});
   const end=await state();
   assert(end.version===after.version && !end.busy,'unstable');

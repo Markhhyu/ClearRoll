@@ -8,6 +8,8 @@ on:
       - 'engine/tests/imaging_next/**'
       - 'engine/tests/host_optical_dodge_burn.cpp'
       - 'engine/host/local_adjust.*'
+      - 'engine/src/pipeline/view_process.cpp'
+      - 'engine/src/shaders/vulkan/spk_view_local_linear.comp'
       - 'engine/host/subject_mask.*'
       - 'engine/host/optical_dodge_burn.*'
       - 'engine/resources/minilab/**'
@@ -36,6 +38,34 @@ jobs:
             -ldl -o "$RUNNER_TEMP/optical"
           "$RUNNER_TEMP/optical"
           CLEARROLL_LOCAL_THREADS=1 "$RUNNER_TEMP/optical"
+
+  local-grade:
+    name: Reproduce PV2 GPU mask locality failure (lavapipe)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Reject mismatched transport receipts
+        run: node --test engine/tests/imaging_next/baseline/subject_route.test.mjs
+      - name: Exercise the production local shader with a synthetic SDF
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build glslang-tools libvulkan1 mesa-vulkan-drivers
+          bash scripts/imaging-next/headers.sh "$RUNNER_TEMP/headers"
+          b="$RUNNER_TEMP/local"
+          cmake -S engine/tests/imaging_next/baseline/gpu_local -B "$b" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            "-DSPEKTRALAB_VULKAN_HEADERS=$RUNNER_TEMP/headers/include" \
+            "-DSPEKTRALAB_GLSLANG=$(command -v glslangValidator)" "-DPython3_EXECUTABLE=$(command -v python3)"
+          cmake --build "$b" --target subject_gpu --parallel 4
+          export VK_DRIVER_FILES="$(find /usr/share/vulkan/icd.d -name 'lvp*.json' -print -quit)"
+          test -f "$VK_DRIVER_FILES"
+          status=0
+          "$b/subject_gpu" "$b/study/engine/resources/vulkan" || status=$?
+          # Reproduction only. A change in either direction requires review.
+          test "$status" -eq 2
 
   offline:
     name: Research tests (${{ matrix.os }}, Python ${{ matrix.python }})
