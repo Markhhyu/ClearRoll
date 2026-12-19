@@ -30,6 +30,8 @@
 
 **6.5F · CR-65F-ISNET-DECAY-80D7。** 从 `8cbf229` 隔离开发，`research/isnet-decay-65f-80d7` 只回研究线。见[三轮归因记录](ISNET-DECAY.md)。在 `scripts/inference-study/isnet/decay/` 下，DeepSeek 负责 `diagnostics/`、自测和返修，Antigravity 负责 `oracle/`、预登记、独立实跑及复验。Codex 负责其余入口、调度、复算和研究 CI。两环境串行移交 CPU，同一份旧二进制只读，输出各自隔离。无产品改动。
 
+**6.5F · CR-65F-CPU-STATE-80D7。** [整机状态归因](CPU-STATE.md)从 `dd34875` 建立隔离树，`research/cpu-state-65f-80d7` 只回研究线。DeepSeek 负责 `scripts/inference-study/isnet/state/tools/` 的增量采集、分组与自测。Antigravity 在同级 `oracle/` 独立预登记、交叉实跑并复算。Codex 负责公共入口、串行调度、实测复验、研究 CI 和文档。只读复用原 CPU 探针和两幅合成输入，按进程交还设备，异常停止。保留产品默认。
+
 ## 1. 工作分配表
 
 负责人是角色。启动时由集成人为每个任务登记一位实际负责人和另一位独立复核人。同一人可以在不同任务轮换角色，不得签收自己的实现。前置中的 B5 均指[与本阶段相关的签收记录](#route-signoff)，不得从单一路线推定其他路线获准。表中的“完成”只表示该工作包交付证据，产品决策另走 V1–V3。
