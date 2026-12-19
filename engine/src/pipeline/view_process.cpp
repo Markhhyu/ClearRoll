@@ -103,6 +103,36 @@ GeometryPlan prepare_geometry(uint32_t width, uint32_t height, const Request& re
     return plan;
 }
 
+// PV2 subjects have no gradient endpoints. Slot 5 holds the number of
+// non-empty strokes following this shape's SDF in the existing masks buffer.
+// Each stroke is [point count, signed radius, feather width, min xy, max xy,
+// xy pairs...]. Negative radius erases. Bounds are in unscaled frame UV.
+static void pack_refinements(float* dst, std::vector<float>& masks,
+                             const std::vector<BrushStroke>& strokes) {
+    dst[5] = 0;
+    if (strokes.size() > 128) throw std::runtime_error("view: too many subject strokes");
+    for (const auto& stroke : strokes) {
+        if (stroke.points.empty()) continue;
+        constexpr size_t max_floats = (128u << 20) / sizeof(float);
+        if (stroke.points.size() > 4096 || masks.size() > max_floats - 7 - 2 * stroke.points.size())
+            throw std::runtime_error("view: subject stroke buffer limit");
+        const float radius = std::max(float(stroke.radius), 0.0005f);
+        const float feather = std::max(float(stroke.feather) * radius, 1e-4f);
+        const size_t pos = masks.size();
+        masks.insert(masks.end(), {float(stroke.points.size()), stroke.erase ? -radius : radius,
+                                   feather, 1.f, 1.f, 0.f, 0.f});
+        for (auto [x, y] : stroke.points) {
+            masks[pos + 3] = std::min(masks[pos + 3], float(x));
+            masks[pos + 4] = std::min(masks[pos + 4], float(y));
+            masks[pos + 5] = std::max(masks[pos + 5], float(x));
+            masks[pos + 6] = std::max(masks[pos + 6], float(y));
+            masks.push_back(float(x));
+            masks.push_back(float(y));
+        }
+        dst[5] += 1;
+    }
+}
+
 PackedLocalLayers pack_local_layers(const std::vector<LocalLayer>& local_layers, bool linear) {
     // PV2 must match `layerStride` in shaders/shared/layer2_linear.slang: 32
     // floats per mask plus four boolean components of 24, each using the same
@@ -135,6 +165,7 @@ PackedLocalLayers pack_local_layers(const std::vector<LocalLayer>& local_layers,
         dst[21]=float(std::cos(rad));
         dst[22]=float(std::sin(rad));
         if (linear) {
+            if (l.kind == 2) pack_refinements(dst, packed.masks, l.refinements);
             dst[23]=l.opacity;
             dst[24]=l.grayscale;
             dst[25]=l.luma_low;dst[26]=l.luma_high;dst[27]=l.luma_feather;
@@ -159,6 +190,7 @@ PackedLocalLayers pack_local_layers(const std::vector<LocalLayer>& local_layers,
                 cdst[5]=c.x0;cdst[6]=c.y0;cdst[7]=c.x1;cdst[8]=c.y1;
                 cdst[9]=c.cx;cdst[10]=c.cy;cdst[11]=c.radius;cdst[12]=c.radius_y;
                 cdst[13]=c.feather;
+                if (c.kind == 2) pack_refinements(cdst, packed.masks, c.refinements);
                 const double crad=double(c.angle)*(3.14159265358979323846/180.0);
                 cdst[21]=float(std::cos(crad));
                 cdst[22]=float(std::sin(crad));

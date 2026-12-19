@@ -252,7 +252,7 @@ BrushMask build_brush_mask(const Shape& layer, uint32_t w, uint32_t h) {
     return mask;
 }
 
-// Separate GPU local-grade upload only. Rasterises a subject with its brush
+// Legacy encoded (PV1) shader only. Rasterises a subject with its brush
 // add/subtract refinement strokes onto the <= 1024 px weight grid.
 // `subject_weight` already applies `feather` and `invert`, so add/erase
 // strokes always act in the user's visible mask space.
@@ -507,6 +507,30 @@ bool prepare_gpu_local_layers(const std::vector<LocalLayer>& layers,
     out.reserve(layers.size());
     const uint32_t bw = std::max(1u, approx_w);
     const uint32_t bh = std::max(1u, approx_h);
+    const auto prepare_shape = [&](const auto& shape, auto& target) {
+        if (shape.kind == 2) {
+            // PV2 evaluates the original SDF at the final pixel, including on
+            // exports whose actual size differs from this preparation hint.
+            if (version == spk::view::ProcessVersion::Linear || shape.strokes.empty()) {
+                target.mask_w = subject.w;
+                target.mask_h = subject.h;
+                target.mask_data = subject.sdf;
+                target.refinements = shape.strokes;
+                return;
+            }
+            auto grid = build_refined_subject_mask(shape, subject, bw, bh);
+            target.kind = 3;
+            target.invert = false;
+            target.mask_w = grid.w;
+            target.mask_h = grid.h;
+            target.mask_data = std::move(grid.data);
+        } else if (shape.kind == 3) {
+            auto grid = build_brush_mask(shape, bw, bh);
+            target.mask_w = grid.w;
+            target.mask_h = grid.h;
+            target.mask_data = std::move(grid.data);
+        }
+    };
     for (const LocalLayer& src : layers) {
         if (!src.enabled) continue;  // the eye hides the layer without a cost
         spk::view::LocalLayer dst;
@@ -538,29 +562,7 @@ bool prepare_gpu_local_layers(const std::vector<LocalLayer>& layers,
         dst.color_tolerance = float(src.color_tolerance);
         dst.color_saturation = float(src.color_saturation);
         dst.clarity = float(src.clarity);
-        if (src.kind == 2) {
-            if (src.strokes.empty()) {
-                dst.mask_w = subject.w;
-                dst.mask_h = subject.h;
-                dst.mask_data = subject.sdf;
-            } else {
-                // Bake SDF + feather + invert + refinement strokes into a
-                // pre-resolved weight grid so GPU shader evaluates it via kind=3.
-                BrushMask refined = build_refined_subject_mask(src, subject, bw, bh);
-                dst.kind = 3;
-                dst.invert = false;
-                dst.mask_w = refined.w;
-                dst.mask_h = refined.h;
-                dst.mask_data = std::move(refined.data);
-            }
-        } else if (src.kind == 3) {
-            BrushMask bm = build_brush_mask(src, bw, bh);
-            dst.mask_w = bm.w;
-            dst.mask_h = bm.h;
-            dst.mask_data = std::move(bm.data);
-        }
-        // Boolean components keep their own shape record; brush and refined
-        // subject shapes are baked into a grid, exactly like the primary.
+        prepare_shape(src, dst);
         for (const LocalComponent& component : src.components) {
             if (component.op == 0) continue;
             spk::view::LocalComponent target;
@@ -577,25 +579,7 @@ bool prepare_gpu_local_layers(const std::vector<LocalLayer>& layers,
             target.radius_y = float(component.radius_y);
             target.angle = float(component.angle);
             target.feather = float(component.feather);
-            if (component.kind == 2) {
-                if (component.strokes.empty()) {
-                    target.mask_w = subject.w;
-                    target.mask_h = subject.h;
-                    target.mask_data = subject.sdf;
-                } else {
-                    BrushMask refined = build_refined_subject_mask(component, subject, bw, bh);
-                    target.kind = 3;
-                    target.invert = false;
-                    target.mask_w = refined.w;
-                    target.mask_h = refined.h;
-                    target.mask_data = std::move(refined.data);
-                }
-            } else if (component.kind == 3) {
-                BrushMask bm = build_brush_mask(component, bw, bh);
-                target.mask_w = bm.w;
-                target.mask_h = bm.h;
-                target.mask_data = std::move(bm.data);
-            }
+            prepare_shape(component, target);
             dst.components.push_back(std::move(target));
         }
         out.push_back(std::move(dst));

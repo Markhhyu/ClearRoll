@@ -8,12 +8,20 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 #include "json.hpp"
 #include "spektrafilm/spk_engine.h"
 
 namespace spk::view {
 enum class ProcessVersion : uint32_t { Encoded = 1, Linear = 2 };
+
+struct BrushStroke {
+    std::vector<std::pair<double, double>> points;  // normalised frame coordinates
+    double radius = 0.04;                            // fraction of frame width
+    double feather = 0.5;                            // fraction of the radius
+    bool erase = false;
+};
 
 // One boolean component of a PV2 mask. The operator lives in `combine`:
 // 1 union, 2 intersect, 3 subtract (0 or absent = unused slot). It reuses the
@@ -29,6 +37,7 @@ struct LocalComponent {
     float feather = 0.35f;
     uint32_t mask_w = 0, mask_h = 0;
     std::vector<float> mask_data;
+    std::vector<BrushStroke> refinements; // PV2 subject only, applied after invert
 };
 
 struct LocalLayer {
@@ -60,6 +69,7 @@ struct LocalLayer {
     float clarity = 0.0f;
     uint32_t mask_w = 0, mask_h = 0;
     std::vector<float> mask_data;
+    std::vector<BrushStroke> refinements; // PV2 subject only, applied after invert
     std::vector<LocalComponent> components;
 };
 enum class ResizeFilter { Mitchell, Lanczos3 };
