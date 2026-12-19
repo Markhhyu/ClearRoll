@@ -126,6 +126,24 @@ export function verifyPublishedArtifacts(paired, metrics) {
       if (a.worst > b.worst + 1e-6 || a.worst < b.worst - 1e-6 || a.underLine !== b.underLine) {
         issues.push({ code: 'RECOMPUTE_TAIL_MISMATCH', detail: `${label}.${key} worst/underLine mismatch` });
       }
+      // On this frozen dataset (8 synthetic / 4 real pairs), independent JS
+      // Mulberry32 (seed 65087) hits the exact same discrete quantile atoms as
+      // both published Python bootstrap columns (primary seed 650807 and
+      // independentSeed seed 65087); JS does not share Python's RNG.
+      for (const col of ['primary', 'independentSeed']) {
+        const refCi = b[col];
+        if (
+          !Array.isArray(refCi) ||
+          refCi.length !== 2 ||
+          !approxEq(a.oracleCI_65087[0], refCi[0]) ||
+          !approxEq(a.oracleCI_65087[1], refCi[1])
+        ) {
+          issues.push({
+            code: 'RECOMPUTE_CI_MISMATCH',
+            detail: `${label}.${key}.${col} endpoint mismatch against independent JS 65087`,
+          });
+        }
+      }
     }
 
     if (refSum.diagnosticOnly !== true) {
@@ -150,18 +168,34 @@ export function verifyPublishedArtifacts(paired, metrics) {
     layers[label] = { recomputed: rec, limitations: refSum.limitations, diagnosticOnly: refSum.diagnosticOnly };
   }
 
-  // Record non-silent observed findings in host singles and Vulkan competition
-  if (metrics.realHost?.singles?.warnings?.residualAboveLimit) {
+  // Record non-silent observed findings computed strictly from metrics (no hardcoded constants).
+  const residualWarn = metrics.realHost?.singles?.warnings?.residualAboveLimit;
+  if (residualWarn) {
+    const rhStats = metrics.realHost?.singles?.stats;
+    const fmtShift = (arm) => {
+      const bef = rhStats?.[arm]?.[7]?.[1];
+      const aft = rhStats?.[arm]?.[8]?.[1];
+      return Number.isFinite(bef) && Number.isFinite(aft) ? `${(aft - bef).toFixed(2)} MiB` : 'n/a';
+    };
     observations.push(
-      `realHost.singles.warnings.residualAboveLimit=${metrics.realHost.singles.warnings.residualAboveLimit} (CPU also +240.5 MiB Vulkan baseline; DML-CPU after diff ~0.01 MiB)`,
+      `realHost.singles.warnings.residualAboveLimit=${residualWarn} (median after-before: dml=${fmtShift('dml')}, cpu=${fmtShift('cpu')}; source/reclamation unconfirmed)`,
     );
   }
   if (metrics.competition?.provenOverlap === false) {
     observations.push('competition (16-frame) provenOverlap=false; only extended (128-frame) proved overlap');
   }
-  const extPostReg = (metrics.extended?.rows ?? []).filter((r) => r.postRegression).length;
-  if (extPostReg > 0) {
-    observations.push(`extended has ${extPostReg} row with postRegression=true (row 0 serial control: 14.38 -> 19.15 ms)`);
+  const postRegRows = (metrics.extended?.rows ?? [])
+    .map((r, idx) => ({ idx, r }))
+    .filter(({ r }) => r.postRegression);
+  if (postRegRows.length > 0) {
+    const details = postRegRows
+      .map(({ idx, r }) => {
+        const bef = Number.isFinite(r.before?.[1]) ? r.before[1].toFixed(2) : 'n/a';
+        const aft = Number.isFinite(r.after?.[1]) ? r.after[1].toFixed(2) : 'n/a';
+        return `row ${idx} (together=${r.together}: ${bef} -> ${aft} ms)`;
+      })
+      .join(', ');
+    observations.push(`extended has ${postRegRows.length} row(s) with postRegression=true: ${details}`);
   }
   if (metrics.diagnostics?.dml?.nodes?.dmlFusedNodes === 1 && metrics.diagnostics?.dml?.nodes?.computeNodes === 0) {
     observations.push('diagnostics.dml fused entire graph into 1 DmlFusedNode; internal op execution inside fusion is unobservable');

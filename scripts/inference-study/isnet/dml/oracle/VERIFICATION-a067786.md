@@ -33,7 +33,7 @@
 
 ## 3. `paired.json` 与 `metrics.json` 独立复算
 
-通过 [recompute.mjs](recompute.mjs) 独立复算，全部 10 组配对指标（`synthetic`/`real` × `warm`/`coldFirst`/`active`/`tail`/`outer`）的中位数（ms 与 %）、`AB/BA` 顺序中位数、最坏值、`-5%` 下方对数、以及 `#357` 状态计数均与 `metrics.json` **完全一致（偏差 `0`）**；`65087` 独立种子与 `650807` 区间一致：
+通过 [recompute.mjs](recompute.mjs) 独立复算，全部 10 组配对指标（`synthetic`/`real` × `warm`/`coldFirst`/`active`/`tail`/`outer`）的中位数（ms 与 %）、`AB/BA` 顺序中位数、最坏值、`-5%` 下方对数、以及 `#357` 状态计数均与 `metrics.json` **完全一致（偏差 `0`）**。在该冻结数据上（8 对 / 4 对离散支持集），独立 JS（Mulberry32，种子 `65087`）算出的 95% 区间端点与公开 Python 两列（`primary` 种子 `650807` 与 `independentSeed` 种子 `65087`）逐项吻合（端点最大差 `0`；JS 未复用 Python RNG，仅对本冻结数据成立）：
 
 | 层 / 指标 | 配对中位差（ms） | 相对变化中位 | AB / BA 顺序中位 | 95% 描述区间（种子 `65087`） | `#357` 状态 |
 | --- | ---: | ---: | --- | --- | --- |
@@ -53,15 +53,15 @@
 1. **已验证通过**：
    - 运行库与模型身份锁定（ORT 1.24.4 API24 / DirectML 1.15.4 / ISNet FP32）、独立重建、`selftest.mjs` 34/34、独立四场景五阶段画质等价性、以及 `paired.json`/`metrics.json` 的隐私零泄露与数值复算一致性。
    - 脱敏实拍五阶段汇总（`small: 5, medium: 3`，DML 32 次 + auto 16 次）：`max = 4.26e-6`、0 翻转、`iou = 1.0`、`sdfMaxPx = 0`、`far = 0`、`failures = {}`、`jitter = {}`。
-   - 持久会话多图热态（`warm`/`active`/`tail`）在 CPU `#357 normal` 对照下显著加速（热态约 `-94.5%` 至 `-94.9%`，`diagnosticOnly = true`）。
+   - 持久会话多图热态（`warm`/`active`/`tail`）在 CPU `#357 normal` 对照下测得大幅缩短耗时（热态中位约 `-94.5%` 至 `-94.9%`，属 `diagnosticOnly = true` 描述性结果，不推断正式统计显著性）。
 2. **实测不通过 / 性能退化 / 触发告警**：
    - **冷启首张与单次卸载路径慢于 CPU**：合成 `coldFirst` `+18.00%`（`+227.5 ms`）、实拍 `coldFirst` `+30.36%`（`+347.1 ms`）；真实 `clearroll-host` 单次分割（默认 `unload_task`）`realHost.singles` 中 `dml`（`1822 ms`）与 `auto`（`1873 ms`）均慢于 `cpu`（`1292 ms`），主要来自 `prepare_ms` 建会话约 `1376–1420 ms` 及卸载约 `137–138 ms`。
-   - **`realHost.singles` 触发 `residualAboveLimit: 16`**：`before 527.84 -> after 768.36 MiB`（`+240.5 MiB > 128 MiB`）。对比同表 `cpu`（`527.84 -> 768.35 MiB`，同样 `+240.5 MiB`），可见该增量源于 `mask_preview` 自身 Vulkan 缓冲分配，DML 额外约 `324 MiB` 峰值已随卸载释放（`after_dml - after_cpu ≈ 0.01 MiB`），但按预登记绝对差阈值仍须记为触发告警。
+   - **`realHost.singles` 触发 `residualAboveLimit: 16`**：`before 527.84 -> after 768.36 MiB`（`+240.52 MiB > 128 MiB`）。同表 `cpu` 臂也出现相近增量（`527.84 -> 768.35 MiB`，`+240.51 MiB`），两者 `after` 差约 `0.01 MiB`；但仅凭两臂增量相近**不能确认显存增量来源，也不能证明 DML 显存已完全释放**，按预登记门槛记为触发告警。
    - **扩展竞争首组串行对照触发 `postRegression: true`**：`extended.rows[0]`（`together=false`）由 `14.38 ms` 升至 `19.15 ms`（`+33.1% > 25%`，绝对 `+4.76 ms`）；并发组 P95 由 `18.74 ms` 升至 `25.06 ms`（整体中位未退化、`regression: false`）。
 3. **未证明项与证据限定**：
    - **进程 GPU `ticks` 语义限定**：`metrics.json` 中 `diagnostics`（`73.5–74.6 ms`）与 `competition` 的 PDH GPU ticks 为**进程级累计值，包含冷建与多引擎时间，不得视作单次推理纯内核时长**。
    - **融合内部未知**：ISNet 在 ORT DML 下整体融合为 1 个 `DmlFusedNode`（`fusedCoreOpsUnobservable: true`），无法从 ORT profile 观察融合块内逐算子执行。
-   - **`#357` 均衡快档未满足**：全部 DML 臂因总时长短于 2 秒在 `group.classify()` 下均为 `uncertain`（尽管全部 CPU 臂均为 `normal`），两层均保持 `diagnosticOnly = true`；实拍仅 4 对（`< 8` 对确认线）且 `large (>50%)` 面积层为空（`0` 张）。
+   - **`#357` 均衡快档未满足**：全部 DML 臂（外层墙钟合成 `1942.6–2255.2 ms`、实拍 `2029.8–2098.9 ms`，部分进程已超过 2 秒）因约 0.49 s 周期下有效 PDH 采样点数或首尾有效点跨度不足（未达 `group.py` 至少 5 点且跨度 `>= 2000 ms`），均落入 `uncertain`（尽管全部 CPU 臂均为 `normal`），两层均保持 `diagnosticOnly = true`；实拍仅 4 对（`< 8` 对确认线）且 `large (>50%)` 面积层为空（`0` 张）。
    - **实拍 8-bit 预览预量化与无真值/无盲验**：`prepare()` 经 1024 长边 8-bit sRGB 预览导出，不等价于宿主线性 float32 RAW 直送；无人工真值与盲评。
    - **竞争与运行期回退缺口**：`competition`（16 帧）`provenOverlap = false`；`extended` 仅覆盖跨进程 WDDM 竞争，未证明产品单进程内 DML+Vulkan 显存争用；`faults.py` 运行期回退实跑记录未并入 `metrics.json.recovery`。
    - **冻结反例保留**：原 [test_review_counterexamples.py](test_review_counterexamples.py) 针对冻结快照 `440a1be`（其 F-01..F-07 断言在修复后按预期不再复现），最终版本正反例由 [final_verify.test.mjs](final_verify.test.mjs) 与 [oracle.test.mjs](oracle.test.mjs) 共同提供持续可复验覆盖。
