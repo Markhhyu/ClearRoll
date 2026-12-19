@@ -23,12 +23,12 @@ const bytes = dir => readdirSync(dir, { withFileTypes: true }).reduce((total, en
   return total + (entry.isDirectory() ? bytes(file) : statSync(file).size);
 }, 0);
 
-function checked(result) {
+export function checked(result) {
   assert(result.ok, result.errors.join('\n'));
   return result;
 }
 
-function hashes(map) {
+export function hashes(map) {
   return [0, 1].map(id => ['prob', 'mask', 'sdf'].map(key =>
     sha(Buffer.from(map.get(id)[key].buffer, map.get(id)[key].byteOffset, map.get(id)[key].byteLength))));
 }
@@ -66,7 +66,7 @@ function preflight(run) {
   };
 }
 
-function collect(exe, ort, root, smoke) {
+export function createRunner(exe, ort, root, { frozenInputs, launcher = join(here, 'launch.py') } = {}) {
   assert(process.platform === 'win32' && process.arch === 'x64');
   assert(relative(repo, root).startsWith('..' + sep) || /^[A-Z]:/i.test(relative(repo, root)));
   assert(!existsSync(root), 'use a fresh external directory');
@@ -81,13 +81,14 @@ function collect(exe, ort, root, smoke) {
   const probe = checkPins();
   mkdirSync(root);
   write(join(root, 'pins.json'), pins);
-  const inputs = join(root, 'inputs');
-  assert.deepEqual(generate(inputs), pins.inputs);
+  const inputs = frozenInputs ?? join(root, 'inputs');
+  if (!frozenInputs) assert.deepEqual(generate(inputs), pins.inputs);
   const inheritedEnv = Object.fromEntries(['CLEARROLL_ORT_THREADS', 'SPEKTRALAB_ORT_THREADS']
     .map(k => [k, process.env[k] ?? null]));
   const elapsed = () => performance.now() - start;
 
-  function run(id, arm, order, mode = 'measure') {
+  function run(id, arm, order, mode = 'measure', env = process.env) {
+    assert(/^[a-zA-Z0-9-]+$/.test(id));
     const dir = join(root, id);
     const stats = statfsSync(root);
     const reserve = 512 * 2 ** 20;
@@ -97,8 +98,8 @@ function collect(exe, ort, root, smoke) {
     mkdirSync(dir);
     const timeout = Math.min(245000, Math.floor(3600000 - elapsed()));
     assert(timeout > 0);
-    const child = spawnSync('python', ['-B', join(here, 'launch.py'), exe, ort, model,
-      inputs, dir, order, mode, arm], { timeout, stdio: 'inherit', windowsHide: true });
+    const child = spawnSync('python', ['-B', launcher, exe, ort, model,
+      inputs, dir, order, mode, arm], { timeout, stdio: 'inherit', windowsHide: true, env });
     assert.equal(child.status, 0, id + ' failed ' + (child.error ?? ''));
     const os = read(join(dir, 'launch.json'));
     diagnose(os.samples);
@@ -139,6 +140,11 @@ function collect(exe, ort, root, smoke) {
     return { report, result };
   }
 
+  return { run, probe, checkPins, elapsed };
+}
+
+function collect(exe, ort, root, smoke) {
+  const { run, probe, checkPins, elapsed } = createRunner(exe, ort, root);
   const pre = preflight(run);
   write(join(root, 'preflight.json'), pre);
   if (smoke) return;

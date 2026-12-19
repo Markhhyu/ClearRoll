@@ -26,6 +26,8 @@
 
 **6.5F · CR-65F-ISNET-80D7。** 从 [#353](https://github.com/Markhhyu/ClearRoll/pull/353) 合入点 `2b248d4` 建立三个隔离工作树。仅在 `research/isnet-cpu-65f-80d7` 集成并面向研究线提 PR。[ISNet CPU 实验](ISNET-CPU.md)使用本机锁定权重和合成输入。在 `scripts/inference-study/isnet/` 中，DeepSeek 独写 `native/` 并自测，Antigravity 独写 `oracle/` 并预登记、独立实跑和复算，Codex 独写其余采集、回放、文档和 CI。重编译和实测逐人交还设备。保留自动选择、DirectML 和既有 CPU 策略。
 
+**6.5F · CR-65F-ISNET-DECAY-80D7。** 从 `8cbf229` 隔离开发，`research/isnet-decay-65f-80d7` 只回研究线。见[三轮归因记录](ISNET-DECAY.md)。在 `scripts/inference-study/isnet/decay/` 下，DeepSeek 负责 `diagnostics/`、自测和返修，Antigravity 负责 `oracle/`、预登记、独立实跑及复验。Codex 负责其余入口、调度、复算和研究 CI。两环境串行移交 CPU，同一份旧二进制只读，输出各自隔离。无产品改动。
+
 ## 1. 工作分配表
 
 负责人是角色。启动时由集成人为每个任务登记一位实际负责人和另一位独立复核人。同一人可以在不同任务轮换角色，不得签收自己的实现。前置中的 B5 均指[与本阶段相关的签收记录](#route-signoff)，不得从单一路线推定其他路线获准。表中的“完成”只表示该工作包交付证据，产品决策另走 V1–V3。

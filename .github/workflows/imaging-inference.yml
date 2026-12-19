@@ -36,6 +36,13 @@ jobs:
         run: |
           node --check collect.mjs
           node --test oracle/oracle.test.mjs replay.test.mjs
+      - name: Replay CPU decay crossovers and reject mutations (no speed gate)
+        working-directory: scripts/inference-study/isnet/decay
+        run: |
+          for f in *.mjs; do node --check "$f"; done
+          node --test oracle/decay_oracle.test.mjs replay.test.mjs diagnosis.test.mjs
+          node replay.mjs crossover.json > /dev/null
+          node diagnosis.mjs contrasts.json > /dev/null
       - name: Validate pinned runtime files and guards without model weights
         working-directory: scripts/inference-study
         run: |
@@ -60,6 +67,10 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
+      - name: Check process isolation and telemetry on synthetic children
+        shell: pwsh
+        working-directory: scripts/inference-study/isnet/decay/diagnostics
+        run: python -B selftest.py --work "$env:RUNNER_TEMP/decay-diagnostics"
       - uses: msys2/setup-msys2@v2
         id: msys
         with:
