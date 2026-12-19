@@ -116,6 +116,10 @@ Windows x64，GCC 16.2.0，生产源码基线 `9d6ba8c`，ISNet FP32。锁定模
 - 故障诊断第一次遇到外部编译按规则停批。重开后错误张量测试在图形运行库初始化阶段触及 240 秒上限，未观察到进入 Run。另用合成输入排查目录结构。展平用户目录时 D3D12 启动异常；恢复隔离的 AppData 层级后，同一合成探针在长短两种根目录中都约 1.76 秒完成。修正启动环境后重新验证了四项故障路径，不将超时当作通过或归因于错误张量。正式性能层未混入故障数据。
 - 取消对照在合成进程启动约 0.8 秒后请求终止，约 49.4 ms 后回收，无概率文件，后续新进程输出一致。使用 Windows Job 回收。未证明取消发生在内核执行中，未测试产品交互式取消、物理设备移除或强制设备丢失。
 
+### 独立验收
+
+原审对 [440a1be](../../scripts/inference-study/isnet/dml/oracle/REVIEW-440a1be.md) 提出的 7 组阻断项已在 [a067786 复验](../../scripts/inference-study/isnet/dml/oracle/VERIFICATION-a067786.md)。独立重建后 34 项原生自测通过，另造几何、高频细丝、非方形双主体和远景小主体四种场景。自动和指定 DML 共 8 次五阶段对比均通过，最大概率差约 2.47e−6，零翻转，IoU 为 1。复算覆盖两层各五项配对指标。实拍由主控独占，原审仅核对脱敏统计。主控在独立验收后又运行一次四项故障控制，均通过。该组运行期控制仅在本节与故障章节记录，`metrics.json` 的 `recovery` 仅记录另一组预检、设备回退和进程取消。
+
 ### 复核
 
 在仓库根目录执行以下离线检查。无需模型或显卡，通常两分钟内完成。第一组验证预登记，后续检查汇总隐私、完整性、顺序和配对统计。CI 不以速度设门槛。
@@ -127,6 +131,7 @@ python -B -m unittest discover -s $d
 Get-Content -Raw "$d/paired.json" | node "$d/privacy.mjs"
 Get-Content -Raw "$d/metrics.json" | node "$d/privacy.mjs"
 python -B "$d/replay.py"
+node "$d/oracle/recompute.mjs"
 ```
 
 独立 Windows 复测需 GCC、NumPy、Pillow、启用线性视图的 Release 宿主、锁定权重与运行库。按[探针构建与自测](../../scripts/inference-study/isnet/dml/native/README.md)准备全新仓外目录。下例中 `$work` 为独占输出根，`$hostBuild` 为构建根，`$ort` 仅指向固定 DLL 所在目录。每个结果文件须不存在。禁止与其他重负载并跑。创建输出根下的 `STOP` 文件可停止。

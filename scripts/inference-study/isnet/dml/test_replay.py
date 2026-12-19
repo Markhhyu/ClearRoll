@@ -74,6 +74,12 @@ class Replay(unittest.TestCase):
         self.assertEqual(result["warm"]["states"], {"uncertain/uncertain": 8})
         arms = r.compact(rows, False)
         self.assertNotIn("calls", arms[0])
+        self.assertTrue(r.published(arms, False, result)["diagnosticOnly"])
+        edited = copy.deepcopy(result)
+        edited["warm"]["primary"][0] += 1
+        for bad in (edited, dict(result, diagnosticOnly=False), dict(result, limitations={})):
+            with self.assertRaises(ValueError):
+                r.published(arms, False, bad)
         for key, value in dict(deviceMatch=False, provider="CPU", reuse=4, cached=True,
                                runs=0, path="extra", warm=900, active=200, state="other").items():
             with self.subTest(key=key), self.assertRaises(ValueError):

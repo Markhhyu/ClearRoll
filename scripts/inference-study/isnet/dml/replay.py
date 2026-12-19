@@ -240,8 +240,20 @@ def recompute(arms, real):
     return {key: paired(arms[1:-1], lambda r: r[key]) for key in PAIRS}
 
 
+def published(rows, real, recorded):
+    pairs = recompute(rows, real)
+    check(recorded["diagnosticOnly"] is True and type(recorded["limitations"]) is dict)
+    check(all(recorded[k] == v for k, v in pairs.items()))
+    if any(r["state"] != "normal" for r in rows[1:-1]):
+        check(recorded["limitations"].get("missing-balanced-normal-state") == 1)
+    if real:
+        check(recorded["limitations"].get("under-eight-pairs") == 1)
+    return dict(diagnosticOnly=True, limitations=recorded["limitations"], **pairs)
+
+
 if __name__ == "__main__":
     raw = json.loads((HERE / "paired.json").read_text(encoding="utf-8"), object_pairs_hook=unique)
+    metrics = json.loads((HERE / "metrics.json").read_text(encoding="utf-8"), object_pairs_hook=unique)
     check(raw.keys() == {"synthetic", "real"})
     for label, rows in raw.items():
-        print(label, json.dumps(recompute(rows, label == "real"), allow_nan=False))
+        print(label, json.dumps(published(rows, label == "real", metrics[label]["summary"]), allow_nan=False))
