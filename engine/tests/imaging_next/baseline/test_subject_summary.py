@@ -8,16 +8,78 @@ import subject_summary
 from raw_checks import Reject
 
 
-def recorded():
-    path = Path(__file__).with_name("subject_observations.jsonl")
+def recorded(name="subject_observations.jsonl"):
+    path = Path(__file__).with_name(name)
     return [json.loads(line) for line in path.read_text(encoding="utf8").splitlines()]
 
 
-def test_additive_observations():
-    result = subject_summary.summarize(recorded())
+@pytest.mark.parametrize("name", ["subject_observations.jsonl", "subject_paired.jsonl"])
+def test_additive_observations(name):
+    result = subject_summary.summarize(recorded(name))
     assert len(result) == 4 and all(row["steps"] == 34 for row in result)
     assert sum(row["tiff"]["exact"] for row in result) == 84
     assert sum(row["display"]["exact"] for row in result) == 84
+
+
+def test_full_order():
+    rows = recorded("subject_refined.jsonl")
+    groups = subject_summary.summarize(rows, paired=False)
+    assert len(groups) == 4 and all(group["steps"] == 36 for group in groups)
+    assert all(group[k]["exact"] == 22 for group in groups for k in ("display", "tiff"))
+    with pytest.raises(Reject, match="batch"):
+        subject_summary.summarize(recorded(), paired=False)
+    i = next(i for i, row in enumerate(rows) if row.get("step") == "R0")
+    for missing in (i - 1, i, i + 1, i + 2):
+        with pytest.raises(Reject):
+            subject_summary.summarize(rows[:missing] + rows[missing + 1 :], paired=False)
+
+
+def test_unchanged_controls():
+    # Preserve anonymous sample order and compare the common observable values,
+    # excluding timing-dependent counters. This cannot establish file identity.
+    def controls(rows):
+        return [
+            (r["sample"], r["cold"], r["step"], r["display"], r["tiff"], r.get("mask"), r["strips"])
+            for r in rows
+            if "step" in r and r["step"] not in ("R0", "reset")
+        ]
+
+    original = controls(recorded())
+    assert len(original) == 136
+    assert controls(recorded("subject_refined.jsonl")) == original
+    assert controls(recorded("subject_paired.jsonl")) == original
+
+
+@pytest.mark.parametrize(
+    "key,field,value",
+    [
+        ("refinement", "peak", 3),
+        ("refinement", "n", 63),
+        ("tiff", "far", 1),
+        ("display", "far", 1),
+        ("tiff", "nz", 63),
+        ("display", "d", 0.080001),
+        ("tiff", "failure", "stroke location"),
+    ],
+)
+def test_refinement_tampering(key, field, value):
+    rows = recorded("subject_refined.jsonl")
+    i = next(i for i, row in enumerate(rows) if row.get("step") == "R0")
+    rows[i - 1][key][field] = value
+    with pytest.raises(Reject, match="diagnostic"):
+        subject_summary.summarize(rows, paired=False)
+    rows[i][key][field] = value
+    with pytest.raises(Reject):
+        subject_summary.summarize(rows, paired=False)
+
+
+@pytest.mark.parametrize("key", ["display", "tiff"])
+@pytest.mark.parametrize("field", ["maximum", "unequal"])
+def test_reset_exact(key, field):
+    rows = recorded("subject_refined.jsonl")
+    next(row for row in rows if row.get("step") == "reset")[key][field] = 1
+    with pytest.raises(Reject, match="exact"):
+        subject_summary.summarize(rows, paired=False)
 
 
 @pytest.mark.parametrize(
@@ -62,9 +124,10 @@ def test_incomplete():
             subject_summary.summarize(invalid)
 
 
-@pytest.mark.parametrize("name", subject_summary.steps(True))
+@pytest.mark.parametrize("name", subject_summary.steps(False))
 def test_consistently_forged_cache(name):
-    rows = recorded()
+    paired = name not in ("R0", "reset")
+    rows = recorded() if paired else recorded("subject_refined.jsonl")
     for row in rows:
         if row.get("sample") != 1 or row["cold"]:
             continue
@@ -73,7 +136,7 @@ def test_consistently_forged_cache(name):
         if row.get("step") == name:
             row["hit"] = not row["hit"]
     with pytest.raises(Reject, match="transition cache|repeat miss"):
-        subject_summary.summarize(rows)
+        subject_summary.summarize(rows, paired=paired)
 
 
 @pytest.mark.parametrize(

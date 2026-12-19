@@ -24,6 +24,8 @@
 
 **B1/B2 · 桌面主体与光学笔画。** 从 #352 合入的 `eca58e3` 起步。Codex 负责[实机采集、检查器和停批报告](../../engine/tests/imaging_next/baseline/SUBJECT-DESKTOP.md)及研究线交付。Antigravity 只读预登记、构造反例和复算匿名统计。主体修整远场失败与双层叠加分批记录，产品修复、B5 和 7A 不在本轮范围。
 
+**B1/B2 · 主体光学修整局部性。** 从 #354 合入的 `c18a489` 复现，整合 #357 后由 Codex 修复宿主、增加回归、离线实拍并交付研究 PR。Antigravity 独立冻结判据、运行合成探针、审查并复算匿名记录。[修复与复跑](../../engine/tests/imaging_next/baseline/SUBJECT-LOCALITY.md)保留原门槛，分别核对修整、撤销和独立两层对照。历史样本无逐文件身份证据。未变更模型、产品主线或路线准入条件。
+
 **B1/B2 · 实拍构图回归。** 从 #351 合入研究线的 `12d61a9` 起步。Codex 独占[离线工具、实拍、脱敏报告](../../engine/tests/imaging_next/baseline/RAW-COMPOSITION.md)与交付，Antigravity 独立预登记、只读审查和复算脱敏数值。每个进程只打开一个获准副本一次，异常按预登记停批。仅交付到 `research/imaging-next`，不改变产品或 B5、7A 的前置条件。
 
 **6.5F · CR-65F-ISNET-80D7。** 从 [#353](https://github.com/Markhhyu/ClearRoll/pull/353) 合入点 `2b248d4` 建立三个隔离工作树。仅在 `research/isnet-cpu-65f-80d7` 集成并面向研究线提 PR。[ISNet CPU 实验](ISNET-CPU.md)使用本机锁定权重和合成输入。在 `scripts/inference-study/isnet/` 中，DeepSeek 独写 `native/` 并自测，Antigravity 独写 `oracle/` 并预登记、独立实跑和复算，Codex 独写其余采集、回放、文档和 CI。重编译和实测逐人交还设备。保留自动选择、DirectML 和既有 CPU 策略。
