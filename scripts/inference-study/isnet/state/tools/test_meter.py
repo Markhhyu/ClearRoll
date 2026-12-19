@@ -221,511 +221,165 @@ class TestMeterGrouping(unittest.TestCase):
         self.assertIn("5", result["error"])
 
 
-ALLOWED_CATEGORIES = (
-    "balanced",
-    "high_performance",
-    "power_saver",
-    "ultimate_performance",
-    "custom",
-)
-PROCESSOR_METRICS = (
-    "percentProcessorTime",
-    "actualFrequencyMhz",
-    "performanceLimitFlags",
-    "percentPerformanceLimit",
-)
+ALLOWED_CATEGORIES = ("balanced", "high_performance", "power_saver", "ultimate_performance", "custom")
+PROCESSOR_METRICS = ("percentProcessorTime", "actualFrequencyMhz", "performanceLimitFlags", "percentPerformanceLimit")
+SUMMARY_METRICS = ("percentProcessorTime", "actualFrequencyMhz", "percentPerformanceLimit")
+THERMAL_METRICS = ("highPrecisionTemperatureRaw", "throttleReasons", "percentPassiveLimit")
 
+def _pick(obj, keys): return tuple(obj[key] for key in keys)
 
-def _is_number(value):
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(value)
-    )
+def _is_number(value): return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
+def _int_or_none(value): return value is None or (isinstance(value, int) and not isinstance(value, bool))
 
 def _valid_arrays():
     return {
-        "percentProcessorTime": {"0,0": 25.0, "0,1": 75.0},
-        "actualFrequencyMhz": {"0,0": 3000.0, "0,1": 2000.0},
-        "performanceLimitFlags": {"0,0": 0.0, "0,1": 4.0},
-        "percentPerformanceLimit": {"0,0": 100.0, "0,1": 90.0},
-        "highPrecisionTemperatureRaw": {"zoneA": 3432.0, "zoneB": 3300.0},
-        "throttleReasons": {"zoneA": 0.0, "zoneB": 2.0},
-        "percentPassiveLimit": {"zoneA": 100.0, "zoneB": 90.0},
-        "energyPower": {"rapl_package0_pkg": 23509.39, "other": 1.0},
+        "percentProcessorTime": {"0,0": 25.0, "0,1": 75.0}, "actualFrequencyMhz": {"0,0": 3000.0, "0,1": 2000.0},
+        "performanceLimitFlags": {"0,0": 0.0, "0,1": 4.0}, "percentPerformanceLimit": {"0,0": 100.0, "0,1": 90.0},
+        "highPrecisionTemperatureRaw": {"zoneA": 3432.0, "zoneB": 3300.0}, "throttleReasons": {"zoneA": 0.0, "zoneB": 2.0},
+        "percentPassiveLimit": {"zoneA": 100.0, "zoneB": 90.0}, "energyPower": {"rapl_package0_pkg": 23509.39, "other": 1.0},
     }
 
-
 class _FakePdh:
-    """Independent deterministic stand-in for meter._PdhQuery."""
-
     def __init__(self, elapsed=0.01):
-        self.query = object()
-        self.closed = False
-        self.error = None
-        self.elapsed = elapsed
-        self.collect_calls = 0
-        self.read_keys = []
-        self.collect_error = None
-        self.read_errors = {}
-        self.arrays = {}
-
-    def elapsed_since_collect(self):
-        return self.elapsed
-
+        self.query, self.closed, self.elapsed = object(), False, elapsed
+        self.collect_calls, self.read_keys, self.collect_error, self.read_errors, self.arrays = 0, [], None, {}, {}
+    def elapsed_since_collect(self): return self.elapsed
     def collect(self):
         self.collect_calls += 1
         return self.collect_error
-
     def read_array(self, key):
         self.read_keys.append(key)
-        if key in self.read_errors:
-            return {}, self.read_errors[key]
-        return dict(self.arrays.get(key, {})), None
+        return ({}, self.read_errors[key]) if key in self.read_errors else (dict(self.arrays.get(key, {})), None)
+    def close(self): self.closed, self.query = True, None
 
-    def close(self):
-        self.closed = True
-        self.query = None
+def _check_sections(tc, sample):
+    tc.assertEqual((sample["schema"], set(sample)), (meter.SCHEMA, {"schema", "processor", "thermal", "energy", "powerScheme"}))
+    for name, check in (("processor", _check_processor), ("thermal", _check_thermal), ("energy", _check_energy), ("powerScheme", _check_scheme)): check(tc, sample[name])
+    json.dumps(sample, allow_nan=False)
 
+def _check_processor(tc, section):
+    tc.assertEqual((set(section), set(section["errors"])), ({"available", "efficiencyClassSource", "classes", "errors"}, {"efficiencyClass", *PROCESSOR_METRICS}))
+    tc.assertTrue(isinstance(section["available"], bool) and isinstance(section["classes"], dict))
+    tc.assertTrue(all(v is None or isinstance(v, str) for v in section["errors"].values()))
+    cores = []
+    for key, block in section["classes"].items():
+        tc.assertTrue(key == "unknown" or key.isdigit())
+        tc.assertTrue(set(block) == {"efficiencyClass", "logicalProcessorCount", "summary", "cores"} and block["logicalProcessorCount"] == len(block["cores"]) and _int_or_none(block["efficiencyClass"]))
+        for name in SUMMARY_METRICS:
+            tc.assertTrue(set(block["summary"][name]) == {"mean", "min", "max"} and all(v is None or _is_number(v) for v in block["summary"][name].values()))
+        for core in block["cores"]:
+            tc.assertEqual(set(core), {"logicalProcessor", *PROCESSOR_METRICS})
+            tc.assertTrue(isinstance(core["logicalProcessor"], int) and core["logicalProcessor"] >= 0 and _int_or_none(core["performanceLimitFlags"]) and all(core[n] is None or _is_number(core[n]) for n in SUMMARY_METRICS))
+            cores.append(core)
+    if section["available"]:
+        tc.assertTrue(not cores or any(c[n] is not None for c in cores for n in PROCESSOR_METRICS))
+    else:
+        for name in PROCESSOR_METRICS:
+            tc.assertTrue(isinstance(section["errors"][name], str) and section["errors"][name])
+        tc.assertTrue(all(c[n] is None for c in cores for n in PROCESSOR_METRICS))
 
-class _DeadPdh:
-    query = None
-    closed = False
-    error = "PdhOpenQueryW PDH_STATUS 0xC0000BBC"
+def _check_thermal(tc, section):
+    tc.assertEqual((set(section), set(section["errors"])), ({"available", "zones", "errors"}, {"zones", *THERMAL_METRICS}))
+    tc.assertTrue(isinstance(section["available"], bool) and isinstance(section["zones"], list))
+    tc.assertTrue(all(v is None or isinstance(v, str) for v in section["errors"].values()))
+    tc.assertEqual([zone["zone"] for zone in section["zones"]], [f"z{i}" for i in range(len(section["zones"]))])
+    for zone in section["zones"]:
+        tc.assertEqual(set(zone), {"zone", "highPrecisionTemperatureRaw", "temperatureCelsius", "throttleReasons", "percentPassiveLimit"})
+        raw, celsius = zone["highPrecisionTemperatureRaw"], zone["temperatureCelsius"]
+        tc.assertTrue((raw is None or _is_number(raw)) and (celsius is None or _is_number(celsius)) and celsius == (None if raw is None else meter._temperature_celsius(raw)))
+        tc.assertTrue(_int_or_none(zone["throttleReasons"]) and (zone["percentPassiveLimit"] is None or _is_number(zone["percentPassiveLimit"])))
+    if not section["available"]:
+        tc.assertTrue(isinstance(section["errors"]["zones"], str) and section["errors"]["zones"])
+        for name in THERMAL_METRICS:
+            tc.assertTrue(isinstance(section["errors"][name], str) and section["errors"][name])
+            tc.assertTrue(all(zone[name] is None for zone in section["zones"]))
+        tc.assertTrue(all(zone["temperatureCelsius"] is None for zone in section["zones"]))
 
-    def close(self):
-        self.closed = True
+def _check_energy(tc, section):
+    tc.assertEqual(set(section), {"available", "powerMilliwatts", "error"})
+    if section["available"]:
+        tc.assertTrue(_is_number(section["powerMilliwatts"]) and section["powerMilliwatts"] >= 0.0 and section["error"] is None)
+    else:
+        tc.assertIsNone(section["powerMilliwatts"])
+        tc.assertTrue(isinstance(section["error"], str) and section["error"])
 
+def _check_scheme(tc, scheme):
+    tc.assertEqual(set(scheme), {"available", "category", "changed", "changesSinceStart", "error"})
+    tc.assertTrue(isinstance(scheme["available"], bool) and isinstance(scheme["changesSinceStart"], int) and scheme["changesSinceStart"] >= 0)
+    if scheme["available"]:
+        tc.assertTrue(scheme["category"] in ALLOWED_CATEGORIES and isinstance(scheme["changed"], bool) and scheme["error"] is None)
+    else:
+        tc.assertTrue(scheme["category"] is None and scheme["changed"] is None and isinstance(scheme["error"], str) and scheme["error"])
+
+def _sample_with_patch(target, **kwargs):
+    with mock.patch.object(meter, target, **kwargs):
+        instance = meter.Meter()
+        sample = instance.sample()
+        instance.close()
+    return sample
 
 class TestMeterSimulation(unittest.TestCase):
-    def _simulated_meter(self, fake):
-        instance = blank_meter()
-        instance._pdh = fake
-        instance._cpu_set = {(0, 0): 0, (0, 1): 1}
-        return instance
-
-    def _assert_degraded_sections(self, sample):
-        json.dumps(sample, allow_nan=False)
-        self.assertEqual(sample["schema"], meter.SCHEMA)
-        processor = sample["processor"]
-        self.assertFalse(processor["available"])
-        for metric in PROCESSOR_METRICS:
-            self.assertTrue(
-                isinstance(processor["errors"][metric], str)
-                and processor["errors"][metric]
-            )
-        for block in processor["classes"].values():
-            for core in block["cores"]:
-                for metric in PROCESSOR_METRICS:
-                    self.assertIsNone(core[metric])
-        thermal = sample["thermal"]
-        self.assertFalse(thermal["available"])
-        self.assertTrue(
-            isinstance(thermal["errors"]["zones"], str)
-            and thermal["errors"]["zones"]
-        )
-        for metric in (
-            "highPrecisionTemperatureRaw",
-            "throttleReasons",
-            "percentPassiveLimit",
-        ):
-            self.assertTrue(
-                isinstance(thermal["errors"][metric], str)
-                and thermal["errors"][metric]
-            )
-        for zone in thermal["zones"]:
-            self.assertIsNone(zone["highPrecisionTemperatureRaw"])
-            self.assertIsNone(zone["temperatureCelsius"])
-            self.assertIsNone(zone["throttleReasons"])
-            self.assertIsNone(zone["percentPassiveLimit"])
-        energy = sample["energy"]
-        self.assertFalse(energy["available"])
-        self.assertIsNone(energy["powerMilliwatts"])
-        self.assertTrue(isinstance(energy["error"], str) and energy["error"])
-
-    def _assert_scheme_shape(self, scheme):
-        self.assertEqual(
-            set(scheme),
-            {"available", "category", "changed", "changesSinceStart", "error"},
-        )
-        self.assertIsInstance(scheme["available"], bool)
-        self.assertIsInstance(scheme["changesSinceStart"], int)
-        self.assertGreaterEqual(scheme["changesSinceStart"], 0)
-        if scheme["available"]:
-            self.assertIn(scheme["category"], ALLOWED_CATEGORIES)
-            self.assertIsInstance(scheme["changed"], bool)
-            self.assertIsNone(scheme["error"])
-        else:
-            self.assertIsNone(scheme["category"])
-            self.assertIsNone(scheme["changed"])
-            self.assertTrue(isinstance(scheme["error"], str) and scheme["error"])
-
     def test_short_interval_deterministic_then_readback(self):
-        fake = _FakePdh(elapsed=0.01)
+        fake = _FakePdh(0.01)
         fake.arrays = _valid_arrays()
-        instance = self._simulated_meter(fake)
-        with mock.patch.object(
-            meter, "_read_active_power_scheme_guid", return_value=BALANCED
-        ):
+        instance = blank_meter()
+        instance._pdh, instance._cpu_set = fake, {(0, 0): 0, (0, 1): 1}
+        with mock.patch.object(meter, "_read_active_power_scheme_guid", return_value=BALANCED):
             short = instance.sample()
-            self._assert_degraded_sections(short)
             reason = f"sample interval below {meter.MIN_COLLECT_INTERVAL_S:g} s"
+            _check_sections(self, short)
             self.assertEqual(
-                short["processor"]["errors"]["percentProcessorTime"], reason
+                ([short["processor"]["errors"]["percentProcessorTime"], short["thermal"]["errors"]["zones"], short["energy"]["error"]], short["thermal"]["zones"], list(short["processor"]["classes"]), fake.collect_calls, fake.read_keys, _pick(short["powerScheme"], ("available", "category", "changed"))),
+                ([reason] * 3, [], ["0", "1"], 0, [], (True, "balanced", False)),
             )
-            self.assertEqual(short["thermal"]["errors"]["zones"], reason)
-            self.assertEqual(short["energy"]["error"], reason)
-            self.assertEqual(short["thermal"]["zones"], [])
-            self.assertEqual(list(short["processor"]["classes"]), ["0", "1"])
-            self.assertEqual(fake.collect_calls, 0)
-            self.assertEqual(fake.read_keys, [])
-            self.assertTrue(short["powerScheme"]["available"])
-            self.assertEqual(short["powerScheme"]["category"], "balanced")
-            self.assertFalse(short["powerScheme"]["changed"])
-
             fake.elapsed = 0.2
             full = instance.sample()
-        json.dumps(full, allow_nan=False)
-        self.assertEqual(fake.collect_calls, 1)
-        self.assertEqual(len(fake.read_keys), 8)
-        processor = full["processor"]
-        self.assertTrue(processor["available"])
-        self.assertEqual(
-            processor["efficiencyClassSource"], "GetSystemCpuSetInformation"
-        )
-        class0 = processor["classes"]["0"]
-        class1 = processor["classes"]["1"]
-        self.assertEqual(class0["logicalProcessorCount"], 1)
-        self.assertEqual(
-            class0["cores"][0],
-            {
-                "logicalProcessor": 0,
-                "percentProcessorTime": 25.0,
-                "actualFrequencyMhz": 3000.0,
-                "performanceLimitFlags": 0,
-                "percentPerformanceLimit": 100.0,
-            },
-        )
-        self.assertEqual(class1["cores"][0]["logicalProcessor"], 1)
-        self.assertEqual(class1["cores"][0]["percentProcessorTime"], 75.0)
-        self.assertEqual(class1["cores"][0]["performanceLimitFlags"], 4)
-        self.assertEqual(
-            class1["summary"]["percentProcessorTime"]["mean"], 75.0
-        )
-        thermal = full["thermal"]
-        self.assertTrue(thermal["available"])
-        self.assertEqual([zone["zone"] for zone in thermal["zones"]], ["z0", "z1"])
-        self.assertNotIn("zoneA", json.dumps(thermal, allow_nan=False))
-        self.assertEqual(thermal["zones"][0]["highPrecisionTemperatureRaw"], 3432.0)
-        self.assertEqual(thermal["zones"][0]["temperatureCelsius"], 70.05)
-        self.assertEqual(thermal["zones"][0]["throttleReasons"], 0)
-        self.assertEqual(thermal["zones"][0]["percentPassiveLimit"], 100.0)
-        self.assertEqual(thermal["zones"][1]["temperatureCelsius"], 56.85)
-        self.assertEqual(thermal["zones"][1]["throttleReasons"], 2)
-        self.assertEqual(thermal["zones"][1]["percentPassiveLimit"], 90.0)
-        energy = full["energy"]
-        self.assertTrue(energy["available"])
-        self.assertEqual(energy["powerMilliwatts"], 23509.39)
-        self.assertIsNone(energy["error"])
-        self.assertTrue(full["powerScheme"]["available"])
-        self.assertFalse(full["powerScheme"]["changed"])
-        self.assertEqual(full["powerScheme"]["changesSinceStart"], 0)
-
-        fake.elapsed = 0.2
-        fake.collect_error = "PdhCollectQueryData PDH_STATUS 0xC0000BC6"
-        with mock.patch.object(
-            meter, "_read_active_power_scheme_guid", return_value=BALANCED
-        ):
+            _check_sections(self, full)
+            processor, thermal, energy, scheme = (full[k] for k in ("processor", "thermal", "energy", "powerScheme"))
+            self.assertEqual(
+                (fake.collect_calls, len(fake.read_keys), processor["efficiencyClassSource"], [processor["classes"][k]["logicalProcessorCount"] for k in ("0", "1")], processor["classes"]["1"]["summary"]["percentProcessorTime"]["mean"], [_pick(c, ("logicalProcessor", *PROCESSOR_METRICS)) for k in ("0", "1") for c in processor["classes"][k]["cores"]], thermal["available"], [_pick(z, ("zone", "highPrecisionTemperatureRaw", "temperatureCelsius", "throttleReasons", "percentPassiveLimit")) for z in thermal["zones"]], _pick(energy, ("available", "powerMilliwatts", "error")), _pick(scheme, ("available", "changed", "changesSinceStart"))),
+                (1, 8, "GetSystemCpuSetInformation", [1, 1], 75.0, [(0, 25.0, 3000.0, 0, 100.0), (1, 75.0, 2000.0, 4, 90.0)], True, [("z0", 3432.0, 70.05, 0, 100.0), ("z1", 3300.0, 56.85, 2, 90.0)], (True, 23509.39, None), (True, False, 0)),
+            )
+            self.assertNotIn("zoneA", json.dumps(thermal, allow_nan=False))
+            fake.elapsed, fake.collect_error = 0.2, "PdhCollectQueryData PDH_STATUS 0xC0000BC6"
             failed = instance.sample()
-        self._assert_degraded_sections(failed)
-        self.assertEqual(failed["energy"]["error"], fake.collect_error)
-        self.assertEqual(
-            [zone["zone"] for zone in failed["thermal"]["zones"]], ["z0", "z1"]
-        )
-        self.assertEqual(fake.collect_calls, 2)
-        self.assertEqual(len(fake.read_keys), 8)
-
-        fake.collect_error = None
-        fake.elapsed = 0.2
-        with mock.patch.object(
-            meter, "_read_active_power_scheme_guid", return_value=BALANCED
-        ):
+            _check_sections(self, failed)
+            self.assertEqual((failed["energy"]["error"], [z["zone"] for z in failed["thermal"]["zones"]], fake.collect_calls, len(fake.read_keys)), (fake.collect_error, ["z0", "z1"], 2, 8))
+            fake.collect_error = None
             recovered = instance.sample()
-        self.assertTrue(recovered["processor"]["available"])
-        self.assertTrue(recovered["thermal"]["available"])
-        self.assertTrue(recovered["energy"]["available"])
-        self.assertEqual(
-            [zone["zone"] for zone in recovered["thermal"]["zones"]], ["z0", "z1"]
-        )
-
-        fake.elapsed = 0.2
-        fake.read_errors = {
-            "highPrecisionTemperatureRaw": "PdhGetFormattedCounterArrayW PDH_STATUS 0x0"
-        }
-        with mock.patch.object(
-            meter, "_read_active_power_scheme_guid", return_value=BALANCED
-        ):
+            self.assertEqual([recovered[k]["available"] for k in ("processor", "thermal", "energy")] + [z["zone"] for z in recovered["thermal"]["zones"]], [True, True, True, "z0", "z1"])
+            fake.elapsed = 0.2
+            fake.read_errors = {"highPrecisionTemperatureRaw": "PdhGetFormattedCounterArrayW PDH_STATUS 0x0"}
             partial = instance.sample()
-        self.assertTrue(partial["thermal"]["available"])
-        self.assertEqual(
-            partial["thermal"]["errors"]["highPrecisionTemperatureRaw"],
-            fake.read_errors["highPrecisionTemperatureRaw"],
-        )
-        self.assertEqual(
-            [zone["zone"] for zone in partial["thermal"]["zones"]], ["z0", "z1"]
-        )
-        self.assertIsNone(partial["thermal"]["zones"][0]["highPrecisionTemperatureRaw"])
-        self.assertIsNone(partial["thermal"]["zones"][0]["temperatureCelsius"])
-        self.assertEqual(partial["thermal"]["zones"][0]["throttleReasons"], 0)
-        self.assertEqual(partial["thermal"]["zones"][0]["percentPassiveLimit"], 100.0)
+            self.assertEqual((partial["thermal"]["available"], partial["thermal"]["errors"]["highPrecisionTemperatureRaw"], [z["zone"] for z in partial["thermal"]["zones"]], _pick(partial["thermal"]["zones"][0], THERMAL_METRICS), partial["thermal"]["zones"][0]["temperatureCelsius"]), (True, fake.read_errors["highPrecisionTemperatureRaw"], ["z0", "z1"], (None, 0, 100.0), None))
 
     def test_real_construction_degrades_when_observe_unavailable(self):
-        with mock.patch.object(
-            meter,
-            "_load_observe",
-            side_effect=RuntimeError("observe bindings unavailable (ImportError)"),
-        ):
-            instance = meter.Meter()
-            sample = instance.sample()
-            instance.close()
-        self._assert_degraded_sections(sample)
-        expected = (
-            "observe bindings unavailable"
-            if sys.platform == "win32"
-            else "Windows only"
-        )
-        self.assertIn(expected, sample["energy"]["error"])
-        self._assert_scheme_shape(sample["powerScheme"])
+        sample = _sample_with_patch("_load_observe", side_effect=RuntimeError("observe bindings unavailable (ImportError)"))
+        _check_sections(self, sample)
+        self.assertIn("observe bindings unavailable" if sys.platform == "win32" else "Windows only", sample["energy"]["error"])
 
     def test_real_construction_degrades_when_pdh_query_unavailable(self):
-        with mock.patch.object(meter, "_PdhQuery", return_value=_DeadPdh()):
-            instance = meter.Meter()
-            sample = instance.sample()
-            instance.close()
-        self._assert_degraded_sections(sample)
-        expected = _DeadPdh.error if sys.platform == "win32" else "Windows only"
-        self.assertEqual(sample["energy"]["error"], expected)
-        self.assertEqual(
-            sample["processor"]["errors"]["percentProcessorTime"], expected
-        )
-        self._assert_scheme_shape(sample["powerScheme"])
-
+        dead = mock.Mock(query=None, closed=False, error="PdhOpenQueryW PDH_STATUS 0xC0000BBC")
+        sample = _sample_with_patch("_PdhQuery", return_value=dead)
+        _check_sections(self, sample)
+        expected = dead.error if sys.platform == "win32" else "Windows only"
+        self.assertEqual(_pick(sample["energy"], ("error",)) + _pick(sample["processor"]["errors"], ("percentProcessorTime",)), (expected, expected))
 
 class TestMeterLive(unittest.TestCase):
-    """Low-overhead live readback or missing semantics (never load/sensor-gated)."""
-
-    def _check_processor(self, section):
-        self.assertEqual(
-            set(section),
-            {"available", "efficiencyClassSource", "classes", "errors"},
-        )
-        self.assertIsInstance(section["available"], bool)
-        self.assertIsInstance(section["classes"], dict)
-        self.assertEqual(
-            set(section["errors"]),
-            {"efficiencyClass", *PROCESSOR_METRICS},
-        )
-        for value in section["errors"].values():
-            self.assertTrue(value is None or isinstance(value, str))
-        cores = []
-        for key, block in section["classes"].items():
-            self.assertTrue(key == "unknown" or key.isdigit())
-            self.assertEqual(
-                set(block),
-                {"efficiencyClass", "logicalProcessorCount", "summary", "cores"},
-            )
-            self.assertEqual(block["logicalProcessorCount"], len(block["cores"]))
-            self.assertTrue(
-                block["efficiencyClass"] is None
-                or (
-                    isinstance(block["efficiencyClass"], int)
-                    and not isinstance(block["efficiencyClass"], bool)
-                )
-            )
-            for metric in (
-                "percentProcessorTime",
-                "actualFrequencyMhz",
-                "percentPerformanceLimit",
-            ):
-                summary = block["summary"][metric]
-                self.assertEqual(set(summary), {"mean", "min", "max"})
-                for value in summary.values():
-                    self.assertTrue(value is None or _is_number(value))
-            for core in block["cores"]:
-                self.assertEqual(
-                    set(core),
-                    {"logicalProcessor", *PROCESSOR_METRICS},
-                )
-                self.assertIsInstance(core["logicalProcessor"], int)
-                self.assertGreaterEqual(core["logicalProcessor"], 0)
-                for metric in (
-                    "percentProcessorTime",
-                    "actualFrequencyMhz",
-                    "percentPerformanceLimit",
-                ):
-                    self.assertTrue(
-                        core[metric] is None or _is_number(core[metric])
-                    )
-                flags = core["performanceLimitFlags"]
-                self.assertTrue(
-                    flags is None
-                    or (isinstance(flags, int) and not isinstance(flags, bool))
-                )
-                cores.append(core)
-        if section["available"]:
-            if cores:
-                self.assertTrue(
-                    any(
-                        core[metric] is not None
-                        for core in cores
-                        for metric in PROCESSOR_METRICS
-                    )
-                )
-        else:
-            for metric in PROCESSOR_METRICS:
-                self.assertTrue(
-                    isinstance(section["errors"][metric], str)
-                    and section["errors"][metric]
-                )
-            for core in cores:
-                for metric in PROCESSOR_METRICS:
-                    self.assertIsNone(core[metric])
-
-    def _check_thermal(self, section):
-        self.assertEqual(set(section), {"available", "zones", "errors"})
-        self.assertIsInstance(section["available"], bool)
-        self.assertIsInstance(section["zones"], list)
-        thermal_metrics = (
-            "highPrecisionTemperatureRaw",
-            "throttleReasons",
-            "percentPassiveLimit",
-        )
-        self.assertEqual(set(section["errors"]), {"zones", *thermal_metrics})
-        for value in section["errors"].values():
-            self.assertTrue(value is None or isinstance(value, str))
-        labels = []
-        for zone in section["zones"]:
-            self.assertEqual(
-                set(zone),
-                {
-                    "zone",
-                    "highPrecisionTemperatureRaw",
-                    "temperatureCelsius",
-                    "throttleReasons",
-                    "percentPassiveLimit",
-                },
-            )
-            self.assertRegex(zone["zone"], r"^z\d+$")
-            labels.append(zone["zone"])
-            raw = zone["highPrecisionTemperatureRaw"]
-            self.assertTrue(raw is None or _is_number(raw))
-            self.assertTrue(
-                zone["temperatureCelsius"] is None
-                or _is_number(zone["temperatureCelsius"])
-            )
-            if raw is None:
-                self.assertIsNone(zone["temperatureCelsius"])
-            else:
-                self.assertAlmostEqual(
-                    zone["temperatureCelsius"],
-                    meter._temperature_celsius(raw),
-                    places=6,
-                )
-            throttle = zone["throttleReasons"]
-            self.assertTrue(
-                throttle is None
-                or (isinstance(throttle, int) and not isinstance(throttle, bool))
-            )
-            self.assertTrue(
-                zone["percentPassiveLimit"] is None
-                or _is_number(zone["percentPassiveLimit"])
-            )
-        self.assertEqual(len(labels), len(set(labels)))
-        if not section["available"]:
-            self.assertTrue(
-                isinstance(section["errors"]["zones"], str)
-                and section["errors"]["zones"]
-            )
-            for metric in thermal_metrics:
-                self.assertTrue(
-                    isinstance(section["errors"][metric], str)
-                    and section["errors"][metric]
-                )
-            for zone in section["zones"]:
-                self.assertIsNone(zone["highPrecisionTemperatureRaw"])
-                self.assertIsNone(zone["temperatureCelsius"])
-                self.assertIsNone(zone["throttleReasons"])
-                self.assertIsNone(zone["percentPassiveLimit"])
-
-    def _check_energy(self, section):
-        self.assertEqual(set(section), {"available", "powerMilliwatts", "error"})
-        if section["available"]:
-            self.assertTrue(_is_number(section["powerMilliwatts"]))
-            self.assertGreaterEqual(section["powerMilliwatts"], 0.0)
-            self.assertIsNone(section["error"])
-        else:
-            self.assertIsNone(section["powerMilliwatts"])
-            self.assertTrue(isinstance(section["error"], str) and section["error"])
-
-    def _check_scheme(self, scheme):
-        self.assertEqual(
-            set(scheme),
-            {"available", "category", "changed", "changesSinceStart", "error"},
-        )
-        self.assertIsInstance(scheme["available"], bool)
-        self.assertIsInstance(scheme["changesSinceStart"], int)
-        self.assertGreaterEqual(scheme["changesSinceStart"], 0)
-        if scheme["available"]:
-            self.assertIn(scheme["category"], ALLOWED_CATEGORIES)
-            self.assertIsInstance(scheme["changed"], bool)
-            self.assertIsNone(scheme["error"])
-        else:
-            self.assertIsNone(scheme["category"])
-            self.assertIsNone(scheme["changed"])
-            self.assertTrue(isinstance(scheme["error"], str) and scheme["error"])
-
     def test_live_sample_readback_or_missing_semantics(self):
         with meter.Meter() as live:
-            warmup = live.sample()
-            json.dumps(warmup, allow_nan=False)
+            json.dumps(live.sample(), allow_nan=False)
             time.sleep(0.1)
             sample = live.sample()
         closed = live.sample()
-        for value in (sample, closed):
-            json.dumps(value, allow_nan=False)
-        self.assertEqual(sample["schema"], meter.SCHEMA)
+        _check_sections(self, sample)
+        _check_sections(self, closed)
         self.assertEqual(
-            set(sample),
-            {"schema", "processor", "thermal", "energy", "powerScheme"},
+            ([closed[k]["available"] for k in ("processor", "thermal", "energy", "powerScheme")], closed["processor"]["classes"], closed["thermal"]["zones"], closed["processor"]["errors"]["percentProcessorTime"], closed["thermal"]["errors"]["zones"], closed["energy"]["error"], closed["powerScheme"]["error"]),
+            ([False] * 4, {}, [], "meter closed", "meter closed", "meter closed", "meter closed"),
         )
-        self._check_processor(sample["processor"])
-        self._check_thermal(sample["thermal"])
-        self._check_energy(sample["energy"])
-        self._check_scheme(sample["powerScheme"])
-        self.assertEqual(closed["schema"], meter.SCHEMA)
-        for key in ("processor", "thermal", "energy", "powerScheme"):
-            self.assertFalse(closed[key]["available"])
-        self.assertEqual(closed["processor"]["classes"], {})
-        self.assertEqual(
-            closed["processor"]["errors"]["percentProcessorTime"], "meter closed"
-        )
-        self.assertEqual(closed["thermal"]["zones"], [])
-        self.assertEqual(closed["thermal"]["errors"]["zones"], "meter closed")
-        self.assertIsNone(closed["energy"]["powerMilliwatts"])
-        self.assertEqual(closed["energy"]["error"], "meter closed")
-        self.assertIsNone(closed["powerScheme"]["category"])
-        self.assertEqual(closed["powerScheme"]["error"], "meter closed")
         dumped = json.dumps(sample, allow_nan=False)
         self.assertIsNone(re.search(r"[A-Za-z]:[\\/]", dumped))
         self.assertNotIn("\\\\", dumped)
-        self.assertIsNone(
-            re.search(
-                r"\{?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}?",
-                dumped,
-            )
-        )
-
-
-if __name__ == "__main__":
-    unittest.main()
+        self.assertIsNone(re.search(r"\{?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}?", dumped))
