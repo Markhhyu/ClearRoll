@@ -72,3 +72,15 @@ test('a stopped layer cannot contribute surviving rows or a speed estimate',()=>
   assert.throws(()=>stopped({...status,speedup:2}));
   assert.throws(()=>stopped({...status,retained:false}));
 });
+
+test('reject external bracket interference and resident cold preparation',()=>{
+  for(const side of ['before','after']) {
+    const rows=batch();
+    rows[0].B[side].busy=40;
+    assert.throws(()=>summarize(rows,4,4,50));
+  }
+  const rows=batch();
+  rows[0].B.warmPrepare=51;
+  rows[0].B.prepare+=46;
+  assert.throws(()=>summarize(rows,4,4,50),/warm prepare exceeds reuse limit/);
+});

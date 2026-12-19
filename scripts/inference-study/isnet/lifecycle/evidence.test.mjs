@@ -48,6 +48,24 @@ test('reject stale, incomplete, private or contradictory evidence',()=>{
     d=>d.full.data.pairs[0].B.records.pop(),
     d=>d.full.data.summary.A.preview.p95=10000,
     d=>d.stages.data.B.rounds[0].pre=0,
+    d=>d.stockSingle.data.A.phases='corrupted',
+    d=>d.stockSingle.data.B.phases.prepare.n=7,
+    d=>d.full.data.summary.A.outer.p50++,
+    d=>d.full.data.pairs[0].B.localPeak=999999,
+    d=>d.full.data.pairs[0].A.eventPeak=NaN,
+    d=>d.full.data.pairs[0].B.wsPeak=1,
+    d=>d.full.data.pairs[0].B.headroom=-5000,
+    d=>d.continuous.data.result[0].B.warmDrift='corrupted',
+    d=>d.continuous.data.result[0].B.wsDrift='corrupted',
+    d=>d.continuous.data.result[0].B.minBudgetHeadroom=-9999,
+    d=>d.stages.data.A.peak=-1,
+    d=>d.stages.data.A.postOpen='bad',
+    d=>d.stages.data.B.rounds[0].ws.p50=-999,
+    d=>d.stages.data.B.rounds[0].after.p50=50000,
+    d=>d.stages.data.B.rounds[0].quiet.n=1,
+    d=>d.mask.cycles[0].after=d.mask.capacity+1,
+    d=>d.states[120].trim=-500,
+    d=>d.states.switch.switch[0].before=-999,
     d=>d.mask.cycles.pop(),
     d=>d.states.stock90.pop(),
     d=>d.states[120].idle=1000,
@@ -62,4 +80,23 @@ test('reject stale, incomplete, private or contradictory evidence',()=>{
     corrupt(data);
     assert.throws(()=>verify(data));
   }
+});
+
+test('stage overflow cannot hide behind conserved totals',()=>{
+  const data=fixture('series.json');
+  const a=data.synthetic[2][0].A;
+  a.timing[0][1]-=500;
+  a.timing[1][1]+=500;
+  a.cold-=500;
+  a.warmPrepare+=500;
+  assert.throws(()=>replay(data),/stages exceed call duration/);
+});
+
+test('each arm uses its own inference reference for stalls',()=>{
+  const {synthetic:s}=replay(timing);
+  assert.deepEqual([s[8].details.A.threshold,s[8].details.B.threshold],[447.2,250]);
+  assert.equal(s[1].details.A.threshold,null);
+  assert.equal(s[1].details.B.stalls,null);
+  assert.equal(s[8].details.A.stalls,1);
+  assert.equal(s[8].details.B.stalls,0);
 });

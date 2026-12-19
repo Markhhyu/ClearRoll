@@ -75,6 +75,7 @@ function verifyArm(r, arm, k, mode='paired') {
   } else {
     checkStats(r.warm,k-1);
     finite(r.warmPrepare);
+    if(arm==='B') assert(r.warmPrepare<=Math.max(50,.10*r.cold),'warm prepare exceeds reuse limit');
     near(r.request.maximum,Math.max(r.first,r.warm.maximum));
     assert(r.active>r.first && r.active<=k*r.request.maximum+.001);
   }
@@ -86,7 +87,7 @@ function verifyArm(r, arm, k, mode='paired') {
   if (mode!=='paired') return;
   for (const w of [r.before,r.after]) {
     checkWindow(w);
-    assert(w.busy!==null && w.points<=6);
+    assert(w.busy!==null && w.busy<40 && w.points<=6);
   }
   assert.equal(r.overlap,0);
   assert(r.external>=r.before.span+r.after.span && r.total>=r.outer);
@@ -226,6 +227,7 @@ export function inspectTiming(rows,k) {
       for(const t of timing) {
         assert.equal(t.length,4);
         t.forEach(finite);
+        assert(t[1]+t[2]+t[3]<=t[0]+1,'stages exceed call duration');
         assert(t[0]>0 && t[2]>0 && (a==='B' || t[3]>0));
       }
       for(const [i,key] of ['active','prepare','inference','release'].entries())
@@ -245,12 +247,13 @@ export function inspectTiming(rows,k) {
     }
     return out;
   });
-  const ref=k>1?median(calls.A.flatMap(ts=>ts.slice(1).map(t=>t[2]))):null;
-  const threshold=ref===null?null:Math.max(250,2*ref);
-  const details={threshold};
+  const details={};
   for(const a of ['A','B']) {
     const xs=calls[a];
+    const ref=k>1?median(xs.flatMap(ts=>ts.slice(1).map(t=>t[2]))):null;
+    const threshold=ref===null?null:Math.max(250,2*ref);
     details[a]={
+      threshold,
       positions:Object.fromEntries([1,2,4,8].filter(i=>i<=k)
         .map(i=>[i,absolute(xs.map(batch=>batch[i-1][0]))])),
       cumulative:Object.fromEntries([1,2,4,8].filter(i=>i<=k)

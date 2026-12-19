@@ -63,6 +63,7 @@ jobs:
           node oracle/recompute.mjs
           python3 -B -m unittest discover -s .
           python3 -B -c 'import ast, pathlib; [ast.parse(p.read_text()) for p in pathlib.Path(".").glob("*.py")]'
+      # The Windows driver peer uses the locked NumPy environment in imaging-next.yml.
       - name: Check host lifecycle evidence and negative controls offline
         working-directory: scripts/inference-study/isnet/lifecycle
         run: |

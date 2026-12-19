@@ -6,6 +6,7 @@ on:
     paths:
       - 'engine/tools/imaging_next/**'
       - 'engine/tests/imaging_next/**'
+      - 'scripts/inference-study/isnet/lifecycle/native/**'
       - 'engine/tests/host_optical_dodge_burn.cpp'
       - 'engine/host/local_adjust.*'
       - 'engine/src/pipeline/view_process.cpp'
@@ -99,6 +100,12 @@ jobs:
           uv sync --locked --no-build --project "$TOOLCHAIN"
           uv run --offline --locked --no-build --project "$TOOLCHAIN" python -c \
             'import os, platform; assert platform.python_version() == os.environ["UV_PYTHON"]'
+      - name: Exercise lifecycle driver with a synthetic protocol peer
+        if: runner.os == 'Windows' && matrix.python == '3.15.3'
+        shell: bash
+        # Reuse locked NumPy. Only the local build-anchor test needs the host SDK.
+        run: |
+          uv run --offline --locked --no-build --project "$TOOLCHAIN" python -B scripts/inference-study/isnet/lifecycle/native/test_offline.py
       - name: Check research runner
         shell: bash
         run: |
