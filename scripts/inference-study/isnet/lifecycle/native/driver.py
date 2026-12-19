@@ -669,6 +669,8 @@ class Host:
             require(type(slot) is int and -1 <= slot <= 7, "event-slot")
             gen = ev.get("gen")
             require(type(gen) is int and gen >= 0, "event-gen")
+            require("luidLow" not in ev and "luidHigh" not in ev,
+                    "event-raw-luid")
 
             if name == "queue_begin":
                 require(not queue_stack, "queue-overlap")

@@ -162,7 +162,7 @@ void flush_lifecycle_events() {
 `,
   },
   {
-    name: 'memory stage after subject source and trim',
+    name: 'memory stage S1 after native render_view subject trim',
     find: `    if (want_subject_source) {
         std::string source_error;
         if (ensure_subject_source(*s, req, source_error, &fresh_subject_source, &subject_layout))
@@ -176,11 +176,11 @@ void flush_lifecycle_events() {
         std::string source_error;
         if (ensure_subject_source(*s, req, source_error, &fresh_subject_source, &subject_layout))
             subject_source = subject_source_of(*s);
-        lifecycle_obs::mem_stage("post_source");
+        lifecycle_obs::mem_stage("post_source_pre_trim");
         // Reclaim idle Vulkan scratch before cold DirectML segmentation loads
         // large model weights (~2.5 GB for BiRefNet) on 8 GB GPUs.
         if (fresh_subject_source && g.engine) spk::view::trim_idle_memory(g.engine);
-        lifecycle_obs::mem_stage("post_source_trim");
+        lifecycle_obs::mem_stage("S1");
     }
 `,
   },
@@ -348,7 +348,7 @@ addPatch('engine/host/mask_handlers.cpp', [
     to: '#include "mask_handlers.hpp"\n#include "session_handlers.hpp"\n#include "rpc_handlers.hpp"\n#include "lifecycle_obs.hpp"\n',
   },
   {
-    name: 'mask_preview optional research slot and stages',
+    name: 'mask_preview optional research slot and S1 stage without adding trim',
     find: `    if (layers.size() != 1 || w < 1 || h < 1 || w > 1024 || h > 1024)
         throw HostError{"bad_request", "mask_preview requires one layer and dimensions within 1..1024"};
     Running running(host, s->id, optional_string(q.params, "progress_id"));
@@ -409,11 +409,11 @@ addPatch('engine/host/mask_handlers.cpp', [
             }
             lifecycle_obs::record_slot_loaded(life_slot, slot_w, slot_h);
             life_mask_key += "|slot=" + std::to_string(life_slot);
-            lifecycle_obs::mem_stage("post_source");
+            lifecycle_obs::mem_stage("S1");
         } else {
             if (!ensure_subject_source(*s, req, error, nullptr, &layout))
                 throw HostError{"engine_error", error.empty() ? "subject mask source is unavailable" : error};
-            lifecycle_obs::mem_stage("post_source");
+            lifecycle_obs::mem_stage("S1");
         }
         const auto source = subject_source_of(*s);
         subject = spkhost::build_subject_mask(nullptr, source.width, source.height,
@@ -429,7 +429,7 @@ addPatch('engine/host/mask_handlers.cpp', [
         if (!have_source)
 `,
     to: `        if (built_new && host.engine) spk::view::trim_idle_memory(host.engine);
-        lifecycle_obs::mem_stage("post_source_trim");
+        lifecycle_obs::mem_stage("post_source_trim_optical");
         if (!have_source)
 `,
   },
@@ -948,6 +948,24 @@ addPatch('engine/host/export_handlers.cpp', [
 }
 `,
   },
+  {
+    name: 'memory stage S1 after export subject source trim',
+    find: `    if (want_subject_source) {
+        std::string source_error;
+        if (ensure_subject_source(*s, req, source_error, &fresh_subject_source, &subject_layout))
+            subject_source = subject_source_of(*s);
+        if (fresh_subject_source && host.engine) spk::view::trim_idle_memory(host.engine);
+    }
+`,
+    to: `    if (want_subject_source) {
+        std::string source_error;
+        if (ensure_subject_source(*s, req, source_error, &fresh_subject_source, &subject_layout))
+            subject_source = subject_source_of(*s);
+        if (fresh_subject_source && host.engine) spk::view::trim_idle_memory(host.engine);
+        lifecycle_obs::mem_stage("S1");
+    }
+`,
+  },
 ]);
 
 addPatch('engine/host/host_context.cpp', [
@@ -966,6 +984,39 @@ addPatch('engine/host/host_context.cpp', [
     lifecycle_obs::ScopedReason life_reason("editor_suspend");
     spkhost::ai::AiRuntime::instance().unload_all();
 }
+`,
+  },
+]);
+
+addPatch('engine/src/gpu/vulkan_gpu.cpp', [
+  {
+    name: 'include observer header',
+    find: '#include "gpu.hpp"\n#include "file_path.hpp"\n',
+    to: '#include "gpu.hpp"\n#include "file_path.hpp"\n#include "lifecycle_obs.hpp"\n',
+  },
+  {
+    name: 'record selected Vulkan physical device LUID locally',
+    find: `    vkGetPhysicalDeviceMemoryProperties(physical_, &memory_properties_);
+`,
+    to: `    vkGetPhysicalDeviceMemoryProperties(physical_, &memory_properties_);
+    {
+        bool life_luid_valid = false;
+        uint32_t life_luid_low = 0, life_luid_high = 0;
+        if (vkGetPhysicalDeviceProperties2) {
+            VkPhysicalDeviceIDProperties life_id{};
+            life_id.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES;
+            VkPhysicalDeviceProperties2 life_props{};
+            life_props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+            life_props.pNext = &life_id;
+            vkGetPhysicalDeviceProperties2(physical_, &life_props);
+            if (life_id.deviceLUIDValid) {
+                std::memcpy(&life_luid_low, life_id.deviceLUID, sizeof(uint32_t));
+                std::memcpy(&life_luid_high, life_id.deviceLUID + 4, sizeof(uint32_t));
+                life_luid_valid = true;
+            }
+        }
+        lifecycle_obs::record_vulkan_luid(life_luid_valid, life_luid_low, life_luid_high);
+    }
 `,
   },
 ]);
@@ -1064,7 +1115,7 @@ if (!flags.clean) {
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, item.text, 'utf8');
   }
-  copyFileSync(obsHeaderSrc, join(srcRoot, 'engine', 'host', 'lifecycle_obs.hpp'));
+  copyFileSync(obsHeaderSrc, join(srcRoot, 'engine', 'src', 'lifecycle_obs.hpp'));
 }
 
 const cmakeArgs = [
@@ -1113,7 +1164,7 @@ const manifest = {
   copiedFiles,
   skippedModelFiles,
   generated: flags.clean ? [] : manifestFiles,
-  observerHeader: flags.clean ? null : { file: 'engine/host/lifecycle_obs.hpp', sha256: sha256(readFileSync(obsHeaderSrc)) },
+  observerHeader: flags.clean ? null : { file: 'engine/src/lifecycle_obs.hpp', sha256: sha256(readFileSync(obsHeaderSrc)) },
   executable: {
     relative: 'engine/host/clearroll-host.exe',
     sha256: sha256(readFileSync(exe)),

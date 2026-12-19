@@ -236,34 +236,6 @@ inline MemSample query_memory() noexcept {
     return m;
 }
 
-inline std::string mem_fields() noexcept {
-    try {
-        const MemSample m = query_memory();
-        std::string out = "\"memOk\":";
-        out += jb(m.ok);
-        if (m.ok) {
-            out += ",\"memUsage\":";
-            out += ju(m.usage);
-            out += ",\"memBudget\":";
-            out += ju(m.budget);
-            out += ",\"memAvailReserve\":";
-            out += ju(m.availReserve);
-            out += ",\"memReservation\":";
-            out += ju(m.reservation);
-            out += ",\"luidLow\":";
-            out += ju(m.luidLow);
-            out += ",\"luidHigh\":";
-            out += ju(m.luidHigh);
-        } else {
-            out += ",\"memError\":";
-            out += js(m.error);
-        }
-        return out;
-    } catch (...) {
-        return "\"memOk\":false,\"memError\":\"exception\"";
-    }
-}
-
 }  // namespace detail
 
 using detail::jb;
@@ -362,6 +334,9 @@ struct Shared {
     uint64_t nextSeq = 0;
     std::vector<std::string> pending;
     std::map<const void*, SessionInfo> sessions;
+    std::atomic<bool> vulkanLuidValid{false};
+    std::atomic<uint32_t> vulkanLuidLow{0};
+    std::atomic<uint32_t> vulkanLuidHigh{0};
 };
 
 inline Shared& shared() {
@@ -386,13 +361,51 @@ inline std::atomic<uint64_t>& ellipse_counter() {
 
 inline constexpr uint64_t kNoGen = std::numeric_limits<uint64_t>::max();
 
+// Recorded once by the generated copy of vulkan_gpu.cpp for the physical
+// device the engine actually selected.  Raw LUIDs remain process-local; only
+// the equality boolean against DXGI adapter 0 is ever serialized.
+inline void record_vulkan_luid(bool valid, uint32_t low, uint32_t high) noexcept {
+    try {
+        Shared& s = shared();
+        s.vulkanLuidLow.store(low, std::memory_order_relaxed);
+        s.vulkanLuidHigh.store(high, std::memory_order_relaxed);
+        s.vulkanLuidValid.store(valid, std::memory_order_relaxed);
+    } catch (...) {
+    }
+}
+
 inline void record_event(const char* name, const std::string& extra = std::string(),
                          int64_t req_override = -1, uint64_t gen_override = kNoGen,
                          bool with_mem = false) noexcept {
     try {
         if (!diag_enabled()) return;
         std::string mem;
-        if (with_mem && mem_enabled()) mem = detail::mem_fields();
+        if (with_mem && mem_enabled()) {
+            const detail::MemSample ms = detail::query_memory();
+            Shared& st = shared();
+            const bool vk_valid = st.vulkanLuidValid.load(std::memory_order_relaxed);
+            const uint32_t vk_low = st.vulkanLuidLow.load(std::memory_order_relaxed);
+            const uint32_t vk_high = st.vulkanLuidHigh.load(std::memory_order_relaxed);
+            const bool luid_match = ms.ok && vk_valid && ms.luidLow == vk_low &&
+                                    ms.luidHigh == vk_high;
+            mem = "\"memOk\":";
+            mem += jb(ms.ok);
+            if (ms.ok) {
+                mem += ",\"memUsage\":";
+                mem += ju(ms.usage);
+                mem += ",\"memBudget\":";
+                mem += ju(ms.budget);
+                mem += ",\"memAvailReserve\":";
+                mem += ju(ms.availReserve);
+                mem += ",\"memReservation\":";
+                mem += ju(ms.reservation);
+            } else {
+                mem += ",\"memError\":";
+                mem += js(ms.error);
+            }
+            mem += ",\"luidMatch\":";
+            mem += jb(luid_match);
+        }
         const int64_t qpf = detail::qpc_freq();
         RequestCtx& c = ctx();
         const uint32_t req =
