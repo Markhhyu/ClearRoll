@@ -227,6 +227,28 @@ const ortPatches = [
 `,
   },
   {
+    name: 'observe CPU CreateSession result in rebuild_cpu',
+    find: `    OrtStatus* st = api_->CreateSession(env_, model.c_str(), options, &session_);
+    api_->ReleaseSessionOptions(options);
+    if (st) {
+        error = ort_error(api_, st);
+        session_ = nullptr;
+        return false;
+    }
+`,
+    to: `    OrtStatus* st = api_->CreateSession(env_, model.c_str(), options, &session_);
+    api_->ReleaseSessionOptions(options);
+    if (st) {
+        const char* raw = api_->GetErrorMessage(st);
+        probe_obs::record_session_create("CPU", false, raw ? raw : "unknown error");
+        error = ort_error(api_, st);
+        session_ = nullptr;
+        return false;
+    }
+    probe_obs::record_session_create("CPU", true, nullptr);
+`,
+  },
+  {
     name: 'observe DirectML CreateSession result',
     find: `        st = api_->CreateSession(env_, model_fs.c_str(), options, &session_);
         if (!st) {
@@ -246,6 +268,36 @@ const ortPatches = [
             probe_obs::record_session_create(got, false, raw ? raw : "unknown error");
         }
         provider_note = got + " session failed (" + ort_error(api_, st) + ")";
+    `,
+  },
+  {
+    name: 'observe CPU fallback CreateSession result in open_impl (including invalid mode)',
+    find: `        st = api_->CreateSession(env_, model_fs.c_str(), options, &session_);
+        if (st) {
+            const std::string message = ort_error(api_, st);
+            api_->ReleaseSessionOptions(options);
+            release();
+            attempted_ = true;
+            status_ = message;
+            error = message;
+            return false;
+        }
+        provider = "CPU";
+`,
+    to: `        st = api_->CreateSession(env_, model_fs.c_str(), options, &session_);
+        if (st) {
+            const char* raw = api_->GetErrorMessage(st);
+            probe_obs::record_session_create("CPU", false, raw ? raw : "unknown error");
+            const std::string message = ort_error(api_, st);
+            api_->ReleaseSessionOptions(options);
+            release();
+            attempted_ = true;
+            status_ = message;
+            error = message;
+            return false;
+        }
+        probe_obs::record_session_create("CPU", true, nullptr);
+        provider = "CPU";
 `,
   },
   {
@@ -316,6 +368,13 @@ if (countOf(ortOut.text, 'probe_obs::record_setter') !== 2) {
 }
 if (countOf(ortOut.text, 'probe_obs::record_run(') !== 1) {
   throw new Error('ort_session: expected exactly 1 Run observation hook');
+}
+if (countOf(ortOut.text, 'probe_obs::record_session_create(') !== 6) {
+  throw new Error('ort_session: expected exactly 6 CreateSession observation hooks');
+}
+if (countOf(ortOut.text, 'probe_obs::record_session_create("CPU"') !== 4 ||
+    countOf(ortOut.text, 'probe_obs::record_session_create(got') !== 2) {
+  throw new Error('ort_session: expected CPU and provider CreateSession observations in both success/failure paths');
 }
 
 const subjectMask = readLf('engine/host/subject_mask.cpp');
@@ -476,7 +535,7 @@ const manifest = {
   notes: [
     'All product source files remain unmodified.',
     'The caller must pass a fresh out-of-repository build directory whose parent already exists; build.mjs creates only that single layer and never deletes or overwrites anything.',
-    'ort_session.cpp copy: observes the three real options-object setter statuses and rejects failures; observes DML EP option calls (DisableMemPattern, ORT_SEQUENTIAL, append), provider/session attempts, open provider/want/device/threads/fallback policy, each real api_->Run outcome with buffer-reuse flag, and mid-run fallback attempts; when armed by the probe only, sets session.disable_cpu_ep_fallback=1 with readback (strict mode) and EnableProfiling with the output-dir prefix (profile mode), and calls SessionEndProfiling before session release.',
+    'ort_session.cpp copy: observes the three real options-object setter statuses and rejects failures; observes DML EP option calls (DisableMemPattern, ORT_SEQUENTIAL, append), provider/session attempts (including real CPU CreateSession in rebuild_cpu and in the open_impl CPU/no-EP fallback branch, with failures recorded as ok=false plus error and never as successes), open provider/want/device/threads/fallback policy, each real api_->Run outcome with buffer-reuse flag, and mid-run fallback attempts; when armed by the probe only, sets session.disable_cpu_ep_fallback=1 with readback (strict mode) and EnableProfiling with the output-dir prefix (profile mode), and calls SessionEndProfiling before session release.',
     'subject_mask.cpp copy: captures the smooth>=0.5f threshold mask directly at the production pre-morphology stage and notes any centred-ellipse fallback; algorithms otherwise unchanged.',
     'segmentation_model.cpp copy: exports wrappers around the existing normalize_probability and to_square_input functions; existing paths unchanged.',
   ],
