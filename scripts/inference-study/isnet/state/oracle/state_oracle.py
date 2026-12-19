@@ -69,11 +69,12 @@ ENV_EFFECT_MIN_PCT = 20.0
 
 
 def _is_finite_real(value: Any) -> bool:
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(value)
-    )
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(float(value))
+    except OverflowError:
+        return False
 
 
 def _median3(a: float, b: float, c: float) -> float:

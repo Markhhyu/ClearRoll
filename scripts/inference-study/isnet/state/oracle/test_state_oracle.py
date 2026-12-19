@@ -140,9 +140,15 @@ class TestClassifyMissingAndMalformed(unittest.TestCase):
         self.assertEqual(CLASSIFY(bad_gap), "uncertain")
 
     def test_corrupted_values_rejected(self) -> None:
-        for bad_val in (math.nan, math.inf, -math.inf, -0.1, True, False, "180"):
+        for bad_val in (math.nan, math.inf, -math.inf, -0.1, 10**400, -(10**400), True, False, "180"):
             samples = make_trace([180.0, 180.0, bad_val, 180.0, 180.0, 180.0])
             self.assertEqual(CLASSIFY(samples), "uncertain")
+        # F1 overflow counterexamples (single-row and timestamp overflow).
+        self.assertEqual(CLASSIFY([[500, 10**400]]), "uncertain")
+        self.assertEqual(
+            CLASSIFY([[500, 180.0], [1000, 180.0], [10**400, 180.0], [2000, 180.0], [2500, 180.0]]),
+            "uncertain",
+        )
 
 
 class TestClassifyShortWindows(unittest.TestCase):
