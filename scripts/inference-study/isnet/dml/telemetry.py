@@ -58,6 +58,31 @@ def env(root):
     return dict(clean, SPEKTRAFILM_VULKAN_PIPELINE_CACHE="off", __GL_SHADER_DISK_CACHE="0")
 
 
+def check_modules(process, ort, dml):
+    """Check mapped files in a live x64 child after the host RPC returns."""
+    psapi = c.windll.psapi
+    h = c.c_void_p(process._handle)
+    modules = (c.c_void_p * 2048)()
+    needed = c.c_uint32()
+    launch.checked(psapi.EnumProcessModules(h, modules, c.sizeof(modules), c.byref(needed)))
+    if needed.value > c.sizeof(modules):
+        raise RuntimeError("module-overflow")
+    expected = {"onnxruntime.dll", "directml.dll"} if dml else {"onnxruntime.dll"}
+    buf = c.create_unicode_buffer(32768)
+    found = set()
+    for address in modules[:needed.value // c.sizeof(c.c_void_p)]:
+        size = psapi.GetModuleFileNameExW(h, c.c_void_p(address), buf, len(buf))
+        launch.checked(0 < size < len(buf))
+        path = Path(buf.value)
+        name = path.name.lower()
+        if name in ("onnxruntime.dll", "directml.dll"):
+            if name in found or path.resolve(strict=True) != (ort / name).resolve(strict=True):
+                raise RuntimeError("module-mismatch")
+            found.add(name)
+    if not expected.issubset(found):
+        raise RuntimeError("missing-module")
+
+
 def system_used():
     # MEMORYSTATUSEX. This is total physical usage including unrelated processes.
     data = (c.c_uint64 * 8)()

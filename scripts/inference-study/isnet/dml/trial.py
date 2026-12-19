@@ -182,6 +182,7 @@ class Study:
                     before = local_memory()
                     elapsed = h.subject()
                     after = local_memory()
+                    telemetry.check_modules(h.proc, self.ort, ep != "cpu")
                 total = (time.perf_counter() - h.start) * 1000
                 rows[ep].append([opened, elapsed, total, *h.segment_times(ep),
                                  h.peak / telemetry.MiB, before, after])
