@@ -509,15 +509,68 @@ float shapeWeight(uint base, float2 uv, float aspect)
     return kind == 2 ? smoothstep(-edge, edge, grid) : saturate(grid);
 }
 
+// Stroke records follow the original SDF (pack_refinements). Distances are
+// fractions of frame width. Evaluate each polyline once, even at joins where
+// multiple segments cover the pixel, then apply its operation in draw order.
+float visibleShape(uint base, float2 uv, float aspect)
+{
+    float weight = shapeWeight(base, uv, aspect);
+    if (asuint(layers[base + 1]) != 0)
+        weight = 1 - weight;
+    if ((asuint(layers[base]) & 255u) != 2u)
+        return weight;
+
+    const uint strokes = uint(layers[base + 5]);
+    uint record = asuint(layers[base + 2]) + asuint(layers[base + 3]) * asuint(layers[base + 4]);
+    const float2 metric = float2(1, 1 / aspect);
+    for (uint s = 0; s < strokes; ++s)
+    {
+        const uint start = record;
+        const uint count = uint(masks[start]);
+        record += 7 + count * 2;
+        const float signedRadius = masks[start + 1];
+        if (signedRadius < 0 ? weight == 0 : weight == 1)
+            continue;
+        const float radius = abs(signedRadius);
+        const float2 pad = float2(radius, radius * aspect);
+        const float2 lo = float2(masks[start + 3], masks[start + 4]);
+        const float2 hi = float2(masks[start + 5], masks[start + 6]);
+        if (any(uv < lo - pad) || any(uv > hi + pad))
+            continue;
+
+        const float feather = masks[start + 2];
+        // Once a segment covers the pixel fully no later segment of this
+        // same stroke can increase coverage. Subsequent strokes still run.
+        const float inner = max(0.0, radius - feather);
+        float2 prev = (float2(masks[start + 7], masks[start + 8]) - uv) * metric;
+        float closest = dot(prev, prev);
+        for (uint j = 1; j < count && closest > inner * inner; ++j)
+        {
+            const uint i = start + 7 + j * 2;
+            const float2 pt = (float2(masks[i], masks[i + 1]) - uv) * metric;
+            const float2 segment = pt - prev;
+            const float len2 = dot(segment, segment);
+            const float t = len2 < 1e-12 ? 0 : saturate(-dot(prev, segment) / len2);
+            const float2 delta = prev + segment * t;
+            closest = min(closest, min(dot(pt, pt), dot(delta, delta)));
+            prev = pt;
+        }
+        if (closest < radius * radius)
+        {
+            const float cover = smoothstep(0.0, feather, radius - sqrt(closest));
+            weight = signedRadius < 0 ? weight * (1 - cover) : max(weight, cover);
+        }
+    }
+    return weight;
+}
+
 // The mask a layer sees: its primary shape, then each boolean component. A
 // component's `kind` word carries the operator in its high byte (1 union,
 // 2 intersect, 3 subtract), so the layer keeps one grade for the combined mask.
 // Union is a soft screen blend so feathered edges stay smooth.
 float maskWeight(uint base, float2 uv, float aspect)
 {
-    float weight = shapeWeight(base, uv, aspect);
-    if (asuint(layers[base + 1]) != 0)
-        weight = 1 - weight;
+    float weight = visibleShape(base, uv, aspect);
     for (uint i = 0; i < componentCount; ++i)
     {
         const uint component = base + componentBase + i * componentStride;
@@ -525,9 +578,7 @@ float maskWeight(uint base, float2 uv, float aspect)
         const uint operatorKind = code >> 8;
         if (operatorKind == 0)
             continue;
-        float other = shapeWeight(component, uv, aspect);
-        if (asuint(layers[component + 1]) != 0)
-            other = 1 - other;
+        float other = visibleShape(component, uv, aspect);
         if (operatorKind == 1)
             weight = weight + other - weight * other;
         else if (operatorKind == 2)

@@ -28,6 +28,8 @@
 
 **B1/B2 · GPU 局部调色的主体修整。** 从 #358 合入的 `65f7d68` 单独验证 Layer 2。Codex 负责[Vulkan 探针、Tauri 实拍与停批证据](../../engine/tests/imaging_next/baseline/SUBJECT-GPU.md)。Antigravity 独立预登记、运行宿主对象反例、审查并复算匿名统计。首幅修整远场失败，独立诊断与双层对照分开记录。未授权修产品或改变准入条件。
 
+**B1/B2 · GPU 主体修整局部性复验。** 从 #360 合入点 `aeb904c` 复现，Codex 负责宿主、打包、共享着色器、自动化、离线实拍和研究 PR。Antigravity 独立预登记、合成反例实测、审查及匿名复算。[指定配方复验](../../engine/tests/imaging_next/baseline/SUBJECT-GPU.md#pv2-修复与复验)保留原采样与停批阈值，仅研究线 PV2，不改变 B5 和 7A。
+
 **B1/B2 · 实拍构图回归。** 从 #351 合入研究线的 `12d61a9` 起步。Codex 独占[离线工具、实拍、脱敏报告](../../engine/tests/imaging_next/baseline/RAW-COMPOSITION.md)与交付，Antigravity 独立预登记、只读审查和复算脱敏数值。每个进程只打开一个获准副本一次，异常按预登记停批。仅交付到 `research/imaging-next`，不改变产品或 B5、7A 的前置条件。
 
 **6.5F · CR-65F-ISNET-80D7。** 从 [#353](https://github.com/Markhhyu/ClearRoll/pull/353) 合入点 `2b248d4` 建立三个隔离工作树。仅在 `research/isnet-cpu-65f-80d7` 集成并面向研究线提 PR。[ISNet CPU 实验](ISNET-CPU.md)使用本机锁定权重和合成输入。在 `scripts/inference-study/isnet/` 中，DeepSeek 独写 `native/` 并自测，Antigravity 独写 `oracle/` 并预登记、独立实跑和复算，Codex 独写其余采集、回放、文档和 CI。重编译和实测逐人交还设备。保留自动选择、DirectML 和既有 CPU 策略。
