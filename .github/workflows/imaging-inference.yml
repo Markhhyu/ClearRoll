@@ -57,6 +57,9 @@ jobs:
         working-directory: scripts/inference-study/isnet/dml
         run: |
           node --test oracle/oracle.test.mjs
+          node privacy.mjs < paired.json
+          node privacy.mjs < metrics.json
+          python3 -B replay.py > /dev/null
           python3 -B -m unittest discover -s .
           python3 -B -c 'import ast, pathlib; [ast.parse(p.read_text()) for p in pathlib.Path(".").glob("*.py")]'
       - name: Validate pinned runtime files and guards without model weights

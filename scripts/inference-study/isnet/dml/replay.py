@@ -201,8 +201,47 @@ def unique(entries):
     return obj
 
 
+def compact(rows, real):
+    """Publish process summaries only. Never export individual photograph records."""
+    result = summary(rows, real)
+    arms = []
+    for r in rows:
+        calls = [c[-1] for c in r["calls"]]
+        arms.append(dict(ep=r["ep"], provider=r["provider"], n=r["n"], runs=r["runs"],
+                         cached=r["cached"], fallback=r["fallback"], deviceMatch=r["deviceMatch"],
+                         reuse=r["reuse"], state=r["state"], created=r["created"],
+                         coldFirst=r["created"] + calls[0], warm=median(calls[1:]),
+                         active=r["created"] + sum(calls), tail=stats(calls)[2],
+                         outer=r["outer"], release=r["release"]))
+    check(recompute(arms, real) == {key: result[key] for key in PAIRS})
+    return arms
+
+
+PAIRS = ("warm", "coldFirst", "active", "tail", "outer")
+
+
+def recompute(arms, real):
+    check(type(arms) is list and len(arms) == len(plan(real)))
+    for r, ep in zip(arms, plan(real)):
+        check(type(r) is dict and r.keys() == set(PAIRS) | {
+            "ep", "provider", "n", "runs", "cached", "fallback", "deviceMatch",
+            "reuse", "state", "created", "release"})
+        n = r["n"]
+        check(type(n) is int and (2 <= n <= 8 if real else n == 6))
+        check(r["ep"] == ep and r["provider"] == ("CPU" if ep == "cpu" else "DirectML"))
+        check(r["cached"] is False and r["fallback"] is False and r["deviceMatch"] is (ep != "cpu"))
+        check(type(r["runs"]) is int and r["runs"] == n == arms[0]["n"])
+        check(type(r["reuse"]) is int and r["reuse"] == n - 1)
+        check(r["state"] in ("normal", "abnormal", "uncertain"))
+        check(all(number(r[k]) and 0 < r[k] <= 240000 for k in (*PAIRS, "created", "release")))
+        check(r["created"] < r["coldFirst"] < r["active"] <= r["outer"] - r["release"] + .01)
+        check(max(r["warm"], r["coldFirst"] - r["created"]) <= r["tail"] + .01)
+        check(r["tail"] <= r["active"] - r["created"] <= n * r["tail"] + .01)
+    return {key: paired(arms[1:-1], lambda r: r[key]) for key in PAIRS}
+
+
 if __name__ == "__main__":
     raw = json.loads((HERE / "paired.json").read_text(encoding="utf-8"), object_pairs_hook=unique)
     check(raw.keys() == {"synthetic", "real"})
     for label, rows in raw.items():
-        print(label, json.dumps(summary(rows, label == "real"), allow_nan=False))
+        print(label, json.dumps(recompute(rows, label == "real"), allow_nan=False))

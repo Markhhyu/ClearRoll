@@ -79,7 +79,7 @@ def recovery(study):
                 recovered=True, cancelMs=interrupted["cancelMs"])
 
 
-def compete(study, photo):
+def compete(study, photo, count):
     reference, rows = {}, []
     for i, together in enumerate([False, True, True, False, False, True, True, False]):
         work = study.root / f"render{i}"
@@ -110,12 +110,12 @@ def compete(study, photo):
             if together:
                 with ThreadPoolExecutor(max_workers=1) as pool:
                     job = pool.submit(run)
-                    frames = [render(j) for j in range(6, 22)]
+                    frames = [render(j) for j in range(6, 6 + count)]
                     r, data, out, upper = job.result(timeout=240)
             else:
                 r, data, out, upper = run()
-                frames = [render(j) for j in range(6, 22)]
-            post = [render(j) for j in range(22, 26)]
+                frames = [render(j) for j in range(6, 6 + count)]
+            post = [render(j) for j in range(6 + count, 10 + count)]
             device = adapter(r)
             check(device in luid_before and luid_before[device].get("local", 0) > 0)
             row = extract(r, data)
@@ -160,7 +160,8 @@ def save(result, target):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("task", choices=["profile", "recovery", "host", "paired", "competition", "strict"])
+    parser.add_argument("task", choices=["profile", "recovery", "host", "paired", "competition",
+                                         "extended", "strict"])
     for key in ("build", "exe", "ort", "scenes", "output"):
         parser.add_argument(key, type=lambda p: Path(p).resolve())
     args = parser.parse_args()
@@ -189,7 +190,7 @@ def main():
                 result = dict(rows=rows, quality=metrics, jitter=jitter, summary=summary(rows, False),
                               controls=[extract(r, data) for r, data, _ in controls])
             else:
-                result = compete(s, photos[0])
+                result = compete(s, photos[0], 128 if args.task == "extended" else 16)
         finally:
             s.monitor.close()
     save(result, args.output)
