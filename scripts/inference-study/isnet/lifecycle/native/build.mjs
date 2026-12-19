@@ -708,10 +708,37 @@ addPatch('engine/host/segmentation_model.cpp', [
 `,
     to: `bool predict_subject_probability(const float* linear_rgb, uint32_t width, uint32_t height,
                                  std::vector<float>& probability, uint32_t& pw, uint32_t& ph,
-                                 std::string& error, bool encoded_srgb) {
+    std::string& error, bool encoded_srgb) {
     lifecycle_obs::capture_source(linear_rgb, width, height, encoded_srgb);
     ai::AiModelSpec spec;
 `,
+  },
+  {
+    name: 'treat env-resolved subject model as an onnx spec for isolated prediction cache',
+    find: `    ai::AiModelSpec spec;
+    const bool has_spec = ai::AiRuntime::instance().task_model_spec(kSubjectTask, spec);
+    const std::string expected_path = has_spec
+        ? spec.model_path
+        : resolve_fallback_model(ai::AiRuntime::instance().resources_dir());
+    const SegmentPreprocess prep = resolve_preprocess(has_spec ? &spec : nullptr, expected_path);
+`,
+    to: `    ai::AiModelSpec spec;
+    const bool has_spec = ai::AiRuntime::instance().task_model_spec(kSubjectTask, spec);
+    const std::string expected_path = has_spec
+        ? spec.model_path
+        : resolve_fallback_model(ai::AiRuntime::instance().resources_dir());
+    if (!has_spec && !expected_path.empty()) {
+        spec.task = kSubjectTask;
+        spec.model_path = expected_path;
+        spec.backend = "onnx";
+    }
+    const SegmentPreprocess prep = resolve_preprocess(has_spec ? &spec : nullptr, expected_path);
+`,
+  },
+  {
+    name: 'allow prediction cache for env-resolved subject model when cache dir is isolated',
+    find: '        if (has_spec && spec.backend == "onnx") dir = prediction_dir();\n',
+    to: '        if (!expected_path.empty() && spec.backend == "onnx") dir = prediction_dir();\n',
   },
   {
     name: 'observe prediction cache hit and captured probability',
@@ -1085,7 +1112,7 @@ function copyTree(srcAbs, dstAbs, relBase) {
   const st = lstatSync(srcAbs);
   if (st.isSymbolicLink()) die(`refusing symlink in source copy (${relBase})`);
   if (st.isDirectory()) {
-    mkdirSync(dstAbs, { recursive: false });
+    mkdirSync(dstAbs, { recursive: true });
     for (const name of readdirSync(srcAbs).sort()) {
       if (skipNames.has(name)) continue;
       copyTree(join(srcAbs, name), join(dstAbs, name), relBase ? `${relBase}/${name}` : name);

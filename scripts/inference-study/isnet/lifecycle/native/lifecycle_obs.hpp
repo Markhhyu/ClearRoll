@@ -63,7 +63,8 @@ inline bool quality_enabled() noexcept {
 
 inline std::string json_quote(const std::string& text) {
     std::string out;
-    out.reserve(text.size() + 8);
+    out.reserve(text.size() + 10);
+    out += '"';
     for (unsigned char c : text) {
         switch (c) {
             case '"': out += "\\\""; break;
@@ -83,6 +84,7 @@ inline std::string json_quote(const std::string& text) {
                 }
         }
     }
+    out += '"';
     return out;
 }
 
@@ -192,28 +194,27 @@ inline MemSample query_memory() noexcept {
             return m;
         }
         IDXGIAdapter1* adapter1 = nullptr;
-        if (FAILED(IDXGIFactory1_EnumAdapters1(factory, 0, &adapter1)) || !adapter1) {
-            factory->lpVtbl->Release(factory);
+        if (FAILED(factory->EnumAdapters1(0, &adapter1)) || !adapter1) {
+            factory->Release();
             m.error = "dxgi-adapter0";
             return m;
         }
         DXGI_ADAPTER_DESC1 desc{};
-        if (SUCCEEDED(IDXGIAdapter1_GetDesc1(adapter1, &desc))) {
+        if (SUCCEEDED(adapter1->GetDesc1(&desc))) {
             m.luidLow = desc.AdapterLuid.LowPart;
             m.luidHigh = desc.AdapterLuid.HighPart;
         }
         IDXGIAdapter3* adapter3 = nullptr;
-        if (FAILED(IDXGIAdapter1_QueryInterface(adapter1, adapter3_iid,
-                                                reinterpret_cast<void**>(&adapter3))) ||
+        if (FAILED(adapter1->QueryInterface(adapter3_iid,
+                                            reinterpret_cast<void**>(&adapter3))) ||
             !adapter3) {
-            adapter1->lpVtbl->Release(adapter1);
-            factory->lpVtbl->Release(factory);
+            adapter1->Release();
+            factory->Release();
             m.error = "dxgi-adapter3";
             return m;
         }
         DXGI_QUERY_VIDEO_MEMORY_INFO info{};
-        const HRESULT hr =
-            IDXGIAdapter3_QueryVideoMemoryInfo(adapter3, 0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info);
+        const HRESULT hr = adapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info);
         if (SUCCEEDED(hr)) {
             m.ok = true;
             m.budget = uint64_t(info.Budget);
@@ -223,9 +224,9 @@ inline MemSample query_memory() noexcept {
         } else {
             m.error = "dxgi-query";
         }
-        adapter3->lpVtbl->Release(adapter3);
-        adapter1->lpVtbl->Release(adapter1);
-        factory->lpVtbl->Release(factory);
+        adapter3->Release();
+        adapter1->Release();
+        factory->Release();
     } catch (...) {
         m.ok = false;
         m.error = "dxgi-exception";
