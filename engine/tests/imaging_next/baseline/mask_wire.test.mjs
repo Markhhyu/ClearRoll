@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {makeLease} from './mask_wire.mjs';
+import {installWire,makeLease} from './mask_wire.mjs';
 
 const sample=()=>({method:'render_view',params:{
   session:'first',process_version:2,tier:'live',trace_id:'view-1',generation:3,
@@ -103,11 +103,45 @@ test('out-of-order responses cannot rebind the frontend',async()=>{
 });
 
 test('bounded retry before dispatch only',async()=>{
-  for(const e of ['wire_missing','Command wire_view not found','bad_request','timeout','cancelled']) {
+  for(const e of ['wire_missing','wire_disabled','Command wire_view not found','bad_request','timeout','cancelled']) {
     const sent=[];
     const h=makeLease(async cmd=>{sent.push(cmd);throw e});
     await assert.rejects(h.request(sample()),reason=>reason===e);
-    assert.deepEqual(sent,e==='wire_missing'||e.startsWith('Command')?
+    assert.deepEqual(sent,e==='wire_missing'||e==='wire_disabled'||e.startsWith('Command')?
       ['wire_view','host_request']:['wire_view']);
+  }
+});
+
+test('malformed array bypasses caching and reaches the ordinary validator',async()=>{
+  const v=sample();layer(v).strokes=[null];
+  await harness().run(v,'inline');
+});
+
+test('UTF-8 audit, trace validation and both POST bodies on miss',async()=>{
+  for(const corrupt of ['none','initial','retry']) {
+    const page={fetch(){}}, bytes=[0,0,0];
+    const v=sample();layer(v).name='蒙版';
+    const strokes=layer(v).strokes;
+    const invoke=async(cmd,args)=>{
+      if(cmd==='wire_snapshot') return {bytes,counts:[1,0,1,0],strokes};
+      const copy=structuredClone(args);
+      const n=Number(args.params.trace_id.slice(5));
+      if(n===2 && ((cmd==='wire_view' && corrupt==='initial') ||
+        (cmd==='host_request' && corrupt==='retry'))) layer(copy).strokes=[];
+      const body=JSON.stringify(copy);
+      bytes[n]+=Buffer.byteLength(body);
+      page.fetch('ipc',{body});
+      if(cmd==='wire_view' && !args.register) throw 'wire_missing';
+    };
+    const send=installWire(invoke,page);
+    page.__wire.mode(true,true);
+    await send(v);
+    v.params.trace_id='view-2';
+    await send(v);
+    const read=page.__wire.read(['view-1','view-2'],strokes);
+    if(corrupt==='none') assert.equal((await read).wire[1][2],bytes[2]);
+    else await assert.rejects(read,/unexpected body/);
+    v.params.trace_id='bogus1';
+    await assert.rejects(send(v),/invalid trace/);
   }
 });

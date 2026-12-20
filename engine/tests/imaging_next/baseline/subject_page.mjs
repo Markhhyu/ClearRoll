@@ -229,6 +229,11 @@ async function run() {
     await take('S0','add');
     const {measure}=await import('/__probe/overlap.js');
     await measure({overlap,root,route,send,save,state,logs,delay,geometry,assert,take});
+    if (synthetic && overlap.wire?.controls) {
+      stage='controls';
+      const {controls}=await import('/__probe/controls.js');
+      await save('controls',{pairs:await controls(source,assert)});
+    }
     return;
   }
   if (cold) return;

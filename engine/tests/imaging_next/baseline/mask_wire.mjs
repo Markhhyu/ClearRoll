@@ -11,7 +11,7 @@ export function makeLease(invoke, uuid = () => crypto.randomUUID().replaceAll('-
     if (args.method !== 'render_view' || !p.trace_id || p.process_version !== 2 ||
         !['live','full'].includes(p.tier)) return invoke('host_request',args);
     if (layer?.kind !== 'subject' || !Array.isArray(strokes) || !strokes.length ||
-        strokes.length > 128 || strokes.reduce((n,s)=>n+(s.points?.length ?? Infinity),0)>16384) {
+        strokes.length > 128 || strokes.reduce((n,s)=>n+(s?.points?.length ?? Infinity),0)>16384) {
       clear();
       return invoke('host_request',args);
     }
@@ -35,7 +35,7 @@ export function makeLease(invoke, uuid = () => crypto.randomUUID().replaceAll('-
     } catch (error) {
       if (own===revision) clear();
       // Only pre-dispatch rejections are safe to retry. Never replay a host error.
-      if (error!=='wire_missing' && error!=='Command wire_view not found') throw error;
+      if (error!=='wire_missing' && error!=='wire_disabled' && error!=='Command wire_view not found') throw error;
       ++fallbacks;
       return invoke('host_request',args);
     }
@@ -48,20 +48,25 @@ export function makeLease(invoke, uuid = () => crypto.randomUUID().replaceAll('-
 export function installWire(invoke, page) {
   const original = page.fetch;
   const lengths = new Uint32Array(512), calls = new Uint16Array(512);
-  const tags = new Uint8Array(512), bodies = new Array(512);
+  const tags = new Uint8Array(512), bodies = new Array(512), retries=new Array(512);
   let active=0, enabled=false, audit=false, previous=[0,0,0,0,0];
   page.fetch = function(url, init) {
     if (active) {
       const text=init.body;
       lengths[active]+=text.length;
       ++calls[active];
-      if (audit) bodies[active]=text;
+      if (audit) {
+        if (calls[active]===1) bodies[active]=text;
+        else retries[active]=text;
+      }
     }
     return original.call(this,url,init);
   };
   function post(cmd,args) {
     const q=args.params;
     if (args.method!=='render_view' || !q.trace_id) return invoke(cmd,args);
+    if(typeof q.trace_id!=='string' || !/^view-[1-9]\d{0,2}$/.test(q.trace_id))
+      throw new Error('invalid trace');
     let n=0;
     for(let i=5;i<q.trace_id.length;i++) n=10*n+q.trace_id.charCodeAt(i)-48;
     if(n<=0 || n>=512 || active) throw new Error('trace capacity');
@@ -71,6 +76,7 @@ export function installWire(invoke, page) {
   }
   const lease=makeLease(post);
   page.__wire={
+    clear:lease.clear,
     mode(on,inspect=false) {lease.clear(); enabled=on; audit=inspect},
     lose:()=>invoke('wire_snapshot',{reset:true,audit:false}),
     async read(traces,expected) {
@@ -82,14 +88,25 @@ export function installWire(invoke, page) {
       previous=now;
       const wire=traces.map(trace=>{
         const n=Number(trace.slice(5));
-        if(trace!=='view-'+n || !calls[n] || lengths[n]!==bytes[n]) throw new Error('byte mismatch');
-        if(audit && calls[n]===1) {
-          const frame=JSON.parse(bodies[n]);
-          const sent=frame.params.adjustments.localAdjustments[0].strokes;
-          if(frame.params.trace_id!==trace || (tags[n]===2 ? sent!==null :
-              JSON.stringify(sent)!==JSON.stringify(expected))) throw new Error('unexpected body');
+        if(trace!=='view-'+n || !calls[n] || calls[n]>2) throw new Error('trace count');
+        if(audit) {
+          let total=0;
+          for(let i=0;i<calls[n];i++) {
+            const text=i===0?bodies[n]:retries[n];
+            total+=new TextEncoder().encode(text).byteLength;
+            const frame=JSON.parse(text);
+            const sent=frame.params.adjustments.localAdjustments[0].strokes;
+            const ref=calls[n]===2 ? i===0 : tags[n]===2;
+            if(frame.params.trace_id!==trace || (ref ? sent!==null || frame.register!==false :
+                JSON.stringify(sent)!==JSON.stringify(expected)) ||
+                (i===1 && ('id' in frame || 'register' in frame))) throw new Error('unexpected body');
+          }
+          lengths[n]=total;
         }
-        bodies[n]=undefined;
+        // In the timing run accept only ASCII bodies. UTF-8 and JS lengths coincide
+        // iff every code unit is ASCII. Any mismatch with the actual POST fails closed.
+        if(lengths[n]!==bytes[n]) throw new Error('byte mismatch');
+        bodies[n]=retries[n]=undefined;
         return [calls[n],tags[n],lengths[n],bytes[n]];
       });
       return {delta,wire};

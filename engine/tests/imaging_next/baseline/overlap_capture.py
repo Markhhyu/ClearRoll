@@ -178,9 +178,10 @@ def drive(opts, tmp, source, sample, history, arms, reps, calibrate, exports):
         probe.begin(folder, env)
         settings["attribution"] = True
         settings["lean"] = getattr(opts, "lean", False)
-    config.write_text(
-        json.dumps(desk.read(config) | {"overlap": settings, "labels": initial + ["step", *exports]})
-    )
+    labels = initial + ["step", *exports]
+    if wire and wire.settings.get("controls"):
+        labels.append("controls")
+    config.write_text(json.dumps(desk.read(config) | {"overlap": settings, "labels": labels}))
     refs = {}
     history["offset"] = 0
     with desk.job(folder, env, 300) as proc:
@@ -199,6 +200,8 @@ def drive(opts, tmp, source, sample, history, arms, reps, calibrate, exports):
             advance(label)
             log, metrics = calibration(folder, label, opts.profile, history, sample, opts.synthetic, refs)
             desk.emit(setup=label, metrics=metrics)
+            if wire:
+                wire.setup(label, metrics, opts.synthetic)
         if opts.timed:
             if probe:
                 probe.flush()
@@ -221,11 +224,16 @@ def drive(opts, tmp, source, sample, history, arms, reps, calibrate, exports):
                     gpu = ticks(folder, history, events, 80000 if wire or not reps else 400000)
                     if probe:
                         check(history["aux"] - prior_aux <= 2, "auxiliary dispatches")
+                    if wire:
+                        check(history["aux"] - prior_aux <= 2, "wire auxiliary dispatches")
                     full_queries.append(gpu[1])
                     check(all(t is None or g <= t for g, t in zip(gpu, times)), "query window")
                     if wire or not reps:
                         check(times[1] < 2000000, "ramp")
                 if iteration == -1:
+                    if wire and not opts.synthetic:
+                        for tier, size in enumerate(([648, 432], [1587, 1059])):
+                            check(history["size", sample, tier] == (size[::-1] if sample % 2 else size), "Fit")
                     desk.emit(
                         load=arm,
                         zones=zones,
@@ -235,7 +243,7 @@ def drive(opts, tmp, source, sample, history, arms, reps, calibrate, exports):
                 device = gpu if opts.timed else []
                 rows.append(times + device + (probe.bind(events, device) if probe else []))
                 if wire:
-                    wire.record(folder, arm, iteration, reps, rows[-1])
+                    wire.record(folder, arm, iteration, reps, events)
             desk.emit(
                 arm=arm,
                 warm=rows[:3],
@@ -274,6 +282,10 @@ def drive(opts, tmp, source, sample, history, arms, reps, calibrate, exports):
                     history["offset"] = len(lines)
         advance("done")
         check(proc.wait(timeout=20) == 0, "driver exit")
+        if wire and wire.settings.get("controls"):
+            pairs = desk.read(folder / "controls.json")["pairs"]
+            check(type(pairs) is int and pairs == 42, "controls")
+            desk.emit(controls=pairs)
 
 
 def capture(opts, schedule=None):

@@ -25,6 +25,11 @@ async function route(req,res,next){
   if(!req.url.startsWith('/__probe/')) return next();
   const key=req.url.slice(9);
   res.setHeader('Cache-Control','no-store');
+  if(synthetic && overlap?.wire?.controls && key==='controls.js' && req.method==='GET'){
+    res.setHeader('Content-Type','text/javascript');
+    res.end(readFileSync(join(import.meta.dirname,'wire_controls.mjs'),'utf8'));
+    return;
+  }
   if(overlap && key==='overlap.js' && req.method==='GET'){
     res.setHeader('Content-Type','text/javascript');
     res.end(readFileSync(join(import.meta.dirname,'overlap_page.mjs'),'utf8'));
@@ -88,6 +93,11 @@ const server=await createServer({root:desktop,logLevel:'silent',cacheDir:join(ro
       const anchor="await invoke<ArrayBuffer>('host_request', { method, params, timeoutMs: opts.timeoutMs })";
       if(code.split(anchor).length!==2) throw new Error('transport drift');
       const source=readFileSync(join(import.meta.dirname,'mask_wire.mjs'),'utf8');
+      const restart="restart: () => invoke('host_restart')";
+      const state="(e) => cb(e.payload));\n      stateSubscription";
+      if(code.split(restart).length!==2 || code.split(state).length!==2) throw new Error('lifecycle drift');
+      code=code.replace(restart,"restart: () => {window.__wire.clear(); return invoke('host_restart')}")
+        .replace(state,"(e) => {if(e.payload.phase!=='ready') window.__wire.clear(); cb(e.payload)});\n      stateSubscription");
       return code.replace(anchor,'await wireRequest({ method, params, timeoutMs: opts.timeoutMs })')
         +'\n'+source+'\nconst wireRequest=installWire(invoke,window);';
     }

@@ -7,6 +7,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+import attribution_summary as gates
 import overlap_capture as old
 import overlap_probe
 import wire_build as build
@@ -17,6 +18,25 @@ desk, freeze = old.desk, old.freeze
 emit = desk.emit
 
 
+class Targets(dict):
+    """Compare complete buffers locally, counting independent second-process witnesses."""
+
+    def begin(self, first):
+        self.first = first
+        if first:
+            self.reference = {}
+        self.count = 0
+
+    def setdefault(self, key, value=None):
+        if isinstance(key, tuple) and isinstance(key[0], int) and isinstance(value, bytes):
+            if self.first:
+                self.reference[key] = value
+            else:
+                check(self.reference.get(key) == value, "paired pixels")
+                self.count += 1
+        return super().setdefault(key, value)
+
+
 class Proof:
     def __init__(self, mode, diagnostic, paired):
         self.mode = mode
@@ -24,12 +44,23 @@ class Proof:
         self.settings = {"b": mode == "B", "audit": diagnostic, "roundtrip": diagnostic and mode == "A"}
         self.replaced = False
         self.reads = []
+        self.stale = []
 
     def extra(self, arm):
         return 6 if self.settings["roundtrip"] and arm == "O128" else 0
 
-    def record(self, folder, arm, i, reps, row):
-        if i == 1 + reps or (i > 1 + reps and i % 2):
+    def setup(self, label, metrics, synthetic):
+        if not synthetic:
+            gates.setup({"setup": label, "metrics": metrics}, label)
+        check(
+            metrics["stale"] < metrics["renders"] and (label != "S0" or not metrics["stale"]), "setup stale"
+        )
+
+    def record(self, folder, arm, i, reps, events):
+        self.stale.append(sum(e["status"] != "presented" for e in events))
+        check(not self.stale[-1], "presentation")
+        offset = i - reps - 1
+        if offset >= 0 and offset % 2 == 0:
             data = desk.read(folder / "step.json")["receipt"]
             if i == 1 + reps:
                 plan.receipt(data, self.mode, 3 + reps, self.replaced)
@@ -40,13 +71,18 @@ class Proof:
                     if len(pair) == 2:
                         plan.reduction(pair["A"], pair["B"], self.settings["audit"])
             else:
-                plan.receipt(data, {5: "B", 7: "miss", 9: "A"}[i], 2)
+                plan.receipt(data, {2: "B", 4: "miss", 6: "A"}[offset], 2)
             self.reads.append(data)
 
     def finish(self, arm, rows, reps):
         proofs, self.reads = self.reads, []
         check(len(proofs) == 1 + self.extra(arm) // 2, "audit count")
-        return {"receipts": proofs, "roundtrip": rows[3 + reps :]}
+        stale, self.stale = self.stale, []
+        return {
+            "receipts": proofs,
+            "roundtrip": rows[3 + reps :],
+            "stale": [stale[0], sum(stale[1:3]), sum(stale[3:])],
+        }
 
 
 def verify(out):
@@ -83,7 +119,14 @@ def prepare(out):
     for name, source in (("probe", overlap_probe.overlay), ("main", overlap_probe.host_overlay)):
         check((out / f"tagged/{name}.cpp").read_text(encoding="utf8") == source(), "probe")
     for path, expected in zip(
-        build.inputs(out), [build.lib(), (build.HERE / "mask_wire.rs").read_text(encoding="utf8")]
+        build.inputs(out),
+        [
+            build.lib(),
+            (build.HERE / "mask_wire.rs").read_text(encoding="utf8"),
+            *build.receiver(out / "pristine"),
+            build.host(),
+        ],
+        strict=True,
     ):
         check(path.read_text(encoding="utf8") == expected, "Rust overlay")
     ui = out / "desktop-base"
@@ -103,6 +146,7 @@ def prepare(out):
         "overlap_page",
         "attribution",
         "mask_wire",
+        "wire_controls",
     ):
         p = build.HERE / (name + ".mjs")
         dest = ui / p.relative_to(build.ROOT)
@@ -122,7 +166,7 @@ def run(opts, out):
     opts.exe = out / "cargo/debug/clearroll.exe"
     opts.host = out / ("tagged" if opts.timed else "stage")
     opts.profile = freeze.sha(opts.host / "engine/io/sRGB.icc")
-    history = {}
+    history = Targets()
     if not opts.synthetic:
         raw = Path(opts.root_file.read_text(encoding="utf-8-sig").strip())
         check(raw.is_absolute() and not raw.drive.startswith("\\\\"), "local")
@@ -145,11 +189,13 @@ def run(opts, out):
         prior = None
         for mode, block, arms in plan.schedule(opts.phase):
             sample = block % 4
+            history.begin(block != prior)
             if block != prior:
                 paired = {}
             prior = block
             check(verify(out) == pins, "process pins")
             opts.wire = Proof(mode, opts.timed, paired)
+            opts.wire.settings["controls"] = opts.synthetic and mode == "B"
             emit(mode=mode, batch=block, sample=sample, admission=old.resources(), binary_match=True)
             with tempfile.TemporaryDirectory(dir=opts.scratch) as directory:
                 tmp = Path(directory)
@@ -178,7 +224,10 @@ def run(opts, out):
             if not opts.synthetic:
                 check(before == inventory() and freeze.sha(selected[sample]) == keys[sample], "inventory")
             check(verify(out) == pins, "process drift")
-            emit(done=block)
+            actions = len(arms) * (5 if opts.timed else 23) + opts.wire.extra("O128")
+            expected = actions * 2 + (10 if opts.timed else 4)
+            check(history.count == (0 if history.first else expected), "target count")
+            emit(done=block, matched=history.count)
     finally:
         if not opts.synthetic:
             check(before == inventory() and list(map(freeze.sha, selected)) == keys, "original")

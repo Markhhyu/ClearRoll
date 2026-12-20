@@ -38,8 +38,8 @@ fn valid(v: &Value) -> bool {
                     m.keys()
                         .all(|k| matches!(k.as_str(), "points" | "radius" | "feather" | "erase"))
                 })
-                && between(&s["radius"], 0.0005, 0.5)
-                && between(&s["feather"], 0.01, 1.)
+                && s.get("radius").is_none_or(|v| between(v, 0.0005, 0.5))
+                && s.get("feather").is_none_or(|v| between(v, 0.01, 1.))
                 && s.get("erase").is_none_or(Value::is_boolean)
                 && p.iter().all(|xy| {
                     xy.as_array()
@@ -152,7 +152,10 @@ pub mod desktop {
         serial: u64,
         register: bool,
     ) -> Result<Response, String> {
-        if !enabled() || method != "render_view" {
+        if !enabled() {
+            return Err("wire_disabled".into());
+        }
+        if method != "render_view" {
             return Err(BAD.into());
         }
         restore(&CACHE, &mut params, id, serial, register)?;
@@ -194,6 +197,8 @@ mod tests {
     }
     #[test]
     fn lease() {
+        assert!(valid(&json!([{"points":[[0.4,0.8]]}])));
+        assert!(!valid(&json!([{"points":[[0.4,0.8]],"radius":null}])));
         let c = Mutex::new(Cache::default());
         let run = |v: &mut Value, n, inline| restore(&c, v, "a".repeat(32), n, inline);
         let mut v = value();

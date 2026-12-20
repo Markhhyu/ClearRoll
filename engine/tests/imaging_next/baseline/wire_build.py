@@ -60,6 +60,14 @@ def lib():
     )
 
 
+def host():
+    anchor = "        let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;"
+    return pin.edit(
+        pin.pinned("desktop/src-tauri/src/host.rs"),
+        [(anchor, anchor + '\n        if self.label=="host" { crate::mask_wire::clear(); }')],
+    )
+
+
 def receiver(source):
     mod, protocol = (source / "src/ipc" / name for name in ("mod.rs", "protocol.rs"))
     if (sha(mod), sha(protocol)) != (
@@ -83,6 +91,7 @@ def inputs(out):
         src / "mask_wire.rs",
         out / "receiver/src/ipc/mod.rs",
         out / "receiver/src/ipc/protocol.rs",
+        src / "host.rs",
     ]
 
 
@@ -91,12 +100,18 @@ def build(out, registry):
         raise ValueError("external build only")
     registry = registry.resolve(strict=True)
     mod, protocol = receiver(registry)
+    pristine = out / "pristine/src/ipc"
+    pristine.mkdir(parents=True, exist_ok=True)
+    for name in ("mod.rs", "protocol.rs"):
+        shutil.copyfile(registry / "src/ipc" / name, pristine / name)
     dest = out / "receiver"
     if not dest.exists():
         shutil.copytree(registry, dest)
     files = inputs(out)
     for path, code in zip(
-        files, [lib(), (HERE / "mask_wire.rs").read_text(encoding="utf8"), mod, protocol], strict=True
+        files,
+        [lib(), (HERE / "mask_wire.rs").read_text(encoding="utf8"), mod, protocol, host()],
+        strict=True,
     ):
         path.write_text(code, encoding="utf8")
     desktop = out / "desktop-base/desktop"

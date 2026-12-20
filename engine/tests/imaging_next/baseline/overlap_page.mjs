@@ -80,7 +80,7 @@ export async function measure({overlap,root,route,send,save,state,logs,delay,geo
       return [e.engine_ms,s.local_mask,s.local_grade,s.view,s.pack,s.readback].map(x=>Math.round(x*1000));
     });
     if(overlap.attribution) delete window.__at;
-    if(wire && (iteration===overlap.reps+1 || (iteration>overlap.reps+1 && iteration%2===1))) {
+    if(wire && iteration>=overlap.reps+1 && (iteration-overlap.reps-1)%2===0) {
       measured.receipt=await window.__wire.read(traces.splice(0),strokes);
     }
     await save('step',{arm,iteration,prev,after,records,observed,layer:load?layer():null,erase,...measured});
@@ -92,10 +92,10 @@ export async function measure({overlap,root,route,send,save,state,logs,delay,geo
     for(let i=-1;i<overlap.reps+2;i++) await edit(arm,strokes,i);
     if (wire?.roundtrip && arm==='O128') {
       window.__wire.mode(true,true);
-      for(let i=4;i<10;i++) {
-        if(i===6) await window.__wire.lose();
-        if(i===8) window.__wire.mode(false,true);
-        await edit(arm,strokes,i);
+      for(let offset=0;offset<6;offset++) {
+        if(offset===2) await window.__wire.lose();
+        if(offset===4) window.__wire.mode(false,true);
+        await edit(arm,strokes,overlap.reps+2+offset);
       }
     }
     if(overlap.exports.includes(arm)) {
