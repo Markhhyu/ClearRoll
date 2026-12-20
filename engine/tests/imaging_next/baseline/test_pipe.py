@@ -1,5 +1,6 @@
 """Adversarial offline replay without a device."""
 
+import json
 from collections import Counter
 from fractions import Fraction
 from pathlib import Path
@@ -93,10 +94,20 @@ def test_stops_and_counts():
 
 def test_records():
     root = Path(__file__).parent
+    summary.stops(json.loads((root / "pipe_stops.json").read_text(encoding="utf8")), 0)
     for phase, n in [("synthetic", 1), ("pilot", 4), ("main", 24)]:
         file = root / f"pipe_{phase}.jsonl"
-        if file.exists():
-            assert len(summary.parse(summary.ref.read_records(file), phase)) == n
+        blocks = summary.parse(summary.ref.read_records(file), phase)
+        assert len(blocks) == n
+        if phase == "main":
+            result = summary.aggregate(blocks)
+            assert result["decision"]["endpoints"] == ["uncertain", "uncertain"]
+            assert not result["decision"]["material_gain"]
+            assert result["volume"]["O128B"] == [2208, 351889056, 48, 2160, 340763760]
+            for t, expected in (("first", "251/40"), ("full", "-287/80")):
+                row = result["timing"][t]["O128"]["p50"]
+                assert row["ms_exact"][0] == expected
+                assert row["reversal"] and row["order_gap"]
 
 
 def test_coverage():
