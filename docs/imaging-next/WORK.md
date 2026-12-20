@@ -58,6 +58,8 @@
 
 原验收者恢复后独立补充[分级条件](../../scripts/inference-study/isnet/vram/PLAN-STAGED.md)。沿用同一分支，主控独占 GPU 和采集，仅传递脱敏计数。见[分级结果](ISNET-STAGED.md)。
 
+在 `55c1d18` 整合 #370 后另登记 [png-a-02](../../scripts/inference-study/isnet/vram/PLAN-TARGET.md)。Codex 负责设备与集成，DeepSeek Harness 只读追踪分配，原 Antigravity 独立审查安全线、反例及估算。见[高分辨率分配分析](ISNET-ALLOCATION.md)。
+
 **6.5B · CR-65-RAW-REOPEN-80D7。** 从 `3b86105` 起步，基线快进至 `3921f3b`。Antigravity 完成首阶段验收预登记，DeepSeek 完成只读评估。后续由 Codex 直接接手[默认宿主功能回归](RAW-REOPEN.md#默认宿主功能回归)，扩充合成用例并独占本地实拍。未进行第二阶段独立复审。限研究 PR，不更改产品行为。
 
 **6.5F · CR-65F-AI-FALLBACK-80D7。** 从 #362 合入点 `ec1158d` 建立三个独立工作树。Antigravity 先冻结[合成反例](../../scripts/inference-study/isnet/fallback/oracle/PREREGISTRATION.md)再独立复验，DeepSeek 负责主体结果、缓存事务及故障测试和返修。Codex 负责协议、桌面、跨端测试、独占离线实拍、CI 和研究 PR。保留模型、推理顺序和默认释放，不进入 C 或 7A。
