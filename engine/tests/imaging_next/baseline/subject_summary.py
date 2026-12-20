@@ -72,6 +72,7 @@ def observations(rows, *, paired, local=False, stopped=False):
                 return
             result = read()
             if "blind" in result:
+                check(not local, "blind fixed sample")
                 check(
                     not cold
                     and name in ("S0", "S1", "S2")
@@ -203,7 +204,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--full", action="store_true", help="require optical R0, its diagnostic and reset")
-    source.add_argument("--gpu-local", choices=("stop", "repeat", "paired"), help="recheck local PV2 evidence")
+    source.add_argument(
+        "--gpu-local",
+        choices=("stop", "repeat", "paired", "fixed", "control"),
+        help="recheck local PV2 evidence",
+    )
     args = parser.parse_args()
     name = "subject_refined" if args.full else "subject_observations"
     if args.gpu_local:
@@ -211,7 +216,8 @@ if __name__ == "__main__":
     data = Path(__file__).with_name(name + ".jsonl")
     rows = [json.loads(line) for line in data.read_text(encoding="utf8").splitlines()]
     if args.gpu_local in ("stop", "repeat"):
-        (prefix, diagnostic), = observations(rows, paired=False, local=True, stopped=True)
+        ((prefix, diagnostic),) = observations(rows, paired=False, local=True, stopped=True)
         print(json.dumps(dict(status="failed R0", accepted=len(prefix), diagnostic=diagnostic)))
         raise SystemExit(2)
-    print(json.dumps(summarize(rows, paired=not args.full, local=bool(args.gpu_local))))
+    paired = not args.full and args.gpu_local != "fixed"
+    print(json.dumps(summarize(rows, paired=paired, local=bool(args.gpu_local))))

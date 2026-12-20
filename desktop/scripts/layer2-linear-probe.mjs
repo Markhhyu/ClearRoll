@@ -25,6 +25,7 @@ function makeLayer(kind, mixed) {
     words[4] = 2;
   }
   values.set([0.25, 0, 0.75, 0, 0.5, 0.5, 0.4, 0.3, 0.25, 1], 5);
+  if (kind === 2) values[5] = 0; // no stroke records after the subject SDF
   values[21] = 1;
   // Match LocalLayer defaults. Zero-filled opacity and luma limits would
   // turn the full-weight mask fixtures into a no-op on both backends.

@@ -40,7 +40,7 @@ jobs:
           CLEARROLL_LOCAL_THREADS=1 "$RUNNER_TEMP/optical"
 
   local-grade:
-    name: Reproduce PV2 GPU mask locality failure (lavapipe)
+    name: Verify PV2 GPU mask locality (lavapipe)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -62,10 +62,9 @@ jobs:
           cmake --build "$b" --target subject_gpu --parallel 4
           export VK_DRIVER_FILES="$(find /usr/share/vulkan/icd.d -name 'lvp*.json' -print -quit)"
           test -f "$VK_DRIVER_FILES"
-          status=0
-          "$b/subject_gpu" "$b/study/engine/resources/vulkan" || status=$?
-          # Reproduction only. A change in either direction requires review.
-          test "$status" -eq 2
+          "$b/subject_gpu" "$b/study/engine/resources/vulkan" > "$b/probe.log"
+          cat "$b/probe.log"
+          grep -Fx 'PV2 subject locality: 4 sizes passed' "$b/probe.log"
 
   offline:
     name: Research tests (${{ matrix.os }}, Python ${{ matrix.python }})

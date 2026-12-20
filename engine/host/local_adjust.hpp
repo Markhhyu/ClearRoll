@@ -23,12 +23,7 @@
 
 namespace spkhost {
 
-struct BrushStroke {
-    std::vector<std::pair<double, double>> points;  // normalised frame coordinates
-    double radius = 0.04;                            // fraction of frame width
-    double feather = 0.5;                            // fraction of the radius
-    bool erase = false;
-};
+using BrushStroke = spk::view::BrushStroke;
 
 // One boolean component of a mask: the same shape fields the primary mask uses
 // plus the operator that folds it into the layer's weight (1 union, 2

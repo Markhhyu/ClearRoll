@@ -35,7 +35,7 @@ def test_recorded_stops():
     runs = []
     for name in ("gpu_stop", "gpu_repeat"):
         rows = recorded(name)
-        (prefix, diag), = observations(rows, paired=False, local=True, stopped=True)
+        ((prefix, diag),) = observations(rows, paired=False, local=True, stopped=True)
         with pytest.raises(Reject):
             summarize(rows, paired=False, local=True)
         assert len(prefix) == 10
@@ -63,6 +63,44 @@ def test_recorded_paired_controls():
     for a, b in zip(targets, optical):
         for field in ("sample", "step", "cold", "strips", "mask"):
             assert a.get(field) == b.get(field)
+
+
+def test_fixed_gpu_batches():
+    full = recorded("gpu_fixed")
+    control = recorded("gpu_control")
+    for rows, paired in ((full, False), (control, True)):
+        results = summarize(rows, paired=paired, local=True)
+        assert rows[-1] == {"completed": [2, 2], "blind": 0}
+        assert sum(group["steps"] for group in results) == (136 if paired else 144)
+        for key in ("display", "tiff"):
+            assert sum(group[key]["exact"] for group in results) == (84 if paired else 88)
+        with pytest.raises(Reject):
+            summarize(rows[:-1], paired=paired, local=True)
+        with pytest.raises(Reject):
+            summarize(rows, paired=not paired, local=True)
+    # Exact comparisons are within each run. Only anonymous scalar records
+    # are available across batches, not pixel buffers or file identities.
+    common = [r for r in full if r.get("step") and r["step"] not in ("R0", "reset")]
+    assert stable(common) == stable([r for r in control if "step" in r])
+    assert stable(common) == stable([r for r in recorded("gpu_paired") if "step" in r])
+    diagnostics = [r for r in full if "refinement" in r and "step" not in r]
+    assert len(diagnostics) == 4
+    for diagnostic in diagnostics:
+        gpu.zones(diagnostic, failed=False)
+    for key in ("display", "tiff"):
+        for field, value in (("near_peak", 255), ("near_n", 63), ("far", 1), ("d", 0.081)):
+            bad = recorded("gpu_fixed")
+            next(r for r in bad if "refinement" in r and "step" not in r)[key][field] = value
+            with pytest.raises(Reject):
+                summarize(bad, paired=False, local=True)
+
+
+def test_no_gpu_replacement_after_blind_sample():
+    rows = recorded("gpu_fixed")
+    index = next(i for i, r in enumerate(rows) if r.get("step") == "S0")
+    rows[index] = {"blind": 1, "peak": 0, "nz": 0, "pixels": 1000}
+    with pytest.raises(Reject, match="blind fixed sample"):
+        summarize(rows, paired=False, local=True)
 
 
 def synthetic(paired):
