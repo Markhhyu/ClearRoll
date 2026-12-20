@@ -21,6 +21,8 @@ class Proof(base.Proof):
             data = base.desk.read(folder / "step.json")["receipt"]
             segment = {0: self.mode, 2: "B", 4: "miss", 6: "A"}[offset]
             plan.receipt(data, segment, 2 if offset else 3 + reps, self.settings["audit"])
+            if offset and segment != "A":
+                plan.roundtrip(data)
             if not offset:
                 pair = self.paired.setdefault(arm, {})
                 pair[self.mode] = data

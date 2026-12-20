@@ -39,7 +39,10 @@ def sources():
             (start, start + '\n        if self.label=="host" { crate::pipe_frame::clear(); }'),
             (
                 'let frame = framing::encode(&json!({"id": id, "method": method, "params": params}), &payload);',
-                "let (frame, mark) = crate::pipe_frame::encode(id, method, &params, &payload);",
+                (
+                    'let (frame, mark) = if self.label=="host" { crate::pipe_frame::encode(id, method, &params, &payload) }'
+                    ' else { (framing::encode(&json!({"id": id, "method": method, "params": params}), &payload),None) };'
+                ),
             ),
             (
                 write,
@@ -56,6 +59,22 @@ def sources():
     ]
 
 
+def validate(out):
+    root = ROOT / "desktop/src-tauri"
+    copy = out / "desktop-base/desktop/src-tauri"
+    overrides = dict(zip(inputs(out), sources(), strict=True))
+    files = {copy / p.relative_to(root): p for p in (root / "src").rglob("*") if p.is_file()}
+    actual = {p for p in (copy / "src").rglob("*") if p.is_file()}
+    if actual != set(files) | set(overrides):
+        raise ValueError("unexpected Rust sources")
+    for f in ("Cargo.lock", "Cargo.toml", "build.rs", "tauri.conf.json"):
+        files[copy / f] = root / f
+    if any(sha(p) != sha(q) for p, q in files.items() if p not in overrides):
+        raise ValueError("Cargo source drift")
+    if any(p.read_text(encoding="utf8") != s for p, s in overrides.items()):
+        raise ValueError("overlay drift")
+
+
 def build(out):
     if out.is_relative_to(ROOT):
         raise ValueError("external build only")
@@ -65,6 +84,7 @@ def build(out):
             path.write_text(code, encoding="utf8")
         else:
             raise ValueError("unsafe copy")
+    validate(out)
     subprocess.run(
         [
             "cargo",

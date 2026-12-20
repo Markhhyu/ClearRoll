@@ -15,7 +15,10 @@ from raw_checks import check
 
 
 def parse(records, phase):
-    return wire.parse(records, phase, plan, pipe=True)
+    try:
+        return wire.parse(records, phase, plan, pipe=True)
+    except StopIteration:
+        check(False, "truncated batch")
 
 
 def stops(index, count):
@@ -84,7 +87,8 @@ def metric(blocks, arm, tier, kind):
     a, b = [[sum(p) / 2 for p in side] for side in sides]
     diff = [(y - x) / 1000 for x, y in zip(a, b, strict=True)]
     ms = stats(diff)
-    pct = stats([100 * (y - x) / x for x, y in zip(a, b, strict=True)])
+    percentages = [100 * (y - x) / x for x, y in zip(a, b, strict=True)]
+    pct = stats(percentages)
     mid, _, _, ab, ba = ms
     result = {
         "levels": [float(median(v) / 1000) for v in (a, b)],
@@ -93,13 +97,35 @@ def metric(blocks, arm, tier, kind):
         "ms": list(map(float, ms)),
         "pct": list(map(float, pct)),
         "images": [float(median(diff[i::4])) for i in range(4)],
+        "images_exact": [str(median(diff[i::4])) for i in range(4)],
         "order_gap": 2 * abs(ab - ba) > abs(mid),
         "reversal": ab * ba < 0,
         "faster": sum(x < 0 for x in diff),
         "small": sum(x <= 1000 for p in sides[0] for x in p),
-        "later": [float(median(y - x for x, y in side) / 1000) for side in sides],
+        "later": {
+            order: [
+                float(
+                    median(
+                        y - x for (x, y), (seq, _) in zip(side, plan.matrix(), strict=True) if seq == order
+                    )
+                    / 1000
+                )
+                for side in sides
+            ]
+            for order in ("ABBA", "BAAB")
+        },
     }
     if kind in ("p50", "p95"):
+        groups = {f"image{i}": list(range(i, 24, 4)) for i in range(4)}
+        for order in ("ABBA", "BAAB"):
+            groups[order] = [i for i, (s, _) in enumerate(plan.matrix()) if s == order]
+        result["strata"] = {
+            label: [
+                float(median(values[i] for i in ids) / divisor)
+                for values, divisor in ((a, 1000), (b, 1000), (diff, 1), (percentages, 1))
+            ]
+            for label, ids in groups.items()
+        }
         xs = [[x for pair in group for x in pair] for group in series]
         result.update(
             hot=[sum(ref.drift(x) for x in v) for v in xs],
@@ -119,9 +145,14 @@ def aggregate(blocks):
         for i, t in enumerate(("first", "full"))
     }
     decision = wire.verdict(timing)
-    for endpoint, d in timing.items():
-        if max(d["O128"]["p50"]["images"]) >= 0:
+    for idx, (endpoint, d) in enumerate(timing.items()):
+        for arm, group in d.items():
+            if F(group["p95"]["ms_exact"][0]) > 15:
+                decision["warnings"].append(f"{endpoint}/{arm}/tail_point")
+        if max(map(F, d["O128"]["p50"]["images_exact"])) >= 0:
             decision["issues"].append(endpoint + "/image")
+            if decision["endpoints"][idx] == "material_gain":
+                decision["endpoints"][idx] = "uncertain"
             decision["material_gain"] = False
     volume = {}
     for arm in plan.ARMS:

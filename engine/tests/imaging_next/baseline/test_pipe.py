@@ -52,7 +52,7 @@ def test_matrix():
     metric = summary.metric(blocks, "O128", 0, "p50")
     assert metric["ms_exact"] == ["-20"] * 5
     assert metric["pct_exact"] == ["-20"] * 5
-    assert metric["later"] == [0, 0]
+    assert metric["later"] == {"ABBA": [0, 0], "BAAB": [0, 0]}
     assert summary.stats(list(map(Fraction, range(24))))[0] == Fraction(23, 2)
 
 
@@ -97,3 +97,41 @@ def test_records():
         file = root / f"pipe_{phase}.jsonl"
         if file.exists():
             assert len(summary.parse(summary.ref.read_records(file), phase)) == n
+
+
+def test_coverage():
+    for size in (1, 100000, 130000):
+        proof = {"pipe": [[1, 1, 160000, size, 1]]}
+        with pytest.raises(Reject):
+            plan.roundtrip(proof)
+        with pytest.raises(Reject):
+            plan.compare(proof, proof, "O128")
+
+
+def test_decision(monkeypatch):
+    blocks = summary.parse(fixture(), "main")
+    # One computation, then inject exact boundaries independently of the estimator.
+    timing = summary.aggregate(blocks)["timing"]
+    monkeypatch.setattr(summary, "metric", lambda _, a, i, k: timing[("first", "full")[i]][a][k])
+
+    def decision():
+        return summary.aggregate(blocks)["decision"]
+
+    assert decision()["material_gain"]
+    first = timing["first"]
+    o = first["O128"]["p50"]
+    o["images_exact"][0] = "0"
+    assert decision()["endpoints"] == ["uncertain", "material_gain"]
+    o["images_exact"][0] = "-20"
+    o["ms_exact"][2] = "-16667/1000"
+    assert not decision()["material_gain"]
+    first["S1"]["p50"]["ms_exact"][2] = "51/10"
+    first["D128"]["p50"]["ms_exact"][4] = "0"
+    first["D128"]["cold"]["ms_exact"][0] = "16"
+    first["O128"]["p95"]["ms_exact"][1] = "16"
+    assert set(decision()["issues"]) == {
+        "first/S1/simple",
+        "first/D128/direction",
+        "first/D128/cold",
+        "first/O128/tail",
+    }

@@ -50,6 +50,12 @@ def receipt(data, segment, n, diagnostic):
         )
 
 
+def roundtrip(data):
+    check(len({r[3] for r in data["pipe"]}) == 1, "roundtrip size")
+    for row in data["pipe"]:
+        check(row[3] > 100000 and 10 * row[3] >= 9 * row[2], "roundtrip coverage")
+
+
 def compare(a, b, arm):
     x, y = a["pipe"], b["pipe"]
     for left, right in zip(x, y, strict=True):

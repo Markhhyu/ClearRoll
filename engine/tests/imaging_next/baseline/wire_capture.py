@@ -107,6 +107,8 @@ def verify(out, build=build, pins="wire-pins.json"):
 
 
 def prepare(out, build=build, pipe=False):
+    if pipe:
+        build.validate(out)
     identity = desk.read(out / "manifest.json")["identity"]
     check(identity["toolchain"]["CMAKE_BUILD_TYPE"] == "Release", "release")
     freeze.check_lock(identity, freeze.build_manifest(out / "build"))
@@ -170,8 +172,19 @@ def prepare(out, build=build, pipe=False):
 
 def run(opts, out, build=build, plan=plan, proof=Proof, pipe=False):
     pins = prepare(out, build, pipe)
+    if pipe:
+        resources = desk.read(out / "manifest.json")["identity"]["resources"]
+        scripts = {p: freeze.sha(p) for p in desk.DRIVER.parent.glob("*.mjs")}
 
     def pinned():
+        if pipe:
+            base = opts.host / "engine"
+            check(
+                {p.relative_to(base).as_posix(): freeze.sha(p) for p in base.rglob("*") if p.is_file()}
+                == resources
+                and all(freeze.sha(p) == key for p, key in scripts.items()),
+                "resource drift",
+            )
         return verify(out, build, "pipe-pins.json" if pipe else "wire-pins.json")
 
     opts.strict = opts.gpu_local = True
@@ -215,7 +228,7 @@ def run(opts, out, build=build, plan=plan, proof=Proof, pipe=False):
                 time.sleep(3)
             check(pinned() == pins, "process pins")
             opts.wire = proof(mode, opts.timed, paired)
-            opts.wire.settings["controls"] = not pipe and opts.synthetic and mode == "B"
+            opts.wire.settings["controls"] = opts.synthetic and mode == "B"
             emit(
                 mode=mode,
                 batch=block,

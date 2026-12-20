@@ -192,7 +192,10 @@ pub fn encode(
 
 pub fn sent(mark: Option<(usize, usize, usize, usize)>, n: usize) {
     if let Some((i, tag, bytes, audit)) = mark {
-        if let Some(row) = RECORD.lock().unwrap().get_mut(i) {
+        let Ok(mut records) = RECORD.lock() else {
+            return;
+        };
+        if let Some(row) = records.get_mut(i) {
             *row = [row[0] + 1, tag, n, bytes, audit]
         }
     }
@@ -205,6 +208,9 @@ pub fn pipe_control(mode: u8, ids: Vec<usize>) -> Result<Vec<[usize; 5]>, String
         || std::env::var("CLEARROLL_TEST_BRIDGE").as_deref() != Ok("1")
     {
         return Err("disabled".into());
+    }
+    if mode > 4 || ids.len() > 512 || ids.iter().any(|i| *i >= 512) {
+        return Err("control".into());
     }
     if mode < 4 {
         clear();

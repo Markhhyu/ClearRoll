@@ -120,6 +120,8 @@ mod tests {
         for x in &mut ns {
             x.sort()
         }
-        println!("synthetic encode median ns {} {}", ns[0][15], ns[1][15]);
+        let mid = |v: &[u128]| (v[15] + v[16]) / 2;
+        println!("synthetic encode median ns {} {}", mid(&ns[0]), mid(&ns[1]));
+        assert!(mid(&ns[1]) < mid(&ns[0]));
     }
 }

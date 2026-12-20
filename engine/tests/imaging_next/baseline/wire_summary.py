@@ -104,7 +104,12 @@ def parse(records, phase, plan=plan, *, pipe=False):
             plan.receipt(proof[0], mode, 3 + reps, diagnostic if pipe else j > 0)
             if extra:
                 for r, k in zip(proof[1:], ["B", "miss", "A"], strict=True):
-                    plan.receipt(r, k, 2, True) if pipe else plan.receipt(r, k, 2)
+                    if pipe:
+                        plan.receipt(r, k, 2, True)
+                        if k != "A":
+                            plan.roundtrip(r)
+                    else:
+                        plan.receipt(r, k, 2)
             data = {**data, "zones": load["zones"]}
             if diagnostic and (arm in ("D128", "O128") or (pipe and arm == "S1")):
                 check(max(s[3] for s in samples) < 25000, "export safety")
@@ -130,7 +135,7 @@ def parse(records, phase, plan=plan, *, pipe=False):
                 check(a["zones"] == b["zones"] and a.get("export") == b.get("export"), "response")
                 if arm in ("D128", "O128"):
                     plan.reduction(a["receipts"][0], b["receipts"][0], diagnostic)
-        if not pipe and synthetic and mode == "B":
+        if synthetic and mode == "B":
             check(next(it) == {"controls": 42}, "synthetic controls")
         done = next(it)
         ref.public(done, "done matched")
