@@ -61,9 +61,12 @@ def frame(w, h):
     fir = sigma < 3
     fixed = ("source", "cmy", "log", "same", "inter", "flat")
     planes = len(fixed) + 2 + int(fir)  # accumulator, output, optional vertical temp
+    # V2141-2156 ignores persistent buffers when tracking requested-live
+    # bytes. The source in "fixed" is persistent; the remaining faces are not.
     return dict(plane=p, previewSource=preview, meterSource=meter,
                 sameSigma=sigma, sameKernel="FIR" if fir else "IIR",
                 dirPlanes=planes, dirPayload=planes * p + tier_sources,
+                dirPool=(planes - 1) * p, retained=3 * p + tier_sources,
                 viewPair=5 * p + tier_sources, pack=4 * p + tier_sources + packed, packed=packed)
 
 
@@ -76,10 +79,15 @@ def scenarios():
         model = frame(w, h)
         item = dict(kernel=model["sameKernel"], sigma=model["sameSigma"],
                     planes=model["dirPlanes"], **{k: model[k] / MIB for k in
-                    ("plane", "previewSource", "meterSource", "dirPayload", "viewPair", "pack", "packed")})
+                    ("plane", "previewSource", "meterSource", "dirPayload", "dirPool",
+                     "retained", "viewPair", "pack", "packed")})
+        # At the 3400 tier, same-layer FIR has nine faces including its
+        # tier input. Count Q only there, alongside the full source and M.
+        item["previewDir"] = item["plane"] + 9 * item["previewSource"] + item["meterSource"]
         if i < 2:
             row = data["tiers"][i]["row"]
-            item.update(oldHeap=row["heapPeak"], oldPID=row["peak"],
+            item.update(oldHeap=row["heapPeak"], oldPID=row["peak"], oldPreview=row["renderPeak"],
+                        oldExportSettled=row["export"],
                         heapMinusScenario=row["heapPeak"] - item["dirPayload"],
                         oldCardDrop=row["preflightFree"] - row["free"])
         result[L.LABELS[i]] = item

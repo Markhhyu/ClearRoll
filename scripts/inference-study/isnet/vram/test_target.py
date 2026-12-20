@@ -111,3 +111,15 @@ class Allocation(unittest.TestCase):
         self.assertNotEqual(base["strip"], model.bayer(4672, 7008, False)["strip"])
         self.assertEqual(model.bayer(11, 9, True)["mosaic"], 200)
         self.assertRaises(ValueError, model.bayer, 7008, 4672, 1)
+
+    def test_persistent_is_not_pool(self):
+        rows = model.scenarios()
+        for key, count in (("png12", 8), ("png24", 8), ("png33", 7)):
+            r = rows[key]
+            sources = r["plane"] + r["previewSource"] + r["meterSource"]
+            self.assertEqual(r["dirPool"], count * r["plane"])
+            self.assertEqual(r["dirPayload"] - r["dirPool"], sources)
+            self.assertEqual(r["previewDir"] - sources, 8 * r["previewSource"])
+            self.assertEqual(r["retained"] - sources, 2 * r["plane"])
+        self.assertEqual(round(rows["png24"]["retained"], 2), 931.66)
+        self.assertNotIn("oldExportSettled", rows["png33"])
