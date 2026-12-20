@@ -32,7 +32,7 @@
 
 **B1/B4 · 主体重叠笔画延迟。** 从 #361 合入点 `dc404c2` 出发。Codex 独占[采集器、离线实拍与研究交付](../../engine/tests/imaging_next/baseline/OVERLAP.md)，Antigravity 独立预登记、合成反例、只读审查和复算匿名数值。分开测量未插桩宿主的画布提交和独立原生宿主的 Vulkan 时间戳。不改产品，不签收 B5 或 7A。
 
-**B1/B4 · 复杂主体蒙版延迟归因。** 从 #364 合入点 `3921f3b` 出发。Codex 独写[诊断工具、实拍分析和研究交付](../../engine/tests/imaging_next/baseline/ATTRIBUTION.md)，Antigravity 独立预登记、合成反例、只读审查和匿名复算。计划单机独占 GPU，显存占用上限 85%，编译、功能检查与计时互斥，停批或结束即释放。仅比较同版两种模式，不改变产品或 B5、7A。
+**B1/B4 · 复杂主体蒙版延迟归因。** 从 #364 合入点 `3921f3b` 出发。Codex 独写[诊断工具、实拍分析和研究交付](../../engine/tests/imaging_next/baseline/ATTRIBUTION.md)，Antigravity 独立预登记、合成反例、只读审查和匿名复算。12 月 20 日单机独占，显存占用上限 85%。两次竞争启动停批，两轮正式占用约 14:35–15:16、15:30–16:11，均已释放。每轮 16 对，原生详测与固定槽回退均超过扰动门槛，停止采样。只保留测试工具和脱敏证据，不改变产品或 B5、7A。
 
 **B1/B2 · 实拍构图回归。** 从 #351 合入研究线的 `12d61a9` 起步。Codex 独占[离线工具、实拍、脱敏报告](../../engine/tests/imaging_next/baseline/RAW-COMPOSITION.md)与交付，Antigravity 独立预登记、只读审查和复算脱敏数值。每个进程只打开一个获准副本一次，异常按预登记停批。仅交付到 `research/imaging-next`，不改变产品或 B5、7A 的前置条件。
 
