@@ -20,7 +20,7 @@ export function observe(transport, backend, bridge, snapshot, gradeRequest, isNe
     const wire=track ? matches : matches();
     const reply=await request(method,q,...args);
     const r=reply.result;
-    const info={id,wire,geometry:q.geometry,layers:q.adjustments?.localAdjustments,session:q.session,
+    const info={id,wire,outcome:r.subject_ai,geometry:q.geometry,layers:q.adjustments?.localAdjustments,session:q.session,
       optical:r.optical_dodge_burn?.active===false && r.optical_dodge_burn.uploaded===false && r.optical_dodge_burn.bytes===0
         && r.optical_dodge_burn.ms===0 && r.timings_ms?.optical_dodge_burn===0,
       timing:r.timings_ms,hit:r.print_cached,trace:r.trace_id,
@@ -42,13 +42,18 @@ export function observe(transport, backend, bridge, snapshot, gradeRequest, isNe
     const stages=event?.engine_stages_ms;
     const sc=b.getFullSidecar(), current=sc.adjustments.local??[];
     const g=info?.geometry, saved=sc.geometry;
+    const ai=info?.outcome;
+    const subject=track && current.some(l=>l.kind==='subject');
+    const valid=!subject || (ai?.source==='ai' && ai.model==='isnet' && ai.provider?.toLowerCase()==='cpu'
+      && ai.requested_ep==='cpu' && ai.cpu_fallback===false
+      && (ai.inferred===true ? ai.cache==='none' : ai.inferred===false && ['mask','prediction'].includes(ai.cache)));
     const sameCrop=g?.crop && ['x','y','width','height'].every(k=>g.crop[k]===saved.crop[k]);
     return {
       vulkan:backend?.render_core==='native-vulkan' && backend.api==='vulkan' &&
         s.hello?.api==='vulkan' && s.hdrPreviewActive===false && snapshot().linearDrawCount===0,
       // Canvas also prewarms the interactive viewport during idle SDR. Only a draw is disqualifying.
       prepared:linearRequests,
-      wire:(track ? info?.wire() : info?.wire)===true && info.optical && info.session===s.engineSession &&
+      wire:valid && (track ? info?.wire() : info?.wire)===true && info.optical && info.session===s.engineSession &&
         !!sameCrop && g.flipH===saved.flipH && !g.flipV && !g.angle && !g.quarterTurns &&
         JSON.stringify(info.layers)===JSON.stringify(current),
       bound:info?.matched===true && info.id>since && (event ?
@@ -68,6 +73,7 @@ export function observe(transport, backend, bridge, snapshot, gradeRequest, isNe
       const item=pending.get(event.traceId);
       if(!item || pending.size!==events.length) throw new Error('missing trace');
       pending.set(event.traceId,null);
+      if(item.info.outcome?.inferred) throw new Error('unexpected inference');
       return {...evidence(item.info,since,event),payload:item.payload};
     }),
     display:(payload,since,event)=>evidence(frames.get(payload),since,event),

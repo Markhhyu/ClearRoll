@@ -194,6 +194,7 @@ def drive(opts, tmp, source, sample, history, arms, reps, calibrate, exports):
             history["offset"] = len((folder / "LOCALAPPDATA/ticks").read_text().splitlines())
         for arm, strokes in pairs:
             rows = []
+            full_queries = []
             history["aux"] = 0
             for iteration in range(-1, reps + 2):
                 advance("step")
@@ -201,6 +202,7 @@ def drive(opts, tmp, source, sample, history, arms, reps, calibrate, exports):
                 times = [r["us"] for r in events]
                 if opts.timed:
                     gpu = ticks(folder, history, events, 80000 if not reps else 400000)
+                    full_queries.append(gpu[1])
                     check(all(t is None or g <= t for g, t in zip(gpu, times)), "query window")
                     if not reps:
                         check(times[1] < 2000000, "ramp")
@@ -221,7 +223,10 @@ def drive(opts, tmp, source, sample, history, arms, reps, calibrate, exports):
             )
             if arm in exports:
                 # T0 export has about seven times as many pixels as Fit.
-                check(max(row[-1] for row in rows) < 25000, "export safety")
+                check(
+                    opts.timed and len(full_queries) == len(rows) and max(full_queries) < 25000,
+                    "export safety",
+                )
                 advance(arm)
                 row = desk.read(folder / (arm + ".json"))
                 plan.route(row["path"])
@@ -270,8 +275,9 @@ def capture(opts):
     check(len(set(keys)) == 4, "sample")
     history = {}
     try:
-        for mode in ["pilot"] if opts.mode == "pilot" else ["plain", "ticks"]:
-            for batch in range(plan.BATCHES.get(mode, 4)):
+        modes = {"pilot": ["pilot"], "main": ["plain", "ticks"], "integration": ["pilot", "plain"]}
+        for mode in modes[opts.mode]:
+            for batch in range(4 if opts.mode == "integration" else plan.BATCHES.get(mode, 4)):
                 sample = batch % 4
                 desk.emit(mode=mode, batch=batch, sample=sample, admission=resources())
                 opts.timed = mode != "plain"
@@ -298,7 +304,7 @@ def capture(opts):
                         sample,
                         history,
                         arms,
-                        0 if mode == "pilot" else plan.REPS,
+                        0 if mode == "pilot" else 2 if opts.mode == "integration" else plan.REPS,
                         mode == "pilot",
                         exports,
                     )
@@ -314,7 +320,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("bench", "model", "scratch", "root-file"):
         parser.add_argument("--" + name, type=Path, required=True)
-    parser.add_argument("mode", choices=("synthetic", "pilot", "main"))
+    parser.add_argument("mode", choices=("synthetic", "pilot", "main", "integration"))
     opts = parser.parse_args()
     out = opts.bench.resolve(strict=True)
     opts.scratch = opts.scratch.resolve(strict=True)

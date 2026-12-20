@@ -7,7 +7,7 @@ from pathlib import Path
 from statistics import median
 
 import numpy as np
-from overlap import ARMS, BATCHES, REPS, SEED, order
+from overlap import ARMS, BATCHES, RAMP, REPS, SEED, order
 from raw_checks import check
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools/imaging_next/timing"))
@@ -46,26 +46,39 @@ def estimate(groups):
 
 def contrast(rows, a, b, tail, floor):
     absolute, relative = [[], []], [[], []]
-    small = hot = 0
+    small = hot = cooling = 0
     for row in rows:
         seq = list(row)
         pos = int(seq.index(a) > seq.index(b))
         x, y = [quantile(row[k], tail) for k in (a, b)]
         small += int(x <= floor)
         hot += int(drift(row[a]) or drift(row[b]))
+        cooling += int(drift(row[a][::-1]) or drift(row[b][::-1]))
         absolute[pos].append(y - x)
         relative[pos].append((y - x) * 100 / x)
     mid, lo, hi, ab, ba = estimate(absolute)
-    reversal = ab * ba < 0 and 2 * abs(ab - ba) > abs(mid)
+    order_gap = 2 * abs(ab - ba) > abs(mid)
+    reversal = ab * ba < 0 and order_gap
     decision = "uncertain"
     if not hot and not reversal:
         if lo > LIMIT and min(ab, ba) > 0:
             decision = "material"
         if hi < LIMIT and max(ab, ba) < LIMIT:
             decision = "below"
+    milliseconds = [x / 1000 for x in (mid, lo, hi, ab, ba)]
+    percent = estimate(relative)
     return {
-        "ms": [float(x / 1000) for x in (mid, lo, hi, ab, ba)],
-        "pct": [float(x) for x in estimate(relative)],
+        "ms": list(map(float, milliseconds)),
+        "pct": list(map(float, percent)),
+        "ms_exact": list(map(str, milliseconds)),
+        "pct_exact": list(map(str, percent)),
+        "order_gap": order_gap,
+        "cooling": cooling,
+        "sensitivity": "uncertain"
+        if order_gap or cooling
+        else decision
+        if floor == 1000
+        else "diagnostic",
         "small": small,
         "drift": hot,
         "reversal": reversal,
@@ -87,6 +100,15 @@ def nums(values, n):
     )
 
 
+def resource(values, admission):
+    # Total capacity (MiB) observed on the reference laptop.
+    temp, load, used = values
+    check(
+        0 <= temp < 85 and 0 <= load <= (39 if admission else 100) and 0 < used * 100 <= 8188 * 85,
+        "resource",
+    )
+
+
 def parse(records):
     it = iter(records)
     result = {}
@@ -98,6 +120,7 @@ def parse(records):
             item = next(it)
             public(item, "mode batch sample admission")
             nums(item["admission"], 3)
+            resource(item["admission"], True)
             check((item["mode"], item["batch"], item["sample"]) == (mode, batch, batch % 4), "sequence")
             for label in ("B0", "S0"):
                 setup = next(it)
@@ -157,6 +180,7 @@ def parse(records):
                 data = next(it)
                 public(data, "arm warm rows aux boundary")
                 nums(data["boundary"], 3)
+                resource(data["boundary"], False)
                 if mode == "ticks":
                     nums([data["aux"]], 1)
                 else:
@@ -176,6 +200,9 @@ def parse(records):
                             and values[3] <= values[1],
                             "timestamp",
                         )
+                if mode == "ticks":
+                    for i in (2, 3):
+                        check(len({r[i] for r in data["rows"]}) > 1, "dead device timer")
                 block[arm] = data["rows"]
             check(next(it) == {"done": batch}, "incomplete")
             rows.append(block)
@@ -200,9 +227,96 @@ def summary(parsed):
             yield {"metric": metric, "p": 95 if tail else 50, "levels": levels, "changes": changes}
 
 
+def read_records(path):
+    return [json.loads(line, object_pairs_hook=unique_keys) for line in path.read_text().splitlines()]
+
+
+def pilot(records, stopped=False):
+    it = iter(records)
+    arms = ["S1"] + [f"{a}{n}" for n in RAMP[1:] for a in "DO"] + [f"L{n}" for n in RAMP]
+    for batch in range(1 if stopped else 4):
+        item = next(it)
+        check((item["mode"], item["batch"], item["sample"]) == ("pilot", batch, batch), "pilot order")
+        resource(item["admission"], True)
+        for label in ("B0", "S0", "R0", "reset"):
+            setup = next(it)
+            m = setup["metrics"]
+            check(
+                setup["setup"] == label
+                and m["hit"] is (label != "B0")
+                and (label == "B0" or m["provider"] == "CPU" and m["inference"] == 2),
+                "pilot setup",
+            )
+            if label == "R0":
+                for key in ("0", "1"):
+                    v = m[key]
+                    check(
+                        v["near_peak"] >= 256
+                        and v["near_n"] >= 64
+                        and v["far"] == v["far_n"] == 0
+                        and v["d"] <= 0.08,
+                        "pilot locality",
+                    )
+        for arm in arms:
+            load, run = next(it), next(it)
+            check(
+                load["load"] == run["arm"] == arm and len(run["warm"]) == 3 and not run["rows"], "ramp"
+            )
+            check(
+                load["zones"][0] >= 256 and load["zones"][1] >= 64 and load["zones"][3] > 0,
+                "pilot signal",
+            )
+            for a, b, c, d in run["warm"]:
+                check(0 < c <= a <= b < 2000000 and 0 < d <= b and max(c, d) < 80000, "pilot timing")
+            peak = max(row[3] for row in run["warm"])
+            if arm in ("D128", "O128"):
+                export = next(it)
+                check(
+                    peak < 25000
+                    and export["export"] == arm
+                    and export["zones"][0] >= 256
+                    and export["zones"][1] >= 64
+                    and export["zones"][3] > 0,
+                    "pilot export",
+                )
+            if stopped and arm == "L128":
+                check(peak >= 25000, "export stop")
+        if not stopped:
+            check(next(it) == {"done": batch}, "pilot completion")
+    check(not list(it), "pilot extras")
+
+
+def previous(pilots, stops):
+    end = [{"inventory": True}, {"empty": True}]
+    check(pilots[-2:] == end, "pilot cleanup")
+    pilot(pilots[:-2])
+    check([r["attempt"] for r in stops] == [1] * 3 + [2] * 44 + [3] * 75 + [4] * 9, "stop inventory")
+    for index in range(1, 5):
+        rows = [r["record"] for r in stops if r["attempt"] == index]
+        check(
+            rows[-3:-1] == end
+            and rows[-1]["stop"] == ("export safety" if index == 2 else "device busy"),
+            "stop",
+        )
+        if index == 2:
+            pilot(rows[:-3], True)
+        if index >= 3:
+            batches = 4 if index == 3 else 0
+            check([r["done"] for r in rows if "done" in r] == list(range(batches)), "partial batches")
+            prefix = [arm for i in range(batches + 1) for arm in order(i)][: 26 if index == 3 else 1]
+            check(
+                [r["arm"] for r in rows if "arm" in r] == prefix
+                and rows[-4]["load"] == order(batches)[len(prefix) % 6],
+                "partial arms",
+            )
+
+
 if __name__ == "__main__":
     path = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).with_name("overlap.jsonl")
-    parsed = parse(
-        json.loads(line, object_pairs_hook=unique_keys) for line in path.read_text().splitlines()
-    )
+    if len(sys.argv) == 1:
+        previous(
+            read_records(path.with_name("overlap_pilot.jsonl")),
+            read_records(path.with_name("overlap_stops.jsonl")),
+        )
+    parsed = parse(read_records(path))
     print(json.dumps(list(summary(parsed)), allow_nan=False))

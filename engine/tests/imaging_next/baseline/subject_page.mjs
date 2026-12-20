@@ -186,8 +186,11 @@ async function take(label,op,arg,index=0) {
       const width=Math.round(frame.width*edge),height=Math.round(frame.height*edge);
       const layer=layers[0];
       window.maskWidth=width;
-      window.rawMask=await window.port.maskPreview(s.engineSession,{width,height,
+      const mask=await window.port.maskPreview(s.engineSession,{width,height,
         layer, geometry:sc.geometry,process_version:2,no_film:false});
+      window.rawMask=mask.pixels ?? mask;
+      if (overlap)
+        assert(mask.subjectOutcome?.source==='ai' && !mask.subjectOutcome.cpu_fallback,'mask outcome');
     }
     return {w:frame.width,h:frame.height,format:frame.format,srgb:frame.colorSpace==='sRGB',
       native:[s.nativeSize.width,s.nativeSize.height],trusted:window.trusted,

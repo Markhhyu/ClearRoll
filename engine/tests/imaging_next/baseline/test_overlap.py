@@ -166,3 +166,26 @@ def test_public_replay():
 
 def parsed_first(parsed):
     return [{arm: [v[0] for v in series] for arm, series in batch.items()} for batch in parsed["plain"]]
+
+
+def test_sensitivity_and_stops():
+    from pathlib import Path
+
+    root = Path(__file__).parent
+    pilot = stats.read_records(root / "overlap_pilot.jsonl")
+    stops = stats.read_records(root / "overlap_stops.jsonl")
+    stats.previous(pilot, stops)
+    with pytest.raises(Reject):
+        stats.previous(pilot, stops[3:])
+    pilot[3]["metrics"]["0"]["far"] = 1
+    with pytest.raises(Reject):
+        stats.previous(pilot, stops)
+    ab = {"a": [30000] * 20, "b": [50000] * 20}
+    ba = {"b": [90000] * 20, "a": [30000] * 20}
+    out = stats.contrast([ab, ba] * 4, "a", "b", False, 1000)
+    assert out["ms_exact"][0] == "40" and out["order_gap"] and not out["reversal"]
+    assert out["decision"] == "material" and out["sensitivity"] == "uncertain"
+    for values in ([85, 0, 1024], [55, 40, 1024], [55, 10, 7000]):
+        with pytest.raises(Reject):
+            stats.resource(values, True)
+    assert "probe_pixels_ = probe_id_ = 0" in probe.overlay()

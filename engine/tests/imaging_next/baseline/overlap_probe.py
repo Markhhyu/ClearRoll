@@ -50,7 +50,6 @@ READ = """
                 << p.limits.timestampPeriod << ' ' << t[0] << ' ' << t[2] << ' '
                 << p.vendorID << ' ' << p.deviceID << std::endl;
             if (!out) std::abort();
-            probe_pixels_ = 0;
         }
 """
 
@@ -72,6 +71,7 @@ def overlay():
             False,
         ),
         ("        abandon();\n        if (descriptor_pool_)", READ, False),
+        ("auto abandon = [&]() {", "\n            probe_pixels_ = probe_id_ = 0;", True),
         (DISPATCH, BEGIN + "        ", False),
         (DISPATCH, END, True),
     ):
@@ -85,7 +85,12 @@ def host_overlay():
     src = MAIN.read_text(encoding="utf8")
     digest = hashlib.sha1(b"blob %d\0" % len(src.encode()) + src.encode()).hexdigest()
     anchor = "    if (!spk::view::render(s->handle, req, v, error)) {"
-    if digest != "fd88d4bbd9de0f7d6b935f5fa6a1f23460cad46e" or src.count(anchor) != 1:
+    if (
+        digest
+        # #363 main.cpp has mixed line endings. Both pins are for LF-normalized text.
+        not in {"fd88d4bbd9de0f7d6b935f5fa6a1f23460cad46e", "94f77f7295f10077ce14e7307e21208b9140c79f"}
+        or src.count(anchor) != 1
+    ):
         raise ValueError("review host source drift")
     tag = """
     const auto probe_trace = optional_string(q.params, "trace_id", "");

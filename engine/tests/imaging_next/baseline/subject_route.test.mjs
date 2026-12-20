@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { observe } from './subject_route.mjs';
 
-async function capture(change, display) {
+async function capture(change, display, track=false) {
   const geometry = { crop: { x: .1, y: .15, width: .6, height: .6 }, flipH: false };
   const local = [{ kind: 'subject', exposure: -1 }];
   const state = { hello: { api: 'vulkan' }, engineSession: 'live', hdrPreviewActive: false };
@@ -21,7 +21,7 @@ async function capture(change, display) {
   const event = { traceId: 'frame', reprinted: true, engine_stages_ms: { ...timing, film: 0, print: 0 } };
   const reply = { result: r, payload: new Uint8Array(display ? 8 : 0) };
   const transport = { kind: 'tauri', request: async () => reply };
-  const monitor = observe(transport, backend, bridge, () => telemetry, grade, () => true);
+  const monitor = observe(transport, backend, bridge, () => telemetry, grade, () => true,track);
   const mark = monitor.mark();
   change({ q, r, state, backend, event, telemetry, transport });
   const original = structuredClone(q);
@@ -39,6 +39,19 @@ async function capture(change, display) {
   assert.equal(valid(after), result);
   return result;
 }
+
+test('overlap requires explicit ISNet CPU outcome on the integrated host', async () => {
+  for(const display of [false,true]){
+    const outcome={source:'ai', model:'isnet', provider:'CPU', requested_ep:'cpu',
+      inferred:false,cache:'mask',cpu_fallback:false};
+    const run=patch=>capture(({r})=>{r.subject_ai={...outcome,...patch}},display,true);
+    assert.ok(await run({}));
+    assert.ok(!await capture(()=>{},display,true));
+    for (const patch of [{cache:'none'}, {cpu_fallback:true}, {source:'colour'},
+      {model:'other'}, {provider:'DML'}, {inferred:true}])
+      assert.ok(!await run(patch));
+  }
+});
 
 for (const display of [true, false]) {
   test(display ? 'presented buffer' : 'written TIFF', async () => {
