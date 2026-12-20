@@ -1,8 +1,10 @@
 # 下一代成像引擎 · 并行研发看板
 
-更新于 2026-12-18。研究分支 `research/imaging-next`，第二版规划对照 [61776a8](https://github.com/Markhhyu/ClearRoll/commit/61776a8c2049288d97e30441e7193a42d06b73d8)。早期实验基线 [00f0923](https://github.com/Markhhyu/ClearRoll/commit/00f09234d802324111c38c8bd91f4b61dc4c76d6)。[工作包定义、文件范围和依赖](WORK.md)与[验收判据](VALIDATION.md)仍然有效。这里记录任务进度、派单及交接。编号中的 R 表示实验轮次，与[长期规划](README.md)的期数分开计。
+更新于 2026-12-20。研究分支 `research/imaging-next`，第二版规划对照 [61776a8](https://github.com/Markhhyu/ClearRoll/commit/61776a8c2049288d97e30441e7193a42d06b73d8)。早期实验基线 [00f0923](https://github.com/Markhhyu/ClearRoll/commit/00f09234d802324111c38c8bd91f4b61dc4c76d6)。[工作包定义、文件范围和依赖](WORK.md)与[验收判据](VALIDATION.md)仍然有效。这里记录任务进度、派单及交接。编号中的 R 表示实验轮次，与[长期规划](README.md)的期数分开计。
 
 **本轮决定**　后续技术栈升级从 `research/imaging-next` 开独立分支，PR 回到同一研究线。[本轮升级记录](#技术栈采用决策)与产品采用分开。B5 跨设备验证继续，尚无成像产品候选。
+
+**传输缩减已验证，暂不采用**　B1/B4 [复杂主体笔画传输 A/B](../../engine/tests/imaging_next/baseline/WIRE.md)同版四图 16 对。O128 暖请求正文减少 98.956%，首帧、全质量配对 P50 分别减少 17.475、31.100 ms。两端点对运行顺序敏感，区间未通过一帧门槛，S1 全质量区间上界越过保护线。保留 5 次停批，不改产品。
 
 **已复测，归因未通过**　B1/B4 [复杂主体蒙版延迟归因](../../engine/tests/imaging_next/baseline/ATTRIBUTION.md)两轮普通组 O128−S1 首帧 P50 增约 59–65 ms，全质量增约 143–145 ms。等笔数 D128 亦慢。两轮插桩扰动超限，已按预案撤回，保留往返、印相键及前代缩略图等待线索。
 
