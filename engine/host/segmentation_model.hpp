@@ -21,6 +21,8 @@
 #include <string>
 #include <vector>
 
+#include "subject_outcome.hpp"
+
 namespace spkhost {
 
 /// Records where the optional runtime and model live.  Safe to call once at
@@ -44,6 +46,15 @@ const std::string& subject_segmenter_status();
 bool predict_subject_probability(const float* linear_rgb, uint32_t width, uint32_t height,
                                  std::vector<float>& probability, uint32_t& pw, uint32_t& ph,
                                  std::string& error, bool encoded_srgb = false);
+
+/// Same as predict_subject_probability, also reporting what produced this
+/// attempt (fresh Run, verified prediction-cache hit, or the failure reason).
+/// `outcome` is filled even when the call fails; its model field is always a
+/// safe kind (isnet | birefnet | custom | unknown), never a filesystem path.
+bool predict_subject_probability_with_outcome(const float* linear_rgb, uint32_t width, uint32_t height,
+                                              std::vector<float>& probability, uint32_t& pw, uint32_t& ph,
+                                              std::string& error, bool encoded_srgb,
+                                              SubjectOutcome& outcome);
 
 /// One ISNet session that does not use the process-wide segmenter, so a tool
 /// can run the CPU provider and DirectML on the same pixels. `ep` is

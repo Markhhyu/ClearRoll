@@ -82,7 +82,7 @@ const std::unordered_map<std::string_view, RpcMethod> methods{
     {"retouch_sync", {handle_context<m_retouch_sync>}},
     {"set_segmentation_model", {handle_context<m_set_segmentation_model>}},
     {"configure_ai_models", {handle_context<m_configure_ai_models>}},
-    {"configure_ai_runtime", {handle<m_configure_ai_runtime>}},
+    {"configure_ai_runtime", {handle_context<m_configure_ai_runtime>}},
     {"ai_runtime_status", {handle<m_ai_runtime_status>}},
     {"ai_unload", {handle<m_ai_unload>}},
     {"ping", {nullptr, RpcLane::Ping}},

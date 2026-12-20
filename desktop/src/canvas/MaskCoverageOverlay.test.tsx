@@ -20,14 +20,15 @@ vi.mock('../platform', () => ({
   dirName: (p: string) => p,
 }));
 import { setLanguage } from '../i18n';
-import { installHostPort, type HostPort, type MaskPreviewOptions } from '../ports/host';
+import { installHostPort, type HostPort, type MaskPreviewOptions, type MaskPreviewReply } from '../ports/host';
 import type { HelloResult } from '@shared/protocol';
 import { sessionStore } from '../state/session';
+import { LinearSubjectNotice, type LinearSubjectDisplay } from './SubjectNotice';
 import { MaskCoverageOverlay } from './MaskCoverageOverlay';
 
 let root: Root;
 let div: HTMLDivElement;
-const preview = vi.fn(async (_session: string, _options: MaskPreviewOptions) => new Uint8Array(4));
+const preview = vi.fn(async (_session: string, _options: MaskPreviewOptions): Promise<MaskPreviewReply> => ({ pixels: new Uint8Array(4) }));
 const putImageData = vi.fn();
 
 const hello: HelloResult = {
@@ -90,6 +91,24 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+it.each([
+  ['colour', false, 'colour-based mask'],
+  ['ellipse', false, 'centred ellipse'],
+  ['ai', true, 'CPU generated'],
+] as const)('discloses %s and clears stale hints on the next response', async (source, cpu, message) => {
+  preview.mockResolvedValueOnce({ pixels: new Uint8Array(4), subjectOutcome: {
+    source, cache: 'none', inferred: cpu, model: 'isnet', provider: cpu ? 'CPU' : null,
+    requested_ep: 'auto', requested_device: 0, device: null, cpu_fallback: cpu,
+    reason: cpu ? 'provider_unavailable' : 'model_missing',
+  } });
+  await render(createLocalAdjustment('subject'));
+  await act(async () => { vi.advanceTimersByTime(100); });
+  expect(div.textContent).toContain(message);
+  await render(createLocalAdjustment('radial'));
+  await act(async () => { vi.advanceTimersByTime(100); });
+  expect(div.querySelector('[data-testid=subject-outcome]')).toBeNull();
+});
+
 it('requests coverage for a local mask and draws it', async () => {
   const layer: LocalAdjustment = { ...createLocalAdjustment('radial'), id: 'local-1', cx: 0.4, cy: 0.6, radius: 0.2, feather: 0.3 };
   await render(layer);
@@ -142,7 +161,7 @@ it('matches the coverage buffer to the preview size', async () => {
   // The request is capped at 1024 px on the long edge, so a 4000 px print never
   // allocates a 4000 px coverage buffer.
   const layer = { ...createDodgeBurnLayer('radial'), id: 'dodge-3' };
-  preview.mockResolvedValueOnce(new Uint8Array(1024 * 512));
+  preview.mockResolvedValueOnce({ pixels: new Uint8Array(1024 * 512) });
   await act(async () => root.render(
     <MaskCoverageOverlay session="session-1" layer={layer} frameWidth={4000} frameHeight={2000}
       left={0} top={0} width={800} height={400} />,
@@ -151,4 +170,21 @@ it('matches the coverage buffer to the preview size', async () => {
   const [, options] = preview.mock.calls[0]!;
   expect(options).toMatchObject({ width: 1024, height: 512 });
   expect(ADJUSTMENTS_DEFAULT.dodgeBurn).toEqual([]);
+});
+
+it('shows the drawn linear pass fallback, prioritizes heuristics and clears on ordinary draws', async () => {
+  const ref = React.createRef<LinearSubjectDisplay>();
+  const cpu = {
+    source: 'ai', cache: 'none', inferred: true, model: 'isnet', provider: 'CPU',
+    requested_ep: 'auto', requested_device: 0, device: null, cpu_fallback: true, reason: 'provider_unavailable',
+  } as const;
+  const local = { ...cpu, source: 'ellipse', reason: 'degenerate_mask' } as const;
+  await act(async () => root.render(<LinearSubjectNotice ref={ref} hidden={false} />));
+  expect(div.textContent).toBe('');
+  await act(async () => ref.current!.show(cpu, local));
+  expect(div.textContent).toContain('centred ellipse');
+  await act(async () => ref.current!.show(cpu));
+  expect(div.textContent).toContain('CPU generated');
+  await act(async () => ref.current!.show());
+  expect(div.textContent).toBe('');
 });

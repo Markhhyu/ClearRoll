@@ -30,7 +30,7 @@ import {
 import { newHole } from '@shared/pair';
 import { encodeSceneCurve, type FilmParams } from '@shared/params';
 import { BUILTIN_FILM_PRESETS } from '@shared/presets';
-import type { CameraProfileMetadata, ProofStats, TargetColorSpace } from '@shared/protocol';
+import type { SubjectOutcome, CameraProfileMetadata, ProofStats, TargetColorSpace } from '@shared/protocol';
 import type { CanvasSurround, ThemeId } from '@shared/theme';
 import {
   hasUnsupportedProcessVersion,
@@ -201,6 +201,7 @@ export interface ClearRollTestStateSnapshot {
   badge: string | null;
   developing: boolean;
   subjectDetecting: boolean;
+  subjectOutcome?: SubjectOutcome;
   /** `O` overlay state: which mask is drawn and in which style. */
   maskOverlay: { enabled: boolean; mode: 'red' | 'alpha'; selected: string | null };
   redecoding: boolean;
@@ -603,6 +604,7 @@ function buildStateSnapshot(): ClearRollTestStateSnapshot {
     badge: s.badge,
     developing: s.developing,
     subjectDetecting: s.subjectDetecting,
+    subjectOutcome: s.subjectOutcome,
     maskOverlay: { enabled: s.maskOverlay, mode: s.maskOverlayMode, selected: s.selectedMaskId },
     redecoding: s.redecoding,
     batchExporting: s.batchExporting,

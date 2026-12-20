@@ -1,4 +1,5 @@
 #include "mask_handlers.hpp"
+#include "subject_rpc.hpp"
 #include "session_handlers.hpp"
 #include "rpc_handlers.hpp"
 
@@ -364,6 +365,9 @@ void sync_optical_print_exposure(HostContext& host, Session& session,
     spkhost::PrintExposureMapState state;
     state.key = session.print_exposure_map_key[size_t(tier)];
     state.active = session.print_exposure_map_active[size_t(tier)];
+    // A heuristic grid is displayable, but cannot stand in for a later inference.
+    const bool transient = !subject_tag.empty() && !reusable_subject(SubjectRequest::current());
+    if (transient) state.key.clear();
     spkhost::DodgeBurnMapPlan plan;
     double raster_ms = 0.0;
     if (!spkhost::prepare_dodge_burn_map(layers, subject, gw, gh,
@@ -380,7 +384,7 @@ void sync_optical_print_exposure(HostContext& host, Session& session,
             throw HostError{"engine_error", set_error};
     }
     spkhost::commit_dodge_burn_map(plan, state);
-    session.print_exposure_map_key[size_t(tier)] = std::move(state.key);
+    session.print_exposure_map_key[size_t(tier)] = transient ? std::string{} : std::move(state.key);
     session.print_exposure_map_active[size_t(tier)] = state.active;
     if (report) {
         report->active = plan.active;

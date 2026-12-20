@@ -151,7 +151,10 @@ export function createSessionRuntime({
       if (get().softProofStats !== nextStats) updates.softProofStats = nextStats;
       if (Object.keys(updates).length) set(updates);
     }
-    if (gen === renderScheduler.current && get().engineSession === sid) {
+    // Never promote a degraded subject frame into the persistent or live display cache.
+    const outcome = image.subjectOutcome;
+    const cacheable = !outcome || (outcome.source === 'ai' && !outcome.cpu_fallback);
+    if (cacheable && gen === renderScheduler.current && get().engineSession === sid) {
       if (tier === 'full') {
         pendingLive = null;
         if (liveDisplayKey?.session === sid) { forgetDisplayMemoryCache(liveDisplayKey.key); liveDisplayKey = null; }
@@ -277,7 +280,7 @@ export function createSessionRuntime({
         const subjectKey = hasSubjectMask ? subjectDetectionKey(sid, s) : null;
         const detectingSubject = !!subjectKey && !detectedSubjectKeys.has(subjectKey);
         if (detectingSubject) {
-          set({ subjectDetecting: true, status: t('masksAndFrameTab.detectingSubject') });
+          set({ subjectDetecting: true, subjectOutcome: undefined, status: t('masksAndFrameTab.detectingSubject') });
         }
         const r = await renderForView(sid, detail ? 'full' : 'live', gen, scheduledAt, reprint, detail ? edge : reqOpts.longEdge);
         if (get().engineSession !== sid) {
@@ -286,13 +289,15 @@ export function createSessionRuntime({
           return;
         }
         if (gen === renderScheduler.current) {
-          if (subjectKey) {
+          // A legacy reply can settle the progress indicator, but never proves inference.
+          const legacy = !r.subjectOutcome && !s.hello?.capabilities?.subject_ai;
+          if (subjectKey && (legacy || (r.subjectOutcome?.source === 'ai' && !r.subjectOutcome.cpu_fallback))) {
             detectedSubjectKeys.add(subjectKey);
             if (detectedSubjectKeys.size > 64) detectedSubjectKeys.clear();
           }
           frameImages.print = r;
           if (detail) detailedGeneration = gen;
-          set({ imageVersion: get().imageVersion + 1, badge: detail ? 'full' : 'preview', status: '', subjectDetecting: false });
+          set({ imageVersion: get().imageVersion + 1, badge: detail ? 'full' : 'preview', status: '', subjectDetecting: false, subjectOutcome: r.subjectOutcome });
           noteFirstViewCommitted(sid, r.width, r.height, r.ms);
           if (sync.pendingFullDecode === sid) {
             sync.pendingFullDecode = null;
@@ -308,7 +313,10 @@ export function createSessionRuntime({
       }
     } catch (e) {
       if (get().subjectDetecting) set({ subjectDetecting: false });
-      if (get().engineSession === sid && attemptedGen === renderScheduler.current) noteError(t('session.render'), e);
+      if (get().engineSession === sid && attemptedGen === renderScheduler.current) {
+        if (get().subjectOutcome) set({ subjectOutcome: undefined });
+        noteError(t('session.render'), e);
+      }
     } finally {
       if (get().subjectDetecting) set({ subjectDetecting: false });
       renderScheduler.inFlight = false;
@@ -390,7 +398,7 @@ export function createSessionRuntime({
       }
       frameImages.print = r;
       platform().log('info', `session: full render ${r.width}x${r.height} landed in ${Math.round(performance.now() - t0)} ms`);
-      set({ imageVersion: get().imageVersion + 1, badge: 'full' });
+      set({ imageVersion: get().imageVersion + 1, badge: 'full', subjectOutcome: r.subjectOutcome });
       await refreshThumb();
       scheduleLatitudeRefresh();
     } catch (e) {
@@ -406,6 +414,9 @@ export function createSessionRuntime({
 
   return {
     requestPrint, commitAdjustments, scheduleLocalFull, renderFull, discardPendingPreview,
-    clearSubjectCache: () => detectedSubjectKeys.clear(),
+    clearSubjectCache: () => {
+      detectedSubjectKeys.clear();
+      if (get().subjectOutcome) set({ subjectOutcome: undefined });
+    },
   };
 }

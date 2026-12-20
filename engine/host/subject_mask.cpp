@@ -13,6 +13,7 @@
 // graded one.
 
 #include "subject_mask.hpp"
+#include "subject_outcome.hpp"
 
 #include "local_adjust.hpp"
 #include "segmentation_model.hpp"
@@ -22,10 +23,12 @@
 #include <cstddef>
 #include <cstdio>
 #include <limits>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 
 namespace spkhost {
 namespace {
@@ -242,10 +245,15 @@ void chamfer(std::vector<float>& dist, uint32_t w, uint32_t h) {
 // removes thin disconnected wisps while preserving small distant subjects and
 // multi-subject scenes.
 SubjectMask mask_from_probability(const std::vector<float>& probability, uint32_t pw, uint32_t ph,
-                                  uint32_t mw, uint32_t mh) {
+                                  uint32_t mw, uint32_t mh, bool* ellipse_fallback = nullptr) {
+    if (ellipse_fallback) *ellipse_fallback = false;
+    auto ellipse = [&]() {
+        if (ellipse_fallback) *ellipse_fallback = true;
+        return ellipse_mask(mw, mh);
+    };
     if (pw == 0 || ph == 0 || probability.size() < size_t(pw) * size_t(ph) ||
         mw < 8 || mh < 8)
-        return ellipse_mask(mw, mh);
+        return ellipse();
     const size_t n = size_t(mw) * size_t(mh);
 
     // Bilinear resample of the network output onto the matte's working grid.
@@ -338,7 +346,7 @@ SubjectMask mask_from_probability(const std::vector<float>& probability, uint32_
     if (largest < 0) {
         std::fprintf(stderr, "clearroll-host warn: subject model mask empty after cleanup; falling back to centre ellipse\n");
         std::fflush(stderr);
-        return ellipse_mask(mw, mh);
+        return ellipse();
     }
     const int64_t min_keep_area = std::max<int64_t>(
         kModelMinAreaPixels,
@@ -384,7 +392,7 @@ SubjectMask mask_from_probability(const std::vector<float>& probability, uint32_
                      "clearroll-host warn: subject model mask area %.3f%% (%lld/%zu px) outside bounds; falling back to centre ellipse\n",
                      area_fraction * 100.0, static_cast<long long>(area), n);
         std::fflush(stderr);
-        return ellipse_mask(mw, mh);
+        return ellipse();
     }
 
     std::vector<float> to_background(n, kDistanceInf), to_foreground(n, kDistanceInf);
@@ -403,7 +411,7 @@ SubjectMask mask_from_probability(const std::vector<float>& probability, uint32_
     const double normalise = 1.0 / double(std::min(mw, mh));
     for (size_t i = 0; i < n; ++i) {
         const float d = mask[i] ? to_background[i] : -to_foreground[i];
-        if (!std::isfinite(d)) return ellipse_mask(mw, mh);
+        if (!std::isfinite(d)) return ellipse();
         result.sdf[i] = float(double(d) * normalise);
     }
     return result;
@@ -435,12 +443,22 @@ float SubjectMask::sample(double nx, double ny) const noexcept {
 }
 
 SubjectMask build_subject_mask_uncached(const float* rgb, uint32_t w, uint32_t h,
-                                        const SubjectSource* source, bool allow_source_matte) {
+                                        const SubjectSource* source, bool allow_source_matte,
+                                        SubjectOutcome& call_obs, bool& cacheable) {
+    cacheable = false;
+    call_obs = SubjectOutcome{};
+    call_obs.cache = "none";
+    call_obs.model = "unknown";
     if (allow_source_matte && !rgb && source && source->rgb) {
         w = source->width;
         h = source->height;
     }
-    if (w == 0 || h == 0) return SubjectMask{};
+    if (w == 0 || h == 0) {
+        call_obs.source = "failed";
+        call_obs.reason = "unknown";
+        subject_detail::record_observation(call_obs);
+        return SubjectMask{};
+    }
     const double scale = std::min(1.0, double(kWorkingLongEdge) / double(std::max(w, h)));
     const uint32_t mw = std::max(1u, uint32_t(std::lround(double(w) * scale)));
     const uint32_t mh = std::max(1u, uint32_t(std::lround(double(h) * scale)));
@@ -449,6 +467,8 @@ SubjectMask build_subject_mask_uncached(const float* rgb, uint32_t w, uint32_t h
     // person and a tree trunk, and it keeps working when subject and
     // background share colours.  A missing runtime/model falls through to the
     // original colour matte.
+    SubjectOutcome pending_model_obs;
+    bool model_failed = false;
     {
         std::vector<float> probability;
         uint32_t pw = 0, ph = 0;
@@ -458,11 +478,45 @@ SubjectMask build_subject_mask_uncached(const float* rgb, uint32_t w, uint32_t h
         const uint32_t model_h = source_ready ? source->height : h;
         static std::mutex log_mu;
         static std::string last_logged_error;
-        if (model_rgb && predict_subject_probability(model_rgb, model_w, model_h, probability, pw, ph,
-                                                     model_error, source_ready)) {
-            std::lock_guard<std::mutex> lock(log_mu);
-            last_logged_error.clear();
-            return mask_from_probability(probability, pw, ph, mw, mh);
+        SubjectOutcome model_obs;
+        const uint64_t mark = subject_detail::staged_mark();
+        bool predicted = false;
+        if (model_rgb) {
+            predicted = predict_subject_probability_with_outcome(
+                model_rgb, model_w, model_h, probability, pw, ph, model_error,
+                source_ready, model_obs);
+        } else {
+            model_obs.source = "failed";
+            model_obs.cache = "none";
+            model_obs.model = "unknown";
+            model_obs.reason = "model_missing";
+        }
+        if (predicted) {
+            {
+                std::lock_guard<std::mutex> lock(log_mu);
+                last_logged_error.clear();
+            }
+            bool ellipse_fallback = false;
+            SubjectMask mask = mask_from_probability(probability, pw, ph, mw, mh, &ellipse_fallback);
+            if (!ellipse_fallback) {
+                call_obs = model_obs;
+                call_obs.cache = model_obs.cache;
+                call_obs.inferred = model_obs.inferred;
+                cacheable = !model_obs.cpu_fallback;
+                subject_detail::record_observation(call_obs);
+                return mask;
+            }
+            // Post-neural centre ellipse: a successful Run happened, but the
+            // degraded mask must never be stored in either cache.
+            subject_detail::discard_staged_since(mark, "prediction");
+            call_obs = model_obs;
+            call_obs.source = "ellipse";
+            call_obs.cache = model_obs.cache;
+            call_obs.inferred = model_obs.inferred;
+            call_obs.reason = "degenerate_mask";
+            cacheable = false;
+            subject_detail::record_observation(call_obs);
+            return mask;
         }
         if (!model_error.empty()) {
             std::lock_guard<std::mutex> lock(log_mu);
@@ -474,16 +528,65 @@ SubjectMask build_subject_mask_uncached(const float* rgb, uint32_t w, uint32_t h
                 last_logged_error = model_error;
             }
         }
+        pending_model_obs = model_obs;
+        model_failed = true;
     }
 
     // PV1's pre-pass leaves the colour matte to its target-linear CPU
     // fallback. PV2 builds that matte from the stable source before grading.
     const bool encoded_source = !rgb && source_ready;
     if (encoded_source) {
-        if (!allow_source_matte) return SubjectMask{};
+        if (!allow_source_matte) {
+            SubjectOutcome obs = model_failed ? pending_model_obs : SubjectOutcome{};
+            if (obs.model.empty()) obs.model = "unknown";
+            obs.source = "failed";
+            obs.cache = "none";
+            obs.inferred = false;
+            obs.provider.clear();
+            obs.device = -1;
+            obs.cpu_fallback = false;
+            if (obs.reason.empty() || obs.reason == "none") obs.reason = "unknown";
+            call_obs = obs;
+            cacheable = false;
+            subject_detail::record_observation(call_obs);
+            return SubjectMask{};
+        }
         rgb = source->rgb;
     }
-    if (rgb == nullptr || mw < 8 || mh < 8) return ellipse_mask(mw, mh);
+    auto colour_obs = [&]() -> SubjectOutcome {
+        SubjectOutcome obs = model_failed ? pending_model_obs : SubjectOutcome{};
+        if (obs.model.empty()) obs.model = "unknown";
+        obs.source = "colour";
+        obs.cache = "none";
+        obs.inferred = false;
+        obs.provider.clear();
+        obs.device = -1;
+        obs.cpu_fallback = false;
+        if (obs.reason.empty() || obs.reason == "none") obs.reason = "unknown";
+        return obs;
+    };
+    auto ellipse_return = [&]() -> SubjectMask {
+        SubjectOutcome obs = model_failed ? pending_model_obs : SubjectOutcome{};
+        if (obs.model.empty()) obs.model = "unknown";
+        obs.source = "ellipse";
+        obs.cache = "none";
+        obs.inferred = false;
+        obs.provider.clear();
+        obs.device = -1;
+        obs.cpu_fallback = false;
+        if (obs.reason.empty() || obs.reason == "none") obs.reason = "degenerate_mask";
+        call_obs = obs;
+        cacheable = false;
+        subject_detail::record_observation(call_obs);
+        return ellipse_mask(mw, mh);
+    };
+    auto colour_return = [&](SubjectMask mask) -> SubjectMask {
+        call_obs = colour_obs();
+        cacheable = false;
+        subject_detail::record_observation(call_obs);
+        return mask;
+    };
+    if (rgb == nullptr || mw < 8 || mh < 8) return ellipse_return();
 
     const size_t n = size_t(mw) * size_t(mh);
     // Box downscale in linear light. Each working pixel is the mean of the
@@ -549,7 +652,7 @@ SubjectMask build_subject_mask_uncached(const float* rgb, uint32_t w, uint32_t h
     const double variance = sum_l2 / double(n) - mean_l * mean_l;
     // A flat frame has no subject to separate; an all-zero frame lands here
     // too, which is the intended fallback for a black preview.
-    if (!(variance > 1.0e-8)) return ellipse_mask(mw, mh);
+    if (!(variance > 1.0e-8)) return ellipse_return();
 
     std::vector<uint32_t> border;
     const uint32_t band = std::max(1u, uint32_t(std::lround(kBorderBand * double(std::min(mw, mh)))));
@@ -559,10 +662,10 @@ SubjectMask build_subject_mask_uncached(const float* rgb, uint32_t w, uint32_t h
                 border.push_back(uint32_t(size_t(y) * mw + x));
         }
     }
-    if (border.size() < 3) return ellipse_mask(mw, mh);
+    if (border.size() < 3) return ellipse_return();
     std::vector<Cluster> background;
     kmeans(lab, border, background);
-    if (background.empty()) return ellipse_mask(mw, mh);
+    if (background.empty()) return ellipse_return();
 
     // Seed pixels: inside the centre ellipse and clearly unlike the border
     // colours. The 60th percentile keeps a busy border from supplying
@@ -602,7 +705,7 @@ SubjectMask build_subject_mask_uncached(const float* rgb, uint32_t w, uint32_t h
 
     std::vector<uint32_t> seeds;
     std::vector<Cluster> foreground;
-    if (!pick_foreground(background, seeds, foreground)) return ellipse_mask(mw, mh);
+    if (!pick_foreground(background, seeds, foreground)) return ellipse_return();
 
     // A border band also contains the subject when a portrait touches the
     // frame edge (shoulders at the bottom, a hand at the side). Keeping those
@@ -717,7 +820,7 @@ SubjectMask build_subject_mask_uncached(const float* rgb, uint32_t w, uint32_t h
         }
         ++next_label;
     }
-    if (largest < 0) return ellipse_mask(mw, mh);
+    if (largest < 0) return ellipse_return();
     // The centre is not always on the subject (a face above the middle of a
     // tall frame, an off-centre subject), so use the foreground pixel nearest
     // the centre rather than the centre pixel itself.
@@ -789,7 +892,7 @@ SubjectMask build_subject_mask_uncached(const float* rgb, uint32_t w, uint32_t h
     for (uint8_t v : mask) area += v;
     if (area <= 0 || double(area) < kMinAreaFraction * double(n) ||
         double(area) > kMaxAreaFraction * double(n))
-        return ellipse_mask(mw, mh);
+        return ellipse_return();
 
     // Signed distance from the final binary mask. Inside distances come from
     // the background pixels, outside distances from the foreground pixels;
@@ -810,45 +913,128 @@ SubjectMask build_subject_mask_uncached(const float* rgb, uint32_t w, uint32_t h
         // Positive inside: distance to the nearest background pixel. Negative
         // outside: distance to the nearest foreground pixel.
         const float d = mask[i] ? to_background[i] : -to_foreground[i];
-        if (!std::isfinite(d)) return ellipse_mask(mw, mh);
+        if (!std::isfinite(d)) return ellipse_return();
         result.sdf[i] = float(double(d) * normalise);
     }
-    return result;
+    return colour_return(result);
 }
 
 namespace {
+struct MaskCacheEntry {
+    SubjectMask mask;
+    SubjectOutcome origin;
+    uint64_t generation = 0;
+};
+struct StagedMaskPayload {
+    SubjectMask mask;
+    SubjectOutcome origin;
+};
 std::mutex g_mask_cache_mutex;
-std::unordered_map<std::string, SubjectMask> g_mask_cache;
+std::unordered_map<std::string, MaskCacheEntry> g_mask_cache;
 constexpr size_t kMaskCacheEntries = 6;
 }  // namespace
 
 SubjectMask subject_mask_from_probability(const std::vector<float>& probability,
                                           uint32_t pw, uint32_t ph,
                                           uint32_t mw, uint32_t mh) {
-    return mask_from_probability(probability, pw, ph, mw, mh);
+    bool ellipse_fallback = false;
+    SubjectMask mask = mask_from_probability(probability, pw, ph, mw, mh, &ellipse_fallback);
+    if (ellipse_fallback && subject_detail::trace().active) {
+        SubjectOutcome obs;
+        obs.source = "ellipse";
+        obs.cache = "none";
+        obs.model = "unknown";
+        obs.reason = "degenerate_mask";
+        obs.inferred = false;
+        subject_detail::record_observation(obs);
+    }
+    return mask;
 }
 
 void clear_subject_mask_cache() {
-    std::lock_guard<std::mutex> lock(g_mask_cache_mutex);
-    g_mask_cache.clear();
+    {
+        std::lock_guard<std::mutex> lock(g_mask_cache_mutex);
+        g_mask_cache.clear();
+    }
+    subject_detail::bump_generation();
 }
 
 SubjectMask build_subject_mask(const float* rgb, uint32_t w, uint32_t h,
                                const std::string& cache_key, const SubjectSource* source,
                                bool allow_source_matte) {
-    if (cache_key.empty()) return build_subject_mask_uncached(rgb, w, h, source, allow_source_matte);
+    subject_detail::LegacyBatch batch;
+    if (cache_key.empty()) {
+        SubjectOutcome obs;
+        bool cacheable = false;
+        SubjectMask mask = build_subject_mask_uncached(rgb, w, h, source, allow_source_matte,
+                                                       obs, cacheable);
+        subject_detail::finish_legacy(obs.source == "ai" && cacheable && !mask.sdf.empty());
+        return mask;
+    }
     const std::string key = allow_source_matte ? cache_key + "|source-matte" : cache_key;
+    const uint64_t generation = subject_detail::current_generation();
+    if (auto staged = subject_detail::find_staged("mask", key, generation)) {
+        auto payload = std::static_pointer_cast<StagedMaskPayload>(staged);
+        if (payload && !payload->origin.cpu_fallback && payload->origin.reason == "none") {
+            SubjectOutcome obs = payload->origin;
+            obs.cache = "mask";
+            obs.inferred = false;
+            subject_detail::record_observation(obs);
+            subject_detail::finish_legacy(false);
+            return payload->mask;
+        }
+    }
     {
-        std::lock_guard<std::mutex> lock(g_mask_cache_mutex);
-        const auto found = g_mask_cache.find(key);
-        if (found != g_mask_cache.end()) return found->second;
+        SubjectMask hit_mask;
+        SubjectOutcome hit_origin;
+        bool hit = false;
+        {
+            std::lock_guard<std::mutex> lock(g_mask_cache_mutex);
+            const auto found = g_mask_cache.find(key);
+            if (found != g_mask_cache.end()) {
+                if (found->second.generation == generation &&
+                    !found->second.origin.cpu_fallback &&
+                    found->second.origin.reason == "none") {
+                    hit_mask = found->second.mask;
+                    hit_origin = found->second.origin;
+                    hit = true;
+                } else {
+                    g_mask_cache.erase(found);
+                }
+            }
+        }
+        if (hit) {
+            hit_origin.cache = "mask";
+            hit_origin.inferred = false;
+            subject_detail::record_observation(hit_origin);
+            subject_detail::finish_legacy(false);
+            return hit_mask;
+        }
     }
-    SubjectMask mask = build_subject_mask_uncached(rgb, w, h, source, allow_source_matte);
-    if (!mask.sdf.empty()) {
-        std::lock_guard<std::mutex> lock(g_mask_cache_mutex);
-        if (g_mask_cache.size() >= kMaskCacheEntries) g_mask_cache.clear();
-        g_mask_cache.emplace(key, mask);
+    SubjectOutcome obs;
+    bool cacheable = false;
+    SubjectMask mask = build_subject_mask_uncached(rgb, w, h, source, allow_source_matte, obs,
+                                                   cacheable);
+    const bool cache_allowed = cacheable && obs.source == "ai" && !obs.cpu_fallback &&
+                               !mask.sdf.empty();
+    if (cache_allowed) {
+        try {
+            auto payload = std::make_shared<StagedMaskPayload>();
+            payload->mask = mask;
+            payload->origin = obs;
+            const uint64_t gen = generation;
+            subject_detail::stage_write(
+                "mask", key, payload,
+                [key, payload, gen]() {
+                    if (subject_detail::current_generation() != gen) return;
+                    std::lock_guard<std::mutex> lock(g_mask_cache_mutex);
+                    if (g_mask_cache.size() >= kMaskCacheEntries) g_mask_cache.clear();
+                    g_mask_cache[key] = MaskCacheEntry{payload->mask, payload->origin, gen};
+                });
+        } catch (const std::exception&) {
+        }
     }
+    subject_detail::finish_legacy(cache_allowed);
     return mask;
 }
 

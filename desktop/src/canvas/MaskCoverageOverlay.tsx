@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { GEOMETRY_DEFAULT } from '@shared/geometry';
 import { canvasGeometryFor, sourceGeometryFor } from '@shared/filmEdge';
 import { legacyProcessVersions, renderProcessVersion } from '@shared/sidecar';
+import type { SubjectOutcome } from '@shared/protocol';
+import { SubjectNotice } from './SubjectNotice';
 import { useI18n } from '../i18n';
 import { hostPort, type MaskPreviewOptions } from '../ports/host';
 import type { MaskLayer } from '../state/masks';
@@ -28,7 +30,9 @@ export function MaskCoverageOverlay({ session, layer, frameWidth, frameHeight, l
   const gate = useSession((s) => s.gate);
   const noFilm = useSession((s) => !s.pair && s.gate.noFilm && s.sidecar.noFilm);
   const version = useSession((s) => renderProcessVersion(s.sidecar, s.hello?.process_versions ?? legacyProcessVersions));
-  const segmentationInstalled = useSession((s) => layer.kind === 'subject' && s.segmentationModelInstalled);
+  const modelKey = useSession((s) => layer.kind === 'subject'
+    ? JSON.stringify([s.segmentationModelKey, s.hello?.ai_runtime?.ep_preference, s.hello?.ai_runtime?.device_id])
+    : '');
   const detectingSubject = useSession((s) => layer.kind === 'subject' && s.subjectDetecting);
   const { kind, x0, y0, x1, y1, cx, cy, radius, radiusY, angle, feather, invert, strokes, enabled, components } = layer;
   const hidden = enabled === false;
@@ -48,7 +52,7 @@ export function MaskCoverageOverlay({ session, layer, frameWidth, frameHeight, l
     process_version: version,
     no_film: noFilm,
   }), [pixelWidth, pixelHeight, kind, x0, y0, x1, y1, cx, cy, radius, radiusY, angle, feather, invert, strokes, enabled, components, params, geometry, gate, noFilm, version]);
-  const [result, setResult] = useState<{ request: MaskPreviewOptions; installed: boolean; pixels: Uint8Array | null }>();
+  const [result, setResult] = useState<{ session: string; request: MaskPreviewOptions; modelKey: string; pixels: Uint8Array | null; subjectOutcome?: SubjectOutcome }>();
 
   useEffect(() => {
     // A hidden layer draws nothing: skip the round trip entirely.
@@ -59,14 +63,14 @@ export function MaskCoverageOverlay({ session, layer, frameWidth, frameHeight, l
       const port = hostPort();
       if (!port.maskPreview) return;
       void port.maskPreview(session, request).then(
-        (pixels) => { if (!cancelled) setResult({ request, installed: segmentationInstalled, pixels }); },
-        () => { if (!cancelled) setResult({ request, installed: segmentationInstalled, pixels: null }); },
+        ({ pixels, subjectOutcome }) => { if (!cancelled) setResult({ session, request, modelKey, pixels, subjectOutcome }); },
+        () => { if (!cancelled) setResult({ session, request, modelKey, pixels: null }); },
       );
     }, 100);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [session, request, segmentationInstalled, detectingSubject, hidden]);
+  }, [session, request, modelKey, detectingSubject, hidden]);
 
-  const current = result?.request === request && result.installed === segmentationInstalled ? result : undefined;
+  const current = result?.session === session && result.request === request && result.modelKey === modelKey ? result : undefined;
   const pixels = hidden ? undefined : current?.pixels;
   useEffect(() => {
     const context = canvas.current?.getContext('2d');
@@ -93,6 +97,7 @@ export function MaskCoverageOverlay({ session, layer, frameWidth, frameHeight, l
       <canvas ref={canvas} data-testid="mask-coverage" data-mode={mode} aria-hidden="true"
         width={pixelWidth} height={pixelHeight}
         style={{ position: 'absolute', left, top, width, height, pointerEvents: 'none', visibility: pixels ? 'visible' : 'hidden' }} />
+      {pixels && !detectingSubject && <SubjectNotice outcome={current?.subjectOutcome} overlay />}
       {current && !pixels && !detectingSubject && !hidden && <div className="canvas-message" role="status">{t('maskCoverageOverlay.maskPreviewUnavailable')}</div>}
     </>
   );

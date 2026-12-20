@@ -118,9 +118,9 @@ path for comparisons. Setting it to `1.2` requires the modern path to initialize
 ### AI runtime & Object Removal (Retouch)
 | method | params | result |
 |---|---|---|
-| `set_segmentation_model` | `{path}` | `{ok, status}` — legacy single-path setter for subject segmentation model |
-| `configure_ai_models` | `{models: [{task, model_path, backend?, precision?, input_size?, pack_id?, cli_path?}]}` | `{ai: <AiRuntimeStatus>}` — register installed model packs (`subject-segmentation`, `inpaint-fast`, `inpaint-smart`) |
-| `configure_ai_runtime` | `{ep_preference?, idle_timeout_secs?, device_id?, intra_threads?, smart_worker_path?, smart_cli_path?, smart_model_path?}` | `{ai: <AiRuntimeStatus>}` — configure ONNX Runtime execution provider and smart removal worker |
+| `set_segmentation_model` | `{path}` | `{}` — legacy single-path setter for subject segmentation model |
+| `configure_ai_models` | `{models: {<task>: {path, backend?, precision?, input_size?, pack_id?, cli_path?}}, runtime_dir?, worker_path?}` | `{ai_runtime: <AiRuntimeCapabilities>}` — register installed model packs (`subject-segmentation`, `inpaint-fast`, `inpaint-smart`) |
+| `configure_ai_runtime` | `{ep_preference?, idle_timeout_secs?, device_id?, intra_threads?, smart_worker_path?, smart_cli_path?, smart_model_path?}` | `{ai: <AiRuntimeStatus>, ai_runtime: <AiRuntimeCapabilities>}` — configure ONNX Runtime execution provider and smart removal worker |
 | `ai_runtime_status` | `{}` | `<AiRuntimeStatus>` — live ORT providers, per-task model status, and smart worker state |
 | `ai_unload` | `{task?}` | `{unloaded, ai: <AiRuntimeStatus>}` — unload one or all idle/resident AI sessions |
 | `retouch_apply` | `{session, op, ops?, progress_id?}` | `{op_id, bbox, backend_used, elapsed_ms, cache_hit, applied_count}` — apply and cache a non-destructive pre-film retouch patch. Clone uses `mode: "clone"` with normalized `source: [x, y]` aligned to the first positive stroke point and reports `backend_used: "clone"` on a cache miss. Poisson healing uses `mode: "heal"` with the same source geometry and reports `backend_used: "heal-poisson"`. Smart removal reports `sd-worker:ggml-vulkan` for in-memory inference or `sd-worker:sd-cli` for a legacy pack. |
@@ -245,7 +245,7 @@ a pair whose settings omit the keys keeps the pre-WP-3I wire and pixels.
 | `redecode` | `{session, decode}` | as `open` (same `session` id, params kept): decode the session's file again with other decode settings. The engine session is replaced; on failure the old one is untouched (R2) |
 | `close` | `{session}` | `{}` |
 | `render_source` | `{session,display:"srgb"\|"display-p3",long_edge?,generation?}` | `{image,generation,source:"decoded"}` + RGBA8 of the current decoded source; film/grade edits do not affect it |
-| `mask_preview` | `{session, width, height, adjustments: {localAdjustments: [layer]}, geometry?, source_geometry?, process_version?, no_film?}` | `{width,height}` + top-first UNORM8 mask coverage with exactly `width * height` bytes |
+| `mask_preview` | `{session, width, height, adjustments: {localAdjustments: [layer]}, geometry?, source_geometry?, process_version?, no_film?}` | `{width,height,subject_ai?}` + top-first UNORM8 mask coverage with exactly `width * height` bytes |
 | `pick_neutral` | `{session,x,y,side?:"left"\|"right"}` | `{temperature_k,tint}` from calibrated RAW source, normalized whole-source coordinates and 5×5 patch. Pair requires `side`, rejects gap/edge/other-hole samples, removes that hole's exposure gain, and retains calibration on cache hits. Non-RAW is unsupported. |
 | `sample_linear_print` | `{session,x,y,radius?}` | `{rgb:[r,g,b],width,height,radius}` — the mean of one small patch of the **live-tier PV2 linear print**, before Layer 2 and before the display transform (see below). `x`/`y` are normalized whole-source coordinates (0..1, top-left origin), `radius` a print-pixel radius (0..8, default 2 = the 5×5 mean). `rgb` is linear ProPhoto float, signed and unclamped; `width`/`height` are the print's own dimensions. PV2 only (`unsupported`), and out-of-range coordinates, an invalid radius or an unknown session are `bad_request`. |
 | `set_params` | `{session, delta: {...}}` | `{params, coupler_scale?: 0…1}` (the delta is applied transactionally: on error the session is unchanged; `coupler_scale` follows the rebuild) |
@@ -321,6 +321,43 @@ write failures are `io_error`. The legacy `export_image` method reports an
 occupied destination as `io_error` as before.
 
 #### Render timing (`trace_id`)
+
+#### Subject inference and fallback (optional v1 extension)
+
+The host advertises the same `subject_ai` object in `hello.capabilities` and
+`params_schema` alongside the existing schema. This is host metadata, outside
+the editable photo fields. The standalone `capabilities` method remains
+unsupported. Version 1 reports `device_min=-1`, `device_max=15`,
+`allow_cpu_fallback=true` and `pv2_allow_heuristic=true`.
+
+For requests which compute or reuse a subject mask, including `mask_preview`,
+`render_view`, linear print and view preparation, and `export_frame`
+(including the pipelined encoder), read the optional `result.subject_ai` on
+that reply. Older hosts and requests without a subject operation can omit it.
+Treat absence as unknown. Never reuse an earlier reply. No payload format changes.
+
+| Field | Meaning |
+| --- | --- |
+| `source` | Final mask source, `ai`, `colour`, `ellipse`, `unknown` or `failed`. A degenerate probability map can yield an ellipse even after a successful Run. |
+| `inferred` | A successful model execution in this request. A cache hit alone cannot set it. |
+| `cache` | `none`, `mask` or `prediction`. A hit carries its original execution identity when known. |
+| `model`, `provider` | Model family and actual ORT session provider. Unknown model is `unknown`. An unavailable provider is null. This does not describe per-node scheduling. |
+| `requested_ep`, `requested_device`, `device` | Normalized preference, resolved configuration index and actual provider index. CPU and unverified devices use null for `device`. |
+| `cpu_fallback`, `reason` | GPU preference or automatic selection fell back to CPU, plus a diagnostic code. The code is extensible. No host paths or exception text in this record. |
+
+`configure_ai_runtime` accepts integral device indices 0–15. Omit to preserve
+the setting or pass -1 for the environment/default selection. A valid index
+does not establish device availability. An invalid index or unknown EP is
+`bad_request` before applying the patch. A subject model entry accepts a nonempty path string or an object with a nonempty `path`. Registration does not load the model. Supplied idle timeouts must be integers from
+0 through 86400, thread counts from -1 through 256 and smart paths strings.
+A named GPU EP is a preference.
+The existing CPU retry is allowed. Configuring a path does not load a model.
+If no usable model is available, PV2 can still return a colour or ellipse
+mask. PV1 preview without a matte retains `engine_error`. Failures retain
+`ok=false` and `error.code`, including `cancelled`, without a usable payload.
+When available, `error.subject_ai` describes work attempted before failure.
+Session residency in `ai_runtime_status` is independent of all these results.
+An unloaded task reports provider `none`, including after a failed open.
 
 `mask_preview` is advertised in `hello.methods`. The caller sizes its coverage grid to the aspect of the rendered frame, with each dimension between 1 and 1024. Subject/background masks use the source geometry and segmentation cache from `render_view`, including refinement strokes. The reply does not include the image's colour grade and is consumed by the Develop overlay only.
 

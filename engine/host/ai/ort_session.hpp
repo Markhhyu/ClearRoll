@@ -94,6 +94,14 @@ public:
     bool is_open() const { return available_ && session_ != nullptr; }
     bool attempted() const { return attempted_; }
     const std::string& provider() const { return provider_; }
+    const std::string& requested_ep() const { return want_; }
+    int requested_device() const { return requested_device_; }
+    int actual_device() const { return actual_device_; }
+    bool cpu_fallback() const { return cpu_fallback_; }
+    const std::string& fallback_reason() const { return fallback_reason_; }
+    const std::string& failure_reason() const { return failure_reason_; }
+    const std::string& model_kind() const { return model_kind_; }
+    bool last_run_succeeded() const { return last_run_succeeded_; }
     const std::string& status() const { return status_; }
     void set_status(std::string status) { status_ = std::move(status); }
     const std::string& dll_path() const { return dll_path_; }
@@ -165,6 +173,13 @@ private:
     std::vector<int64_t> persistent_output_dims_;
     int threads_ = 1;
     int device_id_ = 0;
+    int requested_device_ = -1;
+    int actual_device_ = -1;
+    bool cpu_fallback_ = false;
+    bool last_run_succeeded_ = false;
+    std::string fallback_reason_ = "none";
+    std::string failure_reason_ = "none";
+    std::string model_kind_ = "unknown";
     std::string model_utf8_;
     Clock::time_point last_used_{};
 };
