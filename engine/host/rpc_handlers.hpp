@@ -45,7 +45,7 @@ Json m_export_di(HostContext& host, const Request& q);
 
 Json m_set_segmentation_model(HostContext& host, const Request& q);
 Json m_configure_ai_models(HostContext& host, const Request& q);
-Json m_configure_ai_runtime(const Request& q);
+Json m_configure_ai_runtime(HostContext& host, const Request& q);
 Json m_ai_runtime_status(const Request&);
 Json m_ai_unload(const Request& q);
 

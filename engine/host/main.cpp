@@ -55,6 +55,7 @@
 #include "retouch_handlers.hpp"
 #include "view_request.hpp"
 #include "rpc_common.hpp"
+#include "subject_rpc.hpp"
 #include "rpc_handlers.hpp"
 #include "rpc_router.hpp"
 #include "rpc_transport.hpp"
@@ -105,10 +106,12 @@ void respond_ok(uint32_t id, Json result, const void* payload = nullptr, size_t 
     g_rpc.write(std::move(h), payload, n, prewritten_shm);
 }
 
-void respond_error(uint32_t id, const std::string& code, const std::string& message) {
+void respond_error(uint32_t id, const std::string& code, const std::string& message,
+                   const SubjectOutcome* subject = nullptr) {
     Json e = Json::object();
     e.set("code", str(code));
     e.set("message", str(message));
+    if (subject && !subject->source.empty()) e.set("subject_ai", subject_result(*subject));
     Json h = Json::object();
     h.set("id", number(id));
     h.set("ok", Json(false));
@@ -234,6 +237,7 @@ Json m_hello(const Request&) {
         return r;
     }
     Json caps = parse_json(spk_capabilities(g.engine));
+    caps.set("subject_ai", subject_contract());
     const Json& b = caps.at("backend");
     backend.set("available", Json(true));
     backend.set("device_name", str(b.at("gpu").as_string()));
@@ -282,7 +286,12 @@ Json m_hello(const Request&) {
     return r;
 }
 
-Json m_params_schema(const Request&) { g.need_engine(); return parse_json(spk_params_schema(g.engine)); }
+Json m_params_schema(const Request&) {
+    g.need_engine();
+    Json schema = parse_json(spk_params_schema(g.engine));
+    schema.set("subject_ai", subject_contract());
+    return schema;
+}
 Json m_print_lut_catalog(const Request&) { g.need_engine(); return parse_json(spk_print_lut_catalog(g.engine)); }
 
 // RFC-013 §3: pay the per-stock-pair setup (tc_lut contraction, C_max
@@ -833,7 +842,17 @@ void dispatch(const Request& q, const RpcMethod& method) {
     RpcOutput output(&g_rpc.shared_memory());
     const auto started = Clock::now();
     log_line(2, "request #" + std::to_string(q.id) + " " + q.method + " start");
-    Json result = method.invoke(g, q, output);
+    SubjectRequest subject;
+    Json result;
+    try {
+        result = method.invoke(g, q, output);
+    } catch (const HostError& error) {
+        respond_error(q.id, error.code, error.message, &subject.outcome());
+        return;
+    }
+    if (!subject.outcome().source.empty() && result.is_object())
+        result.set("subject_ai", subject_result(subject.outcome()));
+    subject.commit();
     respond_ok(q.id, std::move(result), output.payload.data(), output.payload.size(), &output.prewritten);
     log_line(2, "request #" + std::to_string(q.id) + " " + q.method + " " + std::to_string(ms_since(started)) + " ms");
 }

@@ -1,4 +1,4 @@
-import type { DisplaySpace } from './protocol';
+import type { DisplaySpace, SubjectOutcome } from './protocol';
 
 export interface LinearSize {
   readonly width: number;
@@ -6,6 +6,9 @@ export interface LinearSize {
 }
 
 export interface LinearPreviewInput extends LinearSize {
+  /** Print-side dodge/burn and local layers use separate host requests. */
+  readonly printSubject?: SubjectOutcome;
+  readonly localSubject?: SubjectOutcome;
   readonly pixels: Uint8Array;
   readonly geometry: ReadonlyArray<LinearSize & {
     readonly parameters: readonly number[];

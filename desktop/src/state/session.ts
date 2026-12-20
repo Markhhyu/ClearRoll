@@ -12,7 +12,7 @@
 
 import { createStore } from 'zustand/vanilla';
 import { useStore } from 'zustand';
-import type { HelloResult, HostState, FileMetadata, InputProfileInfo, PairInfo, Tier } from '@shared/protocol';
+import type { SubjectOutcome, HelloResult, HostState, FileMetadata, InputProfileInfo, PairInfo, Tier } from '@shared/protocol';
 import {
   type FeatureGate,
   type FilmParams,
@@ -120,6 +120,7 @@ export interface SessionState extends ViewSliceState, ClipboardState, PagesState
   unsupported: string[];
   catalog: StockCatalog;
   segmentationModelInstalled: boolean;
+  segmentationModelKey?: string;
   inpaintFastModelInstalled: boolean;
   inpaintSmartModelInstalled: boolean;
   // library
@@ -151,6 +152,7 @@ export interface SessionState extends ViewSliceState, ClipboardState, PagesState
   developing: boolean;
   /** True while the host is running first-time AI subject segmentation for the active frame/geometry. */
   subjectDetecting: boolean;
+  subjectOutcome?: SubjectOutcome;
   status: string;
   /** The last Layer 2 neutral pick's outcome, kept under its button: the
    * status bar clears on the next view render, this note does not. */
@@ -2794,14 +2796,16 @@ const hostLifecycle = createHostLifecycle({
 });
 
 export async function refreshPackCatalog() {
-  const prevSegmentationInstalled = get().segmentationModelInstalled;
+  const previousModel = get().segmentationModelKey;
   const packList = await packPort().list().catch(() => null);
   const packs = packList?.packs ?? [];
   const isUsableModel = (pack: { kind?: string | null; disabled?: boolean; blocked?: boolean; active?: string | null; version?: string | null }) =>
     pack.kind === 'model' && !pack.disabled && !pack.blocked && Boolean(pack.active ?? pack.version);
-  const segmentationModelInstalled = packs.some((pack) =>
+  const segmentation = packs.find((pack) =>
     isUsableModel(pack) && (pack.modelTask == null || pack.modelTask === 'subject-segmentation'),
   );
+  const segmentationModelInstalled = !!segmentation;
+  const segmentationModelKey = segmentation ? JSON.stringify([segmentation.id, segmentation.active, segmentation.version]) : undefined;
   const inpaintFastModelInstalled = packs.some((pack) =>
     isUsableModel(pack) && pack.modelTask === 'inpaint-fast',
   );
@@ -2819,11 +2823,12 @@ export async function refreshPackCatalog() {
     hasPreviewLUT: false,
     pack: { id: pack.id, version: pack.version },
   })));
-  set({ catalog: await loadCatalog(packStocks), segmentationModelInstalled, inpaintFastModelInstalled, inpaintSmartModelInstalled });
+  set({ catalog: await loadCatalog(packStocks), segmentationModelInstalled, segmentationModelKey, inpaintFastModelInstalled, inpaintSmartModelInstalled });
   const s = get();
-  if (segmentationModelInstalled !== prevSegmentationInstalled) {
+  if (segmentationModelKey !== previousModel) {
     sessionRuntime.clearSubjectCache();
-    const hasSubjectMask = (s.sidecar.adjustments.local ?? []).some((l) => l.kind === 'subject');
+    const hasSubjectMask = [s.sidecar.adjustments.local, s.sidecar.adjustments.dodgeBurn]
+      .some((layers) => layers?.some((l) => l.kind === 'subject'));
     if (hasSubjectMask && hostViews() && s.engineSession && !s.batchExporting) {
       void requestPrint();
     }
@@ -2879,7 +2884,16 @@ settingsStore.subscribe((next, prev) => {
     || next.aiSmartCliPath !== prev.aiSmartCliPath
     || next.aiSmartModelPath !== prev.aiSmartModelPath
   ) {
-    void syncAiRuntimeFromSettings();
+    const changed = next.aiEpPreference !== prev.aiEpPreference;
+    if (changed) sessionRuntime.clearSubjectCache();
+    void syncAiRuntimeFromSettings().then(() => {
+      if (!changed || settingsStore.getState().aiEpPreference !== next.aiEpPreference) return;
+      const s = get();
+      if (!s.engineSession || !hostViews() || s.batchExporting) return;
+      if ([s.sidecar.adjustments.local, s.sidecar.adjustments.dodgeBurn]
+        .some((layers) => layers?.some((layer) => layer.kind === 'subject')))
+        void requestPrint();
+    });
   }
 });
 

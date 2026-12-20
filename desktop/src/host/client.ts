@@ -5,6 +5,7 @@
 
 import type {
   AiRuntimeCapabilities,
+  SubjectOutcome,
   AiRuntimeConfigPatch,
   AiRuntimeStatus,
   AiUnloadResult,
@@ -37,7 +38,7 @@ import { gradeRequest } from '@shared/adjustments';
 import type { DisplayImage } from '@shared/displayImage';
 import type { Geometry } from '@shared/geometry';
 import type { LinearPreviewInput } from '@shared/linearViewport';
-import type { MaskPreviewOptions, RenderViewOptions } from '../ports/host';
+import type { MaskPreviewOptions, MaskPreviewReply, RenderViewOptions } from '../ports/host';
 import type { ProofReply } from '../ports/exportHost';
 import type { HalfFramePair } from '@shared/pair';
 
@@ -47,6 +48,7 @@ export { HostCallError };
 export type RgbaImage = DisplayImage;
 
 export interface RenderReply extends RgbaImage {
+  subjectOutcome?: SubjectOutcome;
   tier: Tier;
   reprinted: boolean;
   ms: number;
@@ -151,14 +153,14 @@ export class Host {
       throw new HostCallError('render_source', 'internal', 'invalid or outdated decoded source response');
     return displayImage(i, r.payload);
   }
-  async maskPreview(session: string, options: MaskPreviewOptions): Promise<Uint8Array> {
+  async maskPreview(session: string, options: MaskPreviewOptions): Promise<MaskPreviewReply> {
     const { layer, ...view } = options;
-    const r = await this.call<{ width: number; height: number }>(
+    const r = await this.call<{ width: number; height: number; subject_ai?: SubjectOutcome }>(
       'mask_preview', { session, ...view, adjustments: { localAdjustments: [layer] } }, 180_000,
     );
     if (r.result.width !== view.width || r.result.height !== view.height || r.payload.byteLength !== view.width * view.height)
       throw new HostCallError('mask_preview', 'internal', 'invalid mask coverage payload');
-    return r.payload;
+    return { pixels: r.payload, subjectOutcome: r.result.subject_ai };
   }
   async pickNeutral(session: string, x: number, y: number, side?: 'left' | 'right'): Promise<{ temperature_k: number; tint: number }> {
     return (await this.call<{ temperature_k: number; tint: number }>('pick_neutral', { session, x, y, ...(side ? { side } : {}) }, 30_000)).result;
@@ -233,6 +235,7 @@ export class Host {
     }
     const maskOffset = cmax_bytes + layer_bytes;
     return {
+      printSubject: print.result.subject_ai, localSubject: header.subject_ai,
       width: image.width, height: image.height, pixels: print.payload, geometry,
       local: layer_count ? {
         count: layer_count,
@@ -277,6 +280,7 @@ export class Host {
       : undefined;
     return {
       ...displayImage(image, r.payload),
+      subjectOutcome: r.result.subject_ai,
       processedGeometry: snapshot.geometry,
       pairInfo: r.result.pair_info,
       nativeSize: image.source_width && image.source_height ? { width: image.source_width, height: image.source_height } : undefined,

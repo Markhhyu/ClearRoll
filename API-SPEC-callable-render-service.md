@@ -1283,6 +1283,13 @@ documented for hosts, not offered to external callers.
 
 - Capability: `hello.view_options` includes `"optical_dodge_burn"`. An older
   host omits it; the desktop hides the control and keeps the sidecar field.
+- The desktop host adds optional [subject outcome metadata](desktop/HOST-PROTOCOL.md#subject-inference-and-fallback-optional-v1-extension)
+  to interactive mask and view replies. Check `result.subject_ai.source` for
+  the returned matte and `inferred` for execution on this request. Cache reuse,
+  CPU fallback and heuristic coverage are distinct. A missing extension is
+  unknown. Failures and cancellations retain their existing error codes.
+  Discover version 1 in `hello.capabilities.subject_ai` and the host
+  `params_schema.subject_ai`. The C API photo parameter set is unchanged.
 - Coverage: `subject` layers reuse `ensure_subject_source` +
   `build_subject_mask` (same cache key and matte as the local grade). A failed
   matte is `engine_error` ("subject mask is unavailable") and aborts the render

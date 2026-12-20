@@ -57,6 +57,10 @@ export function cachedDisplayDescriptor(kind: 'print' | 'original', s: SessionSt
   // A cached frame cannot establish that the pinned pack is still usable.
   if (kind === 'print' && s.sidecar.adjustments.lookLut?.strength) return null;
   if (kind === 'print' && s.sidecar.noFilm && !s.gate.noFilm) return null;
+  // No pre-v1 subject frame can establish which model/provider produced it.
+  const subject = kind === 'print' && [s.sidecar.adjustments.local, s.sidecar.adjustments.dodgeBurn]
+    .some((layers) => layers?.some((layer) => layer.kind === 'subject'));
+  if (subject && !s.hello?.capabilities?.subject_ai) return null;
   const canonicalDecode = (d: DecodeSettings) => modeOf(d) === 'As Shot' ? { ...d, temperature: 0, tint: 0 } : d;
   const pair = s.pair ? { ...pairSnapshotFor(s.pair, s.sidecar.params),
     left: s.pair.left ? { ...s.pair.left, decode: canonicalDecode(s.pair.left.decode) } : null,
@@ -67,6 +71,7 @@ export function cachedDisplayDescriptor(kind: 'print' | 'original', s: SessionSt
   const processVersion = renderProcessVersion(s.sidecar, s.hello?.process_versions ?? legacyProcessVersions);
   return { kind, sources: [s.selection, ...(s.pair ? PAIR_SIDES.flatMap((side) => s.pair![side] ? [s.pair![side]!.path] : []) : [])],
     configuration: { version: kind === 'print' ? 4 : 3, decode: canonicalDecode(s.sidecar.decode), pair, display: s.displaySpace,
+      ...(subject ? { subject: [1, s.segmentationModelKey, s.hello?.ai_runtime?.ep_preference, s.hello?.ai_runtime?.device_id] } : {}),
       ...(kind === 'print' && s.softProof.enabled ? { softProof: s.softProof.targetColorSpace } : {}),
       format: kind === 'print' ? (s.softProof.enabled ? 'rgba8' : viewFormatFor(s, tier, longEdge, preview)) : 'rgba8', longEdge,
       ...(kind === 'print' || pair ? { params: previewParams(s, s.sidecar.params, preview) } : {}),

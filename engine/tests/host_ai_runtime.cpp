@@ -2,6 +2,8 @@
 // and the Phase-2 InpaintWorkerClient contract without requiring a GPU or .onnx file.
 
 #include "ai/ai_runtime.hpp"
+#include "subject_rpc.hpp"
+#include <thread>
 #include "ai/inpaint_worker_client.hpp"
 #include "ai/ort_session.hpp"
 
@@ -15,6 +17,35 @@ namespace {
 
 void require(bool ok, const char* msg) {
     if (!ok) throw std::runtime_error(msg);
+}
+
+void test_export_subject_handoff() {
+    using namespace spkhost;
+    for (const bool complete : {false, true}) {
+        int published = 0;
+        app::ExportSubject job;
+        {
+            SubjectRequest gpu;
+            SubjectOutcome fresh;
+            fresh.source = "ai";
+            fresh.cache = "none";
+            fresh.provider = "CPU";
+            fresh.inferred = true;
+            subject_detail::record_observation(fresh);
+            subject_detail::stage_write("prediction", "test", {}, [&] { ++published; });
+            job.capture(gpu);
+        }
+        require(!SubjectRequest::current() && published == 0, "GPU published before encode");
+        bool restored = false;
+        std::thread encoder([&] {
+            SubjectRequest request;
+            job.resume();
+            restored = request.outcome().inferred && request.outcome().provider == "CPU";
+            if (complete) request.commit();
+        });
+        encoder.join();
+        require(restored && published == int(complete), "encode lost origin or committed failed job");
+    }
 }
 
 void test_normalize_ep() {
@@ -145,6 +176,7 @@ void test_smart_worker_stub() {
 int main() {
     try {
         test_normalize_ep();
+        test_export_subject_handoff();
         test_runtime_config_updates();
         test_runtime_task_lifecycle();
         test_smart_worker_stub();

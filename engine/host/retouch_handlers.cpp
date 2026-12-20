@@ -23,8 +23,15 @@ struct RetouchSyncSummary {
     spk::view::RetouchPatch last_patch;
 };
 
-void ensure_retouch_subject_prob(HostContext& host, Session& s) {
-    if (s.retouch_subject_rev == s.subject_source_revision && !s.retouch_subject_prob.empty()) return;
+// Reuse only within one replay. A successful replay changes the source
+// revision anyway. A failed or cancelled one must not seed the next request.
+struct ReplaySubject {
+    std::vector<float> probability;
+    uint32_t width = 0, height = 0;
+};
+
+void ensure_retouch_subject_prob(HostContext& host, Session& s, ReplaySubject& subject) {
+    if (!subject.probability.empty()) return;
     spk::view::Request src_req;
     src_req.geometry = Json::object();
     src_req.no_film = true;
@@ -37,10 +44,9 @@ void ensure_retouch_subject_prob(HostContext& host, Session& s) {
     std::vector<float> prob;
     uint32_t pw = 0, ph = 0;
     if (spkhost::predict_subject_probability(src.rgb, src.width, src.height, prob, pw, ph, why, true)) {
-        s.retouch_subject_prob = std::move(prob);
-        s.retouch_subject_pw = pw;
-        s.retouch_subject_ph = ph;
-        s.retouch_subject_rev = s.subject_source_revision;
+        subject.probability = std::move(prob);
+        subject.width = pw;
+        subject.height = ph;
     }
 }
 
@@ -99,8 +105,6 @@ void sync_session_retouch_ops(HostContext& host, Session& s,
             s.subject_source_rgb.clear();
             s.subject_source_width = s.subject_source_height = 0;
         }
-        s.retouch_subject_prob.clear();
-        s.retouch_subject_rev = UINT64_MAX;
     };
 
     std::string error;
@@ -146,23 +150,24 @@ void sync_session_retouch_ops(HostContext& host, Session& s,
         }
         return true;
     };
+    ReplaySubject subject;
     auto subject_reader = [&](uint32_t rx, uint32_t ry, uint32_t rw, uint32_t rh,
                               std::vector<float>& prob_out) -> bool {
-        ensure_retouch_subject_prob(host, s);
-        if (s.retouch_subject_prob.empty() || s.retouch_subject_pw == 0 || s.retouch_subject_ph == 0 ||
+        ensure_retouch_subject_prob(host, s, subject);
+        if (subject.probability.empty() || subject.width == 0 || subject.height == 0 ||
             s.width == 0 || s.height == 0) {
             return false;
         }
         prob_out.resize(size_t(rw) * size_t(rh));
         for (uint32_t py = 0; py < rh; ++py) {
             const double ny = (double(ry + py) + 0.5) / double(s.height);
-            const uint32_t sy = std::min<uint32_t>(s.retouch_subject_ph - 1,
-                uint32_t(std::clamp(ny * double(s.retouch_subject_ph), 0.0, double(s.retouch_subject_ph - 1))));
+            const uint32_t sy = std::min<uint32_t>(subject.height - 1,
+                uint32_t(std::clamp(ny * double(subject.height), 0.0, double(subject.height - 1))));
             for (uint32_t px = 0; px < rw; ++px) {
                 const double nx = (double(rx + px) + 0.5) / double(s.width);
-                const uint32_t sx = std::min<uint32_t>(s.retouch_subject_pw - 1,
-                    uint32_t(std::clamp(nx * double(s.retouch_subject_pw), 0.0, double(s.retouch_subject_pw - 1))));
-                prob_out[size_t(py) * rw + px] = s.retouch_subject_prob[size_t(sy) * s.retouch_subject_pw + sx];
+                const uint32_t sx = std::min<uint32_t>(subject.width - 1,
+                    uint32_t(std::clamp(nx * double(subject.width), 0.0, double(subject.width - 1))));
+                prob_out[size_t(py) * rw + px] = subject.probability[size_t(sy) * subject.width + sx];
             }
         }
         return true;

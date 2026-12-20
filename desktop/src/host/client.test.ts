@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { HelloResult, HostState } from '@shared/protocol';
+import { createLocalAdjustment } from '@shared/localAdjust';
 import { GEOMETRY_DEFAULT } from '@shared/geometry';
 import { ADJUSTMENTS_DEFAULT } from '@shared/adjustments';
 import { Host } from './client';
@@ -41,6 +42,54 @@ function mockTransport() {
   };
   return { transport, stateSpy, requestSpy, emitState: (s: HostState) => stateCb?.(s) };
 }
+
+it('keeps per-request provenance through mask and view calls, including an older host', async () => {
+  const { transport, requestSpy } = mockTransport();
+  const outcome = {
+    source: 'ai', cache: 'prediction', inferred: false, model: 'isnet', provider: 'CPU',
+    requested_ep: 'cpu', requested_device: 0, device: null, reason: 'none', cpu_fallback: false,
+  };
+  const pixels = new Uint8Array([0, 255]);
+  const host = new Host(transport);
+  const options = {
+    width: 2, height: 1, layer: createLocalAdjustment('subject'), geometry: GEOMETRY_DEFAULT,
+    source_geometry: GEOMETRY_DEFAULT, process_version: 2, no_film: true,
+  };
+  const base = await requestSpy('fixture', {});
+  requestSpy.mockResolvedValueOnce({ result: { ...base.result, ...{ width: 2, height: 1, subject_ai: outcome } }, payload: pixels });
+  expect(await host.maskPreview('s1', options)).toEqual({ pixels, subjectOutcome: outcome });
+  requestSpy.mockResolvedValueOnce({ result: { ...base.result, ...{ width: 2, height: 1 } }, payload: pixels });
+  expect((await host.maskPreview('s1', options)).subjectOutcome).toBeUndefined();
+  requestSpy.mockResolvedValueOnce({ ...base, result: { ...base.result, ...{ subject_ai: outcome } } });
+  const reply = await host.renderView('s1', 'live', {
+    display: 'srgb', generation: 1, adjustments: ADJUSTMENTS_DEFAULT, geometry: GEOMETRY_DEFAULT, format: 'rgba8',
+  });
+  expect(reply.subjectOutcome).toEqual(outcome);
+});
+
+it('keeps print and linear view mask provenance in separate replies', async () => {
+  const { transport, requestSpy } = mockTransport();
+  const base = await requestSpy('fixture', {});
+  const print = { source: 'colour', inferred: false, reason: 'model_missing' };
+  const local = { source: 'ai', inferred: false, cache: 'mask' };
+  const response = (extra: object, length: number) => ({
+    result: { ...base.result, ...extra }, payload: new Uint8Array(length),
+  });
+  requestSpy.mockResolvedValueOnce(response({
+    image: { width: 1, height: 1, row_bytes: 12, format: 'rgb32f', linear: true, color_space: 'ProPhoto RGB' },
+    process_version: 2, subject_ai: print,
+  }, 12));
+  requestSpy.mockResolvedValueOnce(response({
+    width: 1, height: 1, geometry: [], cmax_bytes: 4, layer_count: 1, layer_bytes: 512, mask_bytes: 4,
+    transform: { target_cctf_mode: 0, gamut_compress: { algorithm: 'cam16ucs', cmax_rows: 1, cmax_cols: 1 } },
+    subject_ai: local,
+  }, 520));
+  const input = await new Host(transport).prepareLinearPreview('s1', {
+    generation: 1, adjustments: ADJUSTMENTS_DEFAULT, geometry: GEOMETRY_DEFAULT, display: 'srgb',
+  }, () => true);
+  expect(input.printSubject).toEqual(print);
+  expect(input.localSubject).toEqual(local);
+});
 
 describe('Host cached ready state & prefetch', () => {
   it('keeps local mask and grade timings alongside the traced GPU stages', async () => {

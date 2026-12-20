@@ -42,6 +42,8 @@
 
 主控合入原作者对 CPU 建会话、融合节点、回退和脱敏的返修。正式对照覆盖 188 次常驻 Run，另核对单次宿主、运行中错误和竞争。首次 16 帧竞争序列未覆盖实际推理，单列 128 帧诊断。研究结论与[复核方法](ISNET-DML.md#复核)保留状态、尾延迟及显存限制，不移植产品。
 
+**6.5F · CR-65F-AI-FALLBACK-80D7。** 从 #362 合入点 `ec1158d` 建立三个独立工作树。Antigravity 先冻结[合成反例](../../scripts/inference-study/isnet/fallback/oracle/PREREGISTRATION.md)再独立复验，DeepSeek 负责主体结果、缓存事务及故障测试和返修。Codex 负责协议、桌面、跨端测试、独占离线实拍、CI 和研究 PR。保留模型、推理顺序和默认释放，不进入 C 或 7A。
+
 **6.5F · CR-65F-DML-AB-80D7。** 从 #359 合入点 `d109058` 建立 `research/dml-ab-65f-80d7`，仅向研究线交付[宿主会话 A/B](ISNET-LIFECYCLE.md)。在 `scripts/inference-study/isnet/lifecycle/` 下，Antigravity 独写 `oracle/`，先预登记，冻结后独立实跑合成、审查及复算。DeepSeek 独写 `native/` 中的宿主诊断副本生成器、驱动和自测，负责返修。Codex 独占公共入口、设备排期、实拍、合成与脱敏统计集成、复验、研究 CI 和交付。每次只允许一人重编译或使用设备。保留产品默认，C 和 7A 暂停。
 
 CR-65F-DML-AB 结果见[实拍与合成结果](ISNET-LIFECYCLE.md#实拍与合成结果)。基于 #358 之后的宿主，已整合 #360。受控实拍只在主控本地运行。保留停止记录、原版与诊断的不同证据边界，CI 仅回放脱敏摘要及反例。

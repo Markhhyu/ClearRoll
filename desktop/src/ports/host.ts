@@ -11,7 +11,7 @@ import type { Geometry } from '@shared/geometry';
 import type { LinearPreviewInput } from '@shared/linearViewport';
 import type { HalfFramePair } from '@shared/pair';
 import type { LocalAdjustment } from '@shared/localAdjust';
-import type { AiRuntimeCapabilities, AiRuntimeConfigPatch, AiRuntimeStatus, AiUnloadResult, DisplaySpace, HelloResult, HostState, OpenResult, PrefetchItem, ProbeResult, ProofStats, RenderTrace, RetouchApplyResult, RetouchSyncResult, SampleLinearPrintResult, TargetColorSpace, Tier, WireParams } from '@shared/protocol';
+import type { SubjectOutcome, AiRuntimeCapabilities, AiRuntimeConfigPatch, AiRuntimeStatus, AiUnloadResult, DisplaySpace, HelloResult, HostState, OpenResult, PrefetchItem, ProbeResult, ProofStats, RenderTrace, RetouchApplyResult, RetouchSyncResult, SampleLinearPrintResult, TargetColorSpace, Tier, WireParams } from '@shared/protocol';
 
 /** The one error a port call throws: the host's code, for callers to branch on. */
 export class HostCallError extends Error {
@@ -54,7 +54,13 @@ export interface RenderViewOptions {
   readonly color_space?: TargetColorSpace;
 }
 
+export interface MaskPreviewReply {
+  pixels: Uint8Array;
+  subjectOutcome?: SubjectOutcome;
+}
+
 export interface RenderReply extends HostImage {
+  readonly subjectOutcome?: SubjectOutcome;
   readonly tier: Tier;
   /** The print was reused from the cache; the film was not redeveloped. */
   readonly reprinted: boolean;
@@ -99,7 +105,7 @@ export interface HostPort {
   render(session: string, tier: Tier, opts?: RenderOptions): Promise<RenderReply>;
   renderView(session: string, tier: Tier, opts: RenderViewOptions): Promise<RenderReply>;
   prepareLinearPreview?(session: string, opts: RenderViewOptions, isCurrent: () => boolean): Promise<LinearPreviewInput>;
-  maskPreview?(session: string, options: MaskPreviewOptions): Promise<Uint8Array>;
+  maskPreview?(session: string, options: MaskPreviewOptions): Promise<MaskPreviewReply>;
   renderSource(session: string, opts: { long_edge: number; display: DisplaySpace; generation: number }): Promise<HostImage>;
   updatePair(session: string, pair: HalfFramePair, params: WireParams, processVersion?: number): Promise<OpenResult>;
   setParams(session: string, delta: WireParams): Promise<WireParams>;

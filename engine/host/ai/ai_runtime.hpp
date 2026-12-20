@@ -75,6 +75,8 @@ public:
     std::string effective_ep_preference() const;
     int effective_device_id() const;
     int effective_intra_threads() const;
+    /// Last stable failure reason reported by the task session (if any).
+    std::string task_failure_reason(const std::string& task) const;
 
     /// Ensures the ONNX session for `task` is open (using `fallback_resolver` if no
     /// explicit model path was registered) and invokes `fn` while holding only that
