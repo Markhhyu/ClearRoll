@@ -64,7 +64,7 @@ def validation_log(folder):
     return validation
 
 
-def run(build, folder, paths):
+def run(build, folder, paths, *, export_first=True, expected_size=SIZE):
     exe = build / "engine/host" / ("clearroll-host.exe" if os.name == "nt" else "clearroll-host")
     resources = build / "engine/resources"
     env = gpu.capture_env(folder, "A")
@@ -119,13 +119,15 @@ def run(build, folder, paths):
                 and Path(hello["resources_dir"]).resolve() == resources,
                 "wrong Vulkan backend",
             )
-            views = []
+            results = []
             sessions = set()
             for i, path in enumerate(paths, 1):
                 probe, _ = call("probe", {"path": str(path)})
                 opened, _ = call("open", {"path": str(path), "params": replay.RECIPE, "process_version": 2})
-                for r in (probe, opened):
-                    check(r["kind"] == "raw" and (r["width"], r["height"]) == SIZE, "not a RAW")
+                size = probe["width"], probe["height"]
+                check(probe["kind"] == opened["kind"] == "raw", "not a RAW")
+                check(size == (opened["width"], opened["height"]), "probe/open size mismatch")
+                check(expected_size is None or size == expected_size, "fixture size mismatch")
                 decode(opened)
                 sid = opened["session"]
                 check(sid and sid not in sessions and opened["full_resolution"] is True, "stale session")
@@ -133,12 +135,14 @@ def run(build, folder, paths):
                 session = {"session": sid}
                 params = call("get_params", session)[0]["params"]
                 check(all(params[k] == v for k, v in replay.RECIPE.items()), "recipe drift")
+                generation = 2 * i - 1
                 frame, pixels = call(
-                    "render_view", dict(raw.VIEW, **session, generation=i, trace_id="first")
+                    "render_view", dict(raw.VIEW, **session, generation=generation, trace_id="first")
                 )
-                views.append(gpu.verify_frame(frame, pixels, "first", i, SIZE))
-                if i == 1:
-                    target = folder / "synthetic.tif"
+                first = gpu.verify_frame(frame, pixels, "first", generation, size)
+                exported = edited = None
+                if (i == 1 and export_first) or i == len(paths):
+                    target = folder / f"output-{i}.tif"
                     saved, body = call(
                         "export_frame",
                         dict(
@@ -158,8 +162,20 @@ def run(build, folder, paths):
                         and saved["bytes"] == target.stat().st_size,
                         "missing export",
                     )
-                    rgb, icc = replay.rgb_digest(target, *SIZE)
+                    rgb, icc = replay.rgb_digest(target, *size)
                     check(icc == gpu.sha(resources / "io/sRGB.icc"), "ICC mismatch")
+                    exported = rgb, icc
+                if i == len(paths):
+                    # A completed export must leave the same session editable.
+                    call("set_params", dict(session, delta={"film_stock": replay.ALTERNATE}))
+                    actual = call("get_params", session)[0]["params"]
+                    check(actual["film_stock"] == replay.ALTERNATE, "edit not committed")
+                    frame, pixels = call(
+                        "render_view", dict(raw.VIEW, **session, generation=generation + 1, trace_id="edit")
+                    )
+                    edited = gpu.verify_frame(frame, pixels, "edit", generation + 1, size)
+                    check(edited[0] == first[0] and edited[1] != first[1], "stale post-export view")
+                results.append((first, exported, edited))
                 call("close", session)
             call("shutdown")
             check(child.wait(timeout=15) == 0, "host exit")
@@ -180,7 +196,7 @@ def run(build, folder, paths):
                 diagnostics += "\n" + validation.read_text(encoding="utf8", errors="replace")
             print(diagnostics, file=sys.stderr, flush=True)
     validate_diagnostics(diagnostics, "VK_INSTANCE_LAYERS" in env)
-    return views, rgb
+    return results
 
 
 def fixtures(base):
@@ -217,20 +233,39 @@ def matrix(plain, timing):
     print("PASS synthetic matrix: 10 hosts, 18 opens, 48 views, 6 TIFF16 + ICC, zero exits")
 
 
+def verify_reopens(execute):
+    """Compare every session to the corresponding independent single-open reference."""
+    refs = {}
+    for key in "ab":
+        (reference,) = execute(key, True)
+        check(all(reference), "incomplete reference")
+        refs[key] = reference
+    check(all(x != y for x, y in zip(refs["a"], refs["b"], strict=True)), "indistinct references")
+    for order, export_first in (("aa", False), ("aba", True), ("ba", False), ("bb", True)):
+        observed = execute(order, export_first)
+        check(len(observed) == len(order), "incomplete sequence")
+        for i, (key, result) in enumerate(zip(order, observed, strict=True)):
+            first, exported, edited = refs[key]
+            last = i == len(order) - 1
+            expect_export = last or (i == 0 and export_first)
+            check(result[0] == first, "first view mismatch")
+            check(result[1] == (exported if expect_export else None), "export mismatch")
+            check(result[2] == (edited if last else None), "post-export edit mismatch")
+
+
 def smoke(build):
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp).resolve()
         a, b = fixtures(base)
-        first, second = base / "first", base / "second"
-        first.mkdir()
-        second.mkdir()
-        ref, rgb = run(build, first, [b])
-        observed, other = run(build, second, [a, b, a])
-        check(
-            observed[0] != ref[0] and observed[1] == ref[0] and observed[2] == observed[0] and other != rgb,
-            "stale pixels",
-        )
-        print("PASS synthetic RAW: 2 hosts, 4 opens, 4 verified first views, 2 TIFF16 + ICC, zero exits")
+        photos = {"a": a, "b": b}
+
+        def execute(order, export_first):
+            folder = base / order
+            folder.mkdir()
+            return run(build, folder, [photos[k] for k in order], export_first=export_first)
+
+        verify_reopens(execute)
+        print("PASS synthetic RAW: 6 hosts, 11 first views, 8 TIFF16 + ICC, 6 edits, zero exits")
 
 
 if __name__ == "__main__":
