@@ -8,6 +8,7 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import type { CSSProperties } from 'react';
 import { t, type StringKey } from '../i18n';
+import { SidebarLeft, SidebarRight } from '../controls/icons';
 import { CANVAS_SURROUND_LIST, DEFAULT_CANVAS_SURROUND, THEME_LIST, THEMES } from '@shared/theme';
 import { settingsStore, useSettings } from '../state/settings';
 import { sessionStore, setPages, useSession } from '../state/session';
@@ -57,6 +58,27 @@ export function showModule(module: Module): void {
     setLibraryOpen(false);
     setPages({ exportOpen: true });
   }
+}
+
+function LibraryPanelToggles() {
+  const navigation = useSettings((s) => !s.libraryNavigationCollapsed);
+  const info = useSettings((s) => !s.libraryInfoCollapsed);
+  const navigationLabel = t(navigation ? 'libraryView.hideNavigation' : 'libraryView.showNavigation');
+  const infoLabel = t(info ? 'libraryView.hidePhotoInfo' : 'libraryView.showPhotoInfo');
+  return (
+    <div className="library-panel-toggles">
+      <button type="button" className="icon-btn" data-testid="library-toggle-navigation"
+        aria-expanded={navigation} aria-controls="library-navigation" aria-label={navigationLabel} title={navigationLabel}
+        onClick={() => settingsStore.getState().set('libraryNavigationCollapsed', navigation)}>
+        <SidebarLeft aria-hidden="true" />
+      </button>
+      <button type="button" className="icon-btn" data-testid="library-toggle-info"
+        aria-expanded={info} aria-controls="library-info" aria-label={infoLabel} title={infoLabel}
+        onClick={() => settingsStore.getState().set('libraryInfoCollapsed', info)}>
+        <SidebarRight aria-hidden="true" />
+      </button>
+    </div>
+  );
 }
 
 export function ModuleBar({ lights = 'on' }: { lights?: ReviewLights } = {}) {
@@ -147,6 +169,7 @@ export function ModuleBar({ lights = 'on' }: { lights?: ReviewLights } = {}) {
           </DropdownMenu.Content>
         </DropdownMenu.Portal>
       </DropdownMenu.Root>
+      {module === 'library' && <LibraryPanelToggles />}
     </nav>
   );
 }

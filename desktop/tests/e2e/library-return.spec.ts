@@ -20,6 +20,69 @@ test.beforeEach(async ({ page }) => {
   await expect(photo).toBeInViewport({ ratio: 0.99 });
 });
 
+test('independent panels reflow the grid around the selected photo and remember the layout', async ({ page }) => {
+  const grid = page.getByTestId('library-grid');
+  const photo = grid.locator('[data-index="199"]');
+  const left = page.getByTestId('library-toggle-navigation');
+  const right = page.getByTestId('library-toggle-info');
+  const columns = () => grid.evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(' ').length);
+  const initial = await columns();
+  await photo.click();
+  const keyword = page.getByTestId('library-meta-keyword');
+  await keyword.fill('unfinished');
+  await right.click();
+  await expect(right).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByTestId('library-meta')).toBeHidden();
+  await expect(page.getByTestId('library-all')).toBeVisible();
+  await expect.poll(columns).toBeGreaterThan(initial);
+  await expect(photo).toBeInViewport({ ratio: 0.99 });
+  const onePanel = await columns();
+  await left.press('Enter');
+  await expect(page.getByTestId('library-all')).toBeHidden();
+  await expect.poll(columns).toBeGreaterThan(onePanel);
+  await expect(photo).toBeInViewport({ ratio: 0.99 });
+  await expect(photo).toHaveClass(/is-selected/);
+  await right.click();
+  await expect(keyword).toHaveValue('unfinished');
+  await expect(page.getByTestId('library-all')).toBeHidden();
+  await expect(photo).toBeInViewport({ ratio: 0.99 });
+
+  await photo.dblclick();
+  await expect(grid).not.toBeAttached();
+  await expect(left).not.toBeAttached();
+  await page.getByTestId('module-library').click();
+  await expect(left).toHaveAttribute('aria-expanded', 'false');
+  await expect(photo).toBeInViewport({ ratio: 0.99 });
+  await page.reload();
+  await expect(page.getByTestId('library-meta')).toBeVisible();
+  await expect(left).toHaveAttribute('aria-expanded', 'false');
+  await left.click();
+  await expect(page.getByTestId('library-all')).toBeVisible();
+  await expect.poll(columns).toBe(initial);
+});
+
+test('both controls remain reachable at minimum window size and layout reset reopens both panels', async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 680 });
+  const grid = page.getByTestId('library-grid');
+  const last = grid.locator('[data-index="499"]');
+  await grid.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await last.click();
+  for (const side of ['navigation', 'info']) {
+    const toggle = page.getByTestId('library-toggle-' + side);
+    await expect(toggle).toBeInViewport({ ratio: 0.99 });
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(last).toBeInViewport({ ratio: 0.99 });
+  }
+  await expect.poll(() => grid.evaluate((el) => el.getBoundingClientRect().width)).toBe(1100);
+  await page.keyboard.press('Control+,');
+  await page.getByRole('button', { name: 'Reset All Layout', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('library-all')).toBeVisible();
+  await expect(page.getByTestId('library-meta')).toBeVisible();
+  await expect(last).toBeInViewport({ ratio: 0.99 });
+});
+
 test('the library returns to the edited photo at the same viewport position', async ({ page }) => {
   const grid = page.getByTestId('library-grid');
   const photo = grid.locator('[data-index="199"]');

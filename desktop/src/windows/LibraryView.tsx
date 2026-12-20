@@ -197,6 +197,7 @@ function formatDate(ms: number): string {
 
 /** The metadata side panel: file facts plus catalogue metadata for the selection. */
 function MetadataPanel({ entries, selection }: { entries: CatalogEntry[]; selection: string[] }) {
+  const collapsed = useSettings((s) => s.libraryInfoCollapsed);
   const stocks = useSession((s) => s.catalog);
   const selected = useMemo(() => {
     const wanted = new Set(selection);
@@ -233,7 +234,7 @@ function MetadataPanel({ entries, selection }: { entries: CatalogEntry[]; select
 
   if (selected.length === 0) {
     return (
-      <aside className="library-meta" data-testid="library-meta">
+      <aside id="library-info" hidden={collapsed} className="library-meta" data-testid="library-meta">
         <div className="library-meta-empty">{t('libraryView.selectAPhotographToSeeItsMetadata')}</div>
       </aside>
     );
@@ -245,7 +246,7 @@ function MetadataPanel({ entries, selection }: { entries: CatalogEntry[]; select
     const sharedFlag = selected.every((e) => e.flag === first.flag) ? first.flag : null;
     const sharedLabel = selected.every((e) => e.label === first.label) ? first.label : null;
     return (
-      <aside className="library-meta" data-testid="library-meta">
+      <aside id="library-info" hidden={collapsed} className="library-meta" data-testid="library-meta">
         <div className="library-meta-title">{selected.length} {t('libraryView.photographsSelected')}</div>
         <div className="library-meta-row" data-testid="library-meta-rating">
           <span>{t('filmstrip.rating')}</span>
@@ -270,7 +271,7 @@ function MetadataPanel({ entries, selection }: { entries: CatalogEntry[]; select
   }
 
   return (
-    <aside className="library-meta" data-testid="library-meta">
+    <aside id="library-info" hidden={collapsed} className="library-meta" data-testid="library-meta">
       <div className="library-meta-title" title={single.path}>{single.name || baseName(single.path)}</div>
       <div className="library-meta-sub">{single.folder}</div>
       <div className="library-meta-facts">
@@ -507,6 +508,7 @@ export function LibraryView({ positionRef }: { positionRef: RefObject<LibraryPos
   const error = useLibrary((s) => s.error);
   const editorHasPhoto = useSession((s) => !!s.selection);
   const thumbSize = useSettings((s) => s.libraryThumbSize);
+  const navigationCollapsed = useSettings((s) => s.libraryNavigationCollapsed);
   const gridRef = useRef<HTMLDivElement>(null);
   const [desk, setDesk] = useState<string | null>(null);
   const importOpen = useLibrary((s) => s.importOpen);
@@ -531,7 +533,7 @@ export function LibraryView({ positionRef }: { positionRef: RefObject<LibraryPos
   });
   const [measuredRowHeight, setMeasuredRowHeight] = useState<number | null>(null);
   const [scrollTop, setScrollTop] = useState(0);
-  const zoomAnchor = useRef<{ index: number; offset: number; fraction: number } | null>(null);
+  const gridAnchor = useRef<{ index: number; offset: number; fraction: number } | null>(null);
   const scrollRafRef = useRef<number | null>(null);
 
   useLayoutEffect(() => {
@@ -562,6 +564,29 @@ export function LibraryView({ positionRef }: { positionRef: RefObject<LibraryPos
 
   const innerWidth = Math.max(120, gridMetrics.width - gridMetrics.paddingX);
 
+  // Capture the old layout before React hides either panel. ResizeObserver
+  // will measure the new width and restore the row just like thumbnail zoom.
+  useLayoutEffect(() => settingsStore.subscribe((next, prev) => {
+    if (next.libraryNavigationCollapsed === prev.libraryNavigationCollapsed &&
+        next.libraryInfoCollapsed === prev.libraryInfoCollapsed) return;
+    const grid = gridRef.current;
+    if (!grid) return;
+    const rect = grid.getBoundingClientRect();
+    const active = libraryStore.getState().anchor;
+    const cells = [...grid.querySelectorAll<HTMLElement>('.library-cell')];
+    const visible = cells.filter((cell) => {
+      const box = cell.getBoundingClientRect();
+      return box.bottom > rect.top && box.top < rect.bottom;
+    });
+    const target = visible.find((cell) => cell.dataset.path === active)
+      ?? visible.find((cell) => cell.getBoundingClientRect().top >= rect.top)
+      ?? visible[0];
+    if (target) {
+      gridAnchor.current = { index: Number(target.dataset.index),
+        offset: target.getBoundingClientRect().top - rect.top, fraction: 0 };
+    }
+  }), []);
+
   // Record a point in the photograph's row, not a percentage of the entire
   // scroll range. The number of rows changes whenever the grid reflows.
   const resizeGrid = useCallback((size: number, wheel?: WheelEvent) => {
@@ -577,7 +602,7 @@ export function LibraryView({ positionRef }: { positionRef: RefObject<LibraryPos
     });
     if (target) {
       const box = target.getBoundingClientRect();
-      zoomAnchor.current = { index: Number(target.dataset.index), offset: y - rect.top,
+      gridAnchor.current = { index: Number(target.dataset.index), offset: y - rect.top,
         fraction: Math.max(0, Math.min(1, (y - box.top) / box.height)) };
     }
     settingsStore.getState().set('libraryThumbSize', size);
@@ -674,8 +699,8 @@ export function LibraryView({ positionRef }: { positionRef: RefObject<LibraryPos
     if (!h) return;
     const saved = positionRef.current;
     positionRef.current = null;
-    let anchor = zoomAnchor.current;
-    zoomAnchor.current = null;
+    let anchor = gridAnchor.current;
+    gridAnchor.current = null;
     if (saved) {
       const path = libraryStore.getState().anchor;
       const index = entries.findIndex((entry) => entry.path === path);
@@ -969,7 +994,7 @@ export function LibraryView({ positionRef }: { positionRef: RefObject<LibraryPos
       </div>
       <PreviewBuildStatus queue={importPreviews} />
       <div className="library-body">
-        <aside className="library-side">
+        <aside id="library-navigation" hidden={navigationCollapsed} className="library-side">
           <button className={`library-side-row${!currentFolder && !currentCollection && !currentSmart ? ' is-active' : ''}`} onClick={showAllPhotographs} data-testid="library-all">
             {t('libraryView.allPhotographs')} <span>{total}</span>
           </button>

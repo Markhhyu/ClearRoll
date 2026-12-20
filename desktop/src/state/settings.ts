@@ -74,6 +74,8 @@ export interface Settings extends NewPhotoDefaults {
   renderHostBudgetGiB: number;
   /** Library grid thumbnail size in CSS pixels (before interface scale). */
   libraryThumbSize: number;
+  libraryNavigationCollapsed: boolean;
+  libraryInfoCollapsed: boolean;
   /** Whether the output histogram is expanded above the Parameters header. */
   histogramVisible: boolean;
   /** Draw the instant-print card around a Polaroid/Instax picture on the canvas. */
@@ -138,6 +140,8 @@ export const SETTINGS_DEFAULT: Settings = {
   renderGpuBudgetGiB: 4,
   renderHostBudgetGiB: 6,
   libraryThumbSize: 156,
+  libraryNavigationCollapsed: false,
+  libraryInfoCollapsed: false,
   histogramVisible: true,
   instantCardVisible: true,
   instantCaption: true,
