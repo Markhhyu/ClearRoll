@@ -58,13 +58,31 @@ export const patches = {
   ]],
 };
 
-export function transform(code, id) {
+// The light repeat observes the unchanged native pair. Track the fast-return
+// path when the previous full render still owns inFlight. Observe existing
+// promises, never await a new one or change their launch order.
+const detail = [
+  ['if (renderScheduler.inFlight) return;',null,
+    "window.__at?.(renderScheduler.inFlight?'queued':'admit',renderScheduler.current); if (renderScheduler.inFlight) return;"],
+  ['const keysReady = Promise.all([keyTask,',null,
+    "let atCamera; const keysReady = Promise.all([keyTask,"],
+  ["? displayCacheKey(cameraDescriptor(s.selection)) : null]);",null,
+    `? (atCamera=displayCacheKey(cameraDescriptor(s.selection))) : null]);
+     if(tier==='full' && window.__at) {
+       const observe = window.__at;
+       keyTask.then(k=>observe(k?'printKey':'invalidKey',gen));
+       atCamera?.then(k=>observe(k?'cameraKey':'invalidKey',gen));
+     }`],
+];
+
+export function transform(code, id, lean=false) {
   for (const [name,[pin,edits]] of Object.entries(patches)) {
     if (!id.endsWith('/src/'+name)) continue;
     code=code.replaceAll('\r\n','\n');
     const hash=createHash('sha1').update('blob '+Buffer.byteLength(code)+'\0').update(code).digest('hex');
     if(hash!==pin) throw new Error('attribution drift '+name);
-    for(const [anchor,label,args='0',before] of edits) {
+    const rules=lean && name==='state/sessionRuntime.ts' ? [...edits,...detail] : edits;
+    for(const [anchor,label,args='0',before] of rules) {
       if(code.split(anchor).length!==2) throw new Error('anchor '+name+' '+anchor);
       const mark="window.__at?.('"+label+"',"+args+");\n";
       code=code.replace(anchor, label===null ? args : before ? mark+anchor : anchor+'\n'+mark);

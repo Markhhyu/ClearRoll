@@ -170,8 +170,10 @@ def drive(opts, tmp, source, sample, history, arms, reps, calibrate, exports):
     settings = {"arms": pairs, "reps": reps, "calibrate": calibrate, "exports": exports}
     probe = getattr(opts, "attribution", None)
     if probe:
+        probe.device = opts.timed
         probe.begin(folder, env)
         settings["attribution"] = True
+        settings["lean"] = getattr(opts, "lean", False)
     config.write_text(
         json.dumps(desk.read(config) | {"overlap": settings, "labels": initial + ["step", *exports]})
     )
@@ -191,9 +193,7 @@ def drive(opts, tmp, source, sample, history, arms, reps, calibrate, exports):
 
         for label in initial:
             advance(label)
-            log, metrics = calibration(
-                folder, label, opts.profile, history, sample, opts.synthetic, refs
-            )
+            log, metrics = calibration(folder, label, opts.profile, history, sample, opts.synthetic, refs)
             desk.emit(setup=label, metrics=metrics)
         if opts.timed:
             if probe:
@@ -209,13 +209,13 @@ def drive(opts, tmp, source, sample, history, arms, reps, calibrate, exports):
                 times = [r["us"] for r in events]
                 if getattr(opts, "strict", False):
                     check(all(t is not None for t in times), "stale")
-                if probe:
+                if probe and opts.timed:
                     probe.flush()
                 if opts.timed:
                     prior_aux = history["aux"]
                     gpu = ticks(folder, history, events, 80000 if not reps else 400000)
                     if probe:
-                        check(history["aux"]-prior_aux<=2, "auxiliary dispatches")
+                        check(history["aux"] - prior_aux <= 2, "auxiliary dispatches")
                     full_queries.append(gpu[1])
                     check(all(t is None or g <= t for g, t in zip(gpu, times)), "query window")
                     if not reps:
@@ -227,7 +227,8 @@ def drive(opts, tmp, source, sample, history, arms, reps, calibrate, exports):
                         size=[history["size", sample, i] for i in range(2)],
                         **({"device": history["device"]} if opts.timed else {}),
                     )
-                rows.append(times + (gpu if opts.timed else []) + (probe.bind(events, gpu) if probe else []))
+                device = gpu if opts.timed else []
+                rows.append(times + device + (probe.bind(events, device) if probe else []))
             desk.emit(
                 arm=arm,
                 warm=rows[:3],
@@ -272,9 +273,7 @@ def capture(opts, schedule=None):
     check(root.is_absolute() and not root.drive.startswith("\\\\"), "local root")
     root = root.resolve(strict=True)
     check(
-        root.is_dir()
-        and not opts.scratch.is_relative_to(root)
-        and not root.is_relative_to(opts.scratch),
+        root.is_dir() and not opts.scratch.is_relative_to(root) and not root.is_relative_to(opts.scratch),
         "separation",
     )
 
@@ -292,19 +291,24 @@ def capture(opts, schedule=None):
     history = {}
     try:
         modes = {"pilot": ["pilot"], "main": ["plain", "ticks"], "integration": ["pilot", "plain"]}
-        batches = schedule if schedule is not None else (
-            (m, b) for m in modes[opts.mode]
-            for b in range(4 if opts.mode == "integration" else plan.BATCHES.get(m, 4))
+        batches = (
+            schedule
+            if schedule is not None
+            else (
+                (m, b)
+                for m in modes[opts.mode]
+                for b in range(4 if opts.mode == "integration" else plan.BATCHES.get(m, 4))
+            )
         )
         for mode, batch in batches:
             with contextlib.ExitStack() as stack:
                 sample = batch % 4
                 desk.emit(mode=mode, batch=batch, sample=sample, admission=resources())
-                opts.timed = mode != "plain"
+                opts.timed = mode in ("pilot", "ticks")
                 opts.host = opts.timed_host if opts.timed else opts.plain
                 if schedule is not None:
                     opts.exe = opts.apps[int(opts.timed)]
-                    opts.attribution = stack.enter_context(opts.factory()) if opts.timed else None
+                    opts.attribution = stack.enter_context(opts.factory()) if mode != "plain" else None
                 arms = plan.order(batch)
                 exports = []
                 if mode == "pilot":
@@ -315,7 +319,9 @@ def capture(opts, schedule=None):
                     )
                     exports = ["D128", "O128"]
                 if schedule is not None:
-                    arms = [a for a in arms if a in ("S1", "D128", "O128") or mode == "pilot" and a[0] != "L"]
+                    arms = [
+                        a for a in arms if a in ("S1", "D128", "O128") or mode == "pilot" and a[0] != "L"
+                    ]
                 with tempfile.TemporaryDirectory(dir=opts.scratch) as name:
                     tmp = Path(name)
                     source = tmp / "input.arw"

@@ -3,6 +3,7 @@
 from collections import Counter
 
 import attribution as m
+import attribution_lean as lean
 import attribution_probe as probe
 import attribution_summary as summary
 import overlap as plan
@@ -125,6 +126,25 @@ def test_unknown_field():
         )
 
 
+def test_cold_setup_needs_a_presentation():
+    row = {
+        "setup": "B0",
+        "metrics": {
+            "version": 1,
+            "draws": 1,
+            "renders": 2,
+            "stale": 1,
+            "hit": False,
+            "inference": 0,
+            "cache": 0,
+        },
+    }
+    summary.setup(row, "B0")
+    row["metrics"]["stale"] = 2
+    with pytest.raises(Reject):
+        summary.setup(row, "B0")
+
+
 def test_signed_residual():
     r = fixture()
     r[8][2][8] = 5250
@@ -174,3 +194,80 @@ def test_truncated_signed_and_rollback():
     assert not summary.rollback([[1, 0, 1, 0], [2, 0, 0, 0], [3, 0, 1, 0]])
     with pytest.raises(Reject):
         summary.rollback([[2, 0, 0, 0]])
+
+
+def light_fixture():
+    z = fixture()
+    z[2:4] = [None, None]
+    z[5] = 5
+    for i in range(2):
+        tag, js = z[8 + i][:2]
+        z[8 + i] = [tag, js, [3100, 400, 100, 700, 600, 400], 5, i + 1]
+    z[10] = [4, 600, 690, 3, 680, 650, 670, 409290, 409230, 416000, 417000, 1]
+    return z
+
+
+def test_light_slots():
+    r = light_fixture()
+    a, b = lean.decompose(r, 1)
+    assert sum(a.values()) == r[0] and sum(b.values()) == r[1]
+    assert a["inFlight"] == 90 and a["live.hostRest"] == 1000
+    assert b["full.commandRoundTrip"] == 1900
+    assert lean.diagnostics(r)["printLast"] == 1
+    assert not any(k in b for k in ["liveCanvas", "full.host.parse", "liveGpu"])
+    r[10][:7] = [0, 0, 610, 0, 0, 0, 0]
+    assert lean.decompose(r, 1)[0]["inFlight"] == 0
+    assert list(lean.schedule()) == [("lean" if mode == "ticks" else mode, b) for mode, b in m.schedule()]
+    with pytest.raises(Reject, match="truncated"):
+        summary.parse([], False, lean)
+
+
+@pytest.mark.parametrize(
+    ("where", "value"),
+    [
+        ((4,), 2),
+        ((5,), 7),
+        ((8, 0), 5),
+        ((8, 3), 3),
+        ((9, 4), 1),
+        ((9, 2, 0), 6000),
+        ((9, 2, 1), 4000),
+        ((9, 2, 2), 900),
+        ((9, 1, 3), 0),
+        ((7, 2), 10000),
+        ((10, 0), 3),
+        ((10, 3), 2),
+        ((10, 4), 700),
+        ((10, 6), 640),
+        ((10, 7), 0),
+        ((10, 8), "private"),
+        ((10, 9), 100),
+        ((10, 11), 3),
+        ((10, 10), 0),
+        ((9,), []),
+    ],
+)
+def test_light_reject(where, value):
+    r = light_fixture()
+    leaf = r
+    for k in where[:-1]:
+        leaf = leaf[k]
+    leaf[where[-1]] = value
+    with pytest.raises(Reject):
+        lean.decompose(r, 1)
+
+
+def test_repeat_rollback():
+    prior = ["first P50 level_ci D128"]
+    result = {
+        "hard_failures": ["full P50 perturb S1"],
+        "passed": False,
+        "fallback_action": "diagnostic_only",
+    }
+    with pytest.raises(Reject):
+        lean.apply_streak(result, ["first P95 tail_warn S1"])
+    assert lean.apply_streak(result, prior)["fallback_action"] == "ROLLBACK_REQUIRED"
+    result.update(hard_failures=["first residual S1"], fallback_action="diagnostic_only")
+    assert lean.apply_streak(result, prior)["fallback_action"] == "diagnostic_only"
+    result.update(hard_failures=["first P95 flip O128-D128"])
+    assert lean.apply_streak(result, prior)["perturbation_streak"] == 2

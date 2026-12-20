@@ -22,6 +22,7 @@ def setup(row, label):
     ref.public(v, "version draws renders stale hit inference cache" + extra[label])
     ref.nums([v[k] for k in ("version", "draws", "renders", "stale", "inference", "cache")], 6)
     check(v["hit"] is (label != "B0") and min(v["version"], v["draws"], v["renders"]) > 0, "startup")
+    check(v["stale"] < v["renders"], "no startup presentation")
     if label == "B0":
         check(v["inference"] == 0, "cold")
         return
@@ -61,23 +62,23 @@ def boundary(v, entry):
     ref.resource(v, entry)
 
 
-def parse(records, pilot=False):
+def parse(records, pilot=False, model=m):
     try:
-        return _parse(records, pilot)
+        return _parse(records, pilot, model)
     except StopIteration:
         check(False, "truncated run")
 
 
-def _parse(records, pilot):
+def _parse(records, pilot, model):
     it = iter(records)
     result = {"plain": [], "ticks": []}
-    for mode, b in m.schedule(pilot):
+    for mode, b in model.schedule(pilot):
         row = next(it)
         ref.public(row, "mode batch sample admission")
         check((row["mode"], row["batch"], row["sample"]) == (mode, b, b % 4), "batch")
         boundary(row["admission"], True)
         ramp = mode == "pilot"
-        timed = mode != "plain"
+        timed = mode in ("pilot", "ticks")
         for label in ("B0", "S0", "R0", "reset") if ramp else ("B0", "S0"):
             setup(next(it), label)
         arms = (
@@ -105,9 +106,23 @@ def _parse(records, pilot):
                 len(data["warm"]) == 3 and len(data["rows"]) == (0 if ramp else 2 if pilot else plan.REPS),
                 "count",
             )
-            for sample in data["warm"] + data["rows"]:
+            for index, sample in enumerate(data["warm"] + data["rows"]):
                 action += 1
-                if timed:
+                if model is not m and mode != "plain":
+                    model.decompose(sample, action)
+                    if index and sample[-1][0]:
+                        check(sample[-1][3] == gen, "previous action mismatch")
+                    check(sample[5] > gen and sample[8][0] > trace, "old light frame")
+                    gen, trace = sample[5], sample[9][0]
+                    if ramp:
+                        ref.nums(sample[2:4], 2)
+                        check(
+                            0 < min(sample[2:4]) <= max(sample[2:4]) < 80000 and sample[1] < 2000000,
+                            "light ramp",
+                        )
+                    else:
+                        check(sample[2:4] == [None, None], "unexpected device")
+                elif timed:
                     m.decompose(sample, action)
                     check(sample[5] > gen and sample[8][0] > trace and sample[8][2][0] > rpc, "old frame")
                     gen, trace, rpc = sample[5], sample[9][0], sample[9][2][0]
@@ -125,7 +140,7 @@ def _parse(records, pilot):
                 zones(export, 11862421)
             block[arm] = data["rows"] or data["warm"]
         check(next(it) == {"done": b}, "incomplete")
-        result["ticks" if timed else "plain"].append(block)
+        result["ticks" if timed or (mode == "lean" and not pilot) else "plain"].append(block)
     check(list(it) == [{"inventory": True}, {"empty": True}], "end")
     return result
 
@@ -183,35 +198,36 @@ def heating(values):
     return ref.median_us(values[:10]) > 0 and ref.drift(values)
 
 
-def anchors(rows, idx, tail):
+def anchors(rows, idx, tail, model=m):
     # Rank by the endpoint, not each stage. Keep the complete vector for ties too.
     ordered = sorted(rows, key=lambda row: row[idx])
     keep = ordered[18:19] if tail else ordered[9:11]
-    profiles = [m.decompose(r, r[4])[idx] for r in keep]
+    profiles = [model.decompose(r, r[4])[idx] for r in keep]
     vector = {k: Fraction(sum(v[k] for v in profiles), len(keep)) for k in profiles[0]}
     check(sum(vector.values()) == ref.quantile([r[idx] for r in rows], tail), "anchor closure")
     return vector
 
 
-def ledger(blocks, idx):
+def ledger(blocks, idx, model=m):
     # One vector per edit, then arithmetic means per batch. No marginal percentile stitching.
     vectors = [
-        {a: [m.decompose(r, r[4])[idx] for r in series] for a, series in block.items()} for block in blocks
+        {a: [model.decompose(r, r[4])[idx] for r in series] for a, series in block.items()}
+        for block in blocks
     ]
     names = list(vectors[0]["S1"][0])
     # Both transport boundaries are identifiable round-trip envelopes only.
-    gaps = [k for k in names if k.endswith(("renderGap", "rustOther"))]
+    gaps = [k for k in names if k.endswith(("renderGap", "rustOther", "hostRest"))]
     for batch in vectors:
         for rows in batch.values():
             for row in rows:
                 row["endpoint"] = sum(row.values())
                 row["unresolved"] = sum(row[k] for k in gaps)
                 row["transportBoundary"] = sum(
-                    row[k] for k in names if k.endswith(("bridgeGap", "pipeGap"))
+                    row[k] for k in names if k.endswith(("bridgeGap", "pipeGap", "commandRoundTrip"))
                 )
     result = {"levels": {}, "changes": {}, "flags": [], "anchors": {}, "contributors": {}}
     for tail in (False, True):
-        ranked = [{a: anchors(series, idx, tail) for a, series in block.items()} for block in blocks]
+        ranked = [{a: anchors(series, idx, tail, model) for a, series in block.items()} for block in blocks]
         target = result["anchors"]["P95" if tail else "P50"] = {}
         for a, b in PAIRS:
             order = [int(list(v).index(a) > list(v).index(b)) for v in ranked]
@@ -305,16 +321,16 @@ def verdict(results, stops):
     }
 
 
-def summary(blocks, stops=None):
+def summary(blocks, stops=None, model=m):
     results = {}
     for i, name in enumerate(("first", "full")):
         results[name] = {
             "P50": perturb(blocks, i, False),
             "P95": perturb(blocks, i, True),
-            "means": ledger(blocks["ticks"], i),
+            "means": ledger(blocks["ticks"], i, model),
         }
     for arm in m.ARMS:
-        diagnostics = [m.diagnostics(r) for b in blocks["ticks"] for r in b[arm]]
+        diagnostics = [model.diagnostics(r) for b in blocks["ticks"] for r in b[arm]]
         results[arm] = {}
         for k in diagnostics[0]:
             vals = [d[k] for d in diagnostics if d[k] is not None]

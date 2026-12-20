@@ -87,5 +87,19 @@ def report(data):
 
 
 if __name__ == "__main__":
-    for record in report(study.parse(study.ref.read_records(Path(sys.argv[1])))):
-        print(json.dumps(record, allow_nan=False))
+    data = study.parse(study.ref.read_records(Path(sys.argv[1])))
+    stops = json.loads(Path(sys.argv[2]).read_text(encoding="utf8"))
+    result = study.summary(data, stops)
+    for record in report(data):
+        print(
+            json.dumps(
+                dict(
+                    record,
+                    passed=result["passed"],
+                    status=result["fallback_action"],
+                    nonAdditive="arm" in record,
+                ),
+                allow_nan=False,
+            )
+        )
+    sys.exit(0 if result["passed"] else 2)

@@ -176,6 +176,7 @@ def main():
     for key in ("bench", "model", "scratch", "root-file"):
         parser.add_argument("--" + key, type=Path, required=True)
     parser.add_argument("mode", choices=("synthetic", "pilot", "main"))
+    parser.add_argument("--lean", action="store_true")
     opts = parser.parse_args()
     out = opts.bench.resolve(strict=True)
     opts.scratch = opts.scratch.resolve(strict=True)
@@ -189,6 +190,10 @@ def main():
     opts.strict = opts.gpu_local = True
     opts.paired = False
     opts.factory = collector
+    if opts.lean:
+        import attribution_lean as lean
+
+        opts.factory = lean.collector
     opts.apps = [out / "plain/clearroll.exe", out / "cargo/debug/clearroll.exe"]
     opts.plain, opts.timed_host = out / "stage", out / "tagged"
     opts.profile = freeze.sha(opts.plain / "engine/io/sRGB.icc")
@@ -204,20 +209,29 @@ def main():
             history = {}
             for mode in (False, True):
                 old.resources()
-                opts.timed = mode
-                opts.host = opts.timed_host if mode else opts.plain
-                opts.exe = opts.apps[int(mode)]
-                with tempfile.TemporaryDirectory(dir=opts.scratch) as name, collector() as obj:
+                opts.timed = mode and not opts.lean
+                opts.host = opts.timed_host if opts.timed else opts.plain
+                opts.exe = opts.apps[int(opts.timed)]
+                with tempfile.TemporaryDirectory(dir=opts.scratch) as name, opts.factory() as obj:
                     opts.attribution = obj if mode else None
                     tmp = Path(name)
                     source = tmp / "fixture.png"
                     desk.base.W, desk.base.H = 1440, 1200
                     source.write_bytes(desk.base.fixture())
                     old.drive(
-                        opts, tmp, source, 0, history, ["S1", "D4", "O4"], 2, True, ["O4"] if mode else []
+                        opts,
+                        tmp,
+                        source,
+                        0,
+                        history,
+                        ["S1", "D4", "O4"],
+                        2,
+                        True,
+                        ["O4"] if opts.timed else [],
                     )
         else:
-            old.capture(opts, model.schedule(opts.mode == "pilot"))
+            schedule = lean.schedule if opts.lean else model.schedule
+            old.capture(opts, schedule(opts.mode == "pilot"))
         check(pins == verify(out), "binary drift")
     finally:
         kernel.CloseHandle(ctypes.c_void_p(handle))

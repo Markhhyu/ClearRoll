@@ -85,7 +85,7 @@ const server=await createServer({root:desktop,logLevel:'silent',cacheDir:join(ro
   server:{host:'127.0.0.1',port:5173,strictPort:true,hmr:false,cors:false},
   plugins:[{name:'isolated-settings',enforce:'pre',transform(code,id){
     if (overlap?.attribution) {
-      const probe=attribution(code,id);
+      const probe=attribution(code,id,overlap.lean);
       if (probe!==undefined) return probe;
     }
     if (!overlap || !id.endsWith('/src/state/telemetry.ts')) return;
