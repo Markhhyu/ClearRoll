@@ -90,6 +90,7 @@ jobs:
           python3 -B replay.py
           python3 -B replay2.py
           python3 -B replay3.py
+          python3 -B budget_a.py
           python3 -B -c 'import ast, pathlib; [ast.parse(p.read_text(encoding="utf-8")) for p in pathlib.Path(".").glob("*.py")]'
       - name: Validate pinned runtime files and guards without model weights
         working-directory: scripts/inference-study

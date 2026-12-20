@@ -52,6 +52,8 @@
 
 **6.5F · CR-65F-FULL-80D7。** 从 #367 合入点 `ed9d5f2` 建立 `research/dml-fullexport-65f-80d7`，只回研究线。按[全幅计划](../../scripts/inference-study/isnet/vram/PLAN3.md)独立登记 full-01。Codex 独占采集、研究工具、[报告](ISNET-FULL.md)和交付，Antigravity 独立冻结反例并在同一会话复验。CI 只增加离线回放，禁止把模拟或准入观察计入实拍。
 
+同一分支在 `5311194` 继续[单臂预算普查](ISNET-A-BUDGET.md)。主控只读核对显存并验证合成文件，独立预登记受配额阻塞。封存 full-01，未降门槛，未启动 A 或配对。
+
 **6.5B · CR-65-RAW-REOPEN-80D7。** 从 `3b86105` 起步，基线快进至 `3921f3b`。Antigravity 完成首阶段验收预登记，DeepSeek 完成只读评估。后续由 Codex 直接接手[默认宿主功能回归](RAW-REOPEN.md#默认宿主功能回归)，扩充合成用例并独占本地实拍。未进行第二阶段独立复审。限研究 PR，不更改产品行为。
 
 **6.5F · CR-65F-AI-FALLBACK-80D7。** 从 #362 合入点 `ec1158d` 建立三个独立工作树。Antigravity 先冻结[合成反例](../../scripts/inference-study/isnet/fallback/oracle/PREREGISTRATION.md)再独立复验，DeepSeek 负责主体结果、缓存事务及故障测试和返修。Codex 负责协议、桌面、跨端测试、独占离线实拍、CI 和研究 PR。保留模型、推理顺序和默认释放，不进入 C 或 7A。
