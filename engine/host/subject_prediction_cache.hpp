@@ -262,6 +262,7 @@ inline bool known_cache_kind(const std::string& cache) {
 
 inline bool origin_fields_valid(const SubjectOutcome& origin) {
     if (origin.source != "ai") return false;
+    if (origin.cpu_fallback || origin.reason != "none") return false;
     if (!known_cache_kind(origin.cache)) return false;
     if (!known_model_kind(origin.model)) return false;
     if (!known_provider(origin.provider)) return false;
@@ -269,6 +270,8 @@ inline bool origin_fields_valid(const SubjectOutcome& origin) {
     if (!safe_token(origin.reason, field_reason)) return false;
     if (origin.requested_device < -1 || origin.requested_device > 15) return false;
     if (origin.provider == "CPU") {
+        if (origin.device != -1) return false;
+    } else if (origin.provider == "OpenVINO") {
         if (origin.device != -1) return false;
     } else if (origin.device < 0 || origin.device > 15) {
         return false;

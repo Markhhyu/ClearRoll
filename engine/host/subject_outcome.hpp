@@ -141,7 +141,7 @@ inline SubjectRequest::~SubjectRequest() {
 inline void SubjectRequest::commit() {
     if (committed_) return;
     committed_ = true;
-    const bool allow_caches = has_outcome_ && outcome_.source == "ai";
+    const bool allow_caches = has_outcome_ && outcome_.source == "ai" && !outcome_.cpu_fallback;
     const bool allow_prediction = allow_caches && outcome_.inferred;
     const uint64_t gen = subject_detail::current_generation();
     std::vector<subject_detail::PendingWrite> pending = std::move(staged_);
@@ -250,13 +250,6 @@ inline std::shared_ptr<void> find_staged(const std::string& kind, const std::str
             return item.payload;
     }
     return {};
-}
-
-inline void discard_staged(const std::string& kind, const std::string& key = {}) {
-    std::vector<PendingWrite>& list = pending_writes();
-    list.erase(std::remove_if(list.begin(), list.end(), [&](const PendingWrite& item) {
-        return item.kind == kind && (key.empty() || item.key == key);
-    }), list.end());
 }
 
 inline void discard_staged_since(uint64_t mark, const std::string& kind) {

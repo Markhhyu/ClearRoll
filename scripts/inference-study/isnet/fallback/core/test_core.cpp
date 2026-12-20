@@ -13,6 +13,7 @@
 #include "subject_prediction_cache.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -21,6 +22,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -143,28 +145,42 @@ void test_prediction_cache(const fs::path& root) {
               parsed.requested_device == 1 && parsed.device == 1 && parsed.inferred,
           "v2 prediction hit preserves DirectML origin");
 
-    SubjectOutcome cpu = fresh_ai("CPU", -1);
-    cpu.model = "birefnet";
-    cpu.requested_ep = "dml";
-    cpu.requested_device = 2;
-    cpu.cpu_fallback = true;
-    cpu.reason = "provider_unavailable";
-    check(cache::store_with_origin(dir, id, grid, cpu), "store v2 prediction with CPU fallback origin");
+    SubjectOutcome explicit_cpu = fresh_ai("CPU", -1);
+    explicit_cpu.model = "birefnet";
+    explicit_cpu.requested_ep = "cpu";
+    explicit_cpu.requested_device = 0;
+    check(cache::store_with_origin(dir, id, grid, explicit_cpu),
+          "store v2 prediction with non-degraded explicit CPU origin");
     st = cache::LoadStatus::Miss;
     parsed = SubjectOutcome{};
     check(cache::load_with_origin(dir, id, 4, loaded, parsed, &st) && st == cache::LoadStatus::Hit &&
               loaded == grid && parsed.model == "birefnet" && parsed.provider == "CPU" &&
-              parsed.device == -1 && parsed.cpu_fallback &&
-              parsed.reason == "provider_unavailable" && parsed.requested_ep == "dml" &&
-              parsed.requested_device == 2 && parsed.inferred,
-          "v2 hit preserves CPU fallback origin and request fields");
+              parsed.device == -1 && !parsed.cpu_fallback && parsed.reason == "none" &&
+              parsed.requested_ep == "cpu" && parsed.requested_device == 0 && parsed.inferred,
+          "v2 hit preserves non-degraded explicit CPU origin");
 
     // No fallback/failure prediction may ever be written to disk.
     const std::string other_id = cache::key(model, 43, grid);
-    SubjectOutcome colour = cpu;
+    SubjectOutcome degraded = fresh_ai("CPU", -1);
+    degraded.model = "birefnet";
+    degraded.requested_ep = "dml";
+    degraded.requested_device = 2;
+    degraded.cpu_fallback = true;
+    degraded.reason = "provider_unavailable";
+    check(!cache::store_with_origin(dir, other_id, grid, degraded),
+          "reject degraded GPU-to-CPU fallback prediction");
+    SubjectOutcome degraded_run = degraded;
+    degraded_run.reason = "run_failed";
+    check(!cache::store_with_origin(dir, other_id, grid, degraded_run),
+          "reject degraded Run-retry CPU prediction");
+    SubjectOutcome stale_meta = degraded;
+    stale_meta.cpu_fallback = false;
+    check(!cache::store_with_origin(dir, other_id, grid, stale_meta),
+          "reject fallback reason metadata even without cpu_fallback flag");
+    SubjectOutcome colour = stale_meta;
     colour.source = "colour";
     check(!cache::store_with_origin(dir, other_id, grid, colour), "reject colour fallback disk entry");
-    SubjectOutcome ellipse = cpu;
+    SubjectOutcome ellipse = stale_meta;
     ellipse.source = "ellipse";
     ellipse.cache = "none";
     check(!cache::store_with_origin(dir, other_id, grid, ellipse), "reject ellipse fallback disk entry");
@@ -176,11 +192,29 @@ void test_prediction_cache(const fs::path& root) {
     bad_device.device = 16;
     check(!cache::store_with_origin(dir, other_id, grid, bad_device),
           "reject out-of-range GPU device in disk origin");
-    SubjectOutcome cpu_with_gpu_device = cpu;
+    SubjectOutcome cpu_with_gpu_device = explicit_cpu;
     cpu_with_gpu_device.device = 0;
     check(!cache::store_with_origin(dir, other_id, grid, cpu_with_gpu_device),
           "reject CPU origin with GPU device index");
     check(!fs::exists(dir / (other_id + ".crsp")), "no fallback cache file created");
+    {
+        // Simulate an older degraded v2 entry with valid checksums: it must
+        // miss as corrupt instead of being served with stale fallback origin.
+        const std::string old_id = cache::key(model, 44, grid);
+        std::array<char, cache::meta_header_bytes> header{};
+        cache::encode_meta_header(old_id, grid.size(), degraded, header);
+        cache::put_u64(header.data(), cache::off_payload_checksum, cache::checksum(old_id, grid));
+        cache::put_u64(header.data(), cache::off_header_checksum, cache::header_digest(header.data()));
+        std::ofstream file(dir / (old_id + ".crsp"), std::ios::binary | std::ios::trunc);
+        file.write(header.data(), header.size());
+        file.write(reinterpret_cast<const char*>(grid.data()),
+                   static_cast<std::streamsize>(grid.size() * sizeof(float)));
+        file.close();
+        st = cache::LoadStatus::Miss;
+        check(!cache::load_with_origin(dir, old_id, 4, loaded, parsed, &st) &&
+                  st == cache::LoadStatus::Corrupt,
+              "old degraded CPU fallback source metadata cannot be hit");
+    }
 
     // Same-length corruption and truncation must miss, never be served.
     const fs::path entry = dir / (id + ".crsp");
@@ -283,6 +317,40 @@ void test_request_transaction() {
         req.commit();
         check(pred == 1 && mask == 1,
               "fresh committed inference publishes prediction and mask");
+    }
+
+    {
+        SubjectRequest req;
+        SubjectOutcome degraded = fresh_ai("CPU", -1);
+        degraded.cpu_fallback = true;
+        degraded.reason = "provider_unavailable";
+        degraded.requested_ep = "auto";
+        degraded.requested_device = 0;
+        spkhost::subject_detail::record_observation(degraded);
+        check(req.outcome().source == "ai" && req.outcome().inferred &&
+                  req.outcome().cpu_fallback && req.outcome().reason == "provider_unavailable" &&
+                  req.outcome().provider == "CPU" && req.outcome().device == -1,
+              "GPU-to-CPU fallback remains a real inference with reason");
+        int pred = 0, mask = 0;
+        spkhost::subject_detail::stage_write("prediction", "p", nullptr, [&]() { ++pred; });
+        spkhost::subject_detail::stage_write("mask", "k", nullptr, [&]() { ++mask; });
+        req.commit();
+        check(pred == 0 && mask == 0,
+              "degraded GPU-to-CPU fallback never publishes mask or prediction cache");
+    }
+
+    {
+        SubjectRequest req;
+        SubjectOutcome explicit_cpu = fresh_ai("CPU", -1);
+        explicit_cpu.requested_ep = "cpu";
+        explicit_cpu.requested_device = 0;
+        spkhost::subject_detail::record_observation(explicit_cpu);
+        int pred = 0, mask = 0;
+        spkhost::subject_detail::stage_write("prediction", "p", nullptr, [&]() { ++pred; });
+        spkhost::subject_detail::stage_write("mask", "k", nullptr, [&]() { ++mask; });
+        req.commit();
+        check(pred == 1 && mask == 1 && !req.outcome().cpu_fallback,
+              "non-degraded explicit CPU keeps mask and prediction caching");
     }
 
     {
@@ -429,8 +497,7 @@ void require_no_cache_files(const fs::path& dir, const std::string& what) {
 void test_subject_mask_fallbacks(const fs::path& root) {
     using namespace spkhost;
     const fs::path cache_dir = root / "subjects-cache";
-    fs::remove_all(cache_dir);
-    fs::create_directories(cache_dir);
+    check(!fs::exists(cache_dir), "fresh test cache directory is unused");
     set_env("CLEARROLL_RETOUCH_CACHE_DIR", cache_dir.string());
     ai::AiRuntime::instance().configure_resources("");
     ai::AiRuntimeConfig cfg;
@@ -441,7 +508,7 @@ void test_subject_mask_fallbacks(const fs::path& root) {
     const uint32_t W = 96, H = 96;
     const std::vector<float> scene = make_scene(W, H);
     const fs::path missing_model = root / "missing-isnet.onnx";
-    fs::remove(missing_model);
+    check(!fs::exists(missing_model), "missing-model fixture path is unused");
     configure_subject_segmenter_model(missing_model.string());
 
     // PV2: missing model -> colour matte fallback, honestly reported, uncached.
@@ -576,7 +643,7 @@ void test_subject_mask_fallbacks(const fs::path& root) {
     // Same-path failure latch: explicit reconfigure retries after file fix.
     {
         const fs::path repairable = root / "repairable-isnet.onnx";
-        fs::remove(repairable);
+        check(!fs::exists(repairable), "repairable fixture path is unused");
         configure_subject_segmenter_model(repairable.string());
         SubjectOutcome first;
         std::vector<float> prob;
@@ -605,7 +672,7 @@ void test_subject_mask_fallbacks(const fs::path& root) {
                   "retry reports runtime/model failure rather than stuck old error");
             req.commit();
         }
-        fs::remove(repairable);
+        check(fs::exists(repairable), "repaired fixture remains in isolated work dir");
         require_no_cache_files(cache_dir, "failed same-path retries write no prediction cache");
     }
     set_env("CLEARROLL_RETOUCH_CACHE_DIR", "");
@@ -615,11 +682,39 @@ void test_subject_mask_fallbacks(const fs::path& root) {
 
 int main(int argc, char** argv) {
     try {
-        const fs::path root = argc > 1 ? fs::path(argv[1]) : fs::path(".local-core/fallback-core/tmp");
-        fs::create_directories(root);
-        test_prediction_cache(root);
+        if (argc < 2) {
+            std::cerr << "usage: core_selftest <fresh-empty-temp-root>\n";
+            return 2;
+        }
+        std::error_code ec;
+        const fs::path raw_root = fs::absolute(fs::path(argv[1]), ec);
+        if (ec) throw std::runtime_error("invalid test root path");
+        const auto root_status = fs::symlink_status(raw_root, ec);
+        if (ec || fs::is_symlink(root_status) || !fs::is_directory(root_status))
+            throw std::runtime_error("test root must be an existing real directory (no symlinks)");
+        if (!fs::is_empty(raw_root, ec) || ec)
+            throw std::runtime_error("test root must be empty (refuse reuse)");
+        const fs::path root = fs::canonical(raw_root, ec);
+        if (ec) throw std::runtime_error("cannot resolve test root");
+        // Exclusive directory creation; refuse to reuse any existing path.
+        fs::path work;
+        std::random_device rd;
+        for (int attempt = 0; attempt < 32 && work.empty(); ++attempt) {
+            char name[64]{};
+            std::snprintf(name, sizeof(name), "core-%08x%08x", unsigned(rd()), unsigned(rd()));
+            const fs::path candidate = root / name;
+            ec.clear();
+            if (!fs::create_directory(candidate, ec) || ec) continue;
+            const auto status = fs::symlink_status(candidate, ec);
+            const fs::path real = fs::canonical(candidate, ec);
+            if (!ec && !fs::is_symlink(status) && fs::is_directory(status) &&
+                real.parent_path() == root && real == candidate)
+                work = candidate;
+        }
+        if (work.empty()) throw std::runtime_error("could not create exclusive test directory");
+        test_prediction_cache(work);
         test_request_transaction();
-        test_subject_mask_fallbacks(root);
+        test_subject_mask_fallbacks(work);
         if (g_failures != 0) {
             std::cout << "core selftest: " << g_failures << "/" << g_checks << " checks failed\n";
             return 1;

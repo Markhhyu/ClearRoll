@@ -502,7 +502,7 @@ SubjectMask build_subject_mask_uncached(const float* rgb, uint32_t w, uint32_t h
                 call_obs = model_obs;
                 call_obs.cache = model_obs.cache;
                 call_obs.inferred = model_obs.inferred;
-                cacheable = true;
+                cacheable = !model_obs.cpu_fallback;
                 subject_detail::record_observation(call_obs);
                 return mask;
             }
@@ -975,7 +975,7 @@ SubjectMask build_subject_mask(const float* rgb, uint32_t w, uint32_t h,
     const uint64_t generation = subject_detail::current_generation();
     if (auto staged = subject_detail::find_staged("mask", key, generation)) {
         auto payload = std::static_pointer_cast<StagedMaskPayload>(staged);
-        if (payload) {
+        if (payload && !payload->origin.cpu_fallback && payload->origin.reason == "none") {
             SubjectOutcome obs = payload->origin;
             obs.cache = "mask";
             obs.inferred = false;
@@ -992,7 +992,9 @@ SubjectMask build_subject_mask(const float* rgb, uint32_t w, uint32_t h,
             std::lock_guard<std::mutex> lock(g_mask_cache_mutex);
             const auto found = g_mask_cache.find(key);
             if (found != g_mask_cache.end()) {
-                if (found->second.generation == generation) {
+                if (found->second.generation == generation &&
+                    !found->second.origin.cpu_fallback &&
+                    found->second.origin.reason == "none") {
                     hit_mask = found->second.mask;
                     hit_origin = found->second.origin;
                     hit = true;
@@ -1013,7 +1015,9 @@ SubjectMask build_subject_mask(const float* rgb, uint32_t w, uint32_t h,
     bool cacheable = false;
     SubjectMask mask = build_subject_mask_uncached(rgb, w, h, source, allow_source_matte, obs,
                                                    cacheable);
-    if (cacheable && obs.source == "ai" && !mask.sdf.empty()) {
+    const bool cache_allowed = cacheable && obs.source == "ai" && !obs.cpu_fallback &&
+                               !mask.sdf.empty();
+    if (cache_allowed) {
         try {
             auto payload = std::make_shared<StagedMaskPayload>();
             payload->mask = mask;
@@ -1030,7 +1034,7 @@ SubjectMask build_subject_mask(const float* rgb, uint32_t w, uint32_t h,
         } catch (const std::exception&) {
         }
     }
-    subject_detail::finish_legacy(cacheable && obs.source == "ai" && !mask.sdf.empty());
+    subject_detail::finish_legacy(cache_allowed);
     return mask;
 }
 

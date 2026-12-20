@@ -483,7 +483,7 @@ bool predict_subject_probability_impl(const float* linear_rgb, uint32_t width, u
     const auto ms = [](auto d) { return std::chrono::duration<double, std::milli>(d).count(); };
     std::fprintf(stderr, "clearroll-host info: subject provider=%s prepare_ms=%.1f inference_ms=%.1f release_ms=%.1f\n",
                  used_provider.c_str(), ms(ready - started), ms(inferred - ready), ms(Clock::now() - inferred));
-    if (!id.empty() && outcome.inferred && outcome.source == "ai") {
+    if (!id.empty() && outcome.inferred && outcome.source == "ai" && !outcome.cpu_fallback) {
         try {
             // Only a fresh Run writes a prediction entry, and only after the
             // request commits and the caller has validated the mask.

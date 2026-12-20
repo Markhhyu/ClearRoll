@@ -703,7 +703,7 @@ bool OrtSessionWrapper::open_impl(std::string& error) {
             fallback_reason_ = "none";
         }
     } else {
-        actual_device_ = device_id_;
+        actual_device_ = provider_ == "OpenVINO" ? -1 : device_id_;
         cpu_fallback_ = false;
         fallback_reason_ = "none";
     }

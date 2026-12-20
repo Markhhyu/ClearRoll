@@ -1,7 +1,7 @@
 // run_tests.mjs -- build and run the runtime-free C++ provenance selftest for
-// CR-65F-AI-FALLBACK-80D7.  Uses the existing g++ toolchain only; writes every
-// artifact under .local-core/fallback-core (or --out) and never touches user
-// data, installed models, network or system state.
+// CR-65F-AI-FALLBACK-80D7.  Uses the existing g++ toolchain only; creates a
+// fresh exclusive mkdtemp run directory under a verified in-repo base and
+// removes only that new directory.  Never reuses or deletes pre-existing paths.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -9,24 +9,90 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '../../../../..');
+const repoReal = fs.realpathSync(repo);
 const args = process.argv.slice(2);
-let outDir = path.join(repo, '.local-core', 'fallback-core');
+let outArg = null;
 let keep = false;
 for (let i = 0; i < args.length; i += 1) {
-  if (args[i] === '--out' && args[i + 1]) outDir = path.resolve(args[i + 1]);
-  else if (args[i] === '--keep') keep = true;
-  else {
-    console.error(`usage: node ${path.relative(repo, fileURLToPath(import.meta.url))} [--out DIR] [--keep]`);
+  if (args[i] === '--out' && args[i + 1] && i + 1 < args.length) {
+    outArg = args[++i];
+  } else if (args[i] === '--keep') {
+    keep = true;
+  } else {
+    console.error(`usage: node ${path.relative(repo, fileURLToPath(import.meta.url))} [--out EXISTING_IN_REPO_DIR] [--keep]`);
     process.exit(2);
   }
 }
-if (outDir === repo || !outDir.startsWith(repo + path.sep)) {
-  console.error('--out must stay inside this repository tree');
+
+function inside(parent, child) {
+  const rel = path.relative(parent, child);
+  return rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+
+let base;
+if (outArg !== null) {
+  base = path.resolve(outArg);
+  let st;
+  try {
+    st = fs.lstatSync(base);
+  } catch {
+    console.error('--out must name an existing real directory inside this repository tree');
+    process.exit(2);
+  }
+  if (st.isSymbolicLink() || !st.isDirectory()) {
+    console.error('--out must be a real directory, not a symlink or file');
+    process.exit(2);
+  }
+} else {
+  base = path.join(repoReal, '.local-core');
+  try {
+    const st = fs.lstatSync(base);
+    if (st.isSymbolicLink() || !st.isDirectory()) {
+      console.error('refusing .local-core: expected a real directory');
+      process.exit(2);
+    }
+  } catch (err) {
+    if (err?.code !== 'ENOENT') throw err;
+    fs.mkdirSync(base, { mode: 0o700 });
+  }
+}
+const baseReal = fs.realpathSync(base);
+if (!inside(repoReal, baseReal)) {
+  console.error('--out must resolve inside this repository tree (not the repo root itself)');
   process.exit(2);
 }
-fs.mkdirSync(outDir, { recursive: true });
-const exe = path.join(outDir, process.platform === 'win32' ? 'core_selftest.exe' : 'core_selftest');
-const tmp = path.join(outDir, 'tmp');
+const baseStat = fs.lstatSync(baseReal);
+if (baseStat.isSymbolicLink() || !baseStat.isDirectory()) {
+  console.error('output base is not a real directory');
+  process.exit(2);
+}
+
+// Exclusive new directory; never reuse or delete anything pre-existing.
+const runDir = fs.mkdtempSync(path.join(baseReal, 'fallback-core-'));
+const runStat = fs.lstatSync(runDir);
+if (runStat.isSymbolicLink() || !runStat.isDirectory() ||
+    fs.realpathSync(runDir) !== runDir || path.dirname(runDir) !== baseReal) {
+  console.error('created run directory failed isolation checks');
+  process.exit(2);
+}
+if (!keep) {
+  process.on('exit', () => {
+    try {
+      const st = fs.lstatSync(runDir);
+      if (st.isSymbolicLink() || !st.isDirectory()) return;
+      if (path.dirname(runDir) !== baseReal) return;
+      if (!path.basename(runDir).startsWith('fallback-core-')) return;
+      if (fs.realpathSync(runDir) !== runDir) return;
+      fs.rmSync(runDir, { recursive: true, force: false });
+    } catch {
+      // Cleanup only ever touches this newly created directory.
+    }
+  });
+}
+
+const exe = path.join(runDir, process.platform === 'win32' ? 'core_selftest.exe' : 'core_selftest');
+const tmp = path.join(runDir, 'tmp');
+fs.mkdirSync(tmp);
 
 const includes = [
   'engine/host',
@@ -79,12 +145,9 @@ if (compile.status !== 0) {
   process.exit(compile.status ?? 1);
 }
 
-fs.rmSync(tmp, { recursive: true, force: true });
-fs.mkdirSync(tmp, { recursive: true });
 const run = spawnSync(exe, [tmp], { cwd: repo, encoding: 'utf8', timeout: 60_000, maxBuffer: 4 * 1024 * 1024 });
 if (run.stdout) process.stdout.write(run.stdout);
 if (run.stderr) process.stderr.write(run.stderr);
-if (!keep) fs.rmSync(tmp, { recursive: true, force: true });
 if (run.error) {
   console.error(`selftest failed to launch: ${run.error.message}`);
   process.exit(1);
