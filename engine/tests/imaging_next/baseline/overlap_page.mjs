@@ -13,6 +13,8 @@ export async function measure({overlap,root,route,send,save,state,logs,delay,geo
     typeof v==='object' && v!==null ? match(a[k],v) : a[k]===v);
   const digest=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)));
   const seen=new Set();
+  const fixed=overlap.lean ? Array.from({length:128},()=>new Array(5)) : null;
+  let action=0;
   async function edit(arm, strokes, iteration) {
     const exposure=iteration%2===0 ? -.75 : -1;
     const load=iteration===-1;
@@ -20,7 +22,15 @@ export async function measure({overlap,root,route,send,save,state,logs,delay,geo
     const prev=state();
     route.reset();
     const since=route.mark();
+    const stamps=[];
+    let count=0;
+    const observe=fixed && ((key,gen,tier,trace)=>{
+      const slot=fixed[count++];
+      if(!slot) throw new Error('slot overflow');
+      slot[0]=performance.now();slot[1]=key;slot[2]=gen;slot[3]=tier;slot[4]=trace;
+    });
     const start=performance.now();
+    if(overlap.attribution) window.__at=observe || ((...args)=>stamps.push([performance.now(),...args]));
     assert(bridge.updateLocalMask(id,patch),'update');
     let after;
     for (;;) {
@@ -52,7 +62,14 @@ export async function measure({overlap,root,route,send,save,state,logs,delay,geo
     }
     if (load) await send('step.rgba',frame.data);
     const observed=await logs();
-    await save('step',{arm,iteration,prev,after,records,observed,layer:load?layer():null,erase});
+    const measured=overlap.attribution ? {action:++action,
+      stamps:(fixed?fixed.slice(0,count):stamps).map(([t,...args])=>[Math.round((t-start)*1000),...args])} : {};
+    if(fixed) measured.host=events.map(e=>{
+      const s=e.engine_stages_ms;
+      return [e.engine_ms,s.local_mask,s.local_grade,s.view,s.pack,s.readback].map(x=>Math.round(x*1000));
+    });
+    if(overlap.attribution) delete window.__at;
+    await save('step',{arm,iteration,prev,after,records,observed,layer:load?layer():null,erase,...measured});
     await send('check',{label:'step'});
   }
 
