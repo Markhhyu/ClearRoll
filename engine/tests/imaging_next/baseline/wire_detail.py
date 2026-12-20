@@ -39,6 +39,7 @@ def details(pairs):
             ]
             info["min_response"] = [min(d["zones"][i] for d in data) for i in range(2)]
             info["stale"] = [sum(d["stale"][i] for d in data) for i in range(3)]
+            info["total_us"] = [sum(t[i] for d in data for t in d["warm"] + d["rows"]) for i in range(2)]
             report[arm][mode] = info
     report["startup"] = {
         m: {label: sum(p[m][label]["stale"] for p in pairs) for label in ("B0", "S0")} for m in "AB"
@@ -50,6 +51,9 @@ def details(pairs):
                 [median(d[i][j] for d in diagnostic) / 1000 for j in range(2)] for i in range(6)
             ],
             "retries": sum(p["A"]["O128"]["receipts"][2]["delta"][4] for p in pairs),
+            "miss_requests_bytes": [
+                sum(p["A"]["O128"]["receipts"][2]["wire"][0][i] for p in pairs) for i in (0, 2)
+            ],
             "max_export_gate_us": max(
                 s[3]
                 for p in pairs

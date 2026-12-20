@@ -81,6 +81,7 @@ def test_schedule_and_statistics():
     assert volume["B"]["steady"] == [640, 640 * 2300, 640 * 2300]
     assert volume["B"]["counts"] == [16, 720, 0, 15, 0]  # O128 leads one B process.
     assert volume["B"]["cold_p95"] == [80, 580]
+    assert volume["B"]["total_us"] == [368 * 80000, 368 * 580000]
 
 
 @pytest.mark.parametrize(
@@ -199,7 +200,7 @@ def test_live_fit(sample, synthetic, sizes):
 def test_stopped_attempts():
     here = Path(__file__).parent
     index = json.loads((here / "wire_stops.json").read_text(encoding="utf8"))
-    summary.stops(index, 4)
+    summary.stops(index, 5)
     assert sorted(p.name for p in here.glob("wire_stop*.jsonl")) == [
         f"wire_stop{i:02d}.jsonl" for i, *_ in index
     ]
@@ -207,6 +208,14 @@ def test_stopped_attempts():
         records = summary.ref.read_records(here / f"wire_stop{i:02d}.jsonl")
         assert sum("done" in row for row in records) == completed
         assert records[-2] == {"empty": True}
+        if i == 5:
+            assert (phase, reason, completed) == (1, 2, 4)
+            it = iter(records)
+            with pytest.raises(Reject, match="^export safety$"):
+                summary.parse(it, "pilot")
+            assert list(it) == [{"inventory": True}, {"empty": True}, {"stop": "export safety"}]
+            assert records[-4]["arm"] == "O128" and records[-4]["warm"][0][3] == 29528
+            continue
         assert completed == 0
         if i == 4:
             assert (phase, reason) == (1, 1) and records[-1] == {"stop": "Fit"}
@@ -225,3 +234,29 @@ def test_stopped_attempts():
             times = last["warm"] + last["rows"] + last["roundtrip"]
             assert max(row[3] for row in times) == {2: 25746, 3: 26036}[i]
             assert not any(row.get("export") == "O128" for row in records)
+
+
+def test_published_batches():
+    here = Path(__file__).parent
+    for phase, count in (("synthetic", 1), ("pilot", 4), ("main", 16)):
+        records = summary.ref.read_records(here / f"wire_{phase}.jsonl")
+        pairs = summary.parse(records, phase)
+        assert len(pairs) == count
+        if phase == "pilot":
+            diag = wire_detail.details(pairs)["diagnostic"]
+            assert diag["retries"] == 4 and diag["miss_requests_bytes"] == [8, 643960]
+            assert diag["max_export_gate_us"] == 23277
+    assert sum(r.get("matched", 0) for r in records) == 2272
+    result = summary.aggregate(pairs)
+    assert result["decision"] == {
+        "endpoints": ["uncertain", "uncertain"],
+        "issues": ["full/S1/simple"],
+        "warnings": [],
+        "material_gain": False,
+    }
+    for tier, expected in (("first", [-17.475, -56.25, -9.65]), ("full", [-31.1, -57.2, -16.3])):
+        main = result["timing"][tier]["O128"]["p50"]
+        assert main["ms"][:3] == expected and main["order_gap"]
+    volume = wire_detail.details(pairs)["O128"]
+    assert volume["A"]["steady"] == [640, 101985726, 101985726]
+    assert volume["B"]["steady"] == [640, 1064730, 1064730]
