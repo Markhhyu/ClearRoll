@@ -1,0 +1,171 @@
+name: Vulkan research
+
+on:
+  pull_request:
+    branches: [research/imaging-next]
+    paths:
+      - 'scripts/vulkan-study/**'
+      - 'CMakeLists.txt'
+      - 'engine/CMakeLists.txt'
+      - 'engine/cmake/**'
+      - 'engine/host/**'
+      - 'engine/src/io/**'
+      - 'engine/src/gpu/**'
+      - 'engine/src/pipeline/**'
+      - 'engine/third_party/libraw-arw6/**'
+      - 'engine/tests/raw*'
+      - 'engine/tests/host_smoke.py'
+      - 'engine/tools/imaging_next/raw_replay.py'
+      - 'engine/tools/imaging_next/freeze.py'
+      - '.github/workflows/cpp-sanitizers.yml'
+      - 'scripts/imaging-next/native.py'
+      - 'scripts/imaging-next/headers.sh'
+      - 'scripts/imaging-next/CMakeLists.txt'
+      - 'engine/tests/imaging_next/baseline/**'
+      - 'engine/tools/imaging_next/cross_device.py'
+      - '.github/workflows/imaging-vulkan.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  reopen-linux:
+    uses: ./.github/workflows/cpp-sanitizers.yml
+    with:
+      raw_reopen: true
+
+  reopen-windows:
+    name: RAW decoder (Windows x64 MSVC ASan)
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.15.3'
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Offline failure cases and isolated decoder tests
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -B scripts/vulkan-study/test_reopen.py -v
+          $deps = Join-Path $env:RUNNER_TEMP 'raw-deps'
+          ./engine/setup-libraw.ps1 -DependencyDirectory $deps
+          git clone --quiet --depth 1 --branch v1.4.371 https://github.com/KhronosGroup/Vulkan-Headers.git "$deps/Vulkan-Headers"
+          if ((git -C "$deps/Vulkan-Headers" rev-parse HEAD) -ne '27673755cc88467e5d201001df7152475275a97f') { throw 'Vulkan headers drift' }
+          $zip = "$deps/glslang.zip"
+          Invoke-WebRequest 'https://github.com/KhronosGroup/glslang/releases/download/16.7.0/glslang-16.7.0-windows-x86_64-release.zip' -OutFile $zip
+          if ((Get-FileHash $zip).Hash -ne '33ac52645145fe2f31f4d7bd451d9b5b8843a38d43efb8945aab49cc9fe28ae1') { throw 'glslang drift' }
+          Expand-Archive $zip "$deps/glslang-16.7.0"
+          ./scripts/vulkan-study/reopen_asan.ps1 -Build "$env:RUNNER_TEMP/raw-asan" -Deps $deps
+
+  probe:
+    name: Synchronization and precision (lavapipe)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      TOOLCHAIN: engine/tools/imaging_next/toolchain
+      UV_PYTHON_DOWNLOADS: never
+      UV_PYTHON: '3.15.3'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.15.3'
+      - name: Set up native tools and the pinned research environment
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build glslang-tools libvulkan1 mesa-vulkan-drivers vulkan-validationlayers
+          python -m pip install --only-binary=:all: --require-hashes -r "$TOOLCHAIN/uv-requirements.txt"
+          export UV_PROJECT_ENVIRONMENT="$RUNNER_TEMP/vulkan-python"
+          echo "UV_PROJECT_ENVIRONMENT=$UV_PROJECT_ENVIRONMENT" >> "$GITHUB_ENV"
+          uv sync --locked --no-build --project "$TOOLCHAIN"
+          bash scripts/imaging-next/headers.sh "$RUNNER_TEMP/headers"
+      - name: Check rejection cases and compile isolated kernels
+        run: |
+          source "$UV_PROJECT_ENVIRONMENT/bin/activate"
+          src=scripts/vulkan-study
+          ruff check --config "$TOOLCHAIN/pyproject.toml" "$src"
+          ruff format --check --config "$TOOLCHAIN/pyproject.toml" "$src"
+          python -B "$src/test_measure.py" -v
+          python -B "$src/test_raw_overlay.py" -v
+          python -B "$src/test_raw_study.py" -v
+          python -B "$src/test_reopen.py" -v
+          python -B -m unittest discover -s "$src" -p 'test_gpu_*.py' -v
+          python -B -m unittest discover -s "$src" -p 'test_dir_*.py' -v
+          cmake -S "$src" -B "$RUNNER_TEMP/probe" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DSTUDY_HEADERS="$RUNNER_TEMP/headers/include" \
+            "-DCMAKE_CXX_FLAGS=-Wall -Wextra -Wno-missing-field-initializers -Werror"
+          cmake --build "$RUNNER_TEMP/probe" --parallel 4
+          ctest --test-dir "$RUNNER_TEMP/probe" --no-tests=error --timeout 30 --output-on-failure
+      - name: Recheck C++20, the loss latch and both B1 reference APIs
+        run: |
+          source "$UV_PROJECT_ENVIRONMENT/bin/activate"
+          python -B -u scripts/vulkan-study/baseline.py --out "$RUNNER_TEMP/b1" \
+            --headers "$RUNNER_TEMP/headers/include" --glslang "$(command -v glslangValidator)"
+      - name: Audit output and record optional paths
+        shell: bash
+        env:
+          VK_INSTANCE_LAYERS: VK_LAYER_KHRONOS_validation
+          VK_LAYER_ENABLES: VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT
+        run: |
+          source "$UV_PROJECT_ENVIRONMENT/bin/activate"
+          python -B -u scripts/vulkan-study/measure.py --baseline "$RUNNER_TEMP/b1" \
+            --build "$RUNNER_TEMP/probe" --out "$RUNNER_TEMP/study" 2>&1 | tee "$RUNNER_TEMP/probe.log"
+          if grep -Ei 'validation error|sync-hazard|VUID-' "$RUNNER_TEMP/probe.log"; then exit 1; fi
+      - name: Verify isolated GPU timestamps on synthetic Vulkan work
+        shell: bash
+        env:
+          # Keep lavapipe inside its advertised SSBO range. The CPU-only
+          # over-limit experiment is unrelated to the timestamp workload.
+          SPEKTRAFILM_VULKAN_STRICT_LIMITS: '1'
+        run: |
+          source "$UV_PROJECT_ENVIRONMENT/bin/activate"
+          root="$RUNNER_TEMP/gpu-trace"
+          src=scripts/vulkan-study
+          mkdir -p "$root/src"
+          git archive HEAD engine assets scripts/imaging-next/CMakeLists.txt "$src/smoke" | tar -x -C "$root/src"
+          python -B "$src/gpu_nodes.py" --output "$root/overlay"
+          cp -r "$root/overlay/engine/." "$root/src/engine/"
+          cmake -S "$root/src/$src/smoke" -B "$root/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            "-DSPEKTRALAB_VULKAN_HEADERS=$RUNNER_TEMP/headers/include" \
+            "-DSPEKTRALAB_GLSLANG=$(command -v glslangValidator)" "-DPython3_EXECUTABLE=$(command -v python)"
+          cmake --build "$root/build" --target trace_smoke --parallel 4
+          VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation \
+            VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT \
+            python -B "$src/gpu_smoke.py" "$root/build"
+      - name: Check DIR candidate on synthetic FP32 buffers
+        shell: bash
+        env:
+          SPEKTRAFILM_VULKAN_STRICT_LIMITS: '1'
+        run: |
+          source "$UV_PROJECT_ENVIRONMENT/bin/activate"
+          root="$RUNNER_TEMP/gpu-trace"
+          src=scripts/vulkan-study
+          python -B "$src/dir_overlay.py" "$root/dir" trace --candidate
+          cp -r "$root/dir/engine/." "$root/src/engine/"
+          cmake -S "$root/src/$src/smoke" -B "$root/build" -DSTUDY_DIR=ON
+          cmake --build "$root/build" --target dir_smoke --parallel 4
+          VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation \
+            VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT \
+            python -B "$src/dir_smoke.py" "$root/build"
+          python -B "$src/dir_overlay.py" "$root/chart" chart --candidate
+          cp -r "$root/chart/engine/." "$root/src/engine/"
+          cmake --build "$root/build" --target dir_smoke --parallel 4
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: vulkan-study
+          path: |
+            ${{ runner.temp }}/b1/baseline.json
+            ${{ runner.temp }}/b1/baseline/tests.xml
+            ${{ runner.temp }}/b1/baseline/loss.xml
+            ${{ runner.temp }}/study/report.json
+          if-no-files-found: warn
+          retention-days: 14

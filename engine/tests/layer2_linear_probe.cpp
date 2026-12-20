@@ -33,6 +33,28 @@ int fail(const std::string& error) {
     return 1;
 }
 
+// This standalone test accepts already-packed data. Check the variable-length
+// records too, before the shader reads the count or advances to the next one.
+bool valid_plane(const float* shape, uint32_t kind, const std::vector<float>& masks) {
+    if (kind < 2) return true;
+    const uint64_t offset = std::bit_cast<uint32_t>(shape[2]);
+    const uint64_t width = std::bit_cast<uint32_t>(shape[3]);
+    const uint64_t height = std::bit_cast<uint32_t>(shape[4]);
+    uint64_t pos = offset + width * height;
+    if (kind > 3 || pos > masks.size()) return false;
+    if (kind == 3) return true;
+    const auto count = shape[5];
+    if (!(count >= 0 && count <= 128 && count == std::floor(count))) return false;
+    for (uint32_t i = 0; i < uint32_t(count); ++i) {
+        if (pos + 7 > masks.size()) return false;
+        const auto points = masks[pos];
+        if (!(points >= 1 && points <= 4096 && points == std::floor(points))) return false;
+        pos += 7 + 2 * uint32_t(points);
+        if (pos > masks.size()) return false;
+    }
+    return true;
+}
+
 }  // namespace
 
 int run_layer2_linear_probe(const std::string& shaders) {
@@ -62,23 +84,11 @@ int run_layer2_linear_probe(const std::string& shaders) {
     for (uint32_t i = 0; i < frame.layer_count; ++i) {
         const auto* layer = layers.data() + size_t(i) * 128;
         const uint32_t kind = std::bit_cast<uint32_t>(layer[0]);
-        const uint32_t offset = std::bit_cast<uint32_t>(layer[2]);
-        const uint32_t width = std::bit_cast<uint32_t>(layer[3]);
-        const uint32_t height = std::bit_cast<uint32_t>(layer[4]);
-        if (kind > 3 || (kind >= 2 && uint64_t(offset) + uint64_t(width) * height > frame.mask_count))
-            return fail("invalid local mask plane");
-        // Boolean components carry their own planes in the same 24-float
-        // record; validate them the same way (the operator is the high byte).
+        if (!valid_plane(layer, kind, masks)) return fail("invalid local mask plane");
         for (uint32_t c = 0; c < 4; ++c) {
             const auto* component = layer + 32 + size_t(c) * 24;
             const uint32_t code = std::bit_cast<uint32_t>(component[0]);
-            if ((code >> 8) == 0) continue;
-            const uint32_t component_kind = code & 0xFFu;
-            const uint64_t component_offset = std::bit_cast<uint32_t>(component[2]);
-            const uint64_t component_w = std::bit_cast<uint32_t>(component[3]);
-            const uint64_t component_h = std::bit_cast<uint32_t>(component[4]);
-            if (component_kind > 3 ||
-                (component_kind >= 2 && component_offset + component_w * component_h > frame.mask_count))
+            if ((code >> 8) && !valid_plane(component, code & 0xFFu, masks))
                 return fail("invalid local component plane");
         }
     }

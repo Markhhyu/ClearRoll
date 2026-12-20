@@ -1,0 +1,22 @@
+{
+  "plan_sha256": "c38c1321f7bc25423f42f0eae53da84519cdba767f319ce5975c2f024836b6e5",
+  "endpoint": "switch_to_correct_full_frame",
+  "runs": [
+    {"batch":1,"position":1,"run":"r11","scene":"synthetic-switches","device":"sim","build":"base","status":"ok","latency_us":[130970,129480,130000]},
+    {"batch":1,"position":2,"run":"r12","scene":"synthetic-switches","device":"sim","build":"trial","status":"ok","latency_us":[119270,117780,118300]},
+    {"batch":2,"position":1,"run":"r21","scene":"synthetic-switches","device":"sim","build":"trial","status":"ok","latency_us":[85570,84080,84600]},
+    {"batch":2,"position":2,"run":"r22","scene":"synthetic-switches","device":"sim","build":"base","status":"ok","latency_us":[90970,89480,90000]},
+    {"batch":3,"position":1,"run":"r31","scene":"synthetic-switches","device":"sim","build":"base","status":"ok","latency_us":[110970,109480,110000]},
+    {"batch":3,"position":2,"run":"r32","scene":"synthetic-switches","device":"sim","build":"trial","status":"ok","latency_us":[102170,100680,101200]},
+    {"batch":4,"position":1,"run":"r41","scene":"synthetic-switches","device":"sim","build":"trial","status":"ok","latency_us":[159070,157580,158100]},
+    {"batch":4,"position":2,"run":"r42","scene":"synthetic-switches","device":"sim","build":"base","status":"ok","latency_us":[170970,169480,170000]},
+    {"batch":5,"position":1,"run":"r51","scene":"synthetic-switches","device":"sim","build":"base","status":"ok","latency_us":[80970,79480,80000]},
+    {"batch":5,"position":2,"run":"r52","scene":"synthetic-switches","device":"sim","build":"trial","status":"ok","latency_us":[76170,74680,75200]},
+    {"batch":6,"position":1,"run":"r61","scene":"synthetic-switches","device":"sim","build":"trial","status":"ok","latency_us":[110170,108680,109200]},
+    {"batch":6,"position":2,"run":"r62","scene":"synthetic-switches","device":"sim","build":"base","status":"ok","latency_us":[120970,119480,120000]},
+    {"batch":7,"position":1,"run":"r71","scene":"synthetic-switches","device":"sim","build":"base","status":"ok","latency_us":[150970,149480,150000]},
+    {"batch":7,"position":2,"run":"r72","scene":"synthetic-switches","device":"sim","build":"trial","status":"ok","latency_us":[140470,138980,139500]},
+    {"batch":8,"position":1,"run":"r81","scene":"synthetic-switches","device":"sim","build":"trial","status":"ok","latency_us":[92970,91480,92000]},
+    {"batch":8,"position":2,"run":"r82","scene":"synthetic-switches","device":"sim","build":"base","status":"ok","latency_us":[100970,99480,100000]}
+  ]
+}

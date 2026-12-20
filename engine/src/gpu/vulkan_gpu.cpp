@@ -881,7 +881,7 @@ public:
         const auto start = diagnostic_start();
         if (!sync_dispatch_) {
             if (!begin_batch(error)) return {};
-            barrier_for(batch_cb_, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+            prepare_transfer_write(out.get());
             vkCmdFillBuffer(batch_cb_, out.get()->handle, 0, VkDeviceSize(bytes), 0);
             note_batch_write(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
             mark_queued(out.get());
@@ -1466,6 +1466,18 @@ private:
             vkCmdPipelineBarrier(batch_cb_, src_stages, stage, 0, 0, nullptr, count, barriers.data(), 0, nullptr);
     }
 
+    // Fills and staging copies both produce transfer writes. In the modern
+    // path the next dispatch consults the buffer's access history, not the
+    // last command in the batch. Record the destination even on first use.
+    void prepare_transfer_write(Buffer* destination) {
+        if (modern_) {
+            const BufferAccess use{destination, VK_ACCESS_TRANSFER_WRITE_BIT};
+            barriers_for({&use, 1}, VK_PIPELINE_STAGE_TRANSFER_BIT);
+        } else {
+            barrier_for(batch_cb_, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+        }
+    }
+
     void note_batch_write(VkPipelineStageFlags stage, VkAccessFlags access) {
         batch_has_work_ = true;
         batch_src_stage_ = stage;
@@ -1983,12 +1995,7 @@ private:
             std::memcpy(static_cast<unsigned char*>(upload_staging_.mapped) + offset, raw, bytes);
         }
         if (!begin_batch(error)) return {};
-        if (modern_) {
-            const BufferAccess use{out.get(), VK_ACCESS_TRANSFER_WRITE_BIT};
-            barriers_for({&use, 1}, VK_PIPELINE_STAGE_TRANSFER_BIT);
-        } else {
-            barrier_for(batch_cb_, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
-        }
+        prepare_transfer_write(out.get());
         VkBufferMemoryBarrier host{};
         host.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
         host.srcAccessMask = VK_ACCESS_HOST_WRITE_BIT;

@@ -335,6 +335,83 @@ void sizing_rules() {
 
 // --- 4. coverage -----------------------------------------------------------
 
+// A non-dyadic EV detects premature float conversion even below the brush
+// grid cap. A distant feathered contour detects a second interpolation above it.
+void refinement_locality() {
+    SubjectMask mask;
+    mask.w = 96;
+    mask.h = 64;
+    for (unsigned y = 0; y < mask.h; ++y)
+        for (unsigned x = 0; x < mask.w; ++x)
+            mask.sdf.push_back(float((x + 0.5 - mask.w * 0.61) / mask.h));
+    const auto original = mask.sdf;
+
+    for (auto [w, h] : {std::pair{769u, 513u}, {1536u, 1024u}, {683u, 1025u}}) {
+        LocalLayer base;
+        base.kind = 2;
+        base.exposure_ev = -1.3;
+        base.feather = 0.35;
+        const auto plain = raster({base}, mask, w, h);
+        auto empty = base;
+        empty.strokes.emplace_back();
+        require(raster({empty}, mask, w, h) == plain, "empty stroke changed the subject");
+
+        // The outer soft dab clips at the frame edge. The inner hard dab
+        // overwrites its centre. Inverting the subject reverses both actions.
+        for (bool invert : {false, true}) {
+            base.invert = invert;
+            const auto coverage = spkhost::mask_coverage(base, w, h, mask);
+            const auto before = raster({base}, mask, w, h);
+            spkhost::BrushStroke outer{{{0.04, 0.28}}, 0.08, 0.5, invert};
+            spkhost::BrushStroke inner{{{0.04, 0.28}}, 0.02, 0.0, !invert};
+            auto edited = base;
+            edited.strokes = {outer, inner};
+            const auto grid = raster({edited}, mask, w, h);
+            const auto preview = spkhost::mask_coverage(edited, w, h, mask);
+
+            LocalLayer composite;
+            composite.kind = 3;  // empty brush union subject
+            composite.exposure_ev = base.exposure_ev;
+            LocalComponent c;
+            c.kind = 2;
+            c.op = 1;
+            c.invert = invert;
+            c.feather = base.feather;
+            c.strokes = edited.strokes;
+            composite.components = {c};
+            require(raster({composite}, mask, w, h) == grid, "component refinement differs");
+            require(spkhost::mask_coverage(composite, w, h, mask) == preview, "component preview differs");
+
+            unsigned soft = 0, core = 0, ring = 0;
+            for (size_t i = 0; i < grid.size(); ++i) {
+                const double u = (i % w + 0.5) / w, v = (i / w + 0.5) / h;
+                const double t = std::clamp(0.5 + mask.sample(u, v) / (0.5 * base.feather), 0.0, 1.0);
+                const double s = t * t * (3 - 2 * t);
+                if (before[i] != float(base.exposure_ev * (invert ? 1 - s : s)))
+                    fail("unrefined subject no longer samples the original distance field");
+                const double d = std::hypot(u - 0.04, (v - 0.28) * h / w);
+                if (d >= outer.radius) {
+                    if (grid[i] != before[i] || preview[i] != coverage[i])
+                        fail("refinement changed a pixel outside the stroke");
+                } else {
+                    const double a = std::clamp((0.08 - d) / 0.04, 0.0, 1.0);
+                    const double b = std::clamp((0.02 - d) / 1e-4, 0.0, 1.0);
+                    const double hit = a * a * (3 - 2 * a) * (1 - b * b * (3 - 2 * b));
+                    const double expected = invert ? 1 - hit : hit;
+                    if (!(std::abs(grid[i] - base.exposure_ev * expected) < 1e-6) ||
+                        preview[i] != std::lround(255 * expected))
+                        fail("ordered dabs, feather or visible-space inversion changed");
+                    core += d < 0.019;
+                    ring += d > 0.021 && d < 0.04;
+                    soft += d > 0.04 && d < 0.08;
+                }
+            }
+            require(core && ring && soft, "missing stroke regions");
+        }
+    }
+    require(mask.sdf == original, "subject distance field mutated");
+}
+
 void coverage_math() {
     const SubjectMask subject = make_subject();
     const uint32_t w = 96, h = 64;
@@ -402,7 +479,7 @@ void coverage_math() {
     grid = raster({subject_layer}, subject, w, h);
     cross_check_layer(subject_layer, subject, w, h);
 
-    // Subject refinement strokes are baked into the same <=1024 weight grid.
+    // Subject refinement uses the same target coordinates as the preview.
     LocalLayer refined = subject_layer;
     refined.strokes = {erase};
     grid = raster({refined}, subject, w, h);
@@ -571,18 +648,28 @@ void cache_plan() {
     require(plan.upload, "second matte identity did not upload");
 
     // An active subject layer with no matte aborts: never a fallback grid.
-    const std::vector<LocalLayer> subject_layer = parsed(single(layer_json("subject", 1.0)));
+    const auto subject_layer_json = single(layer_json("subject", 1.0));
+    const std::string subject_json = subject_layer_json.dump();
+    const std::vector<LocalLayer> subject_layer = parsed(subject_layer_json);
     const SubjectMask empty_subject;
-    require(!spkhost::prepare_dodge_burn_map(subject_layer, empty_subject, w, h, radial_json, "", state,
+    require(!spkhost::prepare_dodge_burn_map(subject_layer, empty_subject, w, h, subject_json, "", state,
                                              plan, error),
             "missing subject matte was accepted");
     require(error.find("subject mask is unavailable") != std::string::npos,
             "subject failure message: " + error);
     // ... and the same layer with a matte plans normally.
-    require(spkhost::prepare_dodge_burn_map(subject_layer, subject, w, h, radial_json, "matte",
-                                            PrintExposureMapState{}, plan, error),
+    PrintExposureMapState subject_state;
+    require(spkhost::prepare_dodge_burn_map(subject_layer, subject, w, h, subject_json, "matte",
+                                            subject_state, plan, error),
             error);
     require(plan.upload && plan.active && plan.ev.size() == size_t(w) * h, "subject plan");
+    // Layout changes invalidate the host key even if a symmetric matte gives
+    // the same EV bytes. The engine may deduplicate that upload.
+    const auto original = plan.ev;
+    spkhost::commit_dodge_burn_map(plan, subject_state);
+    require(spkhost::prepare_dodge_burn_map(subject_layer, subject, w, h, subject_json, "flipped",
+                                            subject_state, plan, error), error);
+    require(plan.upload && plan.active && plan.ev == original, "subject layout refresh");
 
     // Removing the layer clears an existing map exactly once.
     PrintExposureMapState active_state;
@@ -641,6 +728,7 @@ int main() {
     group("activity and subject detection", activity_rules);
     group("tier sizing and session mirror", sizing_rules);
     group("coverage math", coverage_math);
+    group("subject refinement locality", refinement_locality);
     group("determinism", determinism);
     group("per-tier cache plan", cache_plan);
     if (failures == 0) std::cout << "PASS host optical dodge/burn\n";

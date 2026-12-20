@@ -1,0 +1,41 @@
+#version 450
+#if MODE > 0
+#extension GL_EXT_shader_16bit_storage : require
+#endif
+#if MODE == 2
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#endif
+
+// Store then fetch in separate dispatches. This is a boundary probe, not a film kernel.
+layout(local_size_x = 64) in;
+layout(push_constant) uniform Params { uint count; uint readBack; } pc;
+layout(std430, binding = 0) buffer Host { float values[]; };
+layout(std430, binding = 1) buffer Device {
+#if MODE == 0
+    float scratch[];
+#else
+    float16_t scratch[];
+#endif
+};
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= pc.count) return;
+    if (pc.readBack == 0) {
+#if MODE == 0
+        scratch[i] = values[i];
+#else
+        scratch[i] = float16_t(values[i]);
+#endif
+        return;
+    }
+    float x = float(scratch[i]);
+    values[pc.count + i] = x;
+    // Probe the argument BEFORE log. A nonpositive value is already a rejection.
+#if MODE == 2
+    float16_t floorArg = max(scratch[i], float16_t(0.0)) + float16_t(1e-10);
+    values[2 * pc.count + i] = float(floorArg);
+#else
+    values[2 * pc.count + i] = max(x, 0.0) + 1e-10;
+#endif
+}

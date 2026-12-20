@@ -1,0 +1,115 @@
+name: Imaging research tests
+
+on:
+  pull_request:
+    branches: [research/imaging-next]
+    paths:
+      - 'engine/tools/imaging_next/**'
+      - 'engine/tests/imaging_next/**'
+      - 'scripts/inference-study/isnet/lifecycle/native/**'
+      - 'engine/tests/host_optical_dodge_burn.cpp'
+      - 'engine/host/local_adjust.*'
+      - 'engine/src/pipeline/view_process.cpp'
+      - 'engine/src/shaders/vulkan/spk_view_local_linear.comp'
+      - 'engine/host/subject_mask.*'
+      - 'engine/host/optical_dodge_burn.*'
+      - 'engine/resources/minilab/**'
+      - 'engine/resources/profiles/**'
+      - '.github/workflows/imaging-next.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  optical:
+    name: Synthetic subject refinement (CPU)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Exercise the host rasterizer without a model or device
+        run: |
+          g++ -std=c++20 -O2 -pthread -Iengine/host -Iengine/include -Iengine/src \
+            -Iengine/src/core -Iengine/third_party/onnxruntime/include \
+            engine/tests/host_optical_dodge_burn.cpp engine/src/core/json.cpp \
+            engine/host/{local_adjust,subject_mask,segmentation_model,optical_dodge_burn}.cpp \
+            engine/host/ai/{ort_session,inpaint_fast_ort,inpaint_worker_proc,inpaint_worker_client,ai_runtime}.cpp \
+            -ldl -o "$RUNNER_TEMP/optical"
+          "$RUNNER_TEMP/optical"
+          CLEARROLL_LOCAL_THREADS=1 "$RUNNER_TEMP/optical"
+
+  local-grade:
+    name: Verify PV2 GPU mask locality (lavapipe)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Reject mismatched transport receipts
+        run: node --test engine/tests/imaging_next/baseline/subject_route.test.mjs
+      - name: Exercise the production local shader with a synthetic SDF
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build glslang-tools libvulkan1 mesa-vulkan-drivers
+          bash scripts/imaging-next/headers.sh "$RUNNER_TEMP/headers"
+          b="$RUNNER_TEMP/local"
+          cmake -S engine/tests/imaging_next/baseline/gpu_local -B "$b" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            "-DSPEKTRALAB_VULKAN_HEADERS=$RUNNER_TEMP/headers/include" \
+            "-DSPEKTRALAB_GLSLANG=$(command -v glslangValidator)" "-DPython3_EXECUTABLE=$(command -v python3)"
+          cmake --build "$b" --target subject_gpu --parallel 4
+          export VK_DRIVER_FILES="$(find /usr/share/vulkan/icd.d -name 'lvp*.json' -print -quit)"
+          test -f "$VK_DRIVER_FILES"
+          "$b/subject_gpu" "$b/study/engine/resources/vulkan" > "$b/probe.log"
+          cat "$b/probe.log"
+          grep -Fx 'PV2 subject locality: 4 sizes passed' "$b/probe.log"
+
+  offline:
+    name: Research tests (${{ matrix.os }}, Python ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+        python: ['3.13.18', '3.14.11', '3.15.3']
+    env:
+      TOOLCHAIN: engine/tools/imaging_next/toolchain
+      UV_PYTHON_DOWNLOADS: never
+      UV_PYTHON: ${{ matrix.python }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          # Windows has no setup-python build of the 3.13.18 security release.
+          # Use 3.15.3 only to bootstrap the pinned uv for that job.
+          python-version: ${{ runner.os == 'Windows' && matrix.python == '3.13.18' && '3.15.3' || matrix.python }}
+      - name: Install pinned research tools
+        shell: bash
+        run: |
+          python -m pip install --only-binary=:all: --require-hashes -r "$TOOLCHAIN/uv-requirements.txt"
+          if [[ "$RUNNER_OS" == Windows && "$UV_PYTHON" == 3.13.18 ]]; then
+            UV_PYTHON_DOWNLOADS=manual uv python install --no-bin --no-registry "$UV_PYTHON"
+          fi
+          uv sync --locked --no-build --project "$TOOLCHAIN"
+          uv run --offline --locked --no-build --project "$TOOLCHAIN" python -c \
+            'import os, platform; assert platform.python_version() == os.environ["UV_PYTHON"]'
+      - name: Exercise lifecycle driver with a synthetic protocol peer
+        if: runner.os == 'Windows' && matrix.python == '3.15.3'
+        shell: bash
+        # Reuse locked NumPy. Only the local build-anchor test needs the host SDK.
+        run: |
+          uv run --offline --locked --no-build --project "$TOOLCHAIN" python -B scripts/inference-study/isnet/lifecycle/native/test_offline.py
+      - name: Check research runner
+        shell: bash
+        run: |
+          uv run --offline --locked --no-build --project "$TOOLCHAIN" ruff check "$TOOLCHAIN"
+          uv run --offline --locked --no-build --project "$TOOLCHAIN" ruff format --check "$TOOLCHAIN"
+      - name: Run offline suites and print environment receipt
+        shell: bash
+        run: uv run --offline --locked --no-build --project "$TOOLCHAIN" python -B "$TOOLCHAIN/verify.py"

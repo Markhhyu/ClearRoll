@@ -166,12 +166,6 @@ double apply_prepared_brush_strokes(double base_weight,
     return weight;
 }
 
-template <typename Shape>
-double brush_weight(const Shape& layer, double x, double y, double inv_aspect = 1.0) {
-    const auto prepared = prepare_brush_strokes(layer.strokes, inv_aspect);
-    return apply_prepared_brush_strokes(0.0, prepared, x, y, inv_aspect);
-}
-
 struct BrushMask {
     uint32_t w = 0, h = 0;
     std::vector<float> data;
@@ -258,7 +252,7 @@ BrushMask build_brush_mask(const Shape& layer, uint32_t w, uint32_t h) {
     return mask;
 }
 
-// Rasterises a subject/background mask together with its sequential brush
+// Legacy encoded (PV1) shader only. Rasterises a subject with its brush
 // add/subtract refinement strokes onto the <= 1024 px weight grid.
 // `subject_weight` already applies `feather` and `invert`, so add/erase
 // strokes always act in the user's visible mask space.
@@ -287,22 +281,50 @@ BrushMask build_refined_subject_mask(const Shape& layer, const SubjectMask& subj
     return mask;
 }
 
-// One shape's own weight, invert included. `baked` is the brush or refined
-// subject grid when the caller prepared one; without it a brush shape is
-// rasterised on the fly, which only the tests do.
+// CPU consumers sample the original distance field at the destination cell.
+// A second grid of resolved subject weights would move even untouched edges.
+// Prepare only stroke geometry; the referenced strokes live in the input layer.
+struct PreparedShape {
+    BrushMask brush;
+    std::vector<PreparedBrushStroke> refinements;
+};
+
+struct PreparedMask {
+    PreparedShape primary;
+    std::vector<PreparedShape> components;
+};
+
+PreparedMask prepare_mask(const LocalLayer& layer, uint32_t w, uint32_t h) {
+    PreparedMask mask;
+    const auto prepare = [w, h](const auto& shape, PreparedShape& dst) {
+        if (shape.kind == 3) {
+            dst.brush = build_brush_mask(shape, w, h);
+        } else if (shape.kind == 2 && !shape.strokes.empty() && w && h) {
+            dst.refinements = prepare_brush_strokes(shape.strokes, double(h) / w);
+        }
+    };
+    prepare(layer, mask.primary);
+    mask.components.resize(layer.components.size());
+    for (size_t i = 0; i < layer.components.size(); ++i)
+        if (layer.components[i].op != 0) prepare(layer.components[i], mask.components[i]);
+    return mask;
+}
+
 template <typename Shape>
-double shape_weight(const Shape& shape, int kind, const BrushMask& baked, const SubjectMask& subject,
+double shape_weight(const Shape& shape, const PreparedShape& prepared, const SubjectMask& subject,
                     uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
     const double nx = (double(x) + 0.5) / double(w);
     const double ny = (double(y) + 0.5) / double(h);
+    const int kind = shape.kind;
     if (kind == 2) {
-        // subject_weight already applies feather and invert.
-        return shape.strokes.empty() ? subject_weight(shape, subject, nx, ny) : double(baked.sample(nx, ny));
+        // Refine in visible space, after subject feather and inversion.
+        const double base = subject_weight(shape, subject, nx, ny);
+        if (prepared.refinements.empty()) return base;
+        return apply_prepared_brush_strokes(base, prepared.refinements, nx, ny, double(h) / w);
     }
     double weight = 0.0;
     if (kind == 3) {
-        weight = baked.w > 0 ? double(baked.sample(nx, ny))
-                             : brush_weight(shape, nx, ny, double(h) / double(w));
+        weight = prepared.brush.sample(nx, ny);
     } else if (kind == 1) {
         weight = radial_weight(shape, nx, ny, double(w) / double(h));
     } else {
@@ -315,16 +337,13 @@ double shape_weight(const Shape& shape, int kind, const BrushMask& baked, const 
 // order. Mirrors maskWeight() in the single-source shader: union is the screen
 // blend so feathered edges stay smooth, intersect multiplies, subtract takes the
 // complement.
-double prepared_mask_weight(const LocalLayer& layer, const SubjectMask& subject, const BrushMask& brush,
-                            const std::vector<BrushMask>& component_masks,
+double prepared_mask_weight(const LocalLayer& layer, const SubjectMask& subject, const PreparedMask& mask,
                             uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
-    double weight = shape_weight(layer, layer.kind, brush, subject, x, y, w, h);
+    double weight = shape_weight(layer, mask.primary, subject, x, y, w, h);
     for (size_t i = 0; i < layer.components.size(); ++i) {
         const LocalComponent& component = layer.components[i];
         if (component.op == 0) continue;
-        static const BrushMask empty;
-        const BrushMask& baked = i < component_masks.size() ? component_masks[i] : empty;
-        const double other = shape_weight(component, component.kind, baked, subject, x, y, w, h);
+        const double other = shape_weight(component, mask.components[i], subject, x, y, w, h);
         if (component.op == 1) weight = weight + other - weight * other;
         else if (component.op == 2) weight *= other;
         else weight *= 1.0 - other;
@@ -488,6 +507,30 @@ bool prepare_gpu_local_layers(const std::vector<LocalLayer>& layers,
     out.reserve(layers.size());
     const uint32_t bw = std::max(1u, approx_w);
     const uint32_t bh = std::max(1u, approx_h);
+    const auto prepare_shape = [&](const auto& shape, auto& target) {
+        if (shape.kind == 2) {
+            // PV2 evaluates the original SDF at the final pixel, including on
+            // exports whose actual size differs from this preparation hint.
+            if (version == spk::view::ProcessVersion::Linear || shape.strokes.empty()) {
+                target.mask_w = subject.w;
+                target.mask_h = subject.h;
+                target.mask_data = subject.sdf;
+                target.refinements = shape.strokes;
+                return;
+            }
+            auto grid = build_refined_subject_mask(shape, subject, bw, bh);
+            target.kind = 3;
+            target.invert = false;
+            target.mask_w = grid.w;
+            target.mask_h = grid.h;
+            target.mask_data = std::move(grid.data);
+        } else if (shape.kind == 3) {
+            auto grid = build_brush_mask(shape, bw, bh);
+            target.mask_w = grid.w;
+            target.mask_h = grid.h;
+            target.mask_data = std::move(grid.data);
+        }
+    };
     for (const LocalLayer& src : layers) {
         if (!src.enabled) continue;  // the eye hides the layer without a cost
         spk::view::LocalLayer dst;
@@ -519,29 +562,7 @@ bool prepare_gpu_local_layers(const std::vector<LocalLayer>& layers,
         dst.color_tolerance = float(src.color_tolerance);
         dst.color_saturation = float(src.color_saturation);
         dst.clarity = float(src.clarity);
-        if (src.kind == 2) {
-            if (src.strokes.empty()) {
-                dst.mask_w = subject.w;
-                dst.mask_h = subject.h;
-                dst.mask_data = subject.sdf;
-            } else {
-                // Bake SDF + feather + invert + refinement strokes into a
-                // pre-resolved weight grid so GPU shader evaluates it via kind=3.
-                BrushMask refined = build_refined_subject_mask(src, subject, bw, bh);
-                dst.kind = 3;
-                dst.invert = false;
-                dst.mask_w = refined.w;
-                dst.mask_h = refined.h;
-                dst.mask_data = std::move(refined.data);
-            }
-        } else if (src.kind == 3) {
-            BrushMask bm = build_brush_mask(src, bw, bh);
-            dst.mask_w = bm.w;
-            dst.mask_h = bm.h;
-            dst.mask_data = std::move(bm.data);
-        }
-        // Boolean components keep their own shape record; brush and refined
-        // subject shapes are baked into a grid, exactly like the primary.
+        prepare_shape(src, dst);
         for (const LocalComponent& component : src.components) {
             if (component.op == 0) continue;
             spk::view::LocalComponent target;
@@ -558,25 +579,7 @@ bool prepare_gpu_local_layers(const std::vector<LocalLayer>& layers,
             target.radius_y = float(component.radius_y);
             target.angle = float(component.angle);
             target.feather = float(component.feather);
-            if (component.kind == 2) {
-                if (component.strokes.empty()) {
-                    target.mask_w = subject.w;
-                    target.mask_h = subject.h;
-                    target.mask_data = subject.sdf;
-                } else {
-                    BrushMask refined = build_refined_subject_mask(component, subject, bw, bh);
-                    target.kind = 3;
-                    target.invert = false;
-                    target.mask_w = refined.w;
-                    target.mask_h = refined.h;
-                    target.mask_data = std::move(refined.data);
-                }
-            } else if (component.kind == 3) {
-                BrushMask bm = build_brush_mask(component, bw, bh);
-                target.mask_w = bm.w;
-                target.mask_h = bm.h;
-                target.mask_data = std::move(bm.data);
-            }
+            prepare_shape(component, target);
             dst.components.push_back(std::move(target));
         }
         out.push_back(std::move(dst));
@@ -803,22 +806,12 @@ std::vector<uint8_t> mask_coverage(const LocalLayer& layer, uint32_t w, uint32_t
     // A hidden mask draws nothing, and skipping the matte build keeps the eye
     // cheap on subject layers.
     if (!layer.enabled) return std::vector<uint8_t>(size_t(w) * h, 0);
-    BrushMask brush;
-    if (layer.kind == 3) brush = build_brush_mask(layer, w, h);
-    else if (layer.kind == 2 && !layer.strokes.empty()) brush = build_refined_subject_mask(layer, subject, w, h);
-    std::vector<BrushMask> component_masks(layer.components.size());
-    for (size_t i = 0; i < layer.components.size(); ++i) {
-        const LocalComponent& component = layer.components[i];
-        if (component.op == 0) continue;
-        if (component.kind == 3) component_masks[i] = build_brush_mask(component, w, h);
-        else if (component.kind == 2 && !component.strokes.empty())
-            component_masks[i] = build_refined_subject_mask(component, subject, w, h);
-    }
+    const auto mask = prepare_mask(layer, w, h);
     std::vector<uint8_t> coverage(size_t(w) * h);
     parallel_rows(h, local_thread_count(h, w), [&](uint32_t y0, uint32_t y1) {
         for (uint32_t y = y0; y < y1; ++y) {
             for (uint32_t x = 0; x < w; ++x) {
-                const double weight = prepared_mask_weight(layer, subject, brush, component_masks, x, y, w, h);
+                const double weight = prepared_mask_weight(layer, subject, mask, x, y, w, h);
                 coverage[size_t(y) * w + x] = uint8_t(std::lround(clamp01(weight) * 255.0));
             }
         }
@@ -832,12 +825,7 @@ void rasterize_print_exposure_grid(const std::vector<LocalLayer>& layers,
     out.clear();
     if (gw == 0 || gh == 0) return;
     out.assign(size_t(gw) * size_t(gh), 0.0f);
-    // Bake the per-layer masks once per grid. Brush and refined-subject masks
-    // are weight grids (`build_brush_mask` caps their long edge at 1024 px, as
-    // in the local grade), linear and radial shapes stay analytic; every layer
-    // then reads the same weight record `mask_coverage` uses.
-    std::vector<BrushMask> brush_masks(layers.size());
-    std::vector<std::vector<BrushMask>> component_masks(layers.size());
+    std::vector<PreparedMask> masks(layers.size());
     std::vector<bool> contributes(layers.size(), false);
     bool any = false;
     for (size_t li = 0; li < layers.size(); ++li) {
@@ -845,19 +833,7 @@ void rasterize_print_exposure_grid(const std::vector<LocalLayer>& layers,
         if (!layer.enabled || layer.exposure_ev == 0.0) continue;
         contributes[li] = true;
         any = true;
-        if (layer.kind == 3) {
-            brush_masks[li] = build_brush_mask(layer, gw, gh);
-        } else if (layer.kind == 2 && !layer.strokes.empty()) {
-            brush_masks[li] = build_refined_subject_mask(layer, subject, gw, gh);
-        }
-        component_masks[li].resize(layer.components.size());
-        for (size_t ci = 0; ci < layer.components.size(); ++ci) {
-            const LocalComponent& component = layer.components[ci];
-            if (component.op == 0) continue;
-            if (component.kind == 3) component_masks[li][ci] = build_brush_mask(component, gw, gh);
-            else if (component.kind == 2 && !component.strokes.empty())
-                component_masks[li][ci] = build_refined_subject_mask(component, subject, gw, gh);
-        }
+        masks[li] = prepare_mask(layer, gw, gh);
     }
     if (!any) return;
     // The design fixes the accumulation order and precision: double in array
@@ -872,8 +848,7 @@ void rasterize_print_exposure_grid(const std::vector<LocalLayer>& layers,
                     if (!contributes[li]) continue;
                     const LocalLayer& layer = layers[li];
                     sum += layer.exposure_ev *
-                           prepared_mask_weight(layer, subject, brush_masks[li], component_masks[li],
-                                                x, y, gw, gh);
+                           prepared_mask_weight(layer, subject, masks[li], x, y, gw, gh);
                 }
                 accumulated[size_t(y) * gw + x] = std::min(4.0, std::max(-4.0, sum));
             }
@@ -998,25 +973,9 @@ void apply_local_layers(float* rgb, uint32_t w, uint32_t h, const std::vector<Lo
     // one layer's weight depend on the layers before it.
     SubjectMask subject;
     if (has_subject) subject = build_subject_mask(rgb, w, h, mask_key, source);
-    std::vector<BrushMask> brush_masks(layers.size());
-    // One baked grid per boolean component that needs one (brush, or a subject
-    // component with refinement strokes). Linear and radial components are
-    // evaluated analytically.
-    std::vector<std::vector<BrushMask>> component_masks(layers.size());
-    for (size_t li = 0; li < layers.size(); ++li) {
-        if (layers[li].kind == 3) brush_masks[li] = build_brush_mask(layers[li], w, h);
-        else if (layers[li].kind == 2 && !layers[li].strokes.empty())
-            brush_masks[li] = build_refined_subject_mask(layers[li], subject, w, h);
-        const auto& components = layers[li].components;
-        component_masks[li].resize(components.size());
-        for (size_t ci = 0; ci < components.size(); ++ci) {
-            const LocalComponent& component = components[ci];
-            if (component.op == 0) continue;
-            if (component.kind == 3) component_masks[li][ci] = build_brush_mask(component, w, h);
-            else if (component.kind == 2 && !component.strokes.empty())
-                component_masks[li][ci] = build_refined_subject_mask(component, subject, w, h);
-        }
-    }
+    std::vector<PreparedMask> masks(layers.size());
+    for (size_t li = 0; li < layers.size(); ++li)
+        if (layers[li].enabled) masks[li] = prepare_mask(layers[li], w, h);
     const auto graded = std::chrono::steady_clock::now();
     if (timing) timing->mask_ms = std::chrono::duration<double, std::milli>(graded - started).count();
     const bool precise = local_grade_is_double();
@@ -1047,7 +1006,7 @@ void apply_local_layers(float* rgb, uint32_t w, uint32_t h, const std::vector<Lo
                     // scales the grade, exactly as the single-source shader
                     // does; both read the pixel before this layer's grade.
                     const double strength = linear ? range_weight(layer, pixel) * layer.opacity : 1.0;
-                    const double weight = prepared_mask_weight(layer, subject, brush_masks[li], component_masks[li], x, y, w, h) * strength;
+                    const double weight = prepared_mask_weight(layer, subject, masks[li], x, y, w, h) * strength;
                     if (precise) grade_pixel<double>(pixel, layer, weight, linear);
                     else grade_pixel<float>(pixel, layer, float(weight), linear);
                     if (layer.clarity != 0.0 && clarity.w > 0) {

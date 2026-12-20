@@ -1,0 +1,45 @@
+{
+  "format": "b3-routes-v1",
+  "manifest_sha256": "e56deedc81fa97b30f555ff7f7a990c20e9dc956d2a99914aac88df87821ac74",
+  "required": {
+    "S3": 2,
+    "C3_single": 1,
+    "C3_combo": 1,
+    "D3": 1
+  },
+  "uses": [
+    {
+      "sample": "00000000000000000000000000000001",
+      "route": null,
+      "purpose": "research",
+      "grant": "approved"
+    },
+    {
+      "sample": "00000000000000000000000000000002",
+      "route": "S3",
+      "purpose": "review_once",
+      "grant": "approved"
+    },
+    {
+      "sample": "00000000000000000000000000000003",
+      "route": null,
+      "purpose": "reserve",
+      "grant": "approved"
+    }
+  ],
+  "history": [
+    {
+      "sample": "00000000000000000000000000000001",
+      "source": "0000000000000000000000000000000b",
+      "session": "00000000000000000000000000000015",
+      "family": "0000000000000000000000000000001f",
+      "subjects": [
+        "00000000000000000000000000000029"
+      ],
+      "roll": null,
+      "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+      "kind": "synthetic",
+      "event": "seen"
+    }
+  ]
+}

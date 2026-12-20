@@ -336,9 +336,20 @@ void sync_optical_print_exposure(HostContext& host, Session& session,
         // pixels, and the tier's own long edge bounds it further (§4.3): a
         // 96 px chart does not upsample to a 1600 px grid.
         const spkhost::SubjectSource* source = subject_source.rgb ? &subject_source : nullptr;
+        // spk_overscan_geometry describes the *last* render, which can be
+        // absent or from another tier. Size ordinary grids against the current
+        // recipe even on cold open. Subject grids follow their own raster.
+        SubjectFrameLayout grid_layout;
+        if (!source) {
+            if (!spk::view::print_map_canvas(session.handle, grid_layout.overscan_w,
+                                             grid_layout.overscan_h, error))
+                throw HostError{"engine_error", error};
+            grid_layout.has_overscan = grid_layout.overscan_w && grid_layout.overscan_h;
+            if (!grid_layout.has_overscan) grid_layout.effective_geometry = layout.effective_geometry;
+        }
         uint32_t visible_w = 0, visible_h = 0;
         const uint32_t frame_edge = std::max<uint32_t>({session.width, session.height, 1u});
-        approx_view_dimensions(session, layout, source, frame_edge, visible_w, visible_h);
+        approx_view_dimensions(session, grid_layout, source, frame_edge, visible_w, visible_h);
         // Never oversample the visible frame: the design asks for the print's
         // own density, so a 96 px chart gets a 96 px grid even on the live
         // tier whose nominal edge is 1600.
@@ -347,7 +358,7 @@ void sync_optical_print_exposure(HostContext& host, Session& session,
             visible_edge,
             spkhost::dodge_burn_tier_long_edge(req.tier.c_str(), visible_edge,
                                                session.preview_long_edge));
-        approx_view_dimensions(session, layout, source, tier_edge, gw, gh);
+        approx_view_dimensions(session, grid_layout, source, tier_edge, gw, gh);
     }
 
     spkhost::PrintExposureMapState state;

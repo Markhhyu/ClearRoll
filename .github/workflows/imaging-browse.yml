@@ -1,0 +1,46 @@
+name: Desktop browse research
+
+on:
+  pull_request:
+    branches: [research/imaging-next]
+    paths:
+      - 'engine/tools/imaging_next/catalog_browse/**'
+      - 'desktop/src/windows/LibraryView.tsx'
+      - 'desktop/src/state/library.ts'
+      - 'desktop/src/shared/catalog.ts'
+      - 'desktop/src/adapters/catalog/sqliteCatalog.ts'
+      - 'desktop/src-tauri/src/catalog_db.rs'
+      - 'desktop/package-lock.json'
+      - '.github/workflows/imaging-browse.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: engine/tools/imaging_next/catalog_browse
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - run: npm ci --prefix ../../../../desktop --ignore-scripts --no-audit --no-fund
+      - name: Synthetic semantics, isolation and recorded pair replay
+        run: node --test oracle/oracle.test.mjs study.test.mjs
+      - run: node --test --test-isolation=none overlay/overlay.test.mjs
+      - name: Real catalog modules with simulated IPC
+        run: |
+          node ../../../../desktop/node_modules/vitest/vitest.mjs run --config oracle/vitest.config.mjs
+          CR65F_MODE=overlay node ../../../../desktop/node_modules/vitest/vitest.mjs run --config oracle/vitest.config.mjs
+      - name: Check ordinary bundle and isolated transform
+        run: |
+          npm --prefix ../../../../desktop run build:web
+          node check-bundle.mjs
+          node build.mjs
+          git diff --exit-code -- ../../../../desktop

@@ -934,6 +934,68 @@ std::vector<float> block_grid(uint32_t gw, uint32_t gh, uint32_t x0, uint32_t x1
     return grid;
 }
 
+// Exercise the session cache directly, without a host upload masking a stale
+// print. Force the reference to print each target with exactly the same grid.
+void composition_cache(const std::string& resources) {
+    constexpr uint32_t w = 96, h = 64;
+    const std::vector<float> scene(size_t(w) * h * 3, 0.18f);
+    const auto grid = block_grid(16, 12, 2, 5, 2, 4, 1.5f);
+    auto warm = open_session(resources, scene, w, h);
+    auto reference = open_session(resources, scene, w, h);
+    std::string error;
+    auto set = [&](Session& target, uint32_t gw, uint32_t gh) {
+        check(spk::view::set_print_exposure_map(target.session.get(), "live",
+                                                gw ? grid.data() : nullptr, gw, gh, error), error);
+    };
+    auto req = pv2_request();
+    auto draw = [&](Session& target, const char* geometry, bool hit) {
+        check(spk::Json::parse(geometry, req.geometry, error), error);
+        spk::view::Result result;
+        check(spk::view::render(target.session.get(), req, result, error), error);
+        check(result.print_cached == hit, std::string(hit ? "lost reuse: " : "stale print: ") + geometry);
+        return result.pixels;
+    };
+    constexpr auto flip = R"({"flipH":true})";
+    draw(warm, "{}", false);
+    draw(warm, flip, true);  // view-only with no grid
+    set(warm, 16, 12);
+    const auto initial = draw(warm, "{}", false);
+    spk::view::Result rejected;
+    check(spk::Json::parse(R"({"crop":{"x":0.5,"width":1}})", req.geometry, error), error);
+    check(!spk::view::render(warm.session.get(), req, rejected, error), "invalid crop accepted");
+    check(draw(warm, "{}", true) == initial, "invalid geometry damaged the cached print");
+    for (const char* geometry : {
+             flip, R"({"flipV":true})", R"({"quarterTurns":1})", R"({"quarterTurns":2})",
+             R"({"angle":5})", R"({"angle":-5})",
+             R"({"crop":{"x":0.1,"y":0.15,"width":0.6,"height":0.6}})",
+             R"({"crop":{"x":0.3,"y":0.15,"width":0.6,"height":0.6}})",
+             R"({"crop":{"x":0.3,"y":0.25,"width":0.6,"height":0.6}})",
+             R"({"crop":{"x":0.2,"y":0.15,"width":0.8,"height":0.8}})", "{}"}) {
+        set(reference, 0, 0);
+        const auto blank = draw(reference, geometry, false);
+        set(reference, 16, 12);
+        const auto expected = draw(reference, geometry, false);
+        check(expected != blank, std::string("invisible control: ") + geometry);
+        // Even if the host resends identical bytes, geometry still matters.
+        set(warm, 16, 12);
+        check(draw(warm, geometry, false) == expected, std::string("wrong mapping: ") + geometry);
+        check(draw(warm, geometry, true) == expected, std::string("wrong repeat: ") + geometry);
+        // The eyedropper reads the current print and supplies no geometry.
+        auto sample = pv2_request();
+        sample.sample_linear_print = true;
+        spk::view::Result patch;
+        check(spk::view::render(warm.session.get(), sample, patch, error), error);
+        check(patch.print_cached, std::string("sampling replaced the print: ") + geometry);
+        check(draw(warm, geometry, true) == expected, "sample changed the cached print");
+    }
+    check(draw(warm, R"({"quarterTurns":4,"flipV":false})", true) == initial, "restore");
+    req.long_edge = 48;
+    draw(warm, "{}", true);  // output resize does not move the grid
+    set(warm, 12, 16);       // same bytes, different sampling
+    draw(warm, "{}", false);
+    draw(warm, "{}", true);
+}
+
 void session_surface(const std::string& resources) {
     constexpr uint32_t w = 96, h = 64;
     std::vector<float> scene(size_t(w) * h * 3);
@@ -1427,6 +1489,7 @@ int main(int argc, char** argv) {
         minilab_fallback(resources, *gpu, blob, colour, cache);
         std::printf("session: view render, cache, validation, legacy refusal\n");
         session_surface(resources);
+        composition_cache(resources);
 
         std::printf("optical dodge/burn gate passed: %zu parity cases, worst absolute deviation "
                     "%s across kernel/geometry/print-curve\n", parity.cases,
