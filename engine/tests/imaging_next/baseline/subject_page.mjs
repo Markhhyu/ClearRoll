@@ -12,7 +12,7 @@ async function send(key,value) {
   return response;
 }
 const save=(key,value)=>send(key+'.json',value);
-const {root,source,cold,stroke,synthetic,paired,gpu}=await (await send('setup',{})).json();
+const {root,source,cold,stroke,synthetic,paired,gpu,overlap}=await (await send('setup',{})).json();
 const state = () => call(() => {
   const s = window.__CLEARROLL_TEST__.getState();
   const t = window.snap();
@@ -103,7 +103,7 @@ async function boot() {
     const {host}=await import('/src/host/client.ts');
     const {gradeRequest,isNeutral}=await import('/src/shared/adjustments.ts');
     const backend=(await host().state()).hello?.backend;
-    route=observe(host().transport,backend,window.__CLEARROLL_TEST__,window.snap,gradeRequest,isNeutral);
+    route=observe(host().transport,backend,window.__CLEARROLL_TEST__,window.snap,gradeRequest,isNeutral,!!overlap);
   }
   stage = 'open';
   const prev=await state();
@@ -186,8 +186,11 @@ async function take(label,op,arg,index=0) {
       const width=Math.round(frame.width*edge),height=Math.round(frame.height*edge);
       const layer=layers[0];
       window.maskWidth=width;
-      window.rawMask=await window.port.maskPreview(s.engineSession,{width,height,
+      const mask=await window.port.maskPreview(s.engineSession,{width,height,
         layer, geometry:sc.geometry,process_version:2,no_film:false});
+      window.rawMask=mask.pixels ?? mask;
+      if (overlap)
+        assert(mask.subjectOutcome?.source==='ai' && !mask.subjectOutcome.cpu_fallback,'mask outcome');
     }
     return {w:frame.width,h:frame.height,format:frame.format,srgb:frame.colorSpace==='sRGB',
       native:[s.nativeSize.width,s.nativeSize.height],trusted:window.trusted,
@@ -222,6 +225,12 @@ async function run() {
   await boot();
   const i=cold?Number(cold[1]):0;
   await take(cold||'B0','setup',{geo:geometry(i),subject:cold?.startsWith('C'),stroke},i);
+  if(overlap) {
+    await take('S0','add');
+    const {measure}=await import('/__probe/overlap.js');
+    await measure({overlap,root,route,send,save,state,logs,delay,geometry,assert,take});
+    return;
+  }
   if (cold) return;
   async function transforms(arm) {
     for (const n of [1,2,3]) await take(arm+n,'geometry',null,n);

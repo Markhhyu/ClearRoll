@@ -14,6 +14,7 @@
 - [x] B1/B2 · [构图变化后的局部印相缓存修复](../../engine/tests/imaging_next/baseline/COMPOSITION.md#修复复核)。基线 `7b2d5d0`，Codex 实现、编译与 GPU 实跑，Antigravity 独立预登记并从原始采集复算。候选 `881e9ab` 三端 12/12 组同目标零差，有笔变化时重印且不重传，无笔仍命中。135 片边首帧尺寸另修。限单机合成输入，保留上行历史失败和接入限制。
 - [x] B1/B2 · [桌面主体与光学笔画](../../engine/tests/imaging_next/baseline/SUBJECT-DESKTOP.md)。保留 #354 首幅修整停批（远场 467 / 433）。[局部修整复验](../../engine/tests/imaging_next/baseline/SUBJECT-LOCALITY.md)在 Windows ISNet CPU 两横两竖完整 144 步和独立双层对照 136 步均通过。修整远场严格为 0，送显和 TIFF16 每面分别 88、84 对同目标零差。仅限光学印相，不含独立 GPU 局部调色，B5、7A 不变。
 - [x] B1/B2 · [GPU 局部调色的主体修整](../../engine/tests/imaging_next/baseline/SUBJECT-GPU.md#pv2-修复与复验)。保留 #360 首幅 R0 和独立复现的远场失败（90 / 107）。PV2 保留原主体采样后，Windows 两横两竖完整批 144 步、独立双层 136 步均通过。R0 两面远场为 0，送显与 TIFF16 每面分别 88、84 对同目标零差。仅限本配方，B5、7A 不变。
+- [x] B1/B4 · [主体重叠笔画延迟](../../engine/tests/imaging_next/baseline/OVERLAP.md)。12 月 20 日 Codex 独占 GPU 分时实测，正式采集 10:53 释放，#363 集成复跑 11:32 释放。对比一笔，128 笔重叠的首帧和最终帧配对 P50 分别增加 71.775、161.625 ms。同笔数重叠相对分散的 GPU 增量可见，桌面差值随顺序反转。未改产品或签收条件。
 - [x] B1/B2 · [实拍 RAW 构图与普通笔画](../../engine/tests/imaging_next/baseline/RAW-COMPOSITION.md)。#351 后两横两竖，单机 Release Vulkan 三端有笔 48 对、无笔 48 对同目标零差，132 个负控均拒绝。首批检查器误读预览尺寸后停批，修正后整批重跑。保留既有接入限制。
 - [x] B2 · 原九项复跑，两档镜头像差分段与完整材料夹具。五项通过，四项历史判据仍失败。
 - [x] B3 · 分组规则、模拟清单、跨路线独立性与用途缺口审计、补拍计划。没有使用真实封存集。

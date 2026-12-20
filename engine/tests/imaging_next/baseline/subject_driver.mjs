@@ -11,7 +11,7 @@ const root = process.cwd();
 const desktop = resolve(import.meta.dirname, '../../../../desktop');
 const require = createRequire(join(desktop, 'package.json'));
 const { createServer } = await import(pathToFileURL(require.resolve('vite')));
-const { exe, source, cold, stroke, synthetic, paired, labels, gpu } = JSON.parse(readFileSync('config.json'));
+const { exe, source, cold, stroke, synthetic, paired, labels, gpu, overlap } = JSON.parse(readFileSync('config.json'));
 const input=createInterface({input:process.stdin})[Symbol.asyncIterator]();
 await input.next();
 const token=basename(process.env.CLEARROLL_TEST_DATA_DIR);
@@ -24,6 +24,11 @@ async function route(req,res,next){
   if(!req.url.startsWith('/__probe/')) return next();
   const key=req.url.slice(9);
   res.setHeader('Cache-Control','no-store');
+  if(overlap && key==='overlap.js' && req.method==='GET'){
+    res.setHeader('Content-Type','text/javascript');
+    res.end(readFileSync(join(import.meta.dirname,'overlap_page.mjs'),'utf8'));
+    return;
+  }
   if(gpu && key==='route.js' && req.method==='GET'){
     res.setHeader('Content-Type','text/javascript');
     res.end(readFileSync(join(import.meta.dirname,'subject_route.mjs'),'utf8'));
@@ -46,7 +51,7 @@ async function route(req,res,next){
   }
   const buffer=Buffer.concat(chunks);
   if(key==='setup'){
-    res.end(JSON.stringify({root,source,cold,stroke,synthetic,paired,gpu}));return;
+    res.end(JSON.stringify({root,source,cold,stroke,synthetic,paired,gpu,overlap}));return;
   }
   if(key==='done'||key==='failure'){
     if(key==='failure') writeFileSync('failure.json',buffer);
@@ -77,7 +82,13 @@ async function route(req,res,next){
 
 const server=await createServer({root:desktop,logLevel:'silent',cacheDir:join(root,'vite'),
   server:{host:'127.0.0.1',port:5173,strictPort:true,hmr:false,cors:false},
-  plugins:[{name:'isolated-settings',configureServer(server){
+  plugins:[{name:'isolated-settings',enforce:'pre',transform(code,id){
+    if (!overlap || !id.endsWith('/src/state/telemetry.ts')) return;
+    // Retain the existing submit clock read, with no extra clock, timer or RPC.
+    const anchor='else trace.event.present_ms = performance.now() - trace.received;';
+    if (code.split(anchor).length !== 2) throw new Error('telemetry drift');
+    return code.replace(anchor, 'else trace.event.present_ms = (trace.event.submitAt = performance.now()) - trace.received;');
+  },configureServer(server){
     server.middlewares.use((req,res,next)=>route(req,res,next).catch(()=>{res.writeHead(500).end();finish('failure')}));
   },transformIndexHtml:html=>html.replace('<head>',
     '<head><script>localStorage.setItem("ui2.settings",JSON.stringify({checkUpdatesOnStartup:false,aiEpPreference:"cpu"}))</script>'+
