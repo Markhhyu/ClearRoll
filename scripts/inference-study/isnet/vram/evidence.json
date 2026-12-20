@@ -1,0 +1,354 @@
+{
+  "practice": {
+    "layer": "practice",
+    "state": "passed",
+    "stage": "verified",
+    "done": 1,
+    "background": true,
+    "clean": true,
+    "groups": [
+      [
+        {
+          "arm": "A",
+          "open": 79.64,
+          "mask": 151.64,
+          "inferPeak": 859.46,
+          "beforeView": 151.64,
+          "render": 280.02,
+          "renderPeak": 280.02,
+          "released": 280.02,
+          "closed": 23.76,
+          "peak": 859.46,
+          "free": 2607,
+          "shared": 314.25,
+          "working": 663.79,
+          "samples": 127,
+          "gapMs": 106.32
+        },
+        {
+          "arm": "B",
+          "open": 79.64,
+          "mask": 1232.4,
+          "inferPeak": 1232.4,
+          "beforeView": 1232.4,
+          "render": 1360.78,
+          "renderPeak": 1360.78,
+          "released": 280.02,
+          "closed": 23.77,
+          "peak": 1360.78,
+          "free": 2108,
+          "shared": 379.66,
+          "working": 722.99,
+          "samples": 121,
+          "gapMs": 129.94
+        },
+        {
+          "arm": "R",
+          "open": 79.64,
+          "mask": 1232.4,
+          "inferPeak": 1232.4,
+          "beforeView": 151.64,
+          "render": 280.02,
+          "renderPeak": 280.02,
+          "released": 280.02,
+          "closed": 23.76,
+          "peak": 1232.4,
+          "free": 2237,
+          "shared": 315.66,
+          "working": 656.97,
+          "samples": 121,
+          "gapMs": 112.87
+        }
+      ]
+    ]
+  },
+  "primary": {
+    "layer": "primary",
+    "state": "stopped",
+    "stage": "paired verification",
+    "done": 0,
+    "background": true,
+    "clean": true,
+    "unchanged": true,
+    "error": "RuntimeError",
+    "reason": "free-memory"
+  },
+  "embedded": {
+    "layer": "embedded",
+    "state": "passed",
+    "stage": "verified",
+    "done": 3,
+    "background": true,
+    "clean": true,
+    "unchanged": true,
+    "groups": [
+      [
+        {
+          "arm": "A",
+          "open": 47.58,
+          "mask": 119.58,
+          "inferPeak": 1199.46,
+          "beforeView": 119.58,
+          "render": 183.64,
+          "renderPeak": 183.64,
+          "released": 183.64,
+          "closed": 23.51,
+          "peak": 1199.46,
+          "free": 2372,
+          "shared": 278.66,
+          "working": 619.84,
+          "samples": 118,
+          "gapMs": 121.71
+        },
+        {
+          "arm": "B",
+          "open": 47.58,
+          "mask": 1200.34,
+          "inferPeak": 1200.34,
+          "beforeView": 1200.34,
+          "render": 1264.4,
+          "renderPeak": 1264.4,
+          "released": 183.64,
+          "closed": 23.51,
+          "peak": 1264.4,
+          "free": 2283,
+          "shared": 315.66,
+          "working": 689.97,
+          "samples": 120,
+          "gapMs": 115.07
+        },
+        {
+          "arm": "R",
+          "open": 47.58,
+          "mask": 1200.34,
+          "inferPeak": 1200.34,
+          "beforeView": 119.58,
+          "render": 183.64,
+          "renderPeak": 183.64,
+          "released": 183.64,
+          "closed": 23.51,
+          "peak": 1200.34,
+          "free": 2415,
+          "shared": 283.66,
+          "working": 620.64,
+          "samples": 117,
+          "gapMs": 118.13
+        }
+      ],
+      [
+        {
+          "arm": "B",
+          "open": 47.58,
+          "mask": 1200.34,
+          "inferPeak": 1200.34,
+          "beforeView": 1200.34,
+          "render": 1328.4,
+          "renderPeak": 1328.4,
+          "released": 247.64,
+          "closed": 23.51,
+          "peak": 1328.4,
+          "free": 2312,
+          "shared": 315.66,
+          "working": 654.75,
+          "samples": 119,
+          "gapMs": 119.06
+        },
+        {
+          "arm": "R",
+          "open": 47.58,
+          "mask": 1200.34,
+          "inferPeak": 1200.34,
+          "beforeView": 119.58,
+          "render": 247.64,
+          "renderPeak": 247.64,
+          "released": 247.64,
+          "closed": 23.51,
+          "peak": 1200.34,
+          "free": 2438,
+          "shared": 283.66,
+          "working": 617.59,
+          "samples": 117,
+          "gapMs": 120.53
+        },
+        {
+          "arm": "A",
+          "open": 47.58,
+          "mask": 119.58,
+          "inferPeak": 1200.34,
+          "beforeView": 119.58,
+          "render": 247.64,
+          "renderPeak": 247.64,
+          "released": 247.64,
+          "closed": 23.51,
+          "peak": 1200.34,
+          "free": 2444,
+          "shared": 283.66,
+          "working": 624.0,
+          "samples": 118,
+          "gapMs": 115.87
+        }
+      ],
+      [
+        {
+          "arm": "R",
+          "open": 47.58,
+          "mask": 1200.34,
+          "inferPeak": 1200.34,
+          "beforeView": 119.58,
+          "render": 183.64,
+          "renderPeak": 183.64,
+          "released": 183.64,
+          "closed": 23.51,
+          "peak": 1200.34,
+          "free": 2438,
+          "shared": 283.66,
+          "working": 618.54,
+          "samples": 116,
+          "gapMs": 133.58
+        },
+        {
+          "arm": "A",
+          "open": 47.58,
+          "mask": 119.58,
+          "inferPeak": 1200.34,
+          "beforeView": 119.58,
+          "render": 183.64,
+          "renderPeak": 183.64,
+          "released": 183.64,
+          "closed": 23.51,
+          "peak": 1200.34,
+          "free": 2440,
+          "shared": 283.66,
+          "working": 624.05,
+          "samples": 118,
+          "gapMs": 132.01
+        },
+        {
+          "arm": "B",
+          "open": 47.58,
+          "mask": 1200.34,
+          "inferPeak": 1200.34,
+          "beforeView": 1200.34,
+          "render": 1264.4,
+          "renderPeak": 1264.4,
+          "released": 183.64,
+          "closed": 23.51,
+          "peak": 1264.4,
+          "free": 2373,
+          "shared": 315.66,
+          "working": 654.55,
+          "samples": 118,
+          "gapMs": 173.89
+        }
+      ]
+    ]
+  },
+  "embeddedIdle": {
+    "layer": "embeddedIdle",
+    "state": "passed",
+    "stage": "verified",
+    "done": 1,
+    "background": true,
+    "clean": true,
+    "unchanged": true,
+    "groups": [
+      [
+        {
+          "arm": "A",
+          "open": 47.58,
+          "mask": 119.58,
+          "inferPeak": 687.45,
+          "beforeView": 119.58,
+          "render": 247.64,
+          "renderPeak": 247.64,
+          "released": 247.64,
+          "closed": 23.51,
+          "peak": 687.45,
+          "free": 2952,
+          "shared": 278.66,
+          "working": 619.79,
+          "samples": 119,
+          "gapMs": 119.19
+        },
+        {
+          "arm": "I",
+          "open": 47.58,
+          "mask": 1200.34,
+          "inferPeak": 1200.34,
+          "idleSeconds": 120.98,
+          "beforeView": 55.51,
+          "render": 183.58,
+          "renderPeak": 183.58,
+          "released": 183.58,
+          "closed": 23.51,
+          "peak": 1200.34,
+          "free": 2437,
+          "shared": 283.66,
+          "working": 618.44,
+          "samples": 1371,
+          "gapMs": 120.38
+        }
+      ]
+    ]
+  },
+  "loops": {
+    "layer": "loops",
+    "state": "passed",
+    "stage": "verified",
+    "done": 1,
+    "background": true,
+    "clean": true,
+    "unchanged": true,
+    "groups": [
+      [
+        {
+          "arm": "A",
+          "rounds": [
+            [
+              119.58,
+              119.58
+            ],
+            [
+              119.58,
+              119.58
+            ],
+            [
+              119.58,
+              119.58
+            ],
+            [
+              119.58,
+              119.58
+            ]
+          ],
+          "peak": 1200.34,
+          "free": 2438
+        },
+        {
+          "arm": "B",
+          "rounds": [
+            [
+              1200.34,
+              119.58
+            ],
+            [
+              1200.34,
+              119.58
+            ],
+            [
+              1200.34,
+              119.58
+            ],
+            [
+              1200.34,
+              119.58
+            ]
+          ],
+          "peak": 1200.34,
+          "free": 2438
+        }
+      ]
+    ]
+  },
+  "full": "not-run"
+}
