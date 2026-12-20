@@ -49,7 +49,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Reject mismatched transport receipts
-        run: node --test engine/tests/imaging_next/baseline/subject_route.test.mjs
+        run: node --test engine/tests/imaging_next/baseline/{subject_route,mask_wire}.test.mjs
+      - name: Exercise the isolated Rust stroke store
+        run: python3 -B engine/tests/imaging_next/baseline/wire_rust.py
       - name: Exercise the production local shader with a synthetic SDF
         shell: bash
         run: |
