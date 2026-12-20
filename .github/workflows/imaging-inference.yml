@@ -10,6 +10,10 @@ on:
       - 'engine/host/ai/ai_runtime.*'
       - 'engine/host/segmentation_model.*'
       - 'engine/host/subject_mask.*'
+      - 'engine/host/subject_*.hpp'
+      - 'engine/host/*handlers.cpp'
+      - 'engine/host/main.cpp'
+      - 'engine/tests/host_mask_preview.py'
       - 'engine/setup-onnxruntime.ps1'
       - 'engine/resources_product/segmentation/isnet-general-use.onnx'
       - 'desktop/package.json'
@@ -64,6 +68,13 @@ jobs:
           python3 -B -m unittest discover -s .
           python3 -B -c 'import ast, pathlib; [ast.parse(p.read_text()) for p in pathlib.Path(".").glob("*.py")]'
       # The Windows driver peer uses the locked NumPy environment in imaging-next.yml.
+      - name: Compile and exercise host subject cache transactions without ORT
+        run: node scripts/inference-study/isnet/fallback/core/run_tests.mjs
+      - name: Exercise subject inference and fallback counterexamples
+        working-directory: scripts/inference-study/isnet/fallback/oracle
+        run: |
+          node --test oracle.test.mjs
+          node run_oracle.mjs --self-check --out "$RUNNER_TEMP/fallback-oracle"
       - name: Check host lifecycle evidence and negative controls offline
         working-directory: scripts/inference-study/isnet/lifecycle
         run: |

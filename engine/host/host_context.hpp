@@ -75,9 +75,6 @@ struct Session {
     Json source_geometry = Json::object();
     std::string decoded_file_revision;
     std::vector<spkhost::RetouchOp> retouch_ops;
-    std::vector<float> retouch_subject_prob;
-    uint32_t retouch_subject_pw = 0, retouch_subject_ph = 0;
-    uint64_t retouch_subject_rev = UINT64_MAX;
     // The current source may have been selected by an explicit render
     // version. The open-time process_version is still the RPC default.
     std::optional<ProcessVersion> bayer_process_version;

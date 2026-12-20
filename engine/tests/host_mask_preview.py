@@ -120,6 +120,53 @@ def main():
         return run_checks(cmd, photo)
 
 
+def check_subject_contract(proc, hello, session, photo):
+    """PV2 preserves usable coverage. Neither fallback nor config success proves AI."""
+    def rpc(rid, method, **params):
+        send(proc, rid, method, params)
+        return receive(proc, rid)
+
+    contract = hello["result"]["capabilities"]["subject_ai"]
+    schema, _ = rpc(21, "params_schema")
+    assert schema["result"]["subject_ai"] == contract
+    assert contract["version"] == 1 and contract["allow_cpu_fallback"]
+    unsupported, _ = rpc(22, "capabilities")
+    assert unsupported["error"]["code"] == "unsupported"  # nested in hello on this host
+    before, _ = rpc(23, "ai_runtime_status")
+    for rid, patch in enumerate([
+        {"device_id": 65535}, {"device_id": -2}, {"device_id": 0.5}, {"device_id": "1"},
+        {"device_id": False}, {"ep_preference": "invalid"},
+        {"idle_timeout_secs": -1}, {"smart_worker_path": 5}, {"intra_threads": 257},
+    ], 101):
+        rejected, data = rpc(rid, "configure_ai_runtime", **{"idle_timeout_secs": 21, **patch})
+        assert not data and not rejected["ok"] and rejected["error"]["code"] == "bad_request"
+    after, _ = rpc(30, "ai_runtime_status")
+    for key in ("device_id", "ep_preference", "idle_timeout_secs"):
+        assert before["result"][key] == after["result"][key]
+
+    for rid, filename in [(31, photo + ".absent"), (41, photo + ".invalid")]:
+        if rid == 41:
+            with open(filename, "xb") as f:
+                f.write(b"malformed synthetic model")
+        configured, _ = rpc(rid, "set_segmentation_model", path=filename)
+        assert configured["ok"]
+        args = dict(session=session, width=48, height=32, no_film=True,
+                    adjustments={"localAdjustments": [layer("subject")]})
+        for offset in (1, 2):
+            reply, data = rpc(rid + offset, "mask_preview", process_version=2, **args)
+            assert reply["ok"] and len(data) == 48 * 32
+            outcome = reply["result"]["subject_ai"]
+            assert outcome["source"] in ("colour", "ellipse") and not outcome["inferred"]
+            assert outcome["cache"] == "none" and outcome["reason"] not in ("", "none")
+        status, _ = rpc(rid + 5, "ai_runtime_status")
+        task = status["result"]["tasks"]["subject-segmentation"]
+        assert not task["loaded"] and task["provider"] == "none"
+        legacy, data = rpc(rid + 3, "mask_preview", process_version=1, **args)
+        assert not data and not legacy["ok"] and legacy["error"]["code"] == "engine_error"
+        plain, _ = coverage(proc, rid + 4, session, 48, 32, layer("radial"))
+        assert plain["ok"] and "subject_ai" not in plain["result"]
+
+
 def run_checks(cmd, photo):
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     try:
@@ -182,6 +229,7 @@ def run_checks(cmd, photo):
         if recovered != radial:
             sys.exit("the session must still render coverage after a rejected request")
 
+        check_subject_contract(proc, hello, session, photo)
         send(proc, 10, "close", {"session": session})
         receive(proc, 10)
         send(proc, 11, "shutdown")

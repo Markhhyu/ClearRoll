@@ -97,6 +97,7 @@ import { onFrameDrop } from '../windows/frameDrag';
 import { RadialMaskOverlay } from './RadialMaskOverlay';
 import { packPort } from '../ports/packs';
 import { LinearMaskOverlay } from './LinearMaskOverlay';
+import { LinearSubjectNotice, type LinearSubjectDisplay } from './SubjectNotice';
 import { MaskCoverageOverlay } from './MaskCoverageOverlay';
 import { BrushMaskOverlay } from './BrushMaskOverlay';
 import { RetouchOverlay } from './RetouchOverlay';
@@ -135,6 +136,7 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
   const contextSide = useRef<PairSide | null>(null);
   const uploaded = useRef({ print: null as unknown, original: null as unknown });
   const drawState = useRef<DrawState | null>(null);
+  const linearNotice = useRef<LinearSubjectDisplay>(null);
   const draftForFrame = useRef<unknown>(null);
   const redrawDraft = useRef<((state: DrawState) => boolean) | null>(null);
   /** The last Crop ▸ Auto level request this canvas answered. */
@@ -506,6 +508,7 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
     ensureUploaded(r);
     if (!layout) {
       drawState.current = null;
+      linearNotice.current?.show();
       r.clear(vw, vh, surround);
       noteHdrPreview(false);
       return;
@@ -538,6 +541,7 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
       recordCanvasDraw();
       return;
     }
+    linearNotice.current?.show();
     r.draw(state);
     noteHdrPreview(false);
     recordDisplayDraw(displayProfile);
@@ -548,6 +552,7 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
   useEffect(() => {
     const renderer = rendererRef.current;
     const request = linearViewportRequest();
+    const notice = linearNotice.current;
     const host = hostPort();
     if (!renderer?.prepareLinearPreview || !renderer.drawLinearPreview || !request || !host.prepareLinearPreview) return;
     let cancelled = false;
@@ -573,8 +578,10 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
           width: prepared.texture.width, height: prepared.texture.height,
           bytes: prepared.allocatedBytes, extended: prepared.extended,
         });
+        const { printSubject, localSubject } = input;
         const drawPreview = (state: DrawState, grade: typeof request.options.adjustments) => {
           if (!current() || !renderer.drawLinearPreview!(state, prepared, grade, request.options.geometry)) return false;
+          notice?.show(printSubject, localSubject);
           noteHdrPreview(prepared.extended);
           return true;
         };
@@ -609,7 +616,10 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
         redrawHdr.current = null;
         draftForFrame.current = null;
       }
-      if (draft) redrawDraft.current = null;
+      if (draft) {
+        notice?.show();
+        redrawDraft.current = null;
+      }
       draft?.destroy();
       if (draft) recordLinearPreview(null);
     };
@@ -1090,6 +1100,7 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
           </div>
         );
       })()}
+      <LinearSubjectNotice ref={linearNotice} hidden={!!maskOverlay || showingOriginal || comparing} />
       {maskOverlay && overlayMask && layout && maskViewport && engineSession && frameImages.print && !redecoding
         && !showingOriginal && !comparing && !batch && !exportOpen && !retouchActive && !pairPlacing
         && (tool === 'select' || tool === 'hand') && (!pair || pairLayer === 'film') && (

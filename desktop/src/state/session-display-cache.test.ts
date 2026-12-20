@@ -142,6 +142,23 @@ describe('persistent display warmup', () => {
       .map((descriptor) => (descriptor.configuration as { profilePacks?: (typeof first)[] }).profilePacks?.[0]?.version);
     expect(new Set(printVersions)).toEqual(new Set(['1.0.0', '2.0.0']));
   });
+  it.each([
+    ['colour', false], ['ellipse', false], ['ai', true], ['ai', false],
+  ] as const)('keeps the frame result separate from residency and cache writes (%s, CPU fallback %s)', async (source, cpu) => {
+    await session.select('/owned/a.ARW'); await settle(); fake.write.mockClear();
+    const outcome = { source, cpu_fallback: cpu, inferred: source === 'ai', cache: 'none', model: 'isnet',
+      provider: source === 'ai' ? 'CPU' : null, requested_ep: cpu ? 'auto' : 'cpu',
+      requested_device: 0, device: null, reason: cpu ? 'provider_unavailable' : 'none' };
+    fake.render.mockImplementation(async (_sid: string, tier: string) =>
+      ({ ...picture('subject'), tier, ms: 1, subjectOutcome: outcome }));
+    await vi.advanceTimersByTimeAsync(450);
+    expect(session.sessionStore.getState().subjectOutcome).toEqual(outcome);
+    expect(fake.write.mock.calls.some(([, image]) => image.colorSpace === 'subject')).toBe(source === 'ai' && !cpu);
+    fake.render.mockImplementation(async (_sid: string, tier: string) => ({ ...picture('other'), tier, ms: 1 }));
+    await session.select('/owned/b.ARW'); await settle();
+    expect(session.sessionStore.getState().subjectOutcome).toBeUndefined();
+  });
+
   it('writes only a completed full fit view under the key acquired before its native request', async () => {
     await session.select('/owned/a.ARW'); await settle(); fake.write.mockClear();
     const events: string[] = [];

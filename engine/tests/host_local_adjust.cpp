@@ -983,18 +983,21 @@ void test_subject_brush_refinement() {
     const std::vector<spkhost::LocalLayer> hair_parsed = parse_layers(make_adjustments(std::move(hair)));
     require(std::abs(hair_parsed[0].strokes[0].radius - 0.0005) < 1e-9, "0.0005 minimum stroke radius is preserved");
 
-    // Cache invalidation: clearing the subject mask cache drops stale cached mattes.
+    // No model in this fixture. A successful heuristic must not poison the
+    // next lookup even if the caller reuses its key before invalidation.
     Image flat;
     flat.w = 64;
     flat.h = 48;
     flat.rgb.assign(size_t(flat.w) * flat.h * 3, 0.18f);
-    const spkhost::SubjectMask cached_a = spkhost::build_subject_mask(img.rgb.data(), img.w, img.h, "hot-swap-key");
-    const spkhost::SubjectMask cached_hit = spkhost::build_subject_mask(flat.rgb.data(), flat.w, flat.h, "hot-swap-key");
-    require(cached_hit.sdf == cached_a.sdf, "cache key returns cached mask before clear");
+    const spkhost::SubjectMask first = spkhost::build_subject_mask(img.rgb.data(), img.w, img.h, "hot-swap-key");
+    const spkhost::SubjectMask second = spkhost::build_subject_mask(flat.rgb.data(), flat.w, flat.h, "hot-swap-key");
+    const auto expected = spkhost::build_subject_mask(flat.rgb.data(), flat.w, flat.h);
+    require(!first.sdf.empty() && !expected.sdf.empty() && first.sdf != expected.sdf,
+            "fallback fixtures must produce distinguishable masks");
+    require(second.sdf == expected.sdf, "fallback must not seed the shared mask cache");
     spkhost::clear_subject_mask_cache();
     const spkhost::SubjectMask after_clear = spkhost::build_subject_mask(flat.rgb.data(), flat.w, flat.h, "hot-swap-key");
-    require(after_clear.w != cached_a.w || after_clear.sdf != cached_a.sdf,
-            "clear_subject_mask_cache evicts stale cached mask");
+    require(after_clear.sdf == expected.sdf, "clearing cached AI masks preserves fallback coverage");
 }
 
 }  // namespace

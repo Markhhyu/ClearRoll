@@ -19,6 +19,7 @@
 #include "platform.hpp"
 #include "retouch_handlers.hpp"
 #include "rpc_common.hpp"
+#include "subject_rpc.hpp"
 #include "rpc_router.hpp"
 #include "session_handlers.hpp"
 #include "view_request.hpp"
@@ -131,6 +132,7 @@ struct ExportPrepared {
 };
 
 struct ExportRendered {
+    ExportSubject subject;
     uint32_t id = 0;
     std::string method;
     std::chrono::steady_clock::time_point started;
@@ -1065,12 +1067,18 @@ ExportRendered pipeline_gpu_export(HostContext& host, ExportStage2Item& item) {
     rendered.open_timings = open_reply(*s, decoded_ref, opened, open_ms).at("timings_ms");
     rendered.metadata = s->metadata;
 
+    SubjectRequest subject;
     render_export_view(host, s, item.q.params, rendered, nullptr, true);
+    rendered.subject.capture(subject);
     return rendered;
 }
 
 void pipeline_encode_export(HostContext& host, ExportRendered& rendered, ExportReply reply) {
+    SubjectRequest subject;
+    rendered.subject.resume();
     Json r = finish_export_write(host, rendered, true);
+    if (!subject.outcome().source.empty()) r.set("subject_ai", subject_result(subject.outcome()));
+    subject.commit();
     reply(rendered.id, std::move(r));
     log_line(2, "request #" + std::to_string(rendered.id) + " " + rendered.method + " " +
                     std::to_string(ms_since(rendered.started)) + " ms (pipelined)");

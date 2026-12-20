@@ -5,6 +5,7 @@ import { INSTANT_PAPER_GROUPS, instantFrameFamily } from '@shared/instantFrame';
 import { legacyProcessVersions, renderProcessVersion } from '@shared/sidecar';
 import { createMaskComponent, LOCAL_MAX_LAYERS, type LocalMaskComponent, type MaskCombine } from '@shared/localAdjust';
 import { usePaperStyles } from '../../../state/borders';
+import { SubjectNotice } from '../../../canvas/SubjectNotice';
 import { localizedName, t as translate } from '../../../i18n';
 import {
   commitAdjustments,
@@ -69,6 +70,7 @@ function LocalAdjustmentsSection() {
   const activeBrush = useSession((s) => s.brushMaskId);
   const pair = useSession((s) => !!s.pair);
   const modelInstalled = useSession((s) => s.segmentationModelInstalled);
+  const subjectOutcome = useSession((s) => s.subjectOutcome);
   const subjectDetecting = useSession((s) => s.subjectDetecting);
   const canPlace = useSession((s) => !!s.selection && !!s.engineSession && !s.batchExporting && (!s.pair || s.pairLayer === 'film'));
   const { collapsed } = useSectionState('local');
@@ -284,6 +286,7 @@ function LocalAdjustmentsSection() {
               )}
               {selected.kind === 'subject' && (
                 <>
+                  {!subjectDetecting && <SubjectNotice outcome={subjectOutcome} />}
                   {subjectDetecting && (
                     <p className="caption" data-testid="local-subject-detecting">
                       {translate('masksAndFrameTab.detectingSubject')}

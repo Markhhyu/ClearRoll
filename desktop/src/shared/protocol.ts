@@ -22,7 +22,30 @@ export type HostErrorCode =
   | 'timeout'
   | 'not_running';
 
+/** Per-request subject result. A loaded ORT session is not execution evidence. */
+export interface SubjectOutcome {
+  source: 'ai' | 'colour' | 'ellipse' | 'unknown' | 'failed';
+  inferred: boolean;
+  cache: 'none' | 'mask' | 'prediction';
+  model: string;
+  provider: string | null;
+  requested_ep: string;
+  requested_device: number | null;
+  device: number | null;
+  cpu_fallback: boolean;
+  reason: string;
+}
+
+export interface SubjectContract {
+  version: 1;
+  device_min: -1;
+  device_max: 15;
+  allow_cpu_fallback: boolean;
+  pv2_allow_heuristic: boolean;
+}
+
 export interface HostError {
+  subject_ai?: SubjectOutcome;
   code: HostErrorCode | string;
   message: string;
 }
@@ -88,6 +111,7 @@ export interface ImageInfo {
 }
 
 export interface Capabilities {
+  subject_ai?: SubjectContract;
   version?: string;
   engine?: string;
   max_mp?: number;
@@ -231,6 +255,7 @@ export interface AiUnloadResult {
 }
 
 export interface RetouchApplyResult {
+  subject_ai?: SubjectOutcome;
   op_id: string;
   bbox: { x: number; y: number; w: number; h: number };
   backend_used: string;
@@ -240,6 +265,7 @@ export interface RetouchApplyResult {
 }
 
 export interface RetouchSyncResult {
+  subject_ai?: SubjectOutcome;
   applied_count: number;
   cache_hits: number;
   elapsed_ms: number;
@@ -260,6 +286,7 @@ export interface SchemaField {
   range?: [number, number];
 }
 export interface ParamsSchema {
+  subject_ai?: SubjectContract;
   schema_version: number;
   fields: SchemaField[];
 }
@@ -455,6 +482,7 @@ export interface RenderTrace {
 
 /** Display pixels from the cached print, recipe adjustments and geometry. */
 export interface RenderViewResult {
+  subject_ai?: SubjectOutcome;
   image: ImageInfo;
   tier: Tier;
   generation: number;
@@ -482,6 +510,7 @@ export interface RenderViewResult {
 
 /** Tightly packed little-endian RGB float32 from the PV2 live print. */
 export interface LinearPrintResult {
+  subject_ai?: SubjectOutcome;
   image: {
     width: number;
     height: number;
@@ -500,6 +529,7 @@ export interface LinearPrintResult {
 }
 
 export interface LinearViewPlanResult {
+  subject_ai?: SubjectOutcome;
   width: number;
   height: number;
   generation: number;
@@ -542,6 +572,7 @@ export interface SampleLinearPrintResult {
 /** File-resolution processing and selected-depth quantisation precede the
  * GPU proof downsample. The payload contains only display-ready RGBA8. */
 export interface RenderProofResult {
+  subject_ai?: SubjectOutcome;
   encoding?: 'cineon' | 'linear';
   image: ImageInfo;
   generation: number;
@@ -555,6 +586,7 @@ export interface RenderProofResult {
 
 /** export_frame always returns metadata, never a pixel payload. */
 export interface ExportFrameResult {
+  subject_ai?: SubjectOutcome;
   path: string; width: number; height: number; bytes: number; color_space: string;
   print_cached: boolean;
   timings_ms: { print: number; post: number; readback: number; encode_write: number; total: number;

@@ -1400,8 +1400,6 @@ static Json redecode_session(HostContext& host, const std::shared_ptr<Session>& 
             s->subject_source_rgb.clear();
             s->subject_source_width = s->subject_source_height = 0;
         }
-        s->retouch_subject_prob.clear();
-        s->retouch_subject_rev = UINT64_MAX;
         if (!s->retouch_ops.empty()) {
             const auto existing_ops = s->retouch_ops;
             try { sync_session_retouch_ops(host, *s, existing_ops); }
@@ -1484,8 +1482,6 @@ static Json redecode_session(HostContext& host, const std::shared_ptr<Session>& 
             s->subject_source_rgb.clear();
             s->subject_source_width = s->subject_source_height = 0;
         }
-        s->retouch_subject_prob.clear();
-        s->retouch_subject_rev = UINT64_MAX;
     }
     if (!s->retouch_ops.empty()) {
         const auto existing_ops = s->retouch_ops;
