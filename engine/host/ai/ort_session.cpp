@@ -1,6 +1,7 @@
 // ort_session.cpp -- dynamic ONNX Runtime loader and multi-IO session wrapper.
 #include "ai/ort_session.hpp"
 #include "ai/ort_compat.hpp"
+#include "subject_outcome.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -17,6 +18,14 @@
 
 namespace spkhost::ai {
 namespace {
+
+std::string classify_run_failure(const std::string& why) {
+    if (why.find("non-finite") != std::string::npos ||
+        why.find("empty tensor") != std::string::npos ||
+        why.find("invalid ONNX input") != std::string::npos)
+        return "invalid_output";
+    return "run_failed";
+}
 
 std::string ort_error(const OrtApi* api, OrtStatus* status) {
     if (!status) return "unknown onnxruntime error";
@@ -463,6 +472,7 @@ bool OrtSessionWrapper::rebuild_cpu(std::string& error) {
     }
     if (!bind_io(error)) return false;
     provider_ = "CPU";
+    actual_device_ = -1;
     return true;
 }
 
@@ -476,6 +486,13 @@ bool OrtSessionWrapper::open(const OrtSessionConfig& config, std::string& error)
     threads_ = config.intra_threads > 0 ? config.intra_threads : default_intra_threads();
     device_id_ = config.device_id >= 0 ? config.device_id : default_device_id();
     log_tag_ = config.log_tag.empty() ? std::string("clearroll-ai") : config.log_tag;
+    requested_device_ = device_id_;
+    actual_device_ = -1;
+    cpu_fallback_ = false;
+    fallback_reason_ = "none";
+    failure_reason_ = "none";
+    last_run_succeeded_ = false;
+    model_kind_ = subject_detail::model_kind_from_path(model_utf8_);
     return open_impl(error);
 }
 
@@ -484,12 +501,14 @@ bool OrtSessionWrapper::open_impl(std::string& error) {
 #if !defined(_WIN32) && !defined(__linux__)
     status_ = "ONNX Runtime host integration is supported on Windows and Linux";
     available_ = false;
+    failure_reason_ = "runtime_unavailable";
     error = status_;
     return false;
 #else
     if (model_utf8_.empty()) {
         status_ = "ONNX model path is empty";
         available_ = false;
+        failure_reason_ = "model_missing";
         error = status_;
         return false;
     }
@@ -498,6 +517,7 @@ bool OrtSessionWrapper::open_impl(std::string& error) {
     if (!std::filesystem::is_regular_file(model_fs, ec)) {
         status_ = "ONNX model not found: " + model_utf8_;
         available_ = false;
+        failure_reason_ = "model_missing";
         error = status_;
         return false;
     }
@@ -509,6 +529,7 @@ bool OrtSessionWrapper::open_impl(std::string& error) {
     if (!OrtDllLoader::instance().ensure_loaded(resources_, runtime_dir_, model_dir, error)) {
         status_ = error;
         available_ = false;
+        failure_reason_ = "runtime_unavailable";
         return false;
     }
     api_ = OrtDllLoader::instance().api();
@@ -520,6 +541,7 @@ bool OrtSessionWrapper::open_impl(std::string& error) {
     if (st) {
         status_ = ort_error(api_, st);
         available_ = false;
+        failure_reason_ = "runtime_unavailable";
         error = status_;
         release();
         return false;
@@ -529,6 +551,7 @@ bool OrtSessionWrapper::open_impl(std::string& error) {
     if (!create_session_options(api_, threads_, options, error)) {
         status_ = error;
         available_ = false;
+        failure_reason_ = "model_load_failed";
         release();
         return false;
     }
@@ -568,10 +591,16 @@ bool OrtSessionWrapper::open_impl(std::string& error) {
     }
 
     void* mod = OrtDllLoader::instance().native_handle();
+    bool gpu_attempted = false;
+    bool gpu_failed = false;
+    std::string gpu_fail_reason = "none";
     for (int i = 0; i < ntries && !session_; ++i) {
         std::string got, why;
         const bool explain = want_ != "auto";
+        gpu_attempted = true;
         if (!append_provider(api_, mod, options, tries[i], device_id_, explain, got, why)) {
+            gpu_failed = true;
+            gpu_fail_reason = "provider_unavailable";
             if (!why.empty()) provider_note = why;
             api_->ReleaseSessionOptions(options);
             options = nullptr;
@@ -583,12 +612,14 @@ bool OrtSessionWrapper::open_impl(std::string& error) {
                 attempted_ = true;
                 status_ = message;
                 error = message;
+                failure_reason_ = "provider_unavailable";
                 return false;
             }
             if (!create_session_options(api_, threads_, options, error)) {
                 release();
                 attempted_ = true;
                 status_ = error;
+                failure_reason_ = "model_load_failed";
                 return false;
             }
             continue;
@@ -606,6 +637,8 @@ bool OrtSessionWrapper::open_impl(std::string& error) {
             provider = got;
             break;
         }
+        gpu_failed = true;
+        gpu_fail_reason = "provider_unavailable";
         provider_note = got + " session failed (" + ort_error(api_, st) + ")";
         st = nullptr;
         session_ = nullptr;
@@ -617,6 +650,7 @@ bool OrtSessionWrapper::open_impl(std::string& error) {
             release();
             attempted_ = true;
             status_ = error;
+            failure_reason_ = "model_load_failed";
             return false;
         }
     }
@@ -632,6 +666,7 @@ bool OrtSessionWrapper::open_impl(std::string& error) {
             attempted_ = true;
             status_ = message;
             error = message;
+            failure_reason_ = gpu_failed ? "provider_unavailable" : "model_load_failed";
             return false;
         }
         st = api_->CreateSession(env_, model_fs.c_str(), options, &session_);
@@ -642,6 +677,7 @@ bool OrtSessionWrapper::open_impl(std::string& error) {
             attempted_ = true;
             status_ = message;
             error = message;
+            failure_reason_ = "model_load_failed";
             return false;
         }
         provider = "CPU";
@@ -652,10 +688,26 @@ bool OrtSessionWrapper::open_impl(std::string& error) {
         release();
         attempted_ = true;
         status_ = error;
+        failure_reason_ = "model_load_failed";
         return false;
     }
 
     provider_ = provider;
+    if (provider_ == "CPU") {
+        actual_device_ = -1;
+        if (gpu_attempted && gpu_failed) {
+            cpu_fallback_ = true;
+            fallback_reason_ = gpu_fail_reason == "none" ? "provider_unavailable" : gpu_fail_reason;
+        } else {
+            cpu_fallback_ = false;
+            fallback_reason_ = "none";
+        }
+    } else {
+        actual_device_ = device_id_;
+        cpu_fallback_ = false;
+        fallback_reason_ = "none";
+    }
+    failure_reason_ = "none";
     available_ = true;
     touch();
     status_ = "ready (" + provider_ + ", " + std::to_string(threads_) + " intra-op threads)";
@@ -806,8 +858,15 @@ bool OrtSessionWrapper::run_single_float(const float* input_data,
                                          std::vector<int64_t>* out_dims,
                                          std::string& error) {
     std::string why;
-    if (run_single_once(input_data, input_count, dims, dim_count, out, out_dims, why)) return true;
+    if (run_single_once(input_data, input_count, dims, dim_count, out, out_dims, why)) {
+        last_run_succeeded_ = true;
+        failure_reason_ = "none";
+        return true;
+    }
+    last_run_succeeded_ = false;
+    const std::string run_reason = classify_run_failure(why);
     if (provider_ == "CPU" || !allow_fallback_) {
+        failure_reason_ = run_reason;
         error = why;
         return false;
     }
@@ -817,14 +876,25 @@ bool OrtSessionWrapper::run_single_float(const float* input_data,
     std::fflush(stderr);
     std::string rebuild_error;
     if (!rebuild_cpu(rebuild_error)) {
+        failure_reason_ = "model_load_failed";
         error = rebuild_error.empty() ? why : rebuild_error;
         available_ = false;
         status_ = error;
         return false;
     }
+    provider_ = "CPU";
+    actual_device_ = -1;
+    cpu_fallback_ = true;
+    fallback_reason_ = run_reason;
     status_ = "ready (CPU, " + std::to_string(threads_) + " intra-op threads); " +
               failed + " inference failed (" + why + ")";
-    if (run_single_once(input_data, input_count, dims, dim_count, out, out_dims, why)) return true;
+    if (run_single_once(input_data, input_count, dims, dim_count, out, out_dims, why)) {
+        last_run_succeeded_ = true;
+        failure_reason_ = "none";
+        return true;
+    }
+    last_run_succeeded_ = false;
+    failure_reason_ = classify_run_failure(why);
     error = why;
     return false;
 }
@@ -952,8 +1022,15 @@ bool OrtSessionWrapper::run_multi_float(const std::vector<FloatTensorView>& inpu
                                         std::vector<FloatTensorOutput>& outputs,
                                         std::string& error) {
     std::string why;
-    if (run_multi_once(inputs, outputs, why)) return true;
+    if (run_multi_once(inputs, outputs, why)) {
+        last_run_succeeded_ = true;
+        failure_reason_ = "none";
+        return true;
+    }
+    last_run_succeeded_ = false;
+    const std::string run_reason = classify_run_failure(why);
     if (provider_ == "CPU" || !allow_fallback_) {
+        failure_reason_ = run_reason;
         error = why;
         return false;
     }
@@ -963,14 +1040,25 @@ bool OrtSessionWrapper::run_multi_float(const std::vector<FloatTensorView>& inpu
     std::fflush(stderr);
     std::string rebuild_error;
     if (!rebuild_cpu(rebuild_error)) {
+        failure_reason_ = "model_load_failed";
         error = rebuild_error.empty() ? why : rebuild_error;
         available_ = false;
         status_ = error;
         return false;
     }
+    provider_ = "CPU";
+    actual_device_ = -1;
+    cpu_fallback_ = true;
+    fallback_reason_ = run_reason;
     status_ = "ready (CPU, " + std::to_string(threads_) + " intra-op threads); " +
               failed + " inference failed (" + why + ")";
-    if (run_multi_once(inputs, outputs, why)) return true;
+    if (run_multi_once(inputs, outputs, why)) {
+        last_run_succeeded_ = true;
+        failure_reason_ = "none";
+        return true;
+    }
+    last_run_succeeded_ = false;
+    failure_reason_ = classify_run_failure(why);
     error = why;
     return false;
 }

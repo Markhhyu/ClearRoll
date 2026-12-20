@@ -1,6 +1,7 @@
 // ai_runtime.cpp -- centralized ONNX Runtime session pool, idle VRAM eviction,
 // and Tier-2 worker coordination for ClearRoll's host.
 #include "ai/ai_runtime.hpp"
+#include "subject_outcome.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -100,6 +101,7 @@ void AiRuntime::configure_runtime(const AiRuntimeConfig& cfg) {
                 entry->last_status = entry->has_spec ? "reconfigured (reopen pending)" : "not configured";
             }
         }
+        subject_detail::bump_generation();
     }
     if (update_worker) {
         smart_worker_.configure(worker_path, effective_model);
@@ -135,10 +137,15 @@ void AiRuntime::set_task_model(const AiModelSpec& spec) {
         entry->spec = spec;
         if (entry->spec.backend.empty()) entry->spec.backend = "onnx";
         entry->has_spec = true;
-        if (!unchanged && entry->session) {
+        // Keep a healthy open session for an unchanged spec, but an explicit
+        // reconfigure must clear a failed attempt latch so a fixed file at the
+        // same path can be tried again.
+        const bool retry_failed = entry->session && !entry->session->is_open();
+        if ((!unchanged || retry_failed) && entry->session) {
             entry->session->release();
             entry->session.reset();
         }
+        if (!unchanged || retry_failed) subject_detail::bump_generation();
         if (!entry->session) {
             entry->last_status = entry->spec.task + " model updated";
         }
@@ -177,6 +184,7 @@ void AiRuntime::clear_task_model(const std::string& task) {
             entry->session.reset();
         }
         entry->last_status = task + " model cleared";
+        subject_detail::bump_generation();
     }
     if (task == "inpaint-smart") {
         std::string effective_model;
@@ -287,6 +295,19 @@ int AiRuntime::effective_device_id() const {
 int AiRuntime::effective_intra_threads() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return intra_threads_ > 0 ? intra_threads_ : OrtSessionWrapper::default_intra_threads();
+}
+
+std::string AiRuntime::task_failure_reason(const std::string& task) const {
+    std::shared_ptr<TaskEntry> entry;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        auto it = tasks_.find(task);
+        if (it == tasks_.end()) return {};
+        entry = it->second;
+    }
+    std::lock_guard<std::mutex> run_lock(entry->run_mutex);
+    if (!entry->session) return {};
+    return entry->session->failure_reason();
 }
 
 std::string AiRuntime::task_status(const std::string& task) const {

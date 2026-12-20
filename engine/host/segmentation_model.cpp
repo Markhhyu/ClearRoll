@@ -1,6 +1,7 @@
 // segmentation_model.cpp -- optional ISNet subject segmentation built on AiRuntime.
 #include "segmentation_model.hpp"
 #include "subject_prediction_cache.hpp"
+#include "subject_outcome.hpp"
 #include "local_adjust.hpp"
 #include "ai/ai_runtime.hpp"
 #include "ai/ort_compat.hpp"
@@ -25,6 +26,38 @@ namespace {
 
 constexpr int kModelEdge = 1024;
 constexpr const char* kSubjectTask = "subject-segmentation";
+
+struct StagedPrediction {
+    std::vector<float> grid;
+    SubjectOutcome origin;
+};
+
+void fill_requested(SubjectOutcome& out) {
+    auto& runtime = ai::AiRuntime::instance();
+    out.requested_ep = runtime.effective_ep_preference();
+    out.requested_device = runtime.effective_device_id();
+}
+
+std::string classify_failure_text(const std::string& error, const std::string& model_path) {
+    auto has = [&](const char* needle) { return error.find(needle) != std::string::npos; };
+    if (has("ONNX model not found") || has("ONNX model path is empty") ||
+        has("no model configured") || has("model not configured"))
+        return "model_missing";
+    if (has("onnxruntime") || has("OrtGetApiBase") || has("could not load") ||
+        has("API version") || has("dynamic ONNX Runtime") ||
+        has("execution provider is unavailable") || has("is only available") ||
+        has("not found in the L1"))
+        return "runtime_unavailable";
+    if (has("unexpected tensor size") || has("non-finite") || has("empty tensor") ||
+        has("invalid ONNX input"))
+        return "invalid_output";
+    if (has("AppendExecutionProvider") || has("not exported") || has("provider"))
+        return "provider_unavailable";
+    if (has("session failed") || has("CreateSession") || has("ONNX model") || has("bind"))
+        return "model_load_failed";
+    if (model_path.empty()) return "model_missing";
+    return "unknown";
+}
 
 std::string resolve_fallback_model(const std::string& resources) {
 #ifdef _WIN32
@@ -310,18 +343,28 @@ const std::string& subject_segmenter_status() {
     return cached_status_storage();
 }
 
-bool predict_subject_probability(const float* linear_rgb, uint32_t width, uint32_t height,
-                                 std::vector<float>& probability, uint32_t& pw, uint32_t& ph,
-                                 std::string& error, bool encoded_srgb) {
+namespace {
+
+bool predict_subject_probability_impl(const float* linear_rgb, uint32_t width, uint32_t height,
+                                      std::vector<float>& probability, uint32_t& pw, uint32_t& ph,
+                                      std::string& error, bool encoded_srgb, SubjectOutcome& outcome) {
+    outcome = SubjectOutcome{};
+    outcome.cache = "none";
+    fill_requested(outcome);
+    auto& runtime = ai::AiRuntime::instance();
     ai::AiModelSpec spec;
-    const bool has_spec = ai::AiRuntime::instance().task_model_spec(kSubjectTask, spec);
+    const bool has_spec = runtime.task_model_spec(kSubjectTask, spec);
     const std::string expected_path = has_spec
         ? spec.model_path
-        : resolve_fallback_model(ai::AiRuntime::instance().resources_dir());
+        : resolve_fallback_model(runtime.resources_dir());
+    outcome.model = subject_detail::model_kind_from_path(expected_path);
     const SegmentPreprocess prep = resolve_preprocess(has_spec ? &spec : nullptr, expected_path);
     std::vector<float> prepared;
     if (!to_square_input(linear_rgb, width, height, encoded_srgb, prep, prepared)) {
         error = "invalid frame for subject segmentation";
+        outcome.source = "failed";
+        outcome.reason = "invalid_input";
+        subject_detail::record_observation(outcome);
         return false;
     }
     // Key the exact normalized input before loading ONNX. Geometry, source
@@ -332,20 +375,45 @@ bool predict_subject_probability(const float* linear_rgb, uint32_t width, uint32
         if (has_spec && spec.backend == "onnx") dir = prediction_dir();
         if (!dir.empty() && !std::filesystem::is_symlink(dir)) {
             id = prediction_key(spec, prep, prepared);
-            if (prediction_cache::load(dir, id, size_t(prep.edge) * prep.edge, probability)) {
+            // Read-your-writes: a fresh prediction staged earlier in this same
+            // request must not trigger a second Run.
+            if (auto staged = subject_detail::find_staged("prediction", id,
+                                                          subject_detail::current_generation())) {
+                auto saved = std::static_pointer_cast<StagedPrediction>(staged);
+                if (saved && saved->grid.size() == size_t(prep.edge) * prep.edge) {
+                    probability = saved->grid;
+                    pw = ph = uint32_t(prep.edge);
+                    outcome = saved->origin;
+                    outcome.cache = "prediction";
+                    outcome.inferred = false;
+                    std::fprintf(stderr, "clearroll-host info: subject prediction cache hit\n");
+                    subject_detail::record_observation(outcome);
+                    return true;
+                }
+            }
+            SubjectOutcome stored;
+            if (prediction_cache::load_with_origin(dir, id, size_t(prep.edge) * prep.edge,
+                                                   probability, stored)) {
                 pw = ph = uint32_t(prep.edge);
+                outcome = stored;
+                outcome.cache = "prediction";
+                outcome.inferred = false;
                 std::fprintf(stderr, "clearroll-host info: subject prediction cache hit\n");
+                subject_detail::record_observation(outcome);
                 return true;
             }
+            // Legacy v1 entries (no provenance) and corrupt files miss and are
+            // recomputed; nothing unknown is ever reported as neural origin.
         }
     } catch (const std::exception&) {
         id.clear();  // Cache I/O is optional. Infer normally.
     }
     std::string used_provider;
+    std::string run_failure;
     using Clock = std::chrono::steady_clock;
     const auto started = Clock::now();
     auto ready = started, inferred = started;
-    const bool ok = ai::AiRuntime::instance().with_ort_session(
+    const bool ok = runtime.with_ort_session(
         kSubjectTask,
         resolve_fallback_model,
         [&](ai::OrtSessionWrapper& session, std::string& run_error) {
@@ -356,33 +424,109 @@ bool predict_subject_probability(const float* linear_rgb, uint32_t width, uint32
             if (ran) {
                 used_provider = session.provider();
                 log_segmenter_ready_once(session.model_path(), session.status());
+                outcome.source = "ai";
+                outcome.cache = "none";
+                outcome.inferred = true;
+                outcome.model = session.model_kind();
+                outcome.provider = session.provider();
+                outcome.requested_ep = session.requested_ep();
+                outcome.requested_device = session.requested_device();
+                outcome.device = session.actual_device();
+                outcome.cpu_fallback = session.cpu_fallback();
+                outcome.reason = outcome.cpu_fallback ? session.fallback_reason() : "none";
+            } else {
+                const std::string wrapper_reason = session.failure_reason();
+                run_failure = (wrapper_reason.empty() || wrapper_reason == "none")
+                    ? classify_failure_text(run_error + " " + session.status(), expected_path)
+                    : wrapper_reason;
+                if (run_failure.empty() || run_failure == "none") run_failure = "run_failed";
+                outcome.source = "failed";
+                outcome.cache = "none";
+                outcome.inferred = false;
+                outcome.model = session.model_kind();
+                outcome.provider.clear();
+                outcome.requested_ep = session.requested_ep();
+                outcome.requested_device = session.requested_device();
+                outcome.device = -1;
+                outcome.cpu_fallback = false;
+                outcome.reason = run_failure;
             }
             return ran;
         },
         error);
-    update_cached_status(ai::AiRuntime::instance().task_status(kSubjectTask));
-    if (!ok) return false;
+    update_cached_status(runtime.task_status(kSubjectTask));
+    if (!ok) {
+        std::string reason = runtime.task_failure_reason(kSubjectTask);
+        if (reason.empty() || reason == "none") {
+            if (!run_failure.empty() && run_failure != "none") reason = run_failure;
+            else reason = classify_failure_text(error, expected_path);
+        }
+        outcome.source = "failed";
+        outcome.cache = "none";
+        outcome.inferred = false;
+        if (outcome.model.empty()) outcome.model = subject_detail::model_kind_from_path(expected_path);
+        outcome.provider.clear();
+        outcome.device = -1;
+        outcome.cpu_fallback = false;
+        outcome.reason = reason.empty() ? std::string("unknown") : reason;
+        subject_detail::record_observation(outcome);
+        return false;
+    }
+    subject_detail::record_observation(outcome);
     // The resulting mask is cached on CPU (~384 KB) per frame/geometry, while
     // DirectML/GPU segmentation sessions (especially BiRefNet at ~2.5 GB) hold
     // large VRAM arenas that starve Vulkan full-res RAW renders on 8 GB GPUs.
     // Release GPU VRAM immediately before Vulkan renders the frame.
     if (!used_provider.empty() && used_provider != "CPU" && !keep_segmenter_resident()) {
-        ai::AiRuntime::instance().unload_task(kSubjectTask);
+        runtime.unload_task(kSubjectTask);
     }
     const auto ms = [](auto d) { return std::chrono::duration<double, std::milli>(d).count(); };
     std::fprintf(stderr, "clearroll-host info: subject provider=%s prepare_ms=%.1f inference_ms=%.1f release_ms=%.1f\n",
                  used_provider.c_str(), ms(ready - started), ms(inferred - ready), ms(Clock::now() - inferred));
-    if (!id.empty()) {
+    if (!id.empty() && outcome.inferred && outcome.source == "ai") {
         try {
-            if (prediction_cache::store(dir, id, probability))
-                std::fprintf(stderr, "clearroll-host info: subject prediction cache stored\n");
+            // Only a fresh Run writes a prediction entry, and only after the
+            // request commits and the caller has validated the mask.
+            auto payload = std::make_shared<StagedPrediction>();
+            payload->grid = probability;
+            payload->origin = outcome;
+            const uint64_t gen = subject_detail::current_generation();
+            subject_detail::stage_write(
+                "prediction", id, payload,
+                [dir, id, payload, gen]() {
+                    if (subject_detail::current_generation() != gen) return;
+                    try {
+                        if (prediction_cache::store_with_origin(dir, id, payload->grid, payload->origin))
+                            std::fprintf(stderr, "clearroll-host info: subject prediction cache stored\n");
+                    } catch (const std::exception&) {
+                        // Read-only directories and eviction races cannot invalidate a good prediction.
+                    }
+                });
         } catch (const std::exception&) {
-            // Read-only directories and eviction races cannot invalidate a good prediction.
         }
     }
     pw = uint32_t(prep.edge);
     ph = uint32_t(prep.edge);
+    subject_detail::maybe_flush_legacy();
     return true;
+}
+
+}  // namespace
+
+bool predict_subject_probability_with_outcome(const float* linear_rgb, uint32_t width, uint32_t height,
+                                              std::vector<float>& probability, uint32_t& pw, uint32_t& ph,
+                                              std::string& error, bool encoded_srgb,
+                                              SubjectOutcome& outcome) {
+    return predict_subject_probability_impl(linear_rgb, width, height, probability, pw, ph, error,
+                                            encoded_srgb, outcome);
+}
+
+bool predict_subject_probability(const float* linear_rgb, uint32_t width, uint32_t height,
+                                 std::vector<float>& probability, uint32_t& pw, uint32_t& ph,
+                                 std::string& error, bool encoded_srgb) {
+    SubjectOutcome outcome;
+    return predict_subject_probability_impl(linear_rgb, width, height, probability, pw, ph, error,
+                                            encoded_srgb, outcome);
 }
 
 bool subject_ep_open(SubjectEpSession** session, const std::string& resources_dir,
