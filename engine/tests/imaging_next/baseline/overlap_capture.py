@@ -168,15 +168,20 @@ def drive(opts, tmp, source, sample, history, arms, reps, calibrate, exports):
     initial = ["B0", "S0"] + (["R0", "reset"] if calibrate else [])
     pairs = [(a, plan.template(a)) for a in arms]
     settings = {"arms": pairs, "reps": reps, "calibrate": calibrate, "exports": exports}
+    wire = getattr(opts, "wire", None)
+    if wire:
+        settings["wire"] = wire.settings
+        env["CR_WIRE_RESEARCH"] = "1"
     probe = getattr(opts, "attribution", None)
     if probe:
         probe.device = opts.timed
         probe.begin(folder, env)
         settings["attribution"] = True
         settings["lean"] = getattr(opts, "lean", False)
-    config.write_text(
-        json.dumps(desk.read(config) | {"overlap": settings, "labels": initial + ["step", *exports]})
-    )
+    labels = initial + ["step", *exports]
+    if wire and wire.settings.get("controls"):
+        labels.append("controls")
+    config.write_text(json.dumps(desk.read(config) | {"overlap": settings, "labels": labels}))
     refs = {}
     history["offset"] = 0
     with desk.job(folder, env, 300) as proc:
@@ -195,6 +200,8 @@ def drive(opts, tmp, source, sample, history, arms, reps, calibrate, exports):
             advance(label)
             log, metrics = calibration(folder, label, opts.profile, history, sample, opts.synthetic, refs)
             desk.emit(setup=label, metrics=metrics)
+            if wire:
+                wire.setup(label, metrics, opts.synthetic)
         if opts.timed:
             if probe:
                 probe.flush()
@@ -203,7 +210,8 @@ def drive(opts, tmp, source, sample, history, arms, reps, calibrate, exports):
             rows = []
             full_queries = []
             history["aux"] = 0
-            for iteration in range(-1, reps + 2):
+            extra = wire.extra(arm) if wire else 0
+            for iteration in range(-1, reps + 2 + extra):
                 advance("step")
                 events, zones = step(folder, arm, iteration, strokes, refs, sample, history, log)
                 times = [r["us"] for r in events]
@@ -213,14 +221,18 @@ def drive(opts, tmp, source, sample, history, arms, reps, calibrate, exports):
                     probe.flush()
                 if opts.timed:
                     prior_aux = history["aux"]
-                    gpu = ticks(folder, history, events, 80000 if not reps else 400000)
+                    gpu = ticks(folder, history, events, 80000 if wire or not reps else 400000)
                     if probe:
                         check(history["aux"] - prior_aux <= 2, "auxiliary dispatches")
+                    if wire:
+                        check(history["aux"] - prior_aux <= 2, "wire auxiliary dispatches")
                     full_queries.append(gpu[1])
                     check(all(t is None or g <= t for g, t in zip(gpu, times)), "query window")
-                    if not reps:
+                    if wire or not reps:
                         check(times[1] < 2000000, "ramp")
                 if iteration == -1:
+                    if wire:
+                        wire.fit(history, sample, opts.synthetic)
                     desk.emit(
                         load=arm,
                         zones=zones,
@@ -229,10 +241,13 @@ def drive(opts, tmp, source, sample, history, arms, reps, calibrate, exports):
                     )
                 device = gpu if opts.timed else []
                 rows.append(times + device + (probe.bind(events, device) if probe else []))
+                if wire:
+                    wire.record(folder, arm, iteration, reps, events)
             desk.emit(
                 arm=arm,
                 warm=rows[:3],
-                rows=rows[3:],
+                rows=rows[3 : 3 + reps],
+                **(wire.finish(arm, rows, reps) if wire else {}),
                 aux=history["aux"] if opts.timed else None,
                 boundary=resources(active=True) if reps or probe else None,
             )
@@ -266,6 +281,10 @@ def drive(opts, tmp, source, sample, history, arms, reps, calibrate, exports):
                     history["offset"] = len(lines)
         advance("done")
         check(proc.wait(timeout=20) == 0, "driver exit")
+        if wire and wire.settings.get("controls"):
+            pairs = desk.read(folder / "controls.json")["pairs"]
+            check(type(pairs) is int and pairs == 42, "controls")
+            desk.emit(controls=pairs)
 
 
 def capture(opts, schedule=None):
