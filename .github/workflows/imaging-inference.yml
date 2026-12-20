@@ -83,6 +83,13 @@ jobs:
           node evidence.mjs > /dev/null
           python3 -B test_identity.py
           python3 -B -c 'import ast, pathlib; [ast.parse(p.read_text(encoding="utf-8")) for p in pathlib.Path(".").rglob("*.py")]'
+      - name: Replay DirectML memory counters and the excluded RAW batch offline
+        working-directory: scripts/inference-study/isnet/vram
+        run: |
+          python3 -B -m unittest discover -s . -v
+          python3 -B replay.py
+          python3 -B replay2.py
+          python3 -B -c 'import ast, pathlib; [ast.parse(p.read_text(encoding="utf-8")) for p in pathlib.Path(".").glob("*.py")]'
       - name: Validate pinned runtime files and guards without model weights
         working-directory: scripts/inference-study
         run: |

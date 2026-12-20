@@ -44,6 +44,10 @@
 
 主控合入原作者对 CPU 建会话、融合节点、回退和脱敏的返修。正式对照覆盖 188 次常驻 Run，另核对单次宿主、运行中错误和竞争。首次 16 帧竞争序列未覆盖实际推理，单列 128 帧诊断。研究结论与[复核方法](ISNET-DML.md#复核)保留状态、尾延迟及显存限制，不移植产品。
 
+**6.5F · CR-65F-VRAM-80D7。** 从 #366 合入点 `5f9e67d` 建立 `research/dml-vram-65f-80d7`。研究[会话驻留及显存回收](ISNET-VRAM.md)，区分进程专用显存、采样峰值与设备保护线。保留原生 RAW 停批记录，另列实拍内嵌预览及短循环。CI 只回放脱敏记录和反例，产品不变。
+
+**6.5F · CR-65F-VRAM2-80D7。** 沿用 #367 的 `8a6d0c1`，目标研究线 `5f9e67d`。按[新批计划](../../scripts/inference-study/isnet/vram/PLAN2.md)分别验证原生单开、全幅导出、同宿主无元数据预览换片。Codex 负责研究脚本、隔离采集、脱敏回放和交付，Antigravity 独立设计并执行合成验收。仅更新本 PR 的研究目录、离线推理 CI 与[报告](ISNET-VRAM2.md)，保留旧快照。
+
 **6.5B · CR-65-RAW-REOPEN-80D7。** 从 `3b86105` 起步，基线快进至 `3921f3b`。Antigravity 完成首阶段验收预登记，DeepSeek 完成只读评估。后续由 Codex 直接接手[默认宿主功能回归](RAW-REOPEN.md#默认宿主功能回归)，扩充合成用例并独占本地实拍。未进行第二阶段独立复审。限研究 PR，不更改产品行为。
 
 **6.5F · CR-65F-AI-FALLBACK-80D7。** 从 #362 合入点 `ec1158d` 建立三个独立工作树。Antigravity 先冻结[合成反例](../../scripts/inference-study/isnet/fallback/oracle/PREREGISTRATION.md)再独立复验，DeepSeek 负责主体结果、缓存事务及故障测试和返修。Codex 负责协议、桌面、跨端测试、独占离线实拍、CI 和研究 PR。保留模型、推理顺序和默认释放，不进入 C 或 7A。
