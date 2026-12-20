@@ -49,6 +49,14 @@ class Proof:
     def extra(self, arm):
         return 6 if self.settings["roundtrip"] and arm == "O128" else 0
 
+    @staticmethod
+    def fit(history, sample, synthetic):
+        # step() keeps tuples in memory. JSON replay independently checks arrays.
+        sizes = ((648, 540), (864, 720)) if synthetic else ((648, 432), (1587, 1059))
+        for tier, size in enumerate(sizes):
+            w, h = history["size", sample, tier]
+            check((w, h) == (size[::-1] if sample % 2 else size), "Fit", tier=tier, w=w, h=h)
+
     def setup(self, label, metrics, synthetic):
         if not synthetic:
             gates.setup({"setup": label, "metrics": metrics}, label)

@@ -1,12 +1,15 @@
 """Deliberately corrupt synthetic receipts. No private fixture needed."""
 
+import json
 from fractions import Fraction
+from pathlib import Path
 
 import pytest
+import wire_detail
 import wire_plan as plan
 import wire_summary as summary
 from raw_checks import Reject
-from wire_capture import Targets
+from wire_capture import Proof, Targets
 
 
 def fixture():
@@ -73,6 +76,11 @@ def test_schedule_and_statistics():
     assert r["ms_exact"] == r["pct_exact"] == ["-20"] * 5
     assert r["levels"] == [100, 80]
     assert summary.ref.quantile(list(range(1, 21)), True) == 19
+    volume = wire_detail.details(pairs)["O128"]
+    assert volume["A"]["all"] == [736, 736 * 160000, 736 * 160000]
+    assert volume["B"]["steady"] == [640, 640 * 2300, 640 * 2300]
+    assert volume["B"]["counts"] == [16, 720, 0, 15, 0]  # O128 leads one B process.
+    assert volume["B"]["cold_p95"] == [80, 580]
 
 
 @pytest.mark.parametrize(
@@ -168,3 +176,52 @@ def test_threshold():
     assert verdict(-17)["material_gain"]
     assert not verdict(Fraction(-16667, 1000))["material_gain"]
     assert verdict(-10)["endpoints"] == ["below", "below"]
+
+
+@pytest.mark.parametrize(
+    "sample, synthetic, sizes",
+    [
+        (0, True, ((648, 540), (864, 720))),
+        (0, False, ((648, 432), (1587, 1059))),
+        (3, False, ((432, 648), (1059, 1587))),
+    ],
+)
+def test_live_fit(sample, synthetic, sizes):
+    history = Targets()
+    for i, size in enumerate(sizes):
+        history.setdefault(("size", sample, i), size)
+    Proof.fit(history, sample, synthetic)
+    for i, (w, h) in enumerate(sizes):
+        with pytest.raises(Reject):
+            Proof.fit({**history, ("size", sample, i): (w, h + 1)}, sample, synthetic)
+
+
+def test_stopped_attempts():
+    here = Path(__file__).parent
+    index = json.loads((here / "wire_stops.json").read_text(encoding="utf8"))
+    summary.stops(index, 4)
+    assert sorted(p.name for p in here.glob("wire_stop*.jsonl")) == [
+        f"wire_stop{i:02d}.jsonl" for i, *_ in index
+    ]
+    for i, phase, reason, completed in index:
+        records = summary.ref.read_records(here / f"wire_stop{i:02d}.jsonl")
+        assert sum("done" in row for row in records) == completed
+        assert records[-2] == {"empty": True}
+        assert completed == 0
+        if i == 4:
+            assert (phase, reason) == (1, 1) and records[-1] == {"stop": "Fit"}
+            assert records[-3] == {"inventory": True}
+            for row, label in zip(records[1:-3], ("B0", "S0", "R0", "reset"), strict=True):
+                summary.gates.setup(row, label)
+            continue
+        assert phase == 0
+        if i == 1:
+            assert reason == 0 and records[-1] == {"stop": "device busy", "builds": 2, "tests": 0}
+            assert records[-3]["load"] == "D128"
+        else:
+            assert reason == 2 and records[-1] == {"stop": "export safety"}
+            last = records[-3]
+            assert last["arm"] == "O128" and records[0]["mode"] == "A"
+            times = last["warm"] + last["rows"] + last["roundtrip"]
+            assert max(row[3] for row in times) == {2: 25746, 3: 26036}[i]
+            assert not any(row.get("export") == "O128" for row in records)

@@ -231,9 +231,8 @@ def drive(opts, tmp, source, sample, history, arms, reps, calibrate, exports):
                     if wire or not reps:
                         check(times[1] < 2000000, "ramp")
                 if iteration == -1:
-                    if wire and not opts.synthetic:
-                        for tier, size in enumerate(([648, 432], [1587, 1059])):
-                            check(history["size", sample, tier] == (size[::-1] if sample % 2 else size), "Fit")
+                    if wire:
+                        wire.fit(history, sample, opts.synthetic)
                     desk.emit(
                         load=arm,
                         zones=zones,
