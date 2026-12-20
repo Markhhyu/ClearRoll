@@ -6,6 +6,7 @@ import { join, resolve, dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createInterface } from 'node:readline';
 import { basename } from 'node:path';
+import { transform as attribution } from './attribution.mjs';
 
 const root = process.cwd();
 const desktop = resolve(import.meta.dirname, '../../../../desktop');
@@ -83,6 +84,10 @@ async function route(req,res,next){
 const server=await createServer({root:desktop,logLevel:'silent',cacheDir:join(root,'vite'),
   server:{host:'127.0.0.1',port:5173,strictPort:true,hmr:false,cors:false},
   plugins:[{name:'isolated-settings',enforce:'pre',transform(code,id){
+    if (overlap?.attribution) {
+      const probe=attribution(code,id,overlap.lean);
+      if (probe!==undefined) return probe;
+    }
     if (!overlap || !id.endsWith('/src/state/telemetry.ts')) return;
     // Retain the existing submit clock read, with no extra clock, timer or RPC.
     const anchor='else trace.event.present_ms = performance.now() - trace.received;';

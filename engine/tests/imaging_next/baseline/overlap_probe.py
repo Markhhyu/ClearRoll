@@ -100,7 +100,7 @@ def host_overlay():
     return "thread_local unsigned long overlap_id{};\n" + src.replace(anchor, tag + anchor)
 
 
-def build_probe(build, target):
+def build_probe(build, target, *, gpu=overlay, host=host_overlay, rpc=None):
     # Only the audited B0 MinGW/Ninja layout with unquoted arguments.
     commands = subprocess.check_output(
         ["ninja", "-t", "commands", "clearroll-host"], cwd=build, text=True, timeout=30
@@ -113,7 +113,7 @@ def build_probe(build, target):
         raise ValueError("unexpected toolchain")
     target.mkdir()
     source = target / "probe.cpp"
-    source.write_text(overlay(), encoding="utf8")
+    source.write_text(gpu(), encoding="utf8")
     obj = str(target / "probe.obj")
     subprocess.run(
         [*cc, "-I" + str(SOURCE.parent), "-c", str(source), "-o", obj],
@@ -127,7 +127,7 @@ def build_probe(build, target):
         raise ValueError("unexpected link")
     link[i : i + 3] = [obj, "-o", str(target / "clearroll-host.exe")]
     main = target / "main.cpp"
-    main.write_text(host_overlay(), encoding="utf8")
+    main.write_text(host(), encoding="utf8")
     (command,) = [s for s in commands if " -c " in s and s.endswith("/host/main.cpp")]
     flags = command.split(" -MD ")[0].split()
     if flags[0] != cc[0] or "-O3" not in flags:
@@ -140,6 +140,18 @@ def build_probe(build, target):
         timeout=180,
     )
     link[link.index("engine/host/CMakeFiles/clearroll-host.dir/main.cpp.obj")] = main_obj
+    if rpc:
+        src = target / "rpc_transport.cpp"
+        src.write_text(rpc(), encoding="utf8")
+        original = "engine/host/CMakeFiles/clearroll-host.dir/rpc_transport.cpp.obj"
+        (command,) = [s for s in commands if " -c " in s and original in s and s.endswith("/rpc_transport.cpp")]
+        flags = command.split(" -MD ")[0].split()
+        if flags[0] != cc[0] or "-O3" not in flags:
+            raise ValueError("unexpected rpc")
+        output = str(target / "rpc.obj")
+        subprocess.run([*flags, "-I" + str(MAIN.parent), "-c", str(src), "-o", output],
+                       cwd=build, check=True, timeout=180)
+        link[link.index(original)] = output
     subprocess.run(link, cwd=build, check=True, timeout=180)
     shutil.copytree(build / "engine/resources", target / "engine")
 
