@@ -415,6 +415,53 @@ void test_request_transaction() {
         check(disk_hit.outcome().cache == "prediction" && !disk_hit.outcome().inferred,
               "disk prediction hit keeps provenance over later mask hit");
 
+        SubjectRequest cached_degenerate;
+        SubjectOutcome cached_disk = disk;
+        record_observation(cached_disk);
+        SubjectOutcome cached_ellipse = cached_disk;
+        cached_ellipse.source = "ellipse";
+        cached_ellipse.reason = "degenerate_mask";
+        record_observation(cached_ellipse);
+        check(cached_degenerate.outcome().source == "ellipse" &&
+                  cached_degenerate.outcome().reason == "degenerate_mask" &&
+                  cached_degenerate.outcome().cache == "prediction" &&
+                  !cached_degenerate.outcome().inferred &&
+                  cached_degenerate.outcome().provider == "DirectML" &&
+                  cached_degenerate.outcome().device == 0 &&
+                  cached_degenerate.outcome().model == "isnet",
+              "cached prediction degenerate cleanup reports ellipse/degenerate_mask/cache=prediction");
+        int cpred = 0, cmask = 0;
+        stage_write("prediction", "cp", nullptr, [&]() { ++cpred; });
+        stage_write("mask", "ck", nullptr, [&]() { ++cmask; });
+        cached_degenerate.commit();
+        check(cpred == 0 && cmask == 0,
+              "cached degenerate ellipse publishes no mask or prediction cache");
+
+        SubjectRequest cached_normal;
+        record_observation(cached_disk);
+        record_observation(cached_disk);
+        check(cached_normal.outcome().source == "ai" &&
+                  cached_normal.outcome().cache == "prediction" &&
+                  !cached_normal.outcome().inferred &&
+                  cached_normal.outcome().reason == "none" &&
+                  cached_normal.outcome().provider == "DirectML",
+              "cached normal mask keeps ai/prediction provenance");
+
+        SubjectRequest cached_public;
+        record_observation(cached_disk);
+        SubjectOutcome public_cleanup;
+        public_cleanup.source = "ellipse";
+        public_cleanup.cache = "none";
+        public_cleanup.reason = "degenerate_mask";
+        record_observation(public_cleanup);
+        check(cached_public.outcome().source == "ellipse" &&
+                  cached_public.outcome().reason == "degenerate_mask" &&
+                  cached_public.outcome().cache == "prediction" &&
+                  !cached_public.outcome().inferred &&
+                  cached_public.outcome().provider == "DirectML" &&
+                  cached_public.outcome().device == 0,
+              "cached prediction with public cleanup keeps cache and reports ellipse");
+
         SubjectRequest pv1;
         SubjectOutcome failed;
         failed.source = "failed";

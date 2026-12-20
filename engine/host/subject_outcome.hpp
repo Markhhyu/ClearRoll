@@ -198,8 +198,21 @@ inline void Access::merge(SubjectRequest& r, const SubjectOutcome& obs) {
     if (obs.cache != "none") {
         // Cache hits: keep the first successful cached provenance, but a hit
         // replaces an earlier fallback/failure observation.
+        if (obs.source == "ellipse" && obs.reason == "degenerate_mask") {
+            // A cached probability that degenerates in mask_from_probability
+            // must keep the cache-hit flag and identity but report the final
+            // ellipse fallback honestly.
+            cur = obs;
+            return;
+        }
         if (cur.cache != "none") return;
         cur = obs;
+        return;
+    }
+    if (obs.source == "ellipse" && obs.reason == "degenerate_mask" &&
+        cur.source == "ai" && cur.cache != "none") {
+        cur.source = "ellipse";
+        cur.reason = "degenerate_mask";
         return;
     }
     if (cur.source == "ai" && cur.cache != "none") return;
