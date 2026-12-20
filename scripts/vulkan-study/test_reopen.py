@@ -357,5 +357,59 @@ class Controls(unittest.TestCase):
             reopen_overlay.generate(reopen_overlay.ROOT)
 
 
+class ReopenParity(unittest.TestCase):
+    @staticmethod
+    def example(order, export_first):
+        rows = []
+        for i, key in enumerate(order):
+            last = i == len(order) - 1
+            export = last or (i == 0 and export_first)
+            rows.append((key, (key, "icc") if export else None, key + "-edit" if last else None))
+        return rows
+
+    def test_fresh_then_reopen_and_switch(self):
+        calls = []
+
+        def execute(order, export_first):
+            calls.append((order, export_first))
+            return self.example(order, export_first)
+
+        reopen_smoke.verify_reopens(execute)
+        self.assertEqual(
+            calls,
+            [("a", True), ("b", True), ("aa", False), ("aba", True), ("ba", False), ("bb", True)],
+        )
+
+    def test_wrong_photo_export_profile_and_edit_stop_the_batch(self):
+        for index, value in ((0, "b"), (1, ("b", "icc")), (1, ("a", "other")), (2, "b-edit")):
+            with self.subTest(index=index, value=value):
+                calls = []
+
+                def execute(order, export_first, calls=calls, index=index, value=value):
+                    calls.append(order)
+                    rows = self.example(order, export_first)
+                    if order == "ba":
+                        row = list(rows[-1])
+                        row[index] = value
+                        rows[-1] = tuple(row)
+                    return rows
+
+                with self.assertRaises(Reject):
+                    reopen_smoke.verify_reopens(execute)
+                self.assertEqual(calls[-1], "ba")
+
+    def test_partial_or_indistinct_input_is_not_a_pass(self):
+        for invalid in ("partial", "same"):
+            with self.subTest(invalid=invalid):
+
+                def execute(order, export_first, invalid=invalid):
+                    if invalid == "same":
+                        return self.example("a", export_first)
+                    return self.example(order, export_first)[:1]
+
+                with self.assertRaises(Reject):
+                    reopen_smoke.verify_reopens(execute)
+
+
 if __name__ == "__main__":
     unittest.main()
