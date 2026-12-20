@@ -13,6 +13,10 @@ export async function measure({overlap,root,route,send,save,state,logs,delay,geo
     typeof v==='object' && v!==null ? match(a[k],v) : a[k]===v);
   const digest=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)));
   const seen=new Set();
+  const wire=overlap.wire;
+  let gen=-1;
+  const traces=[];
+  if(wire) window.__wire.mode(wire.b,wire.audit);
   const fixed=overlap.lean ? Array.from({length:128},()=>new Array(5)) : null;
   let action=0;
   async function edit(arm, strokes, iteration) {
@@ -41,6 +45,13 @@ export async function measure({overlap,root,route,send,save,state,logs,delay,geo
     }
     const events=window.snap().recentRenders.slice(prev.count-after.count);
     const observations=route.events(since,events);
+    if(wire) {
+      const [a,b]=observations;
+      assert(observations.length===2 && Number.isSafeInteger(a.generation) &&
+        a.generation===b.generation && a.generation>gen,'generation');
+      gen=a.generation;
+      traces.push(...events.map(e=>e.traceId));
+    }
     const frame=window.framesForTest.print;
     const side=bridge.getFullSidecar();
     const expected={...initial,exposure,strokes};
@@ -69,6 +80,9 @@ export async function measure({overlap,root,route,send,save,state,logs,delay,geo
       return [e.engine_ms,s.local_mask,s.local_grade,s.view,s.pack,s.readback].map(x=>Math.round(x*1000));
     });
     if(overlap.attribution) delete window.__at;
+    if(wire && (iteration===overlap.reps+1 || (iteration>overlap.reps+1 && iteration%2===1))) {
+      measured.receipt=await window.__wire.read(traces.splice(0),strokes);
+    }
     await save('step',{arm,iteration,prev,after,records,observed,layer:load?layer():null,erase,...measured});
     await send('check',{label:'step'});
   }
@@ -76,6 +90,14 @@ export async function measure({overlap,root,route,send,save,state,logs,delay,geo
   for (const [arm,template] of overlap.arms) {
     const strokes=template.map((stroke,i)=>({...stroke,...((i%2===0)===erase?{erase:true}:{})}));
     for(let i=-1;i<overlap.reps+2;i++) await edit(arm,strokes,i);
+    if (wire?.roundtrip && arm==='O128') {
+      window.__wire.mode(true,true);
+      for(let i=4;i<10;i++) {
+        if(i===6) await window.__wire.lose();
+        if(i===8) window.__wire.mode(false,true);
+        await edit(arm,strokes,i);
+      }
+    }
     if(overlap.exports.includes(arm)) {
       const dir=root+'\\'+arm;
       await send('prepare',{label:arm});

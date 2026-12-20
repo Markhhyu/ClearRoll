@@ -84,6 +84,13 @@ async function route(req,res,next){
 const server=await createServer({root:desktop,logLevel:'silent',cacheDir:join(root,'vite'),
   server:{host:'127.0.0.1',port:5173,strictPort:true,hmr:false,cors:false},
   plugins:[{name:'isolated-settings',enforce:'pre',transform(code,id){
+    if (overlap?.wire && id.endsWith('/src/host/tauriTransport.ts')) {
+      const anchor="await invoke<ArrayBuffer>('host_request', { method, params, timeoutMs: opts.timeoutMs })";
+      if(code.split(anchor).length!==2) throw new Error('transport drift');
+      const source=readFileSync(join(import.meta.dirname,'mask_wire.mjs'),'utf8');
+      return code.replace(anchor,'await wireRequest({ method, params, timeoutMs: opts.timeoutMs })')
+        +'\n'+source+'\nconst wireRequest=installWire(invoke,window);';
+    }
     if (overlap?.attribution) {
       const probe=attribution(code,id,overlap.lean);
       if (probe!==undefined) return probe;

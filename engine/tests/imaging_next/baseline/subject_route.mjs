@@ -20,7 +20,7 @@ export function observe(transport, backend, bridge, snapshot, gradeRequest, isNe
     const wire=track ? matches : matches();
     const reply=await request(method,q,...args);
     const r=reply.result;
-    const info={id,wire,outcome:r.subject_ai,geometry:q.geometry,layers:q.adjustments?.localAdjustments,session:q.session,
+    const info={id,wire,generation:q.generation,outcome:r.subject_ai,geometry:q.geometry,layers:q.adjustments?.localAdjustments,session:q.session,
       optical:r.optical_dodge_burn?.active===false && r.optical_dodge_burn.uploaded===false && r.optical_dodge_burn.bytes===0
         && r.optical_dodge_burn.ms===0 && r.timings_ms?.optical_dodge_burn===0,
       timing:r.timings_ms,hit:r.print_cached,trace:r.trace_id,
@@ -74,7 +74,7 @@ export function observe(transport, backend, bridge, snapshot, gradeRequest, isNe
       if(!item || pending.size!==events.length) throw new Error('missing trace');
       pending.set(event.traceId,null);
       if(item.info.outcome?.inferred) throw new Error('unexpected inference');
-      return {...evidence(item.info,since,event),payload:item.payload};
+      return {...evidence(item.info,since,event),generation:item.info.generation,payload:item.payload};
     }),
     display:(payload,since,event)=>evidence(frames.get(payload),since,event),
     tiff:(since,path)=>evidence(lastExport,since,null,path),

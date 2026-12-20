@@ -168,6 +168,10 @@ def drive(opts, tmp, source, sample, history, arms, reps, calibrate, exports):
     initial = ["B0", "S0"] + (["R0", "reset"] if calibrate else [])
     pairs = [(a, plan.template(a)) for a in arms]
     settings = {"arms": pairs, "reps": reps, "calibrate": calibrate, "exports": exports}
+    wire = getattr(opts, "wire", None)
+    if wire:
+        settings["wire"] = wire.settings
+        env["CR_WIRE_RESEARCH"] = "1"
     probe = getattr(opts, "attribution", None)
     if probe:
         probe.device = opts.timed
@@ -203,7 +207,8 @@ def drive(opts, tmp, source, sample, history, arms, reps, calibrate, exports):
             rows = []
             full_queries = []
             history["aux"] = 0
-            for iteration in range(-1, reps + 2):
+            extra = wire.extra(arm) if wire else 0
+            for iteration in range(-1, reps + 2 + extra):
                 advance("step")
                 events, zones = step(folder, arm, iteration, strokes, refs, sample, history, log)
                 times = [r["us"] for r in events]
@@ -213,12 +218,12 @@ def drive(opts, tmp, source, sample, history, arms, reps, calibrate, exports):
                     probe.flush()
                 if opts.timed:
                     prior_aux = history["aux"]
-                    gpu = ticks(folder, history, events, 80000 if not reps else 400000)
+                    gpu = ticks(folder, history, events, 80000 if wire or not reps else 400000)
                     if probe:
                         check(history["aux"] - prior_aux <= 2, "auxiliary dispatches")
                     full_queries.append(gpu[1])
                     check(all(t is None or g <= t for g, t in zip(gpu, times)), "query window")
-                    if not reps:
+                    if wire or not reps:
                         check(times[1] < 2000000, "ramp")
                 if iteration == -1:
                     desk.emit(
@@ -229,10 +234,13 @@ def drive(opts, tmp, source, sample, history, arms, reps, calibrate, exports):
                     )
                 device = gpu if opts.timed else []
                 rows.append(times + device + (probe.bind(events, device) if probe else []))
+                if wire:
+                    wire.record(folder, arm, iteration, reps, rows[-1])
             desk.emit(
                 arm=arm,
                 warm=rows[:3],
-                rows=rows[3:],
+                rows=rows[3 : 3 + reps],
+                **(wire.finish(arm, rows, reps) if wire else {}),
                 aux=history["aux"] if opts.timed else None,
                 boundary=resources(active=True) if reps or probe else None,
             )

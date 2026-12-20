@@ -1,0 +1,226 @@
+"""Coordinator-only offline driver. All paths and anything not on the numeric allowlist stay local."""
+
+import argparse
+import ctypes
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+
+import overlap_capture as old
+import overlap_probe
+import wire_build as build
+import wire_plan as plan
+from raw_checks import Reject, check
+
+desk, freeze = old.desk, old.freeze
+emit = desk.emit
+
+
+class Proof:
+    def __init__(self, mode, diagnostic, paired):
+        self.mode = mode
+        self.paired = paired
+        self.settings = {"b": mode == "B", "audit": diagnostic, "roundtrip": diagnostic and mode == "A"}
+        self.replaced = False
+        self.reads = []
+
+    def extra(self, arm):
+        return 6 if self.settings["roundtrip"] and arm == "O128" else 0
+
+    def record(self, folder, arm, i, reps, row):
+        if i == 1 + reps or (i > 1 + reps and i % 2):
+            data = desk.read(folder / "step.json")["receipt"]
+            if i == 1 + reps:
+                plan.receipt(data, self.mode, 3 + reps, self.replaced)
+                self.replaced = True
+                if arm in ("D128", "O128"):
+                    self.paired.setdefault(arm, {})[self.mode] = data
+                    pair = self.paired[arm]
+                    if len(pair) == 2:
+                        plan.reduction(pair["A"], pair["B"], self.settings["audit"])
+            else:
+                plan.receipt(data, {5: "B", 7: "miss", 9: "A"}[i], 2)
+            self.reads.append(data)
+
+    def finish(self, arm, rows, reps):
+        proofs, self.reads = self.reads, []
+        check(len(proofs) == 1 + self.extra(arm) // 2, "audit count")
+        return {"receipts": proofs, "roundtrip": rows[3 + reps :]}
+
+
+def verify(out):
+    saved = desk.read(out / "wire-pins.json")
+    current = [
+        build.pin.desktop_identity(out / "cargo/debug"),
+        [freeze.sha(p) for p in build.inputs(out)],
+        [freeze.sha(out / x / "clearroll-host.exe") for x in ("stage", "tagged")],
+    ]
+    check(saved == current and current[2][0] != current[2][1], "binary drift")
+    return current
+
+
+def prepare(out):
+    identity = desk.read(out / "manifest.json")["identity"]
+    check(identity["toolchain"]["CMAKE_BUILD_TYPE"] == "Release", "release")
+    freeze.check_lock(identity, freeze.build_manifest(out / "build"))
+    tested = desk.read(out / "controlled/verified.json")
+    check(
+        tested["passed"] == 108 and tested["manifest_sha256"] == freeze.sha(out / "manifest.json"), "CTest"
+    )
+    check(
+        freeze.sha(out / "stage/clearroll-host.exe")
+        == identity["binaries"]["engine/host/clearroll-host.exe"],
+        "plain",
+    )
+    for host in ("stage", "tagged"):
+        base = out / host / "engine"
+        check(
+            {p.relative_to(base).as_posix(): freeze.sha(p) for p in base.rglob("*") if p.is_file()}
+            == identity["resources"],
+            "assets",
+        )
+    for name, source in (("probe", overlap_probe.overlay), ("main", overlap_probe.host_overlay)):
+        check((out / f"tagged/{name}.cpp").read_text(encoding="utf8") == source(), "probe")
+    for path, expected in zip(
+        build.inputs(out), [build.lib(), (build.HERE / "mask_wire.rs").read_text(encoding="utf8")]
+    ):
+        check(path.read_text(encoding="utf8") == expected, "Rust overlay")
+    ui = out / "desktop-base"
+    # The copied Vite application is immutable across processes. No writable source in the repo.
+    for root in ("desktop/src", "assets/i18n"):
+
+        def listing(d):
+            return {p.relative_to(d): freeze.sha(p) for p in d.rglob("*") if p.is_file()}
+
+        check(listing(ui / root) == listing(build.ROOT / root), "ui source")
+    for f in ("desktop/vite.config.ts", "desktop/index.html", "desktop/package.json"):
+        check(freeze.sha(ui / f) == freeze.sha(build.ROOT / f), "web shell")
+    for name in (
+        "subject_driver",
+        "subject_route",
+        "subject_page",
+        "overlap_page",
+        "attribution",
+        "mask_wire",
+    ):
+        p = build.HERE / (name + ".mjs")
+        dest = ui / p.relative_to(build.ROOT)
+        dest.parent.mkdir(exist_ok=True, parents=True)
+        shutil.copyfile(p, dest)
+    desk.DRIVER = dest.with_name("subject_driver.mjs")
+    return verify(out)
+
+
+def run(opts, out):
+    pins = prepare(out)
+    opts.strict = opts.gpu_local = True
+    opts.paired = False
+    opts.synthetic = opts.phase == "synthetic"
+    opts.timed = opts.phase != "main"
+    opts.model = out / "public-model"
+    opts.exe = out / "cargo/debug/clearroll.exe"
+    opts.host = out / ("tagged" if opts.timed else "stage")
+    opts.profile = freeze.sha(opts.host / "engine/io/sRGB.icc")
+    history = {}
+    if not opts.synthetic:
+        raw = Path(opts.root_file.read_text(encoding="utf-8-sig").strip())
+        check(raw.is_absolute() and not raw.drive.startswith("\\\\"), "local")
+        root = raw.resolve(strict=True)
+        check(root.is_dir() and not root.is_relative_to(out) and not out.is_relative_to(root), "separation")
+
+        def inventory():
+            return {
+                (p.name, s.st_size, s.st_mtime_ns)
+                for p in root.iterdir()
+                for s in [p.stat(follow_symlinks=False)]
+            }
+
+        before = inventory()
+        groups = desk.candidates(root)
+        selected = [next(groups[i]) for i in (0, 1, 0, 1)]
+        keys = list(map(freeze.sha, selected))
+        check(len(set(keys)) == 4, "distinct")
+    try:
+        prior = None
+        for mode, block, arms in plan.schedule(opts.phase):
+            sample = block % 4
+            if block != prior:
+                paired = {}
+            prior = block
+            check(verify(out) == pins, "process pins")
+            opts.wire = Proof(mode, opts.timed, paired)
+            emit(mode=mode, batch=block, sample=sample, admission=old.resources(), binary_match=True)
+            with tempfile.TemporaryDirectory(dir=opts.scratch) as directory:
+                tmp = Path(directory)
+                if opts.synthetic:
+                    source = tmp / "fixture.png"
+                    desk.base.W, desk.base.H = 1440, 1200
+                    source.write_bytes(desk.base.fixture())
+                else:
+                    source = tmp / "input.arw"
+                    shutil.copyfile(selected[sample], source)
+                    source.chmod(0o444)
+                    check(freeze.sha(source) == keys[sample], "copy")
+                old.drive(
+                    opts,
+                    tmp,
+                    source,
+                    sample,
+                    history,
+                    arms,
+                    2 if opts.timed else 20,
+                    opts.timed,
+                    ["D128", "O128"] if opts.timed else [],
+                )
+                if not opts.synthetic:
+                    check(freeze.sha(source) == keys[sample], "copy drift")
+            if not opts.synthetic:
+                check(before == inventory() and freeze.sha(selected[sample]) == keys[sample], "inventory")
+            check(verify(out) == pins, "process drift")
+            emit(done=block)
+    finally:
+        if not opts.synthetic:
+            check(before == inventory() and list(map(freeze.sha, selected)) == keys, "original")
+            emit(inventory=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("phase", choices=("synthetic", "pilot", "main"))
+    for arg in ("bench", "scratch", "root-file"):
+        parser.add_argument("--" + arg, type=Path, required=True)
+    opts = parser.parse_args()
+    out = opts.bench.resolve(strict=True)
+    opts.scratch = opts.scratch.resolve(strict=True)
+    check(
+        not out.is_relative_to(build.ROOT)
+        and opts.scratch.parent == out
+        and not any(opts.scratch.iterdir()),
+        "scratch",
+    )
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateMutexW.restype = ctypes.c_void_p
+    handle = kernel.CreateMutexW(None, True, "Local\\ClearRoll-Imaging-Next-GPU")
+    check(handle and ctypes.get_last_error() != 183, "mutex")
+    try:
+        old.resources()
+        run(opts, out)
+    finally:
+        kernel.CloseHandle(ctypes.c_void_p(handle))
+        check(not any(opts.scratch.iterdir()), "cleanup")
+        emit(empty=True)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Reject as exc:
+        emit(stop=str(exc), **exc.numbers)
+        sys.exit(2)
+    except Exception:  # noqa: BLE001 - never print private exception text
+        tb = sys.exc_info()[2]
+        while tb.tb_next and tb.tb_next.tb_frame.f_code.co_filename == __file__:
+            tb = tb.tb_next
+        emit(stop="private error", line=tb.tb_lineno)
+        sys.exit(2)
