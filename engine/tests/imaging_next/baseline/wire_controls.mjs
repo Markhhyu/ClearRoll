@@ -1,5 +1,5 @@
 // Synthetic WebView only, after the last timed/validated action. Never returns images.
-export async function controls(source,assert) {
+export async function controls(source,assert,pipe=false) {
   const {host}=await import('/src/host/client.ts');
   const {sessionStore}=await import('/src/state/session.ts');
   const {previewParams,cachedDisplayDescriptor}=await import('/src/state/displayRecipe.ts');
@@ -15,6 +15,7 @@ export async function controls(source,assert) {
     geometry:side.geometry,source_geometry:GEOMETRY_DEFAULT,...gradeRequest(side.adjustments,2)};
   const invoke=window.__TAURI_INTERNALS__.invoke;
   const method='render_view';
+  if(pipe) await window.__wire.mode(true,true);
   const local=x=>x.adjustments.localAdjustments[0];
   let serial=200, count=0;
   const key=()=>displayCacheKey(cachedDisplayDescriptor('print',sessionStore.getState()));
@@ -26,8 +27,14 @@ export async function controls(source,assert) {
     const args=structuredClone(params);
     if (!thumbnail) args.trace_id='view-'+(++serial);
     const before=JSON.stringify(args);
-    const a=await reference(args);
+    // Untraced controls always take the original encoder, including under concurrent requests.
+    const a=await reference(pipe?{...args,trace_id:undefined}:args);
     const b=await transport.request(method,args);
+    if(pipe && !thumbnail){
+      const {pipe:[[writes,kind,,,audit]]}=await window.__wire.read([args.trace_id]);
+      const fallback=args.adjustments.localAdjustments.length!==1 || !local(args).strokes.length;
+      assert(writes===1 && audit===1 && (fallback?kind===3:kind===1||kind===2),'control route');
+    }
     assert(a.payload.length>0 && equal(a.payload,b.payload) && b.result.generation===args.generation
       && before===JSON.stringify(args),'synthetic pixels '+count);
     count++;
@@ -72,6 +79,7 @@ export async function controls(source,assert) {
   for(const x of [q,swap]) await compare({...x,session:other.session});
   await host().close(other.session);
   assert(equal(base,await compare(q)) && firstKey===await key(),'return');
+  if(pipe) return count;
   const inline=structuredClone(q);
   inline.trace_id='view-480';
   for(const mutate of [s=>s.push(s[0]),s=>s[0].points=Array(4097).fill([0,0]),

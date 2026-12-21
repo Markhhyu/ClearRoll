@@ -2,9 +2,11 @@
 
 import argparse
 import ctypes
+import secrets
 import shutil
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import attribution_summary as gates
@@ -93,8 +95,8 @@ class Proof:
         }
 
 
-def verify(out):
-    saved = desk.read(out / "wire-pins.json")
+def verify(out, build=build, pins="wire-pins.json"):
+    saved = desk.read(out / pins)
     current = [
         build.pin.desktop_identity(out / "cargo/debug"),
         [freeze.sha(p) for p in build.inputs(out)],
@@ -104,7 +106,9 @@ def verify(out):
     return current
 
 
-def prepare(out):
+def prepare(out, build=build, pipe=False):
+    if pipe:
+        build.validate(out)
     identity = desk.read(out / "manifest.json")["identity"]
     check(identity["toolchain"]["CMAKE_BUILD_TYPE"] == "Release", "release")
     freeze.check_lock(identity, freeze.build_manifest(out / "build"))
@@ -128,7 +132,9 @@ def prepare(out):
         check((out / f"tagged/{name}.cpp").read_text(encoding="utf8") == source(), "probe")
     for path, expected in zip(
         build.inputs(out),
-        [
+        build.sources()
+        if pipe
+        else [
             build.lib(),
             (build.HERE / "mask_wire.rs").read_text(encoding="utf8"),
             *build.receiver(out / "pristine"),
@@ -161,11 +167,26 @@ def prepare(out):
         dest.parent.mkdir(exist_ok=True, parents=True)
         shutil.copyfile(p, dest)
     desk.DRIVER = dest.with_name("subject_driver.mjs")
-    return verify(out)
+    return verify(out, build, "pipe-pins.json" if pipe else "wire-pins.json")
 
 
-def run(opts, out):
-    pins = prepare(out)
+def run(opts, out, build=build, plan=plan, proof=Proof, pipe=False):
+    pins = prepare(out, build, pipe)
+    if pipe:
+        resources = desk.read(out / "manifest.json")["identity"]["resources"]
+        scripts = {p: freeze.sha(p) for p in desk.DRIVER.parent.glob("*.mjs")}
+
+    def pinned():
+        if pipe:
+            base = opts.host / "engine"
+            check(
+                {p.relative_to(base).as_posix(): freeze.sha(p) for p in base.rglob("*") if p.is_file()}
+                == resources
+                and all(freeze.sha(p) == key for p, key in scripts.items()),
+                "resource drift",
+            )
+        return verify(out, build, "pipe-pins.json" if pipe else "wire-pins.json")
+
     opts.strict = opts.gpu_local = True
     opts.paired = False
     opts.synthetic = opts.phase == "synthetic"
@@ -195,16 +216,28 @@ def run(opts, out):
         check(len(set(keys)) == 4, "distinct")
     try:
         prior = None
+        attempt = secrets.randbelow(99999999) + 1
         for mode, block, arms in plan.schedule(opts.phase):
             sample = block % 4
             history.begin(block != prior)
             if block != prior:
                 paired = {}
+                position = 0
             prior = block
-            check(verify(out) == pins, "process pins")
-            opts.wire = Proof(mode, opts.timed, paired)
+            if pipe:
+                time.sleep(3)
+            check(pinned() == pins, "process pins")
+            opts.wire = proof(mode, opts.timed, paired)
             opts.wire.settings["controls"] = opts.synthetic and mode == "B"
-            emit(mode=mode, batch=block, sample=sample, admission=old.resources(), binary_match=True)
+            emit(
+                mode=mode,
+                batch=block,
+                sample=sample,
+                admission=old.resources(),
+                binary_match=True,
+                **({"attempt": attempt, "position": position} if pipe else {}),
+            )
+            position += 1
             with tempfile.TemporaryDirectory(dir=opts.scratch) as directory:
                 tmp = Path(directory)
                 if opts.synthetic:
@@ -225,15 +258,15 @@ def run(opts, out):
                     arms,
                     2 if opts.timed else 20,
                     opts.timed,
-                    ["D128", "O128"] if opts.timed else [],
+                    (["S1", "D128", "O128"] if pipe else ["D128", "O128"]) if opts.timed else [],
                 )
                 if not opts.synthetic:
                     check(freeze.sha(source) == keys[sample], "copy drift")
             if not opts.synthetic:
                 check(before == inventory() and freeze.sha(selected[sample]) == keys[sample], "inventory")
-            check(verify(out) == pins, "process drift")
+            check(pinned() == pins, "process drift")
             actions = len(arms) * (5 if opts.timed else 23) + opts.wire.extra("O128")
-            expected = actions * 2 + (10 if opts.timed else 4)
+            expected = actions * 2 + (10 + int(pipe) if opts.timed else 4)
             check(history.count == (0 if history.first else expected), "target count")
             emit(done=block, matched=history.count)
     finally:
@@ -242,7 +275,7 @@ def run(opts, out):
             emit(inventory=True)
 
 
-def main():
+def main(collect=run):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phase", choices=("synthetic", "pilot", "main"))
     for arg in ("bench", "scratch", "root-file"):
@@ -262,7 +295,7 @@ def main():
     check(handle and ctypes.get_last_error() != 183, "mutex")
     try:
         old.resources()
-        run(opts, out)
+        collect(opts, out)
     finally:
         kernel.CloseHandle(ctypes.c_void_p(handle))
         check(not any(opts.scratch.iterdir()), "cleanup")
