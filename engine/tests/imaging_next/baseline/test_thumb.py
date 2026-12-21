@@ -1,8 +1,11 @@
 """Anonymous replay and decision counterexamples. Never access a private capture."""
 
 import copy
+import json
 import unittest
+from itertools import islice
 from pathlib import Path
+from types import SimpleNamespace
 
 import thumb_plan as plan
 import thumb_summary as ts
@@ -34,6 +37,45 @@ def fixture():
 
 
 class Thumb(unittest.TestCase):
+    def test_replay(self):
+        for phase, n in (("synthetic", 1), ("pilot", 4), ("main", 24)):
+            rows = ts.ref.read_records(HERE / f"thumb_{phase}.jsonl")
+            blocks = ts.parse(rows, phase)
+            self.assertEqual(len(blocks), n)
+        report = ts.aggregate(blocks)
+        self.assertEqual(report["rates"]["O128"]["count"], [52, 0])
+        self.assertEqual(report["decision"]["verdict"], "adopt_tail_spike_relief")
+        self.assertFalse(report["decision"]["p50"])
+        self.assertEqual(report["timing"]["first"]["O128"]["p50"]["ms"][0], -20.3625)
+        self.assertEqual(report["costs"]["O128"]["wall"]["ms"][0], ts.F(-6018, 5))
+
+    def test_quarantine(self):
+        # Preserve the failed attempt, including the next header. Never
+        # pass any of its blocks to the estimator, even complete ones.
+        stops = json.loads((HERE / "thumb_stops.json").read_text())
+        ts.pipe.stops(stops, 1)
+        self.assertEqual(stops, [[1, 2, 2, 9]])
+        rows = ts.ref.read_records(HERE / "thumb_halted.jsonl")
+        with self.assertRaises(Reject):
+            ts.parse(rows, "main")
+        header, inventory, empty, stop = rows[-4:]
+        self.assertEqual(stop, {"stop": "paired pixels"})
+        ts.ref.public(header, "mode batch sample admission binary_match attempt position")
+        ts.wire.gates.boundary(header["admission"], True)
+        self.assertEqual(header, dict(rows[-14], mode="A", position=1, admission=header["admission"]))
+        prefix = SimpleNamespace(
+            schedule=lambda phase: islice(plan.schedule(phase), 9),
+            receipt=plan.receipt,
+            compare=plan.compare,
+            thumb=True,
+        )
+        partial = ts.wire.parse(rows[:-4] + [inventory, empty], "main", prefix, pipe=True)
+        self.assertEqual(list(map(len, partial)), [4, 4, 1])
+        for block in partial:
+            for process in block.values():
+                for arm in plan.ARMS:
+                    plan.bind(process[arm])
+
     def test_complete(self):
         rows = fixture()
         self.assertEqual(len(ts.parse(rows, "main")), 24)
