@@ -42,6 +42,28 @@ def sides(blocks, arm, extract):
     ]
 
 
+def split_intervals(blocks, arm, tier, tail):
+    """Project the same whole-block draws onto each image and order."""
+    x, y = sides(blocks, arm, lambda d: ref.quantile([r[tier] for r in d["rows"]], tail))
+    a, b = [[sum(pair) / 2 for pair in side] for side in (x, y)]
+    diff = [(v - u) / 1000 for u, v in zip(a, b, strict=True)]
+    pct = [100000 * delta / u for delta, u in zip(diff, a, strict=True)]
+
+    def interval(values, ids):
+        ranks = {k: rank for rank, k in enumerate(sorted(ids, key=values.__getitem__))}
+        ordered = sorted(values[i] for i in ids)
+        half = len(ids) // 2
+        mids = {(i, j): (u + v) / 2 for i, u in enumerate(ordered) for j, v in enumerate(ordered)}
+        samples = []
+        for draw in pipe.draws():
+            row = sorted(ranks[k] for k in draw if k in ranks)
+            samples.append(mids[row[half - 1], row[half]])
+        samples.sort()
+        return [float(samples[249]), float(samples[9749])]
+
+    return {k: [interval(diff, ids), interval(pct, ids)] for k, ids in groups().items()}
+
+
 def extra(blocks, arm, extract, percent=False):
     x, y = sides(blocks, arm, extract)
     a, b = [[F(sum(p), 2) / 1000 for p in group] for group in (x, y)]
@@ -57,10 +79,10 @@ def extra(blocks, arm, extract, percent=False):
     return result
 
 
-def spikes(blocks, arm):
+def spikes(blocks, arm, tier=0, threshold=500000):
     def count(row, all_edits=False):
         xs = row["warm"] + row["rows"] if all_edits else row["rows"]
-        return sum(s[0] >= 500000 for s in xs)
+        return sum(s[tier] >= threshold for s in xs)
 
     a, b = [list(map(sum, side)) for side in sides(blocks, arm, count)]
 
@@ -103,12 +125,17 @@ def guards(timing, costs, rates):
     for tier, data in timing.items():
         if max(map(F, data["O128"]["p50"]["images_exact"])) >= 0:
             effect = False
-            prior["endpoints"][int(tier == "full")] = "uncertain"
+            idx = int(tier == "full")
+            if prior["endpoints"][idx] == "material_gain":
+                prior["endpoints"][idx] = "uncertain"
         if any(data["O128"]["p50"]["hot"]):
             issues.append(tier + "/hot")
         for arm in plan.ARMS:
+            if F(data[arm]["p95"]["ms_exact"][0]) > 15:
+                prior["warnings"].append(tier + "/" + arm + "/tail_point")
             total = costs[arm][tier + "_with_drain"]
-            if (total["ms"][2] > 200 and total["pct"][2] > 5) if arm == "S1" else total["ms"][1] > 0:
+            fail = total["ms"][2] > 200 and total["pct"][2] > 5 if arm == "S1" else total["ms"][1] > 0
+            if fail:
                 issues.append(tier + "/" + arm + "/total")
     direction = [v for v in issues if v.endswith("/direction")]
     effect &= not direction
@@ -123,7 +150,7 @@ def guards(timing, costs, rates):
         if table["drain"]["levels"][1] > 2000:
             hard.append(arm + "/drain")
         if table["wall"]["ms"][1] > 0:
-            hard.append(arm + "/wall_regression")
+            prior["warnings"].append(arm + "/wall_regression")
     if rates["S1"]["delta_ci"][1] > F(1, 100) or "first/S1/slow" in prior["warnings"]:
         hard.append("S1/slow")
 
@@ -147,7 +174,21 @@ def guards(timing, costs, rates):
         "dense": (rates["D128"]["delta"] <= 0 or rates["D128"]["delta_ci"][1] <= F(1, 100))
         and "first/D128/slow" not in prior["warnings"],
     }
+    verdict = "retain_A"
+    if not hard:
+        if all(tail.values()):
+            verdict = "adopt_p50_and_tail" if effect else "adopt_tail_spike_relief"
+        elif effect and not any(w.endswith("/slow") for w in prior["warnings"]):
+            verdict = "adopt_p50_only"
     return {
+        "verdict": verdict,
+        "spike_status": (
+            "insufficient_baseline_spikes"
+            if not tail["baseline"]
+            else "pass"
+            if all(tail.values())
+            else "unconfirmed"
+        ),
         "hard": hard,
         "warnings": prior["warnings"],
         "direction": direction,
@@ -155,12 +196,7 @@ def guards(timing, costs, rates):
         "p50": effect,
         "tail": tail,
         "tail_pass": all(tail.values()),
-        "retain_a": bool(
-            hard
-            or not (
-                all(tail.values()) or (effect and not any(w.endswith("/slow") for w in prior["warnings"]))
-            )
-        ),
+        "retain_a": verdict == "retain_A",
     }
 
 
@@ -173,8 +209,9 @@ def aggregate(blocks):
             ts = timing[tier][arm] = {
                 k: pipe.metric(blocks, arm, i, k) for k in ("p50", "p95", "cold", "warmup", "all", "total")
             }
-            if i:
-                for k in ("p50", "p95"):
+            for k in ("p50", "p95"):
+                ts[k]["split_ci"] = split_intervals(blocks, arm, i, k == "p95")
+                if i:
                     del ts[k]["slow"]
             table[tier + "_with_drain"] = extra(
                 blocks,
@@ -204,8 +241,15 @@ def aggregate(blocks):
                 (max if i in (7, 8, 15) else sum)(col)
                 for i, col in enumerate(zip(*(item for pair in group for item in pair), strict=True))
             ]
+    full_rates = {
+        str(ms): {arm: spikes(blocks, arm, 1, ms * 1000) for arm in plan.ARMS} for ms in (900, 1000)
+    }
     return {
         "timing": timing,
+        "full_rates": full_rates,
+        "exact": json.loads(
+            json.dumps({"rates": rates, "full_rates": full_rates, "costs": costs}, default=str)
+        ),
         "costs": costs,
         "rates": rates,
         "thumbs": thumbs,

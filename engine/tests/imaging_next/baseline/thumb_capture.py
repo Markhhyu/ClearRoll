@@ -13,6 +13,13 @@ class Proof(base.Proof):
         super().__init__(mode, diagnostic, paired)
         self.settings["thumb"] = True
 
+    @staticmethod
+    def viewport(meta, sample, synthetic):
+        expected = (864, 720) if synthetic else (1587, 1059)
+        w, h = meta["w"], meta["h"]
+        check(meta["viewport"] == [1587, 900], "viewport")
+        check((w, h) == (expected[::-1] if sample % 2 else expected), "startup Fit", w=w, h=h)
+
     def record(self, folder, arm, i, reps, events):
         self.stale.append(sum(e["status"] != "presented" for e in events))
         check(not self.stale[-1], "presentation")

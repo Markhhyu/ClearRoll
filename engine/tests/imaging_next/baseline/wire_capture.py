@@ -34,7 +34,9 @@ class Targets(dict):
             if self.first:
                 self.reference[key] = value
             else:
-                check(self.reference.get(key) == value, "paired pixels")
+                # Distinguish startup display (0) vs TIFF (1) and edit tiers
+                # without exposing any pixel data or file identifiers.
+                check(self.reference.get(key) == value, "paired pixels", surface=key[2] if type(key[2]) is int else 2)
                 self.count += 1
         return super().setdefault(key, value)
 

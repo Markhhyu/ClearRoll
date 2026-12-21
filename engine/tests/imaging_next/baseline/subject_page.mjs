@@ -105,6 +105,15 @@ async function boot() {
     const backend=(await host().state()).hello?.backend;
     route=observe(host().transport,backend,window.__CLEARROLL_TEST__,window.snap,gradeRequest,isNeutral,!!overlap);
   }
+  // Fit uses max(viewport in device pixels). Do not let a change of
+  // monitor/work area change the target between launches. Keep actual
+  // ResizeObserver, Fit calculation and both render sizes under test.
+  if (overlap?.wire?.thumb) {
+    const style=document.createElement('style');
+    style.textContent='.canvas-wrap{width:'+(1587/devicePixelRatio)+'px!important;height:'+
+      (900/devicePixelRatio)+'px!important;flex:none!important}';
+    document.head.appendChild(style);
+  }
   stage = 'open';
   const prev=await state();
   await call(async path=>{
@@ -200,6 +209,10 @@ async function take(label,op,arg,index=0) {
       layers:gpu?layers:layers.map(({kind,ev,feather,invert,enabled,strokes})=>({kind,ev,feather,invert,enabled,strokes})),
       events:events.map(e=>[e.tier,e.status,e.reprinted]), maskWidth:subject?Math.round(frame.width*512/Math.max(frame.width,frame.height)):0};
   },{g,subject:['S','C','R'].includes(label[0]),start:prev.count});
+  if(overlap?.wire?.thumb) {
+    const box=document.querySelector('.canvas-wrap').getBoundingClientRect();
+    meta.viewport=[box.width,box.height].map(x=>Math.round(x*devicePixelRatio));
+  }
   if(gpu) meta.display=route.display(window.rawBytes,since,window.snap().recentRenders.at(-1));
   await send(label+'.rgba',window.rawBytes);
   if(meta.maskWidth) await send(label+'.mask',window.rawMask);
