@@ -94,6 +94,7 @@ jobs:
           python3 -B replay_staged.py
           python3 -B target_screen.py
           python3 -B allocation_model.py
+          python3 -B replay_phase.py
           python3 -B -c 'import ast, pathlib; [ast.parse(p.read_text(encoding="utf-8")) for p in pathlib.Path(".").glob("*.py")]'
       - name: Validate pinned runtime files and guards without model weights
         working-directory: scripts/inference-study
