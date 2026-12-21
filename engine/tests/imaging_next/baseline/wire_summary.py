@@ -13,7 +13,8 @@ import wire_plan as plan
 from raw_checks import check
 
 
-def parse(records, phase):
+def parse(records, phase, plan=plan, *, pipe=False):
+    attempt = None
     it = iter(records)
     pairs = []
     diagnostic = phase != "main"
@@ -21,7 +22,11 @@ def parse(records, phase):
     reps = 2 if diagnostic else 20
     for mode, block, arms in plan.schedule(phase):
         row = next(it)
-        ref.public(row, "mode batch sample admission binary_match")
+        ref.public(row, "mode batch sample admission binary_match" + (" attempt position" if pipe else ""))
+        if pipe:
+            ref.nums([row["attempt"], row["position"]], 2)
+            attempt = attempt or row["attempt"]
+            check(attempt == row["attempt"] > 0, "mixed attempts")
         ref.nums([row["batch"], row["sample"]], 2)
         check(
             (row["mode"], row["batch"], row["sample"]) == (mode, block, block % 4)
@@ -32,7 +37,9 @@ def parse(records, phase):
         if block == len(pairs):
             pairs.append({})
         pair = pairs[block]
-        side = pair[mode] = {}
+        if pipe:
+            check(row["position"] == len(pair), "position")
+        side = pair[(mode, len(pair)) if pipe else mode] = {}
         labels = ["B0", "S0", "R0", "reset"] if diagnostic else ["B0", "S0"]
         for label in labels:
             setup = next(it)
@@ -94,12 +101,17 @@ def parse(records, phase):
                     check(all(0 < s[i + 2] < 80000 and s[i + 2] <= s[i] for i in range(2)), "GPU time")
             proof = data["receipts"]
             check(len(proof) == 1 + 3 * extra, "receipts")
-            plan.receipt(proof[0], mode, 3 + reps, j > 0)
+            plan.receipt(proof[0], mode, 3 + reps, diagnostic if pipe else j > 0)
             if extra:
                 for r, k in zip(proof[1:], ["B", "miss", "A"], strict=True):
-                    plan.receipt(r, k, 2)
+                    if pipe:
+                        plan.receipt(r, k, 2, True)
+                        if k != "A":
+                            plan.roundtrip(r)
+                    else:
+                        plan.receipt(r, k, 2)
             data = {**data, "zones": load["zones"]}
-            if diagnostic and arm in ("D128", "O128"):
+            if diagnostic and (arm in ("D128", "O128") or (pipe and arm == "S1")):
                 check(max(s[3] for s in samples) < 25000, "export safety")
                 export = next(it)
                 ref.public(export, "export zones")
@@ -108,7 +120,17 @@ def parse(records, phase):
                 data["export"] = export["zones"]
                 matched += 1
             side[arm] = data
-            if len(pair) == 2:
+            if pipe and len(pair) > 1:
+                first = next(iter(pair.values()))[arm]
+                check(
+                    first["zones"] == data["zones"] and first.get("export") == data.get("export"),
+                    "response",
+                )
+                for (other, _), prior in pair.items():
+                    if other != mode:
+                        a, b = (data, prior[arm]) if mode == "A" else (prior[arm], data)
+                        plan.compare(a["receipts"][0], b["receipts"][0], arm)
+            elif len(pair) == 2:
                 a, b = pair["A"][arm], pair["B"][arm]
                 check(a["zones"] == b["zones"] and a.get("export") == b.get("export"), "response")
                 if arm in ("D128", "O128"):
@@ -118,7 +140,7 @@ def parse(records, phase):
         done = next(it)
         ref.public(done, "done matched")
         ref.nums([done["done"], done["matched"]], 2)
-        check(done["done"] == block and done["matched"] == (matched if len(pair) == 2 else 0), "completion")
+        check(done["done"] == block and done["matched"] == (matched if len(pair) >= 2 else 0), "completion")
     for key in ("empty",) if synthetic else ("inventory", "empty"):
         row = next(it)
         ref.public(row, key)

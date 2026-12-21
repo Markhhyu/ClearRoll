@@ -16,7 +16,18 @@ export async function measure({overlap,root,route,send,save,state,logs,delay,geo
   const wire=overlap.wire;
   let gen=-1;
   const traces=[];
-  if(wire) window.__wire.mode(wire.b,wire.audit);
+  if(wire?.pipe) {
+    const control=(mode,ids=[])=>window.__TAURI_INTERNALS__.invoke('pipe_control',{mode,ids});
+    window.__wire={
+      mode:(b,a)=>control(Number(b)+2*Number(a)),
+      lose:()=>control(3),
+      read:async traces=>({pipe:await control(4,traces.map(t=>{
+        assert(/^view-[0-9]+$/.test(t),'trace id');
+        return Number(t.slice(5));
+      }))})
+    };
+  }
+  if(wire) await window.__wire.mode(wire.b,wire.audit);
   const fixed=overlap.lean ? Array.from({length:128},()=>new Array(5)) : null;
   let action=0;
   async function edit(arm, strokes, iteration) {
@@ -91,10 +102,10 @@ export async function measure({overlap,root,route,send,save,state,logs,delay,geo
     const strokes=template.map((stroke,i)=>({...stroke,...((i%2===0)===erase?{erase:true}:{})}));
     for(let i=-1;i<overlap.reps+2;i++) await edit(arm,strokes,i);
     if (wire?.roundtrip && arm==='O128') {
-      window.__wire.mode(true,true);
+      await window.__wire.mode(true,true);
       for(let offset=0;offset<6;offset++) {
         if(offset===2) await window.__wire.lose();
-        if(offset===4) window.__wire.mode(false,true);
+        if(offset===4) await window.__wire.mode(false,true);
         await edit(arm,strokes,overlap.reps+2+offset);
       }
     }

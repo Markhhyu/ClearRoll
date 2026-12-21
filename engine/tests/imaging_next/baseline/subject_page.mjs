@@ -232,7 +232,7 @@ async function run() {
     if (synthetic && overlap.wire?.controls) {
       stage='controls';
       const {controls}=await import('/__probe/controls.js');
-      await save('controls',{pairs:await controls(source,assert)});
+      await save('controls',{pairs:await controls(source,assert,overlap.wire.pipe)});
     }
     return;
   }
