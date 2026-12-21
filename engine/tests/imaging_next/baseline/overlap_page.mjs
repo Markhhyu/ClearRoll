@@ -16,6 +16,15 @@ export async function measure({overlap,root,route,send,save,state,logs,delay,geo
   const wire=overlap.wire;
   let gen=-1;
   const traces=[];
+  let previousTrace=-1, groupStart, excess=[];
+  const thumb=wire?.thumb && window.__thumb;
+  if(wire?.thumb) {
+    assert(thumb,'missing thumb lane');
+    window.__wire={
+      mode:async b=>{await thumb.drain();thumb.begin(b);},
+      lose:async ()=>{await thumb.drain();thumb.begin(true);}
+    };
+  }
   if(wire?.pipe) {
     const control=(mode,ids=[])=>window.__TAURI_INTERNALS__.invoke('pipe_control',{mode,ids});
     window.__wire={
@@ -45,6 +54,7 @@ export async function measure({overlap,root,route,send,save,state,logs,delay,geo
       slot[0]=performance.now();slot[1]=key;slot[2]=gen;slot[3]=tier;slot[4]=trace;
     });
     const start=performance.now();
+    if(thumb && !excess.length) groupStart=start;
     if(overlap.attribution) window.__at=observe || ((...args)=>stamps.push([performance.now(),...args]));
     assert(bridge.updateLocalMask(id,patch),'update');
     let after;
@@ -61,6 +71,14 @@ export async function measure({overlap,root,route,send,save,state,logs,delay,geo
       assert(observations.length===2 && Number.isSafeInteger(a.generation) &&
         a.generation===b.generation && a.generation>gen,'generation');
       gen=a.generation;
+      if(thumb) {
+        for(const event of events) {
+          const trace=Number(event.traceId.slice(5));
+          assert(/^view-[0-9]+$/.test(event.traceId) && trace>previousTrace,'trace order');
+          previousTrace=trace;
+        }
+        excess.push(Math.round(events[1].schedule_ms*1000)-400000);
+      }
       traces.push(...events.map(e=>e.traceId));
     }
     const frame=window.framesForTest.print;
@@ -82,6 +100,34 @@ export async function measure({overlap,root,route,send,save,state,logs,delay,geo
       records.push({us,path,trace:event.traceId,tier:event.tier,status:event.status,w:event.width,h:event.height,
         format:event.format,hash:await digest(payload)});
     }
+    const tail=wire && iteration>=overlap.reps+1 && (iteration-overlap.reps-1)%2===0;
+    let summary;
+    if (thumb && tail) {
+      await thumb.drain();
+      const {b,stats,completedAt,url,delta,generation,fresh}=thumb.read();
+      assert(fresh && generation===gen,'final thumb');
+      const end=Math.max(events[1].submitAt,completedAt);
+      const blob=await (await fetch(url)).blob();
+      assert(blob.type==='image/jpeg' && blob.size>0,'encoded');
+      const bitmap=await createImageBitmap(blob);
+      const {width,height}=bitmap;
+      const ctx=new OffscreenCanvas(width,height).getContext('2d');
+      ctx.drawImage(bitmap,0,0);
+      bitmap.close();
+      const pixels=ctx.getImageData(0,0,width,height).data;
+      const bytes=new Uint8Array(await blob.arrayBuffer());
+      const native=bridge.getState().nativeSize;
+      assert(bytes[0]===255 && bytes[1]===216 && bytes.at(-2)===255 && bytes.at(-1)===217 &&
+        pixels.some((x,i)=>x!==pixels[i%4]) && Math.max(width,height)===320 &&
+        Math.abs(width*native.height-height*native.width)<=Math.max(native.width,native.height),'thumb content');
+      const us=ms=>Math.round(ms*1000);
+      const s=stats;
+      summary={fingerprint:await digest(pixels),jpeg:[blob.size,width,height],mode:Number(b),slow_inject:false,
+        excess:excess.splice(0),drain:us(end-events[1].submitAt),wall:us(end-groupStart),
+        thumb:[s.enqueued,s.started,s.committed,s.discarded,s.stale,s.revoked,s.errors,
+          s.peak,s.waiting,Number(fresh),delta,s.merged,s.overlaps,us(s.wait),us(s.latency),us(s.worst),s.detached]};
+      thumb.begin(b);
+    }
     if (load) await send('step.rgba',frame.data);
     const observed=await logs();
     const measured=overlap.attribution ? {action:++action,
@@ -91,8 +137,9 @@ export async function measure({overlap,root,route,send,save,state,logs,delay,geo
       return [e.engine_ms,s.local_mask,s.local_grade,s.view,s.pack,s.readback].map(x=>Math.round(x*1000));
     });
     if(overlap.attribution) delete window.__at;
-    if(wire && iteration>=overlap.reps+1 && (iteration-overlap.reps-1)%2===0) {
-      measured.receipt=await window.__wire.read(traces.splice(0),strokes);
+    if(tail) {
+      measured.receipt=summary ?? await window.__wire.read(traces.splice(0),strokes);
+      traces.length=0;
     }
     await save('step',{arm,iteration,prev,after,records,observed,layer:load?layer():null,erase,...measured});
     await send('check',{label:'step'});

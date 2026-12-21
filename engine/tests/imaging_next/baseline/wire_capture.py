@@ -167,6 +167,8 @@ def prepare(out, build=build, pipe=False):
         dest.parent.mkdir(exist_ok=True, parents=True)
         shutil.copyfile(p, dest)
     desk.DRIVER = dest.with_name("subject_driver.mjs")
+    for name in getattr(build, "extra_scripts", ()):
+        shutil.copyfile(build.HERE / name, dest.with_name(name))
     return verify(out, build, "pipe-pins.json" if pipe else "wire-pins.json")
 
 
@@ -228,7 +230,7 @@ def run(opts, out, build=build, plan=plan, proof=Proof, pipe=False):
                 time.sleep(3)
             check(pinned() == pins, "process pins")
             opts.wire = proof(mode, opts.timed, paired)
-            opts.wire.settings["controls"] = opts.synthetic and mode == "B"
+            opts.wire.settings["controls"] = opts.synthetic and mode == "B" and not opts.wire.settings.get("thumb")
             emit(
                 mode=mode,
                 batch=block,
