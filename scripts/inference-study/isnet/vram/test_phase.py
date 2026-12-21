@@ -3,6 +3,7 @@ import copy
 import json
 import math
 import unittest
+from unittest.mock import patch
 
 import ladder as L
 import phase as p
@@ -47,6 +48,31 @@ def group(i):
 
 
 class Phase(unittest.TestCase):
+    def test_endpoint_bounds(self):
+        dims = L.DIMS[0]
+        for key in ("begin", "end"):
+            data = p.trace(log(events(dims)), dims, "T")
+            data[0][key] = [400, 50, 50, 999]
+            p.validate_trace(data, dims)
+            for invalid in ([401, 49, 50, 999], [400, 51, 50, 999], [0, 0, 501, 999]):
+                data[0][key] = invalid
+                self.assertRaisesRegex(ValueError, "stage endpoint", p.validate_trace, data, dims)
+
+    def test_rpc_single_rounding(self):
+        g = group(0)
+        for s in g["samples"]:
+            s["row"]["rpcMs"]["mask_preview"] = 2288.27499994
+        result = r.group(g, 0, 4096)[1]
+        self.assertEqual(result["rpcMedianMs"]["D"]["mask_preview"], 2288.27)
+
+    def test_prior_screen_changed(self):
+        previous = L.read(L.HERE / "target.json")
+        previous["points"][0][1] -= 1
+        # A one-MiB edit can preserve the decision and still change history.
+        self.assertEqual(r.target.replay(previous)["state"], "unadmitted")
+        with patch.object(L, "read", return_value=previous):
+            self.assertRaisesRegex(ValueError, "previous screen changed", r.replay, {})
+
     def test_filtered(self):
         dims = L.DIMS[0]
         rows = events((3400, 2550))[:4] + events(dims)
@@ -110,7 +136,8 @@ class Phase(unittest.TestCase):
         g.update(state="stopped", reason="jitter", done=0, pre=4488, checks=checks, hosts=3)
         self.assertEqual(r.group(g, 1, 4488)[1]["pairs"], 0)
         for bad in (dict(pre=4489), dict(low=2000), dict(done=1), dict(samples=[]), dict(clean=False),
-                    dict(pre=4487), dict(hosts=8), dict(reason="other"), dict(checks=checks[:3])):
+                    dict(pre=4487), dict(hosts=8), dict(reason="other"), dict(reason="free-memory"),
+                    dict(checks=checks[:3])):
             self.assertRaises(ValueError, r.group, dict(g, **bad), 1, 4488)
         blocked = [point(t, 4095)+[True] for t in range(0, 180001, 5000)]
         self.assertFalse(r.screen(blocked, 4096))

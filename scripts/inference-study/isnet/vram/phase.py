@@ -56,6 +56,10 @@ def validate_trace(data, dims):
                 number(value, 0, 8192 << 20, True)
         at, requested, capacity, resident = row["peaks"]
         check(0 < at <= requested <= capacity <= resident, "stage")
+        # Pending blocks aren't in the endpoint sum. The fourth field is a
+        # cumulative frame high-water mark, not part of this snapshot.
+        for live, idle, persistent, _ in (row["begin"], row["end"]):
+            check(live <= capacity and live + idle + persistent <= resident, "stage endpoint")
         if i < 2:
             size = (5, 3)[i] * math.prod(dims) * 12
             number(row["estimate"], size, size, True)

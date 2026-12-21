@@ -1,4 +1,5 @@
 """Recompute low-tier D/T contrasts and the separate high-tier decision offline."""
+import hashlib
 import json
 import statistics as stats
 
@@ -9,6 +10,7 @@ import target_screen as target
 from ladder import check, number
 
 BASE = "55f526f767e3eb68ed7be0aa7062404d6fe83b1c"
+PRIOR_SCREEN = "c7df98116ee786b6f8396033ab9e0a3778b671a8b9ca3a19cfc35c21f26c7ab1"
 COMMON = {"batch", "required", "points", "state", "hosts", "done", "rawAccess", "clean"}
 MIB = 1 << 20
 
@@ -78,8 +80,11 @@ def summary(samples, dims):
         values = [s["trace"][i] for s in traced]
         stages[name] = {field: [span(v[field][j] / MIB for v in values) for j in range(4)]
                         for field in ("peaks", "begin", "end")}
-    return dict(pairs=4, delta=delta, default={k: span(metrics(s)[k] for s in default)
-                                             for k in metrics(default[0])},
+    rpc_medians = {mode: {k: round(stats.median(s["row"]["rpcMs"][k] for s in arm), 2)
+                          for k in arm[0]["row"]["rpcMs"]}
+                   for mode, arm in (("D", default), ("T", traced))}
+    return dict(pairs=4, delta=delta, rpcMedianMs=rpc_medians,
+                default={k: span(metrics(s)[k] for s in default) for k in metrics(default[0])},
                 freeMin=min(s["row"]["free"] for s in samples),
                 gap=span(s["row"]["gapMs"] for s in samples),
                 warnings=sum(s["row"]["gapMs"] > 250 for s in samples),
@@ -99,8 +104,8 @@ def group(g, i, floor):
         check(set(g) == COMMON and g["state"] == "unadmitted" and g["hosts"] == g["done"] == 0, "stop")
         return 0, dict(state=g["state"], pairs=0)
     if g["state"] == "stopped":
-        # This batch stopped before a launch. Do not interpret guard.low (initialised
-        # at admission) as an in-process reading or expose the incomplete pairs.
+        # Only the pre-launch jitter stop has an evidence schema in this batch.
+        # A capture exception label alone cannot substantiate a different stop.
         check(set(g) == COMMON | {"reason", "pre", "checks"} and g["reason"] == "jitter"
               and g["done"] == 0 and g["hosts"] < 8, "stop")
         L.prechecks(g["checks"], floor)
@@ -123,6 +128,10 @@ def group(g, i, floor):
 
 
 def replay(data):
+    previous = L.read(L.HERE / "target.json")
+    raw = json.dumps(previous, sort_keys=True, separators=(",", ":")).encode()
+    check(hashlib.sha256(raw).hexdigest() == PRIOR_SCREEN, "previous screen changed")
+    target.replay(previous)
     check(set(data) == {"baseline", "low", "screen"} and data["baseline"] == BASE, "baseline")
     low = data["low"]
     check(type(low) is list and 1 <= len(low) <= 2, "groups")
