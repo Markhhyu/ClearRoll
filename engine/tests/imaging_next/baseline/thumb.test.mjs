@@ -1,14 +1,16 @@
 // Compile the actual transformed functions with isolated, controllable dependencies.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { stripTypeScriptTypes } from 'node:module';
 import { transform } from './thumb_overlay.mjs';
 import { lane } from './thumb_lane.mjs';
 
 function source(name) {
   const path = '/src/state/'+name+'.ts';
-  return transform(readFileSync(new URL('../../../../desktop'+path,import.meta.url),'utf8'),path);
+  // Exercise the pinned #372 overlay against the original blocking code only.
+  const ref='1d90a0d76b9693590c23c1a2d98a7ba436492b8b:desktop'+path;
+  return transform(execFileSync('git',['show',ref],{cwd:import.meta.dirname,encoding:'utf8'}),path);
 }
 const session=source('session'), runtime=source('sessionRuntime');
 const scheduler=source('renderScheduler');

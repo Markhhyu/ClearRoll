@@ -15,7 +15,10 @@ const { createServer } = await import(pathToFileURL(require.resolve('vite')));
 const { exe, source, cold, stroke, synthetic, paired, labels, gpu, overlap } = JSON.parse(readFileSync('config.json'));
 const input=createInterface({input:process.stdin})[Symbol.asyncIterator]();
 await input.next();
-const thumb=overlap?.wire?.thumb ? await import('./thumb_overlay.mjs') : null;
+// The historical transform only understands the original blocking sources.
+// The deployed lane is imported by the page, never transformed by this driver.
+const productionThumb=overlap?.wire?.thumb === 'desktop';
+const thumb=overlap?.wire?.thumb === true ? await import('./thumb_overlay.mjs') : null;
 const token=basename(process.env.CLEARROLL_TEST_DATA_DIR);
 const client=readFileSync(join(import.meta.dirname,'subject_page.mjs'),'utf8');
 let app, finish;
@@ -94,7 +97,7 @@ const server=await createServer({root:desktop,logLevel:'silent',cacheDir:join(ro
       const result=thumb.transform(code,id);
       if(result!==undefined) return result;
     }
-    if (!thumb && overlap?.wire && !overlap.wire.pipe && id.endsWith('/src/host/tauriTransport.ts')) {
+    if (!thumb && !productionThumb && overlap?.wire && !overlap.wire.pipe && id.endsWith('/src/host/tauriTransport.ts')) {
       const anchor="await invoke<ArrayBuffer>('host_request', { method, params, timeoutMs: opts.timeoutMs })";
       if(code.split(anchor).length!==2) throw new Error('transport drift');
       const source=readFileSync(join(import.meta.dirname,'mask_wire.mjs'),'utf8');

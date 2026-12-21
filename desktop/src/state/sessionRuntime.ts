@@ -11,6 +11,7 @@ import { displayCacheKey, forgetDisplayMemoryCache, peekDisplayCache, type Displ
 import { frameImages } from './frames';
 import { renderScheduler } from './renderScheduler';
 import { finishRender, nextRenderTraceId, recordRender } from './telemetry';
+import type { createPrintThumbnails } from './printThumbnails';
 import type { SessionState } from './session';
 
 export type PrintOptions = { full?: boolean; longEdge?: number };
@@ -51,7 +52,7 @@ interface SessionRuntimeDeps {
   refreshExposureReading(generation: number): Promise<void>;
   resolvePendingPlacement(): Promise<boolean>;
   upgradeDecode(): void;
-  refreshThumb(): Promise<void>;
+  printThumbnails: Pick<ReturnType<typeof createPrintThumbnails>, 'submit' | 'cancel' | 'admitted'>;
   scheduleLatitudeRefresh(): void;
 }
 
@@ -69,7 +70,7 @@ export function createSessionRuntime({
   cameraDescriptor, cachedDisplayDescriptor, cacheDisplay, wireParams, resolveProfileRoots, reportStaleProfiles,
   foregroundWork, resumePreviewsWhenIdle, flushSave, resolveCurrentFilmEdge, adoptPairMeterReadings, refreshOriginal,
   noteFirstViewCommitted, notePairExposure, noteError, refreshExposureReading, resolvePendingPlacement, upgradeDecode,
-  refreshThumb, scheduleLatitudeRefresh,
+  printThumbnails, scheduleLatitudeRefresh,
 }: SessionRuntimeDeps) {
   // A single native render is in flight. New edits replace the pending view
   // request, and a compatible full-resolution render follows the live frame.
@@ -77,11 +78,13 @@ export function createSessionRuntime({
   let pendingLive: { traceId: string; image: HostImage; size: SessionState['nativeSize'] } | null = null;
   let activeFull: { sid: string; id: string } | null = null;
   function discardPendingPreview(): void {
+    printThumbnails.cancel();
     pendingLive = null;
     const token = activeFull;
     if (!token) return;
     activeFull = null;
-    void Promise.resolve(hostPort().cancel?.(token.sid, token.id)).catch(() => {});
+    try { void Promise.resolve(hostPort().cancel?.(token.sid, token.id)).catch(() => {}); }
+    catch { /* a non-cooperative host cannot override generation checks */ }
   }
 
   async function renderForView(sid: string, tier: 'live' | 'full', gen: number, scheduledAt: number, reprint = false,
@@ -282,6 +285,7 @@ export function createSessionRuntime({
         if (detectingSubject) {
           set({ subjectDetecting: true, subjectOutcome: undefined, status: t('masksAndFrameTab.detectingSubject') });
         }
+        printThumbnails.admitted();
         const r = await renderForView(sid, detail ? 'full' : 'live', gen, scheduledAt, reprint, detail ? edge : reqOpts.longEdge);
         if (get().engineSession !== sid) {
           finishRender(r, 'stale');
@@ -375,7 +379,8 @@ export function createSessionRuntime({
     const refs = profileRefs(s.sidecar);
     if (s.stalePacks.length || (refs.length && sync.configuredProfileRefKey !== profileRefKey(refs))) return;
     if (detailedGeneration === gen) {
-      await refreshThumb();
+      const wait = printThumbnails.submit(gen, sid);
+      if (wait) await wait;
       if (gen === renderScheduler.current) scheduleLatitudeRefresh();
       return;
     }
@@ -383,7 +388,8 @@ export function createSessionRuntime({
     // A frame no larger than the preview edge is already at its own size.
     if (native && Math.max(native.width, native.height) <= previewEdge()) {
       set({ badge: 'full' });
-      await refreshThumb();
+      const wait = printThumbnails.submit(gen, sid);
+      if (wait) await wait;
       scheduleLatitudeRefresh();
       return;
     }
@@ -399,7 +405,8 @@ export function createSessionRuntime({
       frameImages.print = r;
       platform().log('info', `session: full render ${r.width}x${r.height} landed in ${Math.round(performance.now() - t0)} ms`);
       set({ imageVersion: get().imageVersion + 1, badge: 'full', subjectOutcome: r.subjectOutcome });
-      await refreshThumb();
+      const wait = printThumbnails.submit(gen, sid);
+      if (wait) await wait;
       scheduleLatitudeRefresh();
     } catch (e) {
       if (gen === renderScheduler.current && get().engineSession === sid) noteError(t('session.fullRender'), e);

@@ -55,7 +55,7 @@ import { type FileEntry, baseName, dirName, platform } from '../platform';
 import { forgetRecentFolder, instantAppearanceFor, rememberFolder, settingsStore, useSettings } from './settings';
 import { newPhotoSidecar } from '@shared/newPhotoDefaults';
 import { frameImages } from './frames';
-import { makeThumbFromPrint, THUMB_EDGE } from '../image/thumbnail';
+import { createPrintThumbnails } from './printThumbnails';
 import { thumbs } from './thumbs';
 import { frameOrder } from './frameOrder';
 import { displayCacheKey, forgetDisplayMemoryCache, probeCameraPreviews, readDisplayCache, writeDisplayCache, type DisplayCacheDescriptor } from './displayCache';
@@ -413,6 +413,7 @@ function historyActions(): HistoryActions {
 
 const pendingPairDecodes = new Map<string, DecodeSettings>();
 const frameOpen = createFrameOpenLifecycle();
+let readingSelection: number | null = null;
 const cameraDescriptor = (path: string): DisplayCacheDescriptor => ({ kind: 'original', sources: [path],
   configuration: { version: 1, embeddedCameraPreview: true, longEdge: IMPORT_PREVIEW_LONG_EDGE, display: 'srgb', format: 'rgba8' } });
 
@@ -741,6 +742,11 @@ const renderSync: RenderSyncState = {
   sentParams: null, sentPair: null, configuredProfileRefKey: '', pendingFullDecode: null,
 };
 
+export const printThumbnails = createPrintThumbnails(
+  get, () => set({ thumbVersion: get().thumbVersion + 1 }), hostViews, hostProcessVersions,
+);
+sessionStore.subscribe(printThumbnails.changed);
+
 const sessionRuntime = createSessionRuntime({
   get, set, sync: renderSync, hostViews, hostProcessVersions, viewLongEdge, viewFormatFor, previewEdge,
   cameraDescriptor, cachedDisplayDescriptor, cacheDisplay, wireParams, resolveProfileRoots, reportStaleProfiles,
@@ -751,7 +757,7 @@ const sessionRuntime = createSessionRuntime({
   },
   noteFirstViewCommitted, notePairExposure, noteError, refreshExposureReading, resolvePendingPlacement,
   upgradeDecode: () => { void redecodeNow('full-resolution'); },
-  refreshThumb, scheduleLatitudeRefresh,
+  printThumbnails, scheduleLatitudeRefresh,
 });
 
 export function requestPrint(opts?: PrintOptions, scheduledAt?: number): Promise<void> {
@@ -979,34 +985,6 @@ export async function previewLiveGrade(adjustments: Adjustments) {
     source_geometry: sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, bypass) ?? GEOMETRY_DEFAULT,
     display: 'srgb', generation: renderScheduler.current, long_edge: 640, format: 'rgba8',
   });
-}
-
-async function refreshThumb() {
-  const s = get();
-  if (!s.selection || !frameImages.print) return;
-  const gen = renderScheduler.current;
-  try {
-    // The filmstrip expects the WHOLE photograph so it can apply orientation
-    // and the crop mask once. A displayed render_view has already baked them.
-    // Request a small uncropped view from the same GPU print cache instead of
-    // copying/encoding a full-resolution image in the browser.
-    const img = hostViews() && s.engineSession ? await hostPort().renderView(s.engineSession, frameImages.print.tier, {
-      process_version: renderProcessVersion(s.sidecar, hostProcessVersions(s)),
-      cache_display_frame: false,
-      ...(s.sidecar.noFilm ? { no_film: true } : {}),
-      adjustments: s.sidecar.adjustments, geometry: GEOMETRY_DEFAULT,
-      source_geometry: sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, s.sidecar.noFilm) ?? GEOMETRY_DEFAULT,
-      display: 'srgb', generation: gen, long_edge: THUMB_EDGE, format: 'rgba8',
-    }) : frameImages.print;
-    if (gen !== renderScheduler.current || get().selection !== s.selection) return;
-    const url = await makeThumbFromPrint(img);
-    if (url && gen === renderScheduler.current && get().selection === s.selection) {
-      thumbs.setPrint(s.selection, url, !!sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, s.sidecar.noFilm));
-      set({ thumbVersion: get().thumbVersion + 1 });
-    } else if (url) URL.revokeObjectURL(url);
-  } catch {
-    // Thumbnail refresh is best-effort; never fail or overwrite a completed full render.
-  }
 }
 
 // -------------------------------------------------------------- persistence
@@ -1865,7 +1843,7 @@ async function setLibrary(
       return;
     }
     const cur = get();
-    thumbs.reset();
+    thumbs.reset(cur.selection ?? undefined);
     set({
       folder,
       frames: files,
@@ -1960,6 +1938,7 @@ export function saveFrameOrder() {
 }
 
 async function closeEngineSession() {
+  printThumbnails.cancel();
   const sid = get().engineSession;
   void cancelRetouch();
   sessionRuntime.discardPendingPreview();
@@ -2081,8 +2060,21 @@ function newEditorSidecar(path: string): Sidecar {
 export async function select(path: string, options: { externalReload?: boolean; deferDecode?: boolean; variantId?: string; snapshotId?: string } = {}): Promise<void> {
   const prior = get();
   const restoreDocument = options.variantId !== undefined || options.snapshotId !== undefined;
-  if (!restoreDocument && !options.externalReload && path === prior.selection && prior.engineSession) return;
+  if (!restoreDocument && !options.externalReload && path === prior.selection && prior.engineSession) {
+    // A -> B -> A can return before B finishes reading its sidecar. The old
+    // editor still owns A, so supersede B without closing or reopening A.
+    if (readingSelection === frameOpen.current) {
+      frameOpen.begin();
+      readingSelection = null;
+      importPreviews.setCurrent(path);
+      printThumbnails.restore();
+      resumePreviewsWhenIdle();
+    }
+    return;
+  }
   const gen = frameOpen.begin();
+  readingSelection = gen;
+  printThumbnails.suspend();
   foregroundWork();
   if (!options.externalReload) cancelActiveRetouchSync();
   cancelAdjacentPrefetch();
@@ -2139,6 +2131,7 @@ export async function select(path: string, options: { externalReload?: boolean; 
     sidecar = filmStageSidecar(restored);
     resetUndoCoalescing(-Infinity);
   }
+  readingSelection = null;
   const closeStarted = performance.now();
   const closing = closeEngineSession().then(() => {
     if (openTrace?.generation === gen) openTrace.closeMs = elapsed(closeStarted);
@@ -2217,6 +2210,13 @@ export async function select(path: string, options: { externalReload?: boolean; 
     await develop(path, gen);
   });
   } finally {
+    if (readingSelection === gen) {
+      readingSelection = null;
+      if (gen === frameOpen.current) {
+        importPreviews.setCurrent(get().selection);
+        printThumbnails.restore();
+      }
+    }
     // Do not unpause the filmstrip thumbnails here: that lets them start
     // host decodes while the first render_view is still on the wire, which is
     // exactly the multi-second first-paint delay. resumePreviewsWhenIdle owns
@@ -2852,7 +2852,10 @@ export async function refreshPackCatalog() {
 }
 
 export async function prepareWindowClose(): Promise<boolean> {
-  if (await flushSave()) return true;
+  if (await flushSave()) {
+    printThumbnails.cancel();
+    return true;
+  }
   await platform().message(t('session.editsCouldNotBeSaved'), get().lastError ??
     t('session.yourEditsAreStillOpenTryClosing'), 'warning');
   return false;

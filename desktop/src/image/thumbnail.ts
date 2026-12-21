@@ -16,11 +16,13 @@ export async function rgbaToURL(img: DisplayImage, longEdge = THUMB_EDGE): Promi
     const h = Math.max(1, Math.round(img.height * s));
     const src = imageData(img.format === 'rgba16' ? preview8(img, w, h) : img);
     const bmp = await createImageBitmap(src, { resizeWidth: w, resizeHeight: h, resizeQuality: 'medium' });
-    const canvas = new OffscreenCanvas(w, h);
-    // Persist thumbnails as managed sRGB JPEGs so old runtimes and the OS
-    // thumbnail cache can consume them too; drawImage performs the conversion.
-    canvas.getContext('2d', { colorSpace: 'srgb' })!.drawImage(bmp, 0, 0);
-    bmp.close();
+    let canvas: OffscreenCanvas;
+    try {
+      canvas = new OffscreenCanvas(w, h);
+      // Persist thumbnails as managed sRGB JPEGs so old runtimes and the OS
+      // thumbnail cache can consume them too; drawImage performs the conversion.
+      canvas.getContext('2d', { colorSpace: 'srgb' })!.drawImage(bmp, 0, 0);
+    } finally { bmp.close(); }
     const blob = await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.85 });
     return URL.createObjectURL(blob);
   } catch {

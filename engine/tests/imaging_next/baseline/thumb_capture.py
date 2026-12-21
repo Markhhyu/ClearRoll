@@ -11,7 +11,7 @@ from raw_checks import Reject, check
 class Proof(base.Proof):
     def __init__(self, mode, diagnostic, paired):
         super().__init__(mode, diagnostic, paired)
-        self.settings["thumb"] = True
+        self.settings["thumb"] = "desktop"
 
     @staticmethod
     def viewport(meta, sample, synthetic):
@@ -25,7 +25,9 @@ class Proof(base.Proof):
         check(not self.stale[-1], "presentation")
         offset = i - reps - 1
         if offset >= 0 and offset % 2 == 0:
-            data = base.desk.read(folder / "step.json")["receipt"]
+            step = base.desk.read(folder / "step.json")
+            check(step.get("desktop") == [1, 0, 0], "desktop lane")
+            data = step["receipt"]
             witness = bytes(data.pop("fingerprint"))
             shape = (*data["jpeg"][1:], witness)
             check(len(witness) == 32 and self.paired.setdefault(arm, shape) == shape, "thumb pixels")

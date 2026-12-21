@@ -4,6 +4,8 @@ on:
   pull_request:
     branches: [research/imaging-next]
     paths:
+      - 'desktop/src/state/**'
+      - 'desktop/src/image/thumbnail.ts'
       - 'engine/tools/imaging_next/**'
       - 'engine/tests/imaging_next/**'
       - 'scripts/inference-study/isnet/lifecycle/native/**'
@@ -47,6 +49,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          # The isolated #372 controls read the pre-deployment source by commit.
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:

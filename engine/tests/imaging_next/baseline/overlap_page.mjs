@@ -17,7 +17,24 @@ export async function measure({overlap,root,route,send,save,state,logs,delay,geo
   let gen=-1;
   const traces=[];
   let previousTrace=-1, groupStart, excess=[];
-  const thumb=wire?.thumb && window.__thumb;
+  const deployed=wire?.thumb==='desktop';
+  let thumb=wire?.thumb && window.__thumb, desktop;
+  if (deployed) {
+    const {printThumbnails: live}=await import('/src/state/session.ts');
+    assert(!thumb && live.snapshot().background,'desktop default or legacy transform');
+    desktop=live;
+    thumb={
+      begin:b=>live.begin(b),
+      read:()=>live.read(),
+      async drain(){
+        const start=performance.now();
+        while(!live.idle()){
+          assert(performance.now()-start<15000,'desktop drain');
+          await delay(1);
+        }
+      }
+    };
+  }
   if(wire?.thumb) {
     assert(thumb,'missing thumb lane');
     window.__wire={
@@ -138,6 +155,10 @@ export async function measure({overlap,root,route,send,save,state,logs,delay,geo
     });
     if(overlap.attribution) delete window.__at;
     if(tail) {
+      if (desktop) {
+        const sample=desktop.snapshot();
+        measured.desktop=[Number(!window.__thumb && desktop.idle()),sample.active,sample.pending];
+      }
       measured.receipt=summary ?? await window.__wire.read(traces.splice(0),strokes);
       traces.length=0;
     }
