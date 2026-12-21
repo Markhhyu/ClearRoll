@@ -119,6 +119,7 @@ describe('openCollection session preservation', () => {
     await session.openCollection('/photos/roll', initial, '/photos/roll/a.ARW', ['/photos/roll/a.ARW']);
     expect(fake.open).toHaveBeenCalledTimes(1);
 
+    const { thumbs } = await import('./thumbs');
     const expanded = makeEntries(['a', 'b', 'c']);
     const status = session.sessionStore.getState().status;
     await session.openCollection('/photos/roll', expanded, '/photos/roll/a.ARW', ['/photos/roll/a.ARW', '/photos/roll/c.ARW']);
@@ -128,6 +129,8 @@ describe('openCollection session preservation', () => {
     expect(session.sessionStore.getState().engineSession).toBe('s1');
     expect(session.sessionStore.getState().frames.map((f) => f.path)).toEqual(expanded.map((e) => e.path));
     expect(session.sessionStore.getState().picked).toEqual(['/photos/roll/a.ARW', '/photos/roll/c.ARW']);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(thumbs.snapshot().paused).toBe(false);
   });
 
   it('reloads when the on-disk sidecar changed underneath the active photograph', async () => {

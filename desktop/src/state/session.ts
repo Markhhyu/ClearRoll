@@ -513,11 +513,17 @@ async function scheduleAdjacentPrefetch() {
   await port.prefetch(items).catch(() => {});
 }
 
+let waitingForThumbnail = false;
 function resumePreviewsWhenIdle() {
+  waitingForThumbnail = false;
   // The visible filmstrip can resume after an edit settles. Only the bulk
   // camera-preview prebuild must wait for the Library.
   renderScheduler.resumePreviewsWhenIdle(() => {
     const s = get();
+    if (!printThumbnails.idle()) {
+      waitingForThumbnail = true;
+      return false;
+    }
     return !s.developing && !s.redecoding && !s.batchExporting
       && !s.exportOpen && !originalInFlight && s.hostState.phase === 'ready';
   }, () => {
@@ -744,6 +750,7 @@ const renderSync: RenderSyncState = {
 
 export const printThumbnails = createPrintThumbnails(
   get, () => set({ thumbVersion: get().thumbVersion + 1 }), hostViews, hostProcessVersions,
+  () => { if (waitingForThumbnail) resumePreviewsWhenIdle(); },
 );
 sessionStore.subscribe(printThumbnails.changed);
 
@@ -1828,6 +1835,18 @@ async function setLibrary(
 ) {
   foregroundWork();
   cancelAdjacentPrefetch();
+  try {
+    await replaceLibrary(folder, files, options);
+  } finally {
+    // A preserved frame, empty collection or failed save has no subsequent
+    // select() to release the foreground pause. A new select cancels this timer.
+    resumePreviewsWhenIdle();
+  }
+}
+
+async function replaceLibrary(
+  folder: string, files: FileEntry[], options: { preserveActive?: boolean; picked?: string[] },
+) {
   files = frameOrder.apply(folder, files);
   if (!await flushSave()) throw new Error(get().lastError ??
     t('session.theCurrentPhotoHasUnsavedSettings'));
@@ -1839,7 +1858,6 @@ async function setLibrary(
   if (options.preserveActive) {
     if (sameSet) {
       if (options.picked) set({ picked: options.picked });
-      resumePreviewsWhenIdle();
       return;
     }
     const cur = get();
@@ -1871,6 +1889,7 @@ async function setLibrary(
       return raw ? ([f.path, decodeSidecar(raw).geometry] as const) : null;
     }),
   ).then((rows) => {
+    if (get().frames !== files) return;
     const g: Record<string, Geometry> = {};
     for (const r of rows) if (r) g[r[0]] = r[1];
     set({ savedGeometry: { ...g, ...get().savedGeometry } });
@@ -2060,7 +2079,10 @@ function newEditorSidecar(path: string): Sidecar {
 export async function select(path: string, options: { externalReload?: boolean; deferDecode?: boolean; variantId?: string; snapshotId?: string } = {}): Promise<void> {
   const prior = get();
   const restoreDocument = options.variantId !== undefined || options.snapshotId !== undefined;
-  if (!restoreDocument && !options.externalReload && path === prior.selection && prior.engineSession) {
+  // A session id is published before develop finishes. If a different
+  // pending draft already superseded that open, restart it to completion.
+  const interruptedOpen = prior.developing && readingSelection === frameOpen.current;
+  if (!restoreDocument && !options.externalReload && path === prior.selection && prior.engineSession && !interruptedOpen) {
     // A -> B -> A can return before B finishes reading its sidecar. The old
     // editor still owns A, so supersede B without closing or reopening A.
     if (readingSelection === frameOpen.current) {
@@ -2073,8 +2095,8 @@ export async function select(path: string, options: { externalReload?: boolean; 
     return;
   }
   const gen = frameOpen.begin();
-  readingSelection = gen;
-  printThumbnails.suspend();
+  readingSelection = path !== prior.selection ? gen : null;
+  if (readingSelection !== null) printThumbnails.suspend();
   foregroundWork();
   if (!options.externalReload) cancelActiveRetouchSync();
   cancelAdjacentPrefetch();

@@ -25,9 +25,12 @@ class ThumbCache {
   private failed = new Set<string>();
   private revisions = new Map<string, number>();
   private epoch = 0;
-  private invalidatePrint?: (path?: string) => void;
+  private invalidations = new Set<(path?: string) => void>();
 
-  onInvalidate(cancel: (path?: string) => void) { this.invalidatePrint = cancel; }
+  onInvalidate(cancel: (path?: string) => void) {
+    this.invalidations.add(cancel);
+    return () => this.invalidations.delete(cancel);
+  }
   peekPrint(path: string) {
     const e = this.map.get(path);
     return e?.print ? e.url : null;
@@ -101,7 +104,7 @@ class ThumbCache {
 
   reset(preserve?: string) {
     // A reordered library may keep the open editor and its live print.
-    if (!preserve) this.invalidatePrint?.();
+    if (!preserve) for (const cancel of this.invalidations) cancel();
     const keep = preserve ? this.map.get(preserve) : undefined;
     this.epoch++;
     for (const e of this.map.values()) {
@@ -120,7 +123,7 @@ class ThumbCache {
 
   invalidate(path: string) {
     // The file changed on disk: do not serve the catalog's older JPEG again.
-    this.invalidatePrint?.(path);
+    for (const cancel of this.invalidations) cancel(path);
     this.stale.add(path);
     const old = this.map.get(path);
     if (old?.url.startsWith('blob:')) URL.revokeObjectURL(old.url);

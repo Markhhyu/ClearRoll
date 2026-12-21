@@ -748,6 +748,87 @@ describe('desktop print thumbnail admission', () => {
     expect(lane.read()).toMatchObject({ fresh: true, stats: { committed: 1, discarded: 2 } });
   });
 
+  it('finishes opening the chosen frame when a second draft interrupts its first render', async () => {
+    const saved = newSidecar();
+    saved.params.filmEdge.seeded = true;
+    fake.sidecarLoad.mockResolvedValue(saved);
+    fake.open.mockResolvedValue({ session: 'final', width: 1, height: 1, kind: 'raw', metadata: {} });
+    session.sessionStore.setState({ developing: true });
+    const other = session.select('/owned/other.ARW');
+    await session.select('/owned/frame.ARW');
+    await other;
+    expect(session.sessionStore.getState()).toMatchObject({
+      developing: false, engineSession: 'final', selection: '/owned/frame.ARW',
+    });
+  });
+
+  it('holds synchronous admission even for a native-size shortcut', async () => {
+    session.sessionStore.setState({ nativeSize: { width: 64, height: 64 } });
+    const lane = session.printThumbnails;
+    lane.begin(false);
+    let release!: (url: string) => void;
+    fake.encode.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    await session.requestPrint();
+    await vi.advanceTimersByTimeAsync(400);
+    await session.requestPrint();
+    await vi.advanceTimersByTimeAsync(400);
+    expect(lane.snapshot()).toMatchObject({ active: 1, enqueued: 1, overlaps: 0, waiting: 0 });
+    release('blob:old');
+    await vi.advanceTimersByTimeAsync(400);
+    expect(lane.read()).toMatchObject({ fresh: true, stats: { detached: 0, overlaps: 0 } });
+  });
+
+  it('does not supersede an external reload with a same-frame click', async () => {
+    let release!: (value: unknown) => void;
+    fake.sidecarLoad.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    fake.open.mockResolvedValue({ session: 'reloaded', width: 1, height: 1, kind: 'raw', metadata: {} });
+    const opening = session.select('/owned/frame.ARW', { externalReload: true });
+    await vi.advanceTimersByTimeAsync(0);
+    await session.select('/owned/frame.ARW');
+    const saved = newSidecar();
+    saved.params.filmEdge.seeded = true;
+    release(saved);
+    await opening;
+    expect(session.sessionStore.getState().engineSession).toBe('reloaded');
+  });
+
+  it('keeps both synchronous callers waiting through a replacement', async () => {
+    const { renderScheduler } = await import('./renderScheduler');
+    fake.frames.print = frame(1);
+    const lane = session.printThumbnails;
+    lane.begin(false);
+    const jobs: ((reply: RenderReply) => void)[] = [];
+    fake.renderView.mockImplementation(() => new Promise(resolve => jobs.push(resolve)));
+    const a = lane.submit(renderScheduler.current, 's1');
+    lane.suspend();
+    lane.restore();
+    expect(lane.snapshot()).toMatchObject({ enqueued: 1, pending: 0 });
+    const b = lane.submit(renderScheduler.current, 's1');
+    const done = vi.fn();
+    void Promise.all([a, b]).then(done);
+    expect(b).toBeInstanceOf(Promise);
+    jobs.shift()!(frame(2));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(done).not.toHaveBeenCalled();
+    jobs.shift()!(frame(3));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(done).toHaveBeenCalledOnce();
+    expect(lane.read().fresh).toBe(true);
+  });
+
+  it('rearms filmstrip admission when an unusually slow print outlasts the idle timer', async () => {
+    const { thumbs } = await import('./thumbs');
+    let release!: (url: string) => void;
+    fake.encode.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    await session.requestPrint();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(session.printThumbnails.snapshot().active).toBe(1);
+    expect(thumbs.snapshot().paused).toBe(true);
+    release('blob:done');
+    await vi.advanceTimersByTimeAsync(1200);
+    expect(thumbs.snapshot().paused).toBe(false);
+  });
+
   it('counts failures and recovers without a canvas error', async () => {
     const { renderScheduler } = await import('./renderScheduler');
     const lane = session.printThumbnails;

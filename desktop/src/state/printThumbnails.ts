@@ -34,6 +34,7 @@ const counters = () => ({
 export function createPrintThumbnails(
   get: () => SessionState, notify: () => void,
   hostViews: () => boolean, versions: (s: SessionState) => readonly number[],
+  onDrained: () => void,
 ) {
   // imageVersion also advances when the *original* arrives. Bind to the
   // actual print instead, without pinning a pixel buffer in the queued job.
@@ -43,6 +44,9 @@ export function createPrintThumbnails(
   let interrupted: Ticket | undefined;
   let last: Ticket | undefined, lastUrl: string | undefined;
   let detached = true;
+  // Synchronous callers share a barrier even when a detailed or tiny frame
+  // finishes during another refresh. No chain of per-ticket continuations.
+  let barrier: { done: Promise<void>; release: () => void } | undefined;
   let stats = counters(), completedAt = 0, version = get().thumbVersion;
 
   function current(t: Ticket) {
@@ -59,6 +63,9 @@ export function createPrintThumbnails(
     stats.discarded++;
   }
 
+  // Deliberately logical cancellation, including during JPEG encoding.
+  // The host is shared with foreground work. Never cancel a whole session,
+  // race a release against the RPC, or change the measured #372 workload.
   function cancel() {
     interrupted = undefined;
     epoch++;
@@ -129,7 +136,13 @@ export function createPrintThumbnails(
       active = undefined;
       const next = pending;
       pending = undefined;
-      if (next) void run(next);
+      if (next && current(next)) void run(next);
+      else {
+        if (next) { stats.merged++; stats.discarded++; }
+        barrier?.release();
+        barrier = undefined;
+        onDrained();
+      }
     }
   }
 
@@ -140,20 +153,28 @@ export function createPrintThumbnails(
     const t = { id: ++serial, epoch, gen, sid, path: s.selection, frame: frames.get(image)!, at: performance.now() };
     stats.enqueued++;
     if (detached) stats.detached++;
-    if (!active) {
-      const job = run(t);
-      if (!detached) return job;
-    } else {
+    else if (!barrier) {
+      let release!: () => void;
+      const done = new Promise<void>(resolve => { release = resolve; });
+      barrier = { done, release };
+    }
+    const wait = barrier?.done;
+    if (!active) void run(t);
+    else {
       dropPending();
       pending = t;
       stats.waiting = 1;
     }
+    return wait;
   }
 
   const idle = () => !active && !pending && !scheduler.inFlight;
   return {
     submit, cancel, changed, idle,
     suspend() {
+      // The synchronous control still owns foreground admission. Its old
+      // frame remains valid until closeEngineSession commits a new selection.
+      if (!detached) return;
       const t = pending ?? active;
       if (!t || !current(t)) return;
       cancel();

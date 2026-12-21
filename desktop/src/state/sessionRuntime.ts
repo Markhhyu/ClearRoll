@@ -378,19 +378,19 @@ export function createSessionRuntime({
     if (!sid || renderScheduler.inFlight || s.redecoding || gen !== renderScheduler.current || (s.tool === 'crop' && geometryInNegative(s.sidecar.params, s.gate, s.sidecar.noFilm))) return;
     const refs = profileRefs(s.sidecar);
     if (s.stalePacks.length || (refs.length && sync.configuredProfileRefKey !== profileRefKey(refs))) return;
-    if (detailedGeneration === gen) {
-      const wait = printThumbnails.submit(gen, sid);
-      if (wait) await wait;
-      if (gen === renderScheduler.current) scheduleLatitudeRefresh();
-      return;
-    }
     const native = s.nativeSize;
-    // A frame no larger than the preview edge is already at its own size.
-    if (native && Math.max(native.width, native.height) <= previewEdge()) {
-      set({ badge: 'full' });
+    const detailed = detailedGeneration === gen;
+    const small = native && Math.max(native.width, native.height) <= previewEdge();
+    // A zoom detail or a small source already has its final pixels. Only
+    // the blocking control holds foreground admission while encoding it.
+    if (detailed || small) {
+      if (!detailed) set({ badge: 'full' });
       const wait = printThumbnails.submit(gen, sid);
-      if (wait) await wait;
-      scheduleLatitudeRefresh();
+      if (wait) {
+        renderScheduler.inFlight = true;
+        try { await wait; } finally { releaseFull(gen); }
+      }
+      if (gen === renderScheduler.current) scheduleLatitudeRefresh();
       return;
     }
     renderScheduler.inFlight = true;
@@ -411,11 +411,15 @@ export function createSessionRuntime({
     } catch (e) {
       if (gen === renderScheduler.current && get().engineSession === sid) noteError(t('session.fullRender'), e);
     } finally {
-      renderScheduler.inFlight = false;
-      resumePreviewsWhenIdle();
-      if (gen !== renderScheduler.current && get().engineSession && !get().batchExporting) {
-        void requestPrint(pendingPrintOpts, printScheduledAt);
-      }
+      releaseFull(gen);
+    }
+  }
+
+  function releaseFull(gen: number) {
+    renderScheduler.inFlight = false;
+    resumePreviewsWhenIdle();
+    if (gen !== renderScheduler.current && get().engineSession && !get().batchExporting) {
+      void requestPrint(pendingPrintOpts, printScheduledAt);
     }
   }
 
