@@ -48,8 +48,11 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Reject mismatched transport receipts
-        run: node --test engine/tests/imaging_next/baseline/{subject_route,mask_wire}.test.mjs
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - name: Verify transport receipts and isolated thumbnail scheduling
+        run: node --test engine/tests/imaging_next/baseline/{subject_route,mask_wire,thumb}.test.mjs
       - name: Exercise the isolated Rust stroke store
         run: python3 -B engine/tests/imaging_next/baseline/wire_rust.py
       - name: Compare pipe frames with the ordinary Rust encoder

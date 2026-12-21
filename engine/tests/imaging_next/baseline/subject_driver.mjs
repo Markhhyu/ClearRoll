@@ -15,6 +15,7 @@ const { createServer } = await import(pathToFileURL(require.resolve('vite')));
 const { exe, source, cold, stroke, synthetic, paired, labels, gpu, overlap } = JSON.parse(readFileSync('config.json'));
 const input=createInterface({input:process.stdin})[Symbol.asyncIterator]();
 await input.next();
+const thumb=overlap?.wire?.thumb ? await import('./thumb_overlay.mjs') : null;
 const token=basename(process.env.CLEARROLL_TEST_DATA_DIR);
 const client=readFileSync(join(import.meta.dirname,'subject_page.mjs'),'utf8');
 let app, finish;
@@ -89,7 +90,11 @@ async function route(req,res,next){
 const server=await createServer({root:desktop,logLevel:'silent',cacheDir:join(root,'vite'),
   server:{host:'127.0.0.1',port:5173,strictPort:true,hmr:false,cors:false},
   plugins:[{name:'isolated-settings',enforce:'pre',transform(code,id){
-    if (overlap?.wire && !overlap.wire.pipe && id.endsWith('/src/host/tauriTransport.ts')) {
+    if (thumb) {
+      const result=thumb.transform(code,id);
+      if(result!==undefined) return result;
+    }
+    if (!thumb && overlap?.wire && !overlap.wire.pipe && id.endsWith('/src/host/tauriTransport.ts')) {
       const anchor="await invoke<ArrayBuffer>('host_request', { method, params, timeoutMs: opts.timeoutMs })";
       if(code.split(anchor).length!==2) throw new Error('transport drift');
       const source=readFileSync(join(import.meta.dirname,'mask_wire.mjs'),'utf8');
