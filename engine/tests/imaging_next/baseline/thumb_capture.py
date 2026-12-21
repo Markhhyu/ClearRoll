@@ -12,6 +12,7 @@ class Proof(base.Proof):
     def __init__(self, mode, diagnostic, paired):
         super().__init__(mode, diagnostic, paired)
         self.settings["thumb"] = "desktop"
+        self.marks = []
 
     @staticmethod
     def viewport(meta, sample, synthetic):
@@ -27,6 +28,7 @@ class Proof(base.Proof):
         if offset >= 0 and offset % 2 == 0:
             step = base.desk.read(folder / "step.json")
             check(step.get("desktop") == [1, 0, 0], "desktop lane")
+            self.marks.append(step["desktop"])
             data = step["receipt"]
             witness = bytes(data.pop("fingerprint"))
             shape = (*data["jpeg"][1:], witness)
@@ -43,6 +45,7 @@ class Proof(base.Proof):
     def finish(self, arm, rows, reps):
         result = super().finish(arm, rows, reps)
         plan.bind(dict(result, arm=arm, warm=rows[:3], rows=rows[3 : 3 + reps]))
+        result["desktop"], self.marks = self.marks, []
         return result
 
 

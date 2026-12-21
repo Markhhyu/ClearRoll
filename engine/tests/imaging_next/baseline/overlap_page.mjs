@@ -78,7 +78,8 @@ export async function measure({overlap,root,route,send,save,state,logs,delay,geo
     for (;;) {
       await delay(25);
       after=state();
-      assert(!after.errors && performance.now()-start<15000,'action timeout');
+      assert(!after.errors,'runtime');
+      assert(performance.now()-start<15000,'action timeout');
       if(after.version>prev.version && after.draws>prev.draws && after.full && after.presented && !after.busy) break;
     }
     const events=window.snap().recentRenders.slice(prev.count-after.count);
@@ -101,13 +102,13 @@ export async function measure({overlap,root,route,send,save,state,logs,delay,geo
     const frame=window.framesForTest.print;
     const side=bridge.getFullSidecar();
     const expected={...initial,exposure,strokes};
-    assert(side.adjustments.local.length===1 && match(layer(),expected)
-      && JSON.stringify(layer().strokes)===JSON.stringify(strokes)
-      && match(side.params,window.recipe) && side.params.filmStock==='kodak_vision3_50d'
-      && side.params.printStock==='kodak_2393' && side.processVersion===2 && !side.noFilm
-      && match(side.geometry,geometry(0)) && match(frame.processedGeometry,geometry(0))
-      && frame.colorSpace==='sRGB' && frame.format==='rgba16'
-      && observations.at(-1).payload===frame.data,'readback');
+    assert(side.adjustments.local.length===1 && match(layer(),expected),'layer');
+    assert(JSON.stringify(layer().strokes)===JSON.stringify(strokes),'strokes');
+    assert(match(side.params,window.recipe) && side.params.filmStock==='kodak_vision3_50d'
+      && side.params.printStock==='kodak_2393' && side.processVersion===2 && !side.noFilm,'recipe');
+    assert(match(side.geometry,geometry(0)) && match(frame.processedGeometry,geometry(0)),'geometry');
+    assert(frame.colorSpace==='sRGB' && frame.format==='rgba16','format');
+    assert(observations.at(-1).payload===frame.data,'readback');
     const records=[];
     for (const [i,event] of events.entries()) {
       assert(!seen.has(event.traceId),'old trace');

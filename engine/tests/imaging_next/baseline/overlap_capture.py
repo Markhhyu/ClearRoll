@@ -194,7 +194,14 @@ def drive(opts, tmp, source, sample, history, arms, reps, calibrate, exports):
                 if opts.synthetic and not getattr(opts, "strict", False) and failure.exists():
                     desk.emit(debug=desk.read(failure).get("debug", "")[:90])
                 line = desk.read(failure).get("line", 0) if failure.exists() else 0
-                raise Reject("driver " + label, line=line if type(line) is int else 0)
+                fault = desk.read(failure).get("fault", 0) if failure.exists() else 0
+                category = desk.read(failure).get("category", 0) if failure.exists() else 0
+                raise Reject(
+                    "driver " + label,
+                    category=category if type(category) is int and 0 < category < 7 else 0,
+                    line=line if type(line) is int and 0 < line < 1000 else 0,
+                    fault=fault if type(fault) is int and 1 <= fault <= 20 else 0,
+                )
 
         for label in initial:
             advance(label)

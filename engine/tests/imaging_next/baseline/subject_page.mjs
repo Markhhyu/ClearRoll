@@ -275,6 +275,18 @@ try {
   await run();
   await send('done',{});
 } catch(error) {
-  await send('failure',{stage,line:Number(/probe\.js:(\d+)/.exec(error.stack)?.[1]||0),
+  // Export only a fixed numeric diagnostic, never exception text or a stack.
+  const reasons=['local transfer','update','runtime','action timeout','generation','trace order',
+    'layer','strokes','recipe','geometry','format','readback','old trace','missing trace',
+    'unexpected inference','desktop drain','final thumb','encoded','thumb content','export'];
+  const fault=reasons.indexOf(error.message)+1;
+  let category=0;
+  if(fault===3){
+    const last=window.snap().recentErrors.at(-1);
+    if(last)category=/ResizeObserver loop/.test(last.message)?4:
+      /revoked|blob:/.test(last.message)?5:/maximum update depth/i.test(last.message)?6:
+      ['pageerror','console','unhandledrejection'].indexOf(last.kind)+1;
+  }
+  await send('failure',{stage,fault,category,line:Number(/overlap\.js:(\d+)/.exec(error.stack)?.[1]||/probe\.js:(\d+)/.exec(error.stack)?.[1]||0),
     debug:synthetic?String(error).slice(0,200):undefined});
 }
