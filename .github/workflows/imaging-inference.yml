@@ -100,6 +100,10 @@ jobs:
           python3 -B iir07.py
           python3 -B replay07.py
           python3 -B replay08.py
+          python3 -B replay_cont1.py
+          python3 -B replay_basic.py
+          python3 -B replay_host_cont1.py
+          python3 -B iir_joint.py > /dev/null
           python3 -B -c 'import ast, pathlib; [ast.parse(p.read_text(encoding="utf-8")) for p in pathlib.Path(".").glob("*.py")]'
       - name: Validate pinned runtime files and guards without model weights
         working-directory: scripts/inference-study
@@ -138,6 +142,21 @@ jobs:
           msystem: UCRT64
           update: false
           install: mingw-w64-ucrt-x86_64-gcc
+      - name: Check snapshot guards with synthetic Windows records
+        shell: pwsh
+        working-directory: scripts/inference-study/isnet/vram
+        env:
+          MSYS_ROOT: ${{ steps.msys.outputs.msys2-location }}
+        run: |
+          $env:PATH = "$env:MSYS_ROOT/ucrt64/bin;$env:PATH"
+          foreach ($case in "test_census_cont1", "test_basic_cont1") {
+            $exe = "$env:RUNNER_TEMP/$case.exe"
+            g++ "$case.cpp" -std=c++20 -O2 -Wall -Wextra -Werror -static -o $exe
+            if ($LASTEXITCODE) { throw "$case compile failed" }
+            & $exe
+            if ($LASTEXITCODE) { throw "$case failed" }
+            Write-Output "$case passed"
+          }
       - name: Build separate loader and compare both CPU runtimes
         shell: pwsh
         env:
