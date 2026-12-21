@@ -21,7 +21,7 @@ export async function measure({overlap,root,route,send,save,state,logs,delay,geo
   let thumb=wire?.thumb && window.__thumb, desktop;
   if (deployed) {
     const {printThumbnails: live}=await import('/src/state/session.ts');
-    assert(!thumb && live.snapshot().background,'desktop default or legacy transform');
+    assert(!thumb && !live.snapshot().background && !live.snapshot().detached,'desktop default or legacy transform');
     desktop=live;
     thumb={
       begin:b=>live.begin(b),
@@ -158,7 +158,7 @@ export async function measure({overlap,root,route,send,save,state,logs,delay,geo
     if(tail) {
       if (desktop) {
         const sample=desktop.snapshot();
-        measured.desktop=[Number(!window.__thumb && desktop.idle()),sample.active,sample.pending];
+        measured.desktop=[Number(!window.__thumb && desktop.idle()),sample.active,sample.pending,0];
       }
       measured.receipt=summary ?? await window.__wire.read(traces.splice(0),strokes);
       traces.length=0;

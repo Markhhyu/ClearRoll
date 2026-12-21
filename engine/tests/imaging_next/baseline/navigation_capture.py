@@ -32,7 +32,7 @@ def one(opts, tmp, files):
             try:
                 count = sum(bool(ex.system.tree(pid)) for pid in seen)
             except Exception:  # noqa: BLE001
-                pass
+                count = None
         ex.emit(interrupted=samples, surviving_roots=count)
         raise
 

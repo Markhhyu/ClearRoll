@@ -6,6 +6,7 @@ on:
     paths:
       - 'desktop/src/state/**'
       - 'desktop/src/image/thumbnail.ts'
+      - 'desktop/src-tauri/src/workspace.rs'
       - 'engine/tools/imaging_next/**'
       - 'engine/tests/imaging_next/**'
       - 'scripts/inference-study/isnet/lifecycle/native/**'
@@ -23,6 +24,40 @@ permissions:
   contents: read
 
 jobs:
+  thumbnail-desktop:
+    name: Desktop print admission and sidecar revision tests
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: desktop
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - run: npm ci
+      - run: npm run check
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+      - name: Run workspace tests and require the returning-recipe regression
+        shell: pwsh
+        run: |
+          $tests = cargo test --locked --manifest-path src-tauri/Cargo.toml workspace::tests
+          $tests
+          if ($LASTEXITCODE -or !($tests -match 'workspace::tests::returning_to_same_recipe_can_start_a_new_autosave_chain \.\.\. ok')) {
+            throw 'sidecar regression test missing'
+          }
+
   optical:
     name: Synthetic subject refinement (CPU)
     runs-on: ubuntu-24.04

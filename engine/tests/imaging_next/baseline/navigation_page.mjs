@@ -30,8 +30,8 @@ async function run(){
   const get=app.sessionStore.getState;
   check(!!lane===(nav.mode!=='O')&&!window.__thumb,3);
   if(lane){
-    check(lane.snapshot().background,4);
-    if(nav.mode==='A')lane.begin(false);
+    check(!lane.snapshot().background,4);
+    if(nav.mode==='B')lane.begin(true);
   }
   const style=document.createElement('style');
   style.textContent='.canvas-wrap{width:'+(1587/devicePixelRatio)+'px!important;height:'+

@@ -55,7 +55,7 @@ async function run() {
   check(models.length===1&&models[0].id==='app.spektralab.model.isnet-general-use' &&
     b.config.platform==='tauri' && b.config.dataDir===root+'\\'+token &&
     (await (await b.getTelemetry()).hostDiagnostics).launch.mock===false && !settingsStore.getState().checkUpdatesOnStartup &&
-    settingsStore.getState().aiEpPreference==='cpu' && lane.snapshot().background &&
+    settingsStore.getState().aiEpPreference==='cpu' && !lane.snapshot().background &&
     !window.__thumb && b.getState().hello.api==='vulkan',3);
   const metrics={edits:0,switches:0,history:0,library:0,drags:0,comparisons:0,overlap:0,
     requests:0,embedded:0,cold:0,reads:0,concurrent:0,discards:0,maxReads:0,maxEmbedded:0,
@@ -426,6 +426,11 @@ async function run() {
   await b.openPaths(files);
   b.zoomToFit();
   await settle(-1,files[0]);
+  const startup=lane.read();
+  check(!startup.b&&startup.stats.committed>0&&!startup.stats.detached&&
+    !startup.stats.overlaps&&!startup.stats.waiting&&startup.fresh,83);
+  // After rollback, exercise B only by explicit research opt-in.
+  lane.begin(true);
   await send('start',{});
   stage=11;
   const prev=get().imageVersion;

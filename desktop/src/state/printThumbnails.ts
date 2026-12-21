@@ -43,7 +43,9 @@ export function createPrintThumbnails(
   let active: Ticket | undefined, pending: Ticket | undefined;
   let interrupted: Ticket | undefined;
   let last: Ticket | undefined, lastUrl: string | undefined;
-  let detached = true;
+  // The research soak exceeded its gates. Keep production admission
+  // synchronous. Only the isolated research driver opts into background.
+  let detached = false;
   // Synchronous callers share a barrier even when a detailed or tiny frame
   // finishes during another refresh. No chain of per-ticket continuations.
   let barrier: { done: Promise<void>; release: () => void } | undefined;

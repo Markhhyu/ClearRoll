@@ -650,8 +650,8 @@ describe('desktop print thumbnail admission', () => {
 
   it.each([true, false])('keeps the 400ms clock with background=%s and slow encoding', async background => {
     const lane = session.printThumbnails;
-    expect(lane.snapshot().background).toBe(true);
-    if (!background) lane.begin(false);
+    expect(lane.snapshot().background).toBe(false);
+    if (background) lane.begin(true);
     let release!: (url: string) => void;
     fake.encode.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
     await session.requestPrint();
@@ -716,6 +716,7 @@ describe('desktop print thumbnail admission', () => {
 
   it('settles a drag and undo/redo over unfinished print requests', async () => {
     const lane = session.printThumbnails;
+    lane.begin(true);
     session.undoBoundary();
     const requests: ((reply: RenderReply) => void)[] = [];
     fake.renderView.mockImplementation((_sid, tier, options) => options.long_edge === 320
@@ -816,7 +817,8 @@ describe('desktop print thumbnail admission', () => {
     expect(lane.read().fresh).toBe(true);
   });
 
-  it('rearms filmstrip admission when an unusually slow print outlasts the idle timer', async () => {
+  it.each([true, false])('rearms filmstrip after a slow print with background=%s', async background => {
+    if (background) session.printThumbnails.begin(true);
     const { thumbs } = await import('./thumbs');
     let release!: (url: string) => void;
     fake.encode.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));

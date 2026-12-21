@@ -30,6 +30,13 @@ class Deployment(unittest.TestCase):
             group["desktop"][-1] = bad
             with self.subTest(mark=bad), self.assertRaises(Reject):
                 live.parse(rows, "synthetic")
+        for row in rows:
+            if "arm" in row:
+                row["desktop"] = [[1, 0, 0, 0] for _ in row["receipts"]]
+        self.assertEqual(len(live.parse(rows, "synthetic")), 1)
+        group["desktop"][-1][-1] = 1
+        with self.assertRaises(Reject):
+            live.parse(rows, "synthetic")
         group["desktop"].pop()
         with self.assertRaises(Reject):
             live.parse(rows, "synthetic")

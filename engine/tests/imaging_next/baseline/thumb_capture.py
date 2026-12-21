@@ -27,7 +27,7 @@ class Proof(base.Proof):
         offset = i - reps - 1
         if offset >= 0 and offset % 2 == 0:
             step = base.desk.read(folder / "step.json")
-            check(step.get("desktop") == [1, 0, 0], "desktop lane")
+            check(step.get("desktop") == [1, 0, 0, 0], "desktop lane")
             self.marks.append(step["desktop"])
             data = step["receipt"]
             witness = bytes(data.pop("fingerprint"))

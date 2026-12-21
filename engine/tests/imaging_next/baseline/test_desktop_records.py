@@ -138,3 +138,49 @@ class DesktopRecords(unittest.TestCase):
         row["desktop"][0][1] = 1
         with self.assertRaises(Reject):
             quality.live.parse(records, "synthetic")
+
+    def test_shape_and_startup_controls(self):
+        for name, phase in [("synthetic", "synthetic"), ("diagnostic", "pilot")]:
+            path = HERE / f"desktop_{name}.jsonl"
+            for fault in ("jpeg", "stale", "pixels"):
+                rows = dr.read_records(path)
+                for row in rows:
+                    if fault == "jpeg" and "arm" in row:
+                        for proof in row["receipts"]:
+                            proof["jpeg"][1:3] = [320, 1]
+                    if row.get("setup") == "R0":
+                        if fault == "stale":
+                            row["metrics"]["stale"] = row["metrics"]["renders"]
+                        if fault == "pixels":
+                            row["metrics"]["0"]["pixels"] = 0
+                with self.subTest(phase=phase, fault=fault), self.assertRaises(Reject):
+                    quality.live.parse(rows, phase)
+
+    def test_restored_default_and_interaction(self):
+        rows = dr.read_records(HERE / "desktop_rollback.jsonl")
+        marks = [m for row in rows for m in row.get("desktop", [])]
+        self.assertEqual(marks, [[1, 0, 0, 0]] * 25)
+        self.assertEqual(len(quality.live.parse(rows, "synthetic")), 1)
+        marks[-1].pop()
+        with self.assertRaises(Reject):
+            quality.live.parse(rows, "synthetic")
+        result = dr.er.replay(
+            dr.read_records(HERE / "desktop_interaction.jsonl"), "synthetic"
+        )
+        self.assertEqual(result["cal"]["comparisons"], 16)
+        self.assertEqual(result["metrics"]["wrong"], 0)
+
+    def test_original_stop_is_quarantined(self):
+        rows = dr.read_records(HERE / "desktop_p03.jsonl")
+        self.assertEqual(sum("done" in r for r in rows), 1)
+        self.assertEqual(rows[-4]["export"], "D128")
+        self.assertEqual(
+            rows[-3:],
+            [{"inventory": True}, {"empty": True}, {"stop": "driver step", "line": 3}],
+        )
+        self.assertFalse(any("desktop" in row for row in rows))
+        with self.assertRaises(Reject):
+            quality.live.parse(rows, "pilot")
+        index = dr.read_records(HERE / "desktop_stops.json")[0]
+        quality.live.history.pipe.stops(index, 2)
+        self.assertEqual(index, [[1, 1, 0, 0], [2, 1, 2, 1]])
