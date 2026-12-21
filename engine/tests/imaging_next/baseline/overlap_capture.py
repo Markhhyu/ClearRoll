@@ -198,6 +198,8 @@ def drive(opts, tmp, source, sample, history, arms, reps, calibrate, exports):
 
         for label in initial:
             advance(label)
+            if wire and wire.settings.get("thumb"):
+                wire.viewport(desk.read(folder / (label + ".json"))["meta"], sample, opts.synthetic)
             log, metrics = calibration(folder, label, opts.profile, history, sample, opts.synthetic, refs)
             desk.emit(setup=label, metrics=metrics)
             if wire:

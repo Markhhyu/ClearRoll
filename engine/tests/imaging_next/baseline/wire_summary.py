@@ -135,7 +135,7 @@ def parse(records, phase, plan=plan, *, pipe=False):
                 check(a["zones"] == b["zones"] and a.get("export") == b.get("export"), "response")
                 if arm in ("D128", "O128"):
                     plan.reduction(a["receipts"][0], b["receipts"][0], diagnostic)
-        if synthetic and mode == "B":
+        if synthetic and mode == "B" and not getattr(plan, "thumb", False):
             check(next(it) == {"controls": 42}, "synthetic controls")
         done = next(it)
         ref.public(done, "done matched")

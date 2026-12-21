@@ -1,6 +1,8 @@
 # 下一代成像引擎 · 并行研发看板
 
-更新于 2026-12-20。研究分支 `research/imaging-next`，第二版规划对照 [61776a8](https://github.com/Markhhyu/ClearRoll/commit/61776a8c2049288d97e30441e7193a42d06b73d8)。早期实验基线 [00f0923](https://github.com/Markhhyu/ClearRoll/commit/00f09234d802324111c38c8bd91f4b61dc4c76d6)。[工作包定义、文件范围和依赖](WORK.md)与[验收判据](VALIDATION.md)仍然有效。这里记录任务进度、派单及交接。编号中的 R 表示实验轮次，与[长期规划](README.md)的期数分开计。
+更新于 2026-12-21。研究分支 `research/imaging-next`，第二版规划对照 [61776a8](https://github.com/Markhhyu/ClearRoll/commit/61776a8c2049288d97e30441e7193a42d06b73d8)。早期实验基线 [00f0923](https://github.com/Markhhyu/ClearRoll/commit/00f09234d802324111c38c8bd91f4b61dc4c76d6)。[工作包定义、文件范围和依赖](WORK.md)与[验收判据](VALIDATION.md)仍然有效。这里记录任务进度、派单及交接。编号中的 R 表示实验轮次，与[长期规划](README.md)的期数分开计。
+
+**缩略图等待与长尾**　[单变量实验](../../engine/tests/imaging_next/baseline/THUMB.md)以 `70081c2` 为基线。固定 Fit 后四图 24 块，O128 稳定首帧 ≥500 ms 从 52/960 降至 0/960，组墙钟含排空缩短 5.97%。卡顿目标通过，两端中位联合目标未通过。保留研究证据，未更改产品。
 
 **本轮决定**　后续技术栈升级从 `research/imaging-next` 开独立分支，PR 回到同一研究线。[本轮升级记录](#技术栈采用决策)与产品采用分开。B5 跨设备验证继续，尚无成像产品候选。
 
