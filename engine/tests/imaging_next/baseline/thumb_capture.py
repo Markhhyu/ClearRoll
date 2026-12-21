@@ -20,14 +20,20 @@ class Proof(base.Proof):
         if offset >= 0 and offset % 2 == 0:
             data = base.desk.read(folder / "step.json")["receipt"]
             witness = bytes(data.pop("fingerprint"))
-            check(len(witness) == 32 and self.paired.setdefault(arm, witness) == witness, "thumb pixels")
+            shape = (*data["jpeg"][1:], witness)
+            check(len(witness) == 32 and self.paired.setdefault(arm, shape) == shape, "thumb pixels")
             data["jpeg"].extend([0, 0, 1])
-            plan.receipt(data, {0: self.mode, 2: "B", 4: "B", 6: "A"}[offset], 2 if offset else reps + 3, self.settings["audit"])
+            plan.receipt(
+                data,
+                {0: self.mode, 2: "B", 4: "B", 6: "A"}[offset],
+                2 if offset else reps + 3,
+                self.settings["audit"],
+            )
             self.reads.append(data)
 
     def finish(self, arm, rows, reps):
         result = super().finish(arm, rows, reps)
-        plan.bind(dict(result, arm=arm, warm=rows[:3], rows=rows[3:3 + reps]))
+        plan.bind(dict(result, arm=arm, warm=rows[:3], rows=rows[3 : 3 + reps]))
         return result
 
 

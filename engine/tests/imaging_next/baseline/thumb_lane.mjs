@@ -26,7 +26,7 @@ export function lane({ get, scheduler, refresh, lookup, blocked, now = () => per
       (!b || (t.sid === s.engineSession && t.epoch === epoch && t.id === serial && !blocked(s)));
   }
   async function run(t) {
-    if (b && !current(t)) { stats.discarded++; return; }
+    if (b && !current(t)) { stats.merged++; stats.discarded++; return; }
     stats.started++;
     stats.peak = Math.max(stats.peak, ++active);
     stats.wait += now() - t.at;
