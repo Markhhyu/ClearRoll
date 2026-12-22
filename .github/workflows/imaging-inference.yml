@@ -103,6 +103,7 @@ jobs:
           python3 -B replay_cont1.py
           python3 -B replay_basic.py
           python3 -B replay_host_cont1.py
+          python3 -B results09.py
           python3 -B iir_joint.py > /dev/null
           python3 -B -c 'import ast, pathlib; [ast.parse(p.read_text(encoding="utf-8")) for p in pathlib.Path(".").glob("*.py")]'
       - name: Validate pinned runtime files and guards without model weights
