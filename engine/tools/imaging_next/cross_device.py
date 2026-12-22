@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import re
 import sys
 
 import numpy as np
@@ -12,6 +13,7 @@ from cross_build import APIS, capture as b1
 
 check = b1.check
 PAIR = ("BASE12", "REPEAT12", "BASE10", "REPEAT10")
+BUILD_KEYS = {"library_sha256", "probe_sha256", "input_assets_sha256"}
 
 
 def unique_keys(items):
@@ -57,11 +59,16 @@ def verify_mode(folder, mode, result, api, seen):
     check(backend == dict(gpu=gpu, vulkan_api_version=api, render_core="native-vulkan",
                           working_precision="float32"), "wrong Vulkan API, core or precision")
     for name, case in result["cases"].items():
+        check(case.keys() == {"params", "nodes"}, f"{mode}/{name}: unexpected case fields")
         expected = b1.recipe(name)
         actual = {k: case["params"][k] for k in expected}
         check(canonical(actual) == canonical(expected), f"{mode}/{name}: wrong recipe")
+        # B1 starts at zero compensation and restores 50D to zero after the +1 EV control.
+        ev = case["params"].get("exposure_compensation_ev", 0)
+        check(type(ev) in (int, float) and ev == 0, f"{mode}/{name}: wrong exposure compensation parameter")
         nodes = case["nodes"]
-        check(isinstance(nodes, list) and nodes == sorted(set(nodes)), f"{mode}/{name}: invalid nodes")
+        check(isinstance(nodes, list) and all(isinstance(n, str) and n.strip() for n in nodes)
+              and nodes == sorted(set(nodes)), f"{mode}/{name}: invalid nodes")
 
     summary = b1.summarize(folder)
     for name in b1.FILES:
@@ -86,10 +93,17 @@ def read_run(folder, api, repeat, inputs, seen):
     b1.verify_coverage(report)
     for mode in b1.MODES:
         verify_mode(folder / mode, mode, report["modes"][mode], api, seen)
+    # Both paths must start with the same effective session parameters.
+    for name in b1.CASES:
+        default, optical = (report["modes"][mode]["cases"][name]["params"] for mode in b1.MODES)
+        check(canonical(default) == canonical(optical), f"{name}: effective parameters differ between modes")
     return report["modes"], digest
 
 
 def audit_device(folders, inputs, seen, side):
+    check(isinstance(inputs, dict) and inputs.keys() == BUILD_KEYS
+          and all(isinstance(v, str) and re.fullmatch("[0-9a-f]{64}", v) for v in inputs.values()),
+          f"{side}: invalid build inputs")
     records, receipts = {}, {}
     for api, base, repeat in zip(APIS, folders[::2], folders[1::2], strict=True):
         where = f"{side} Vulkan {api}"
