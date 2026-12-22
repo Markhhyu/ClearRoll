@@ -130,6 +130,8 @@ class StrictParsing(unittest.TestCase):
             self._records('{"a":' * 100 + "1" + "}" * 100 + "\n")
         with self.assertRaises(Reject):
             self._records('{"a":' * 2000 + "1" + "}" * 2000 + "\n")
+        with self.assertRaises(Reject):
+            self._records('{"a":' + "9" * 4301 + "}\n")
 
     def test_boolean_not_numeric(self):
         with self.assertRaises(Reject):
@@ -480,6 +482,16 @@ class EvidenceBoundary(unittest.TestCase):
             ta.p03(ta.read_strict(p03_path), [[1, 1, 0, 0], [2, 1, 2, 1]])
         with self.assertRaises(Reject):
             ta.p03(p03_path, [[1, 1, 0, 0], [2, 1, 2, 1]])
+        ta._check_export({"export": "D128", "zones": [10048, 2127027, 4062578, 3106874]}, "D128")
+        for bad in (
+            {"export": "D128"},
+            {"export": "D128", "zones": [1, 2, 3]},
+            {"export": "D128", "zones": [1, 2, 3, -1]},
+            {"export": "D128", "zones": [1, 2, 3, True]},
+            {"export": "O128", "zones": [1, 2, 3, 4], "extra": 1},
+        ):
+            with self.subTest(bad=bad), self.assertRaises(Reject):
+                ta._check_export(bad, "D128")
         with tempfile.TemporaryDirectory() as folder:
             fake = Path(folder) / "desktop_p03.jsonl"
             fake.write_text("\n".join(raw[-4:]) + "\n", encoding="utf-8")

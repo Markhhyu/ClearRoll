@@ -219,7 +219,9 @@ def _int(value):
 def _loads(text):
     try:
         value = json.loads(text, object_pairs_hook=_unique_keys, parse_constant=_constant)
-    except (json.JSONDecodeError, RecursionError):
+    except Reject:
+        raise
+    except (ValueError, RecursionError):
         raise Reject("json") from None
     _finite(value)
     return value
@@ -888,6 +890,16 @@ def halted_archive(path):
     return halted(_archive_records(path, HALTED_SHA256))
 
 
+def _check_export(row, arm):
+    _fields(row, ("export", "zones"))
+    check(row["export"] == arm, "export")
+    zones = row["zones"]
+    check(type(zones) is list and len(zones) == 4, "zones")
+    for value in zones:
+        _int(value)
+        check(value >= 0, "zones")
+
+
 def p03(source, stops_source):
     """Historical P03 and stops are Path/bytes only, fixed by normalized bytes."""
     rows = _parse_records(_archive_bytes(source, P03_SHA256, "p03 identity"))
@@ -903,7 +915,7 @@ def p03(source, stops_source):
     else:
         check(False, "p03 quarantine")
     check(sum(isinstance(row, dict) and "done" in row for row in rows) == 1, "done count")
-    check(rows[-4] == {"export": "D128"}, "export")
+    _check_export(rows[-4], "D128")
     check(
         rows[-3:] == [{"inventory": True}, {"empty": True}, {"stop": "driver step", "line": 3}],
         "stop",
