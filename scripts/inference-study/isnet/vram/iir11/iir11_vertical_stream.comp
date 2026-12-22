@@ -1,0 +1,262 @@
+#version 450
+// DIR-11 standalone checkpoint/recompute vertical phases; no carry log readback:
+//   phase 0 = A2 forward checkpoint (reads H strip, writes checkpoints/bottom)
+//   phase 1 = B2 forward recompute (restores checkpoint, writes F strip)
+//   phase 2 = B3 backward accumulate into old accumulator in place
+layout(local_size_x = 64) in;
+
+layout(constant_id = 0) const bool SPK_FUSED_FMA = true;
+
+vec2 spk_split_product(float a, float b) {
+    precise float p = a * b;
+    precise float ca = 4097.0 * a;
+    precise float ahi = ca - (ca - a);
+    precise float alo = a - ahi;
+    precise float cb = 4097.0 * b;
+    precise float bhi = cb - (cb - b);
+    precise float blo = b - bhi;
+    precise float e = ((ahi * bhi - p) + ahi * blo + alo * bhi) + alo * blo;
+    return vec2(p, e);
+}
+
+vec2 two_sum(float a, float b) {
+    precise float s = a + b;
+    precise float bb = s - a;
+    precise float e = (a - (s - bb)) + (b - bb);
+    return vec2(s, e);
+}
+
+vec2 quick_two_sum(float a, float b) {
+    precise float s = a + b;
+    precise float e = b - (s - a);
+    return vec2(s, e);
+}
+
+vec2 two_prod(float a, float b) {
+    precise float p = a * b;
+    if (SPK_FUSED_FMA) {
+        precise float e = fma(a, b, -p);
+        return vec2(p, e);
+    }
+    return spk_split_product(a, b);
+}
+
+vec2 df_add(vec2 a, vec2 b) {
+    vec2 s = two_sum(a.x, b.x);
+    vec2 t = two_sum(a.y, b.y);
+    precise float lo = s.y + t.x;
+    s = quick_two_sum(s.x, lo);
+    precise float final_lo = s.y + t.y;
+    return quick_two_sum(s.x, final_lo);
+}
+
+vec2 df_mul(vec2 a, vec2 b) {
+    vec2 p = two_prod(a.x, b.x);
+    precise float cross_terms = a.x * b.y + a.y * b.x;
+    precise float lo = p.y + cross_terms;
+    return quick_two_sum(p.x, lo);
+}
+
+vec2 df_mul_f(vec2 a, float b) {
+    vec2 p = two_prod(a.x, b);
+    precise float lo = p.y + a.y * b;
+    return quick_two_sum(p.x, lo);
+}
+
+layout(set = 0, binding = 0, std430) readonly buffer Coefficients {
+    float value[];
+} coefficients;
+layout(set = 0, binding = 1, std430) buffer Strip {
+    float value[];
+} strip_buffer;
+layout(set = 0, binding = 2, std430) buffer Checkpoints {
+    float value[];
+} checkpoints;
+layout(set = 0, binding = 3, std430) buffer Bottom {
+    float value[];
+} bottom_forward;
+layout(set = 0, binding = 4, std430) buffer CarrySlot {
+    float value[];
+} carry_slot;
+layout(set = 0, binding = 5, std430) buffer OldAcc {
+    float value[];
+} accumulator;
+
+layout(push_constant) uniform PC {
+    uint width;
+    uint height;
+    uint strip_rows;
+    uint rows;
+    uint strip_index;
+    uint strip_count;
+    uint phase;
+    uint active_mask;
+    float weight[3];
+} pc;
+
+void main() {
+    uint line = gl_GlobalInvocationID.x;
+    uint width = pc.width;
+    uint lines = width * 3u;
+    if (line >= lines || width == 0u || pc.rows == 0u) return;
+    uint x = line / 3u;
+    uint c = line % 3u;
+    uint state_base = line * 6u;
+    uint state_floats = lines * 6u;
+    uint y0 = pc.strip_index * pc.strip_rows;
+    uint cp_out_base = pc.strip_index * state_floats;
+    uint cp_in_base = (pc.strip_index > 0u)
+        ? (pc.strip_index - 1u) * state_floats : 0u;
+    uint cbase = 8u * c;
+    vec2 B = vec2(coefficients.value[cbase + 0u],
+                  coefficients.value[cbase + 1u]);
+    vec2 B1 = vec2(coefficients.value[cbase + 2u],
+                   coefficients.value[cbase + 3u]);
+    vec2 B2 = vec2(coefficients.value[cbase + 4u],
+                   coefficients.value[cbase + 5u]);
+    vec2 B3 = vec2(coefficients.value[cbase + 6u],
+                   coefficients.value[cbase + 7u]);
+    float wc = (c == 0u) ? pc.weight[0]
+             : ((c == 1u) ? pc.weight[1] : pc.weight[2]);
+    bool channel_enabled = (pc.active_mask & (1u << c)) != 0u;
+
+    if (pc.phase == 0u) {
+        // A2 vertical forward checkpoint pass on the strip buffer.
+        if (!channel_enabled) {
+            if (pc.strip_index < pc.strip_count - 1u) {
+                uint off = cp_out_base + state_base;
+                for (uint k = 0u; k < 6u; ++k) {
+                    checkpoints.value[off + k] = 0.0;
+                }
+            } else {
+                bottom_forward.value[line] = 0.0;
+            }
+            return;
+        }
+        vec2 w1;
+        vec2 w2;
+        vec2 w3;
+        if (pc.strip_index == 0u) {
+            float x0 = strip_buffer.value[x * 3u + c];
+            w1 = vec2(x0, 0.0);
+            w2 = w1;
+            w3 = w1;
+        } else {
+            uint off = cp_in_base + state_base;
+            w1 = vec2(checkpoints.value[off + 0u], checkpoints.value[off + 1u]);
+            w2 = vec2(checkpoints.value[off + 2u], checkpoints.value[off + 3u]);
+            w3 = vec2(checkpoints.value[off + 4u], checkpoints.value[off + 5u]);
+        }
+        vec2 last_v = w1;
+        for (uint ry = 0u; ry < pc.rows; ++ry) {
+            uint idx = (ry * width + x) * 3u + c;
+            vec2 v = df_mul_f(B, strip_buffer.value[idx]);
+            v = df_add(v, df_mul(B1, w1));
+            v = df_add(v, df_mul(B2, w2));
+            v = df_add(v, df_mul(B3, w3));
+            w3 = w2;
+            w2 = w1;
+            w1 = v;
+            last_v = v;
+        }
+        if (pc.strip_index < pc.strip_count - 1u) {
+            uint off = cp_out_base + state_base;
+            checkpoints.value[off + 0u] = w1.x;
+            checkpoints.value[off + 1u] = w1.y;
+            checkpoints.value[off + 2u] = w2.x;
+            checkpoints.value[off + 3u] = w2.y;
+            checkpoints.value[off + 4u] = w3.x;
+            checkpoints.value[off + 5u] = w3.y;
+        } else {
+            bottom_forward.value[line] = last_v.x;
+        }
+        return;
+    }
+
+    if (pc.phase == 1u) {
+        // B2 vertical forward recompute into the strip buffer (Fstrip).
+        if (!channel_enabled) return;
+        vec2 w1;
+        vec2 w2;
+        vec2 w3;
+        if (pc.strip_index == 0u) {
+            float x0 = strip_buffer.value[x * 3u + c];
+            w1 = vec2(x0, 0.0);
+            w2 = w1;
+            w3 = w1;
+        } else {
+            uint off = cp_in_base + state_base;
+            w1 = vec2(checkpoints.value[off + 0u], checkpoints.value[off + 1u]);
+            w2 = vec2(checkpoints.value[off + 2u], checkpoints.value[off + 3u]);
+            w3 = vec2(checkpoints.value[off + 4u], checkpoints.value[off + 5u]);
+        }
+        for (uint ry = 0u; ry < pc.rows; ++ry) {
+            uint idx = (ry * width + x) * 3u + c;
+            vec2 v = df_mul_f(B, strip_buffer.value[idx]);
+            v = df_add(v, df_mul(B1, w1));
+            v = df_add(v, df_mul(B2, w2));
+            v = df_add(v, df_mul(B3, w3));
+            strip_buffer.value[idx] = v.x;
+            w3 = w2;
+            w2 = w1;
+            w1 = v;
+        }
+        return;
+    }
+
+    // phase 2: B3 vertical backward accumulate into old accumulator in place.
+    if (!channel_enabled) {
+        for (uint ry = 0u; ry < pc.rows; ++ry) {
+            uint idx = (ry * width + x) * 3u + c;
+            uint full_idx = ((y0 + ry) * width + x) * 3u + c;
+            precise float prod = wc * strip_buffer.value[idx];
+            precise float mixed = accumulator.value[full_idx] + prod;
+            accumulator.value[full_idx] = mixed;
+        }
+        if (pc.strip_index > 0u) {
+            for (uint k = 0u; k < 6u; ++k) {
+                carry_slot.value[state_base + k] = 0.0;
+            }
+        }
+        return;
+    }
+    vec2 y1;
+    vec2 y2;
+    vec2 y3;
+    if (pc.strip_index == pc.strip_count - 1u) {
+        float xn = bottom_forward.value[line];
+        y1 = vec2(xn, 0.0);
+        y2 = y1;
+        y3 = y1;
+    } else {
+        y1 = vec2(carry_slot.value[state_base + 0u],
+                  carry_slot.value[state_base + 1u]);
+        y2 = vec2(carry_slot.value[state_base + 2u],
+                  carry_slot.value[state_base + 3u]);
+        y3 = vec2(carry_slot.value[state_base + 4u],
+                  carry_slot.value[state_base + 5u]);
+    }
+    for (int ryi = int(pc.rows) - 1; ryi >= 0; --ryi) {
+        uint ry = uint(ryi);
+        uint idx = (ry * width + x) * 3u + c;
+        uint full_idx = ((y0 + ry) * width + x) * 3u + c;
+        vec2 v = df_mul_f(B, strip_buffer.value[idx]);
+        v = df_add(v, df_mul(B1, y1));
+        v = df_add(v, df_mul(B2, y2));
+        v = df_add(v, df_mul(B3, y3));
+        precise float prod = wc * v.x;
+        precise float mixed = accumulator.value[full_idx] + prod;
+        accumulator.value[full_idx] = mixed;
+        y3 = y2;
+        y2 = y1;
+        y1 = v;
+    }
+    if (pc.strip_index > 0u) {
+        carry_slot.value[state_base + 0u] = y1.x;
+        carry_slot.value[state_base + 1u] = y1.y;
+        carry_slot.value[state_base + 2u] = y2.x;
+        carry_slot.value[state_base + 3u] = y2.y;
+        carry_slot.value[state_base + 4u] = y3.x;
+        carry_slot.value[state_base + 5u] = y3.y;
+    }
+}
