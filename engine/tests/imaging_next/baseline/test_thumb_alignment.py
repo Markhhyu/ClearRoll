@@ -1,6 +1,5 @@
 """Synthetic counterexamples and fixed public-receipt checks for thumb_alignment."""
 
-import json
 import math
 import tempfile
 import unittest
@@ -230,7 +229,7 @@ class SyntheticAlignmentAndGaps(unittest.TestCase):
 
 class SyntheticIntervalsWindowsAndGroups(unittest.TestCase):
     def test_sample_intervals_soak_and_control(self):
-        _, samples, _, _, intervals = synthetic_soak()
+        _, _, _, _, intervals = synthetic_soak()
         expected = [
             [137.9995, 138.4505],
             [140.0995, 140.1505],
@@ -266,7 +265,7 @@ class SyntheticIntervalsWindowsAndGroups(unittest.TestCase):
             ta.sample_intervals([{"wall_s": 1.0, "through": 0.5}], "control")
 
     def test_late_windows(self):
-        points, _, align, windows, _ = synthetic_soak()
+        _, _, _, windows, _ = synthetic_soak()
         self.assertEqual(len(windows), 2)
         self.assertEqual(set(windows[0]), set(ta.WINDOW_FIELDS))
         close_list(
@@ -512,9 +511,13 @@ class EvidenceBoundary(unittest.TestCase):
             with self.assertRaises(Reject):
                 ta.p03(p03_path, bad_stops)
             crlf_rows = Path(folder) / "p03-crlf.jsonl"
-            crlf_rows.write_bytes(p03_path.read_bytes().replace(b"\n", b"\r\n"))
+            crlf_rows.write_bytes(
+                p03_path.read_text(encoding="utf-8").replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\r\n").encode("utf-8")
+            )
             crlf_stops = Path(folder) / "stops-crlf.json"
-            crlf_stops.write_bytes(stops_path.read_bytes().replace(b"\n", b"\r\n"))
+            crlf_stops.write_bytes(
+                stops_path.read_text(encoding="utf-8").replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\r\n").encode("utf-8")
+            )
             self.assertEqual(ta.p03(crlf_rows, crlf_stops), out)
 
 
