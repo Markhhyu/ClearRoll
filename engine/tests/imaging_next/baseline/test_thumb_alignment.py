@@ -124,6 +124,12 @@ class StrictParsing(unittest.TestCase):
                 self._records(text)
         with self.assertRaises(Reject):
             ta.alignment([{"t_s": 0.0, "wall_s": float("nan")}, {"t_s": 1.0, "wall_s": 2.0}])
+        with self.assertRaises(Reject):
+            ta.alignment([{"t_s": 10**30, "wall_s": 1.0}, {"t_s": 1.0, "wall_s": 2.0}])
+        with self.assertRaises(Reject):
+            self._records('{"a":' * 100 + "1" + "}" * 100 + "\n")
+        with self.assertRaises(Reject):
+            self._records('{"a":' * 2000 + "1" + "}" * 2000 + "\n")
 
     def test_boolean_not_numeric(self):
         with self.assertRaises(Reject):
@@ -141,9 +147,9 @@ class SyntheticAlignmentAndGaps(unittest.TestCase):
         out = ta.alignment(synthetic_points())
         self.assertEqual(set(out), set(ta.ALIGN_FIELDS))
         self.assertEqual(out["points"], 3)
-        close(self, out["offset_lo_s"], 100.0)
-        close(self, out["offset_hi_s"], 100.03)
-        close(self, out["drift_s"], 0.03)
+        close(self, out["offset_lo_s"], 99.9995)
+        close(self, out["offset_hi_s"], 100.0305)
+        close(self, out["drift_s"], 0.031)
         close(self, out["point_offset_s"], 100.02)
         close(self, out["first_wall_s"], 100.0)
         close(self, out["last_wall_s"], 400.03)
@@ -188,10 +194,26 @@ class SyntheticAlignmentAndGaps(unittest.TestCase):
         close(self, target["unknown_ms"], 9500.0)
         close(self, target["unknown_lo_ms"], 9498.9995)
         close(self, target["unknown_hi_ms"], 9501.0005)
+        near = synthetic_points()[:2]
+        near[1]["latencies"] = [[10000, 10000, 100000], [15000, 10000, 200000]]
+        threshold = ta.gaps(near)[0]
+        self.assertEqual(threshold["gap_ms"], 5000)
+        self.assertEqual(threshold["over"], 2)
+        rounded = synthetic_points()[:2]
+        rounded[1]["latencies"] = [[10000, 10000, 500400], [10500, 10000, 600000]]
+        accepted = ta.gaps(rounded)[0]
+        self.assertEqual(accepted["gap_ms"], 500)
+        close(self, accepted["bounded_ms"], 500.4)
+        close(self, accepted["unknown_ms"], 0.0)
+        close(self, accepted["unknown_hi_ms"], 0.6005)
 
     def test_gap_rejections(self):
         points = synthetic_points()
         points[1]["latencies"] = [[10000, 20000, 500000], [10400, 20000, 500000]]
+        with self.assertRaises(Reject):
+            ta.gaps(points)
+        points = synthetic_points()
+        points[1]["latencies"] = [[10000, 20000, 502000], [10500, 20000, 600000]]
         with self.assertRaises(Reject):
             ta.gaps(points)
         points = synthetic_points()
@@ -248,14 +270,14 @@ class SyntheticIntervalsWindowsAndGroups(unittest.TestCase):
         close_list(
             self,
             [windows[0][key] for key in ("start_lo_s", "start_hi_s", "end_lo_s", "end_hi_s")],
-            [139.9995, 140.0305, 151.9995, 152.0305],
+            [139.999, 140.031, 151.999, 152.031],
         )
         close(self, windows[0]["point_start_s"], 140.02)
         close(self, windows[0]["point_end_s"], 152.02)
         close_list(
             self,
             [windows[1][key] for key in ("start_lo_s", "start_hi_s", "end_lo_s", "end_hi_s")],
-            [279.9995, 280.0305, 287.9995, 288.0305],
+            [279.999, 280.031, 287.999, 288.031],
         )
         short = synthetic_points()[:2]
         short[1]["latencies"] = [[10000, 20000, 500000], [20000, 20000, 500000]]
@@ -290,19 +312,25 @@ class SyntheticIntervalsWindowsAndGroups(unittest.TestCase):
         self.assertEqual(set(out), {"count", "point_clock_groups", "interval_groups", "metrics"})
         self.assertEqual(out["count"], 3)
         self.assertEqual(out["point_clock_groups"], [0, 0, 3])
-        self.assertEqual(out["interval_groups"], [0, 0, 3])
+        self.assertEqual(out["interval_groups"], [0, 1, 2])
         expected = {
-            "desktop_private_mib": [50.0, 56.0, 56.0, 190.0, 72.0, 72.0, 0.0, 72.0, 72.0, 72.0, 72.0],
-            "host_private_mib": [1000.0, 1030.0, 1030.0, 1800.0, 360.0, 360.0, 0.0, 360.0, 360.0, 360.0, 360.0],
-            "webview2_private_mib": [500.0, 515.0, 515.0, 600.0, 180.0, 180.0, 0.0, 180.0, 180.0, 180.0, 180.0],
-            "host_vram_mib": [900.0, 900.0, 900.0, 900.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-            "js_heap_mib": [200.0, 203.0, 203.0, 203.0, 36.0, 36.0, 0.0, 36.0, 36.0, 36.0, 36.0],
+            "desktop_private_mib": [50.0, 56.0, 56.0, 190.0, 72.0, 72.0, 0.0],
+            "host_private_mib": [1000.0, 1030.0, 1030.0, 1800.0, 360.0, 360.0, 0.0],
+            "webview2_private_mib": [500.0, 515.0, 515.0, 600.0, 180.0, 180.0, 0.0],
+            "host_vram_mib": [900.0, 900.0, 900.0, None, 0.0, 0.0, 0.0],
+            "js_heap_mib": [200.0, 203.0, 203.0, None, 36.0, 36.0, 0.0],
         }
         for name, values in expected.items():
             row = out["metrics"][name]
             self.assertEqual(set(row), set(ta.REST_FIELDS))
             for key, value in zip(ta.REST_FIELDS, values, strict=True):
-                close(self, row[key], value)
+                if value is None:
+                    self.assertIsNone(row[key])
+                else:
+                    close(self, row[key], value)
+        empty = ta.rest(points, [], align, windows)
+        for metric in ta.METRICS:
+            self.assertIsNone(empty["metrics"][metric]["sample_top"])
         points[1]["js_heap_mib"] = None
         with self.assertRaises(Reject):
             ta.rest(points, samples, align, windows)
@@ -317,6 +345,7 @@ class SyntheticIntervalsWindowsAndGroups(unittest.TestCase):
                 "peak_window": [141.7995, 141.8505],
                 "next": [45.0, 143.50],
                 "base": 50.0,
+                "state": 3,
                 "return_index": 3,
                 "return_wall_s": 143.50,
                 "return_lag_s": 1.70,
@@ -330,6 +359,7 @@ class SyntheticIntervalsWindowsAndGroups(unittest.TestCase):
                 "peak_window": [151.9895, 152.0705],
                 "next": [900.0, 153.72],
                 "base": 1000.0,
+                "state": 3,
                 "return_index": 9,
                 "return_wall_s": 153.72,
                 "return_lag_s": 1.73,
@@ -343,6 +373,7 @@ class SyntheticIntervalsWindowsAndGroups(unittest.TestCase):
                 "peak_window": [140.0995, 140.1505],
                 "next": [450.0, 141.80],
                 "base": 500.0,
+                "state": 3,
                 "return_index": 2,
                 "return_wall_s": 141.80,
                 "return_lag_s": 1.70,
@@ -359,10 +390,12 @@ class SyntheticIntervalsWindowsAndGroups(unittest.TestCase):
                 close_list(self, row[key], want[key])
             for key in ("base", "return_wall_s", "return_lag_s", "lag_lo_s", "lag_hi_s", "tail"):
                 close(self, row[key], want[key])
+            self.assertEqual(row["state"], want["state"])
             self.assertEqual(row["return_index"], want["return_index"])
         zero = {metric: 0.0 for metric in ta.METRICS}
         unrecovered = ta.recovery(samples, intervals, zero)
         for row in unrecovered.values():
+            self.assertEqual(row["state"], 2)
             self.assertEqual(row["return_index"], -1)
             close(self, row["return_wall_s"], -1.0)
             close(self, row["return_lag_s"], -1.0)
@@ -377,9 +410,20 @@ class SyntheticIntervalsWindowsAndGroups(unittest.TestCase):
         unknown_baseline = {metric: 2.0 for metric in ta.METRICS}
         unknown = ta.recovery(short, intervals, unknown_baseline)
         for row in unknown.values():
+            self.assertEqual(row["state"], 1)
             self.assertEqual(row["return_index"], 2)
             close(self, row["lag_lo_s"], 1.649)
             self.assertIsNone(row["lag_hi_s"])
+        never = ta.recovery(short, intervals, {metric: 100.0 for metric in ta.METRICS})
+        for row in never.values():
+            self.assertEqual(row["state"], 0)
+            self.assertEqual(row["return_index"], -1)
+        two = short[:2]
+        two_intervals = ta.sample_intervals(two, "soak")
+        two_out = ta.recovery(two, two_intervals, unknown_baseline)
+        for row in two_out.values():
+            self.assertEqual(row["state"], 2)
+            self.assertIsNone(row["tail"])
 
 
 class EvidenceBoundary(unittest.TestCase):
@@ -432,11 +476,10 @@ class EvidenceBoundary(unittest.TestCase):
             },
         )
         raw = p03_path.read_text(encoding="utf-8").splitlines()
-        rows = ta.read_strict(p03_path)
-        self.assertEqual(ta.p03(rows, [[1, 1, 0, 0], [2, 1, 2, 1]]), out)
-        tail = [{"done": 0, "matched": 0}] + rows[-4:]
         with self.assertRaises(Reject):
-            ta.p03(tail, [[1, 1, 0, 0], [2, 1, 2, 1]])
+            ta.p03(ta.read_strict(p03_path), [[1, 1, 0, 0], [2, 1, 2, 1]])
+        with self.assertRaises(Reject):
+            ta.p03(p03_path, [[1, 1, 0, 0], [2, 1, 2, 1]])
         with tempfile.TemporaryDirectory() as folder:
             fake = Path(folder) / "desktop_p03.jsonl"
             fake.write_text("\n".join(raw[-4:]) + "\n", encoding="utf-8")
@@ -447,42 +490,52 @@ class EvidenceBoundary(unittest.TestCase):
             fake.write_text("\n".join(mutated) + "\n", encoding="utf-8")
             with self.assertRaises(Reject):
                 ta.p03(fake, stops_path)
+            empty_metrics = list(raw)
+            empty_metrics[1] = '{"setup":"B0","metrics":{}}'
+            fake.write_text("\n".join(empty_metrics) + "\n", encoding="utf-8")
+            with self.assertRaises(Reject):
+                ta.p03(fake, stops_path)
             bad_stops = Path(folder) / "stops.json"
             bad_stops.write_text("[[1,1,0,0],[2,1,2,1],[3,1,0,0]]", encoding="utf-8")
             with self.assertRaises(Reject):
                 ta.p03(p03_path, bad_stops)
-
-    def test_p03_list_rejects_missing_done_or_desktop_mark(self):
-        rows = ta.read_strict(HERE / "desktop_p03.jsonl")
-        stops = [[1, 1, 0, 0], [2, 1, 2, 1]]
-        with self.assertRaises(Reject):
-            ta.p03(rows[:30] + rows[31:], stops)
-        with self.assertRaises(Reject):
-            ta.p03(rows + [{"desktop": [[1, 0, 0, 0]]}], stops)
-        with self.assertRaises(Reject):
-            ta.p03(rows, stops[:1])
+            crlf_rows = Path(folder) / "p03-crlf.jsonl"
+            crlf_rows.write_bytes(p03_path.read_bytes().replace(b"\n", b"\r\n"))
+            crlf_stops = Path(folder) / "stops-crlf.json"
+            crlf_stops.write_bytes(stops_path.read_bytes().replace(b"\n", b"\r\n"))
+            self.assertEqual(ta.p03(crlf_rows, crlf_stops), out)
 
 
 class FixedReceipts(unittest.TestCase):
     def test_long04(self):
-        rows = dr.unpack(ta.read_strict(HERE / "desktop_soak.jsonl"), "soak")
-        out = ta.soak(rows)
+        out = ta.soak_archive(HERE / "desktop_soak.jsonl")
         history = out["history"]
         self.assertEqual(history["checks"], 13)
         self.assertEqual(history["samples"], 2088)
         self.assertEqual(history["extra_samples"], 0)
         self.assertEqual(history["gap_ms"], 7482)
-        self.assertEqual(history["failed"], 5)
+        self.assertEqual(history["failed_count"], 5)
+        self.assertEqual(
+            history["failed"],
+            [
+                "desktop_private_mib/ols",
+                "desktop_private_mib/peak",
+                "desktop_private_mib/slope",
+                "gap",
+                "host_private_mib/peak",
+            ],
+        )
         self.assertEqual(out["samples"], 2088)
         self.assertEqual(out["extra"], 0)
         self.assertEqual(out["windows"], 12)
         self.assertEqual(out["boundary"], {"reason_backfilled": 0, "through_known": 0})
         align = out["align"]
-        close(self, align["offset_lo_s"], 462.465)
-        close(self, align["offset_hi_s"], 462.5462999999527, 1e-6)
+        close(self, align["offset_lo_s"], 462.4645)
+        close(self, align["offset_hi_s"], 462.5467999999527, 1e-6)
         close(self, align["point_offset_s"], 462.5455, 1e-6)
         gaps = out["gaps"]
         self.assertEqual(gaps["count"], 2538)
+        self.assertEqual(gaps["uncertain"], [])
         long_gaps = gaps["long"]
         self.assertEqual(len(long_gaps), 2)
         first, second = long_gaps
@@ -520,20 +573,25 @@ class FixedReceipts(unittest.TestCase):
         close(self, rest["webview2_private_mib"]["ols"], -92.88, 0.01)
         close(self, rest["webview2_private_mib"]["net"], -86.63, 0.01)
         close(self, rest["host_vram_mib"]["rest_top"], 1529.69921875)
+        self.assertIsNone(rest["host_vram_mib"]["sample_top"])
         close(self, rest["host_vram_mib"]["ts"], 0.0)
         close(self, rest["host_vram_mib"]["ols"], 12.22, 0.01)
+        self.assertIsNone(rest["js_heap_mib"]["sample_top"])
         close(self, rest["js_heap_mib"]["ts"], -2.39, 0.01)
         close(self, rest["js_heap_mib"]["ols"], -24.92, 0.01)
         close(self, rest["js_heap_mib"]["net"], -21.45, 0.01)
         recovery = out["recovery"]
         close(self, recovery["desktop_private_mib"]["peak"][0], 207.29296875)
         close(self, recovery["desktop_private_mib"]["peak"][1], 1479.556)
+        self.assertEqual(recovery["desktop_private_mib"]["state"], 3)
         close(self, recovery["desktop_private_mib"]["return_lag_s"], 16.156, 0.002)
         close(self, recovery["host_private_mib"]["peak"][0], 3770.29296875)
         close(self, recovery["host_private_mib"]["peak"][1], 2957.336)
+        self.assertEqual(recovery["host_private_mib"]["state"], 3)
         close(self, recovery["host_private_mib"]["return_lag_s"], 10.651, 0.002)
         close(self, recovery["webview2_private_mib"]["peak"][0], 1322.82421875)
         close(self, recovery["webview2_private_mib"]["peak"][1], 793.382)
+        self.assertEqual(recovery["webview2_private_mib"]["state"], 3)
         close(self, recovery["webview2_private_mib"]["return_lag_s"], 8.889, 0.002)
 
     def test_soak_keeps_post_checkpoint_dynamic_sample(self):
@@ -572,8 +630,7 @@ class FixedReceipts(unittest.TestCase):
             ta.soak(rows)
 
     def test_n02(self):
-        packed = ta.read_strict(HERE / "desktop_halted.jsonl")
-        out = ta.halted(packed)
+        out = ta.halted_archive(HERE / "desktop_halted.jsonl")
         boundary = out["boundary"]
         self.assertEqual(set(boundary), set(ta.HALT_FIELDS))
         self.assertEqual(
@@ -588,6 +645,18 @@ class FixedReceipts(unittest.TestCase):
         )
         self.assertEqual(set(out["recovery"]), {"O", "A"})
         close(self, out["recovery"]["O"]["repeat"]["host_private_mib"][1], 3805.92578125, 1e-6)
+
+    def test_archive_identity_rejects_mutation(self):
+        for name, fn in (
+            ("desktop_soak.jsonl", ta.soak_archive),
+            ("desktop_halted.jsonl", ta.halted_archive),
+        ):
+            raw = (HERE / name).read_bytes()
+            with tempfile.TemporaryDirectory() as folder:
+                bad = Path(folder) / name
+                bad.write_bytes(raw[:-2] + b"\n")
+                with self.subTest(name=name), self.assertRaises(Reject):
+                    fn(bad)
 
 
 if __name__ == "__main__":

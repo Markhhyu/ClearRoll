@@ -24,6 +24,8 @@ from raw_checks import Reject, check
 SAMPLE_WAIT_S = 1.65
 WALL_ROUND_S = 0.0005
 EVENT_ROUND_S = 0.0005
+MAX_NUMBER = 10**12
+MAX_DEPTH = 64
 GAP_LIMIT_MS = 5000
 HOST_PEAK_ADD_MIB = 512.0
 DESKTOP_PEAK_ADD_MIB = 128.0
@@ -73,16 +75,13 @@ REST_FIELDS = (
     "ts",
     "ols",
     "net",
-    "ts_lo",
-    "ts_hi",
-    "ols_lo",
-    "ols_hi",
 )
 RECOVERY_FIELDS = (
     "peak",
     "peak_window",
     "next",
     "base",
+    "state",
     "return_index",
     "return_wall_s",
     "return_lag_s",
@@ -125,12 +124,25 @@ P03_FIELDS = (
     "pilot_rejected",
     "quarantined",
 )
+SOAK_SHA256 = "67f8abf5d5f8232a75ab67235737a266fde9072f5a0b477cab0bbf7cf1fb9e83"
+HALTED_SHA256 = "08939010c87ba8cc98df1a3c9eca9d459366ec3a52eac2af27a6a9058c7370c5"
 P03_SHA256 = "e15b28a2cce8acf29a00e8c0f9b6b5da6cccf01bcd69a0a9102973272f1f34f4"
 STOPS_SHA256 = "84f2b8f7d50ec9bf653af7dc16f508bf661175f279b5ced2b34928baa166450b"
-P03_ARMS = ("S1", "D4", "O4", "D16", "O16", "D32", "O32", "D64", "O64", "D128", "O128")
-P03_ADMISSION = {"A": [57, 0, 3491], "B": [57, 1, 3268]}
-P03_ATTEMPT = 44343687
-P03_STOPS = [[1, 1, 0, 0], [2, 1, 2, 1]]
+FAILURE_CATEGORIES = frozenset(
+    {
+        "warmup", "active", "activity", "gap", "interval", "sampling",
+        "drain", "time coverage", "drift1", "drift2", "long stall",
+        "desktop_private_mib/delta", "host_private_mib/delta",
+        "webview2_private_mib/delta", "host_vram_mib/delta",
+        "js_heap_mib/delta", "desktop_handles/delta",
+        "desktop_gdi_user/delta", "host_handles/delta",
+        "desktop_private_mib/slope", "host_private_mib/slope",
+        "webview2_private_mib/slope", "host_vram_mib/slope",
+        "js_heap_mib/slope", "desktop_private_mib/ols",
+        "desktop_private_mib/peak", "host_private_mib/peak",
+        "webview2_private_mib/peak",
+    }
+)
 
 
 def _unique_keys(pairs):
@@ -145,38 +157,45 @@ def _constant(_value):
     raise Reject("non-finite")
 
 
-def _finite(value):
+def _finite(value, depth=0):
+    check(depth <= MAX_DEPTH, "depth")
     if value is None or type(value) is bool or type(value) is str:
         return
     if type(value) in (int, float):
-        check(math.isfinite(value), "non-finite")
+        check(abs(value) <= MAX_NUMBER, "range")
+        check(type(value) is int or math.isfinite(value), "non-finite")
         return
     if type(value) is list:
         for item in value:
-            _finite(item)
+            _finite(item, depth + 1)
         return
     if type(value) is dict:
         for key, item in value.items():
             check(type(key) is str, "key")
-            _finite(item)
+            _finite(item, depth + 1)
         return
     raise Reject("type")
 
 
-def _out(value):
+def _out(value, depth=0):
+    check(depth <= MAX_DEPTH, "depth")
     if value is None:
         return
+    if type(value) is str:
+        check(value in FAILURE_CATEGORIES, "text")
+        return
     if type(value) in (int, float):
-        check(math.isfinite(value), "non-finite")
+        check(abs(value) <= MAX_NUMBER, "range")
+        check(type(value) is int or math.isfinite(value), "non-finite")
         return
     if type(value) is list:
         for item in value:
-            _out(item)
+            _out(item, depth + 1)
         return
     if type(value) is dict:
         for key, item in value.items():
             check(type(key) is str, "key")
-            _out(item)
+            _out(item, depth + 1)
         return
     raise Reject("output")
 
@@ -186,25 +205,32 @@ def _fields(record, fields):
 
 
 def _num(value):
-    check(type(value) in (int, float) and math.isfinite(value), "number")
+    check(type(value) in (int, float), "number")
+    check(abs(value) <= MAX_NUMBER, "range")
+    check(type(value) is int or math.isfinite(value), "non-finite")
     return value
 
 
 def _int(value):
-    check(type(value) is int, "int")
+    check(type(value) is int and abs(value) <= MAX_NUMBER, "int")
     return value
 
 
 def _loads(text):
     try:
         value = json.loads(text, object_pairs_hook=_unique_keys, parse_constant=_constant)
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, RecursionError):
         raise Reject("json") from None
     _finite(value)
     return value
 
 
+def _normalized(raw):
+    return raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+
+
 def _parse_records(raw):
+    raw = _normalized(raw)
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
@@ -221,12 +247,30 @@ def read_strict(path):
 
 def read_json_strict(path):
     """Strict single JSON value: reject duplicate keys and non-finite numbers."""
-    raw = Path(path).read_bytes()
+    raw = _normalized(Path(path).read_bytes())
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
         raise Reject("utf8") from None
     return _loads(text)
+
+
+def _archive_records(path, expected):
+    raw = _normalized(Path(path).read_bytes())
+    check(hashlib.sha256(raw).hexdigest() == expected, "identity")
+    return _parse_records(raw)
+
+
+def _archive_bytes(source, expected, gate):
+    if isinstance(source, (str, Path)):
+        raw = Path(source).read_bytes()
+    elif isinstance(source, (bytes, bytearray)):
+        raw = bytes(source)
+    else:
+        raise Reject(gate)
+    raw = _normalized(raw)
+    check(hashlib.sha256(raw).hexdigest() == expected, gate)
+    return raw
 
 
 def alignment(points):
@@ -247,8 +291,8 @@ def alignment(points):
     check(all(b > a for a, b in pairwise(walls)), "wall order")
     deltas = [w - t for w, t in zip(walls, times, strict=True)]
     check(deltas[0] <= min(deltas[1:]), "anchor order")
-    lo = min(deltas)
-    hi = max(deltas)
+    lo = min(deltas) - WALL_ROUND_S
+    hi = max(deltas) + WALL_ROUND_S
     result = {
         "points": len(points),
         "offset_lo_s": float(lo),
@@ -280,7 +324,9 @@ def _latencies(points):
         for index, row in enumerate(latencies):
             check(type(row) is list and len(row) == 3, "event")
             t, live, full = row
-            check(type(t) is int and type(live) is int and type(full) is int, "event int")
+            _int(t)
+            _int(live)
+            _int(full)
             check(0 <= t and 0 < live < full, "event values")
             check(low <= t <= high, "event segment")
             if last_t is not None:
@@ -303,23 +349,28 @@ def gaps(points):
             live = before[1] / 1000.0
             bounded = before[2] / 1000.0
             check(gap > 0, "gap order")
-            check(bounded <= gap, "gap decomposition")
-            unknown = gap - bounded
+            check(bounded <= gap + 1.0, "gap decomposition")
+            unknown = max(0.0, gap - bounded)
+            gap_lo = gap - 1.0
+            gap_hi = gap + 1.0
+            bounded_lo = bounded - 0.0005
+            bounded_hi = bounded + 0.0005
+            over = 1 if gap_lo > GAP_LIMIT_MS else 0 if gap_hi <= GAP_LIMIT_MS else 2
             row = {
                 "segment": segment,
                 "before": index - 1,
                 "after": index,
                 "gap_ms": int(gap),
-                "gap_lo_ms": float(gap - 1.0),
-                "gap_hi_ms": float(gap + 1.0),
+                "gap_lo_ms": float(gap_lo),
+                "gap_hi_ms": float(gap_hi),
                 "live_ms": float(live),
                 "bounded_ms": float(bounded),
-                "bounded_lo_ms": float(bounded - 0.0005),
-                "bounded_hi_ms": float(bounded + 0.0005),
+                "bounded_lo_ms": float(bounded_lo),
+                "bounded_hi_ms": float(bounded_hi),
                 "unknown_ms": float(unknown),
-                "unknown_lo_ms": float(max(0.0, gap - 1.0 - (bounded + 0.0005))),
-                "unknown_hi_ms": float(gap + 1.0 - (bounded - 0.0005)),
-                "over": int(gap > GAP_LIMIT_MS),
+                "unknown_lo_ms": float(max(0.0, gap_lo - bounded_hi)),
+                "unknown_hi_ms": float(max(0.0, gap_hi - bounded_lo)),
+                "over": over,
             }
             _fields(row, GAP_FIELDS)
             result.append(row)
@@ -390,7 +441,7 @@ def _limits(points):
     desktop = first.get("desktop_private_mib")
     _num(host)
     _num(desktop)
-    return host + HOST_PEAK_ADD_MIB, desktop + DESKTOP_PEAK_ADD_MIB
+    return host + HOST_PEAK_ADD_MIB, min(desktop + DESKTOP_PEAK_ADD_MIB, 512.0)
 
 
 def _summarize(samples, categories, points):
@@ -429,6 +480,7 @@ def classify(samples, intervals, windows, points):
         type(samples) is list
         and type(intervals) is list
         and len(samples) == len(intervals)
+        and len(samples) > 0
         and type(windows) is list,
         "samples",
     )
@@ -448,13 +500,16 @@ def classify(samples, intervals, windows, points):
         check(hi is None or lo <= hi, "interval")
         point_group = 2
         for window in windows:
-            if window["point_start_s"] <= wall <= window["point_end_s"]:
+            if window["point_start_s"] < wall < window["point_end_s"]:
                 point_group = 0
+                break
+            if wall == window["point_start_s"] or wall == window["point_end_s"]:
+                point_group = 1
                 break
         point_groups.append(point_group)
         interval_group = 2
         for window in windows:
-            if hi is not None and lo >= window["start_hi_s"] and hi <= window["end_lo_s"]:
+            if hi is not None and lo > window["start_hi_s"] and hi < window["end_lo_s"]:
                 interval_group = 0
                 break
             if hi is None:
@@ -473,26 +528,46 @@ def classify(samples, intervals, windows, points):
     return result
 
 
-def _checkpoint_groups(points, windows, use_interval):
+def _checkpoint_groups(points, samples, windows, use_interval):
     categories = []
+    sample_walls = []
+    for sample in samples:
+        check(type(sample) is dict, "sample")
+        value = sample.get("wall_s")
+        _num(value)
+        sample_walls.append(value)
+    point_walls = []
     for point in points:
         check(type(point) is dict, "point")
         wall = point.get("wall_s")
         _num(wall)
+        point_walls.append(wall)
+    for index, wall in enumerate(point_walls):
         lo = wall - WALL_ROUND_S
-        hi = wall + WALL_ROUND_S
+        later_samples = [value for value in sample_walls if value > wall]
+        later_points = [value for value in point_walls[index + 1 :] if value > wall]
+        if later_samples:
+            hi = min(later_samples) + WALL_ROUND_S
+        elif later_points:
+            hi = min(later_points) + WALL_ROUND_S
+        else:
+            hi = None
         category = 2
         for window in windows:
             if use_interval:
-                if lo >= window["start_hi_s"] and hi <= window["end_lo_s"]:
+                if hi is not None and lo > window["start_hi_s"] and hi < window["end_lo_s"]:
                     category = 0
                     break
-                outside = hi < window["start_lo_s"] or lo > window["end_hi_s"]
+                outside = lo > window["end_hi_s"] or (hi is not None and hi < window["start_lo_s"])
                 if not outside:
                     category = 1
-            elif window["point_start_s"] <= wall <= window["point_end_s"]:
-                category = 0
-                break
+            else:
+                if window["point_start_s"] < wall < window["point_end_s"]:
+                    category = 0
+                    break
+                if wall == window["point_start_s"] or wall == window["point_end_s"]:
+                    category = 1
+                    break
         categories.append(category)
     return [categories.count(0), categories.count(1), categories.count(2)]
 
@@ -508,8 +583,6 @@ def rest(points, samples, align, windows):
         value = point.get("t_s")
         _num(value)
         times.append(value)
-    lo_shift = align["offset_lo_s"]
-    hi_shift = align["offset_hi_s"]
     metrics = {}
     for metric in REST_METRICS:
         values = [point.get(metric) for point in points]
@@ -521,38 +594,34 @@ def rest(points, samples, align, windows):
         for value in values:
             _num(value)
         ts, ols, net = er.trend(times, values)
-        ts_lo, ols_lo, _ = er.trend([time + lo_shift for time in times], values)
-        ts_hi, ols_hi, _ = er.trend([time + hi_shift for time in times], values)
+        if len(points) < 3:
+            net = None
         rest_top = max(values)
-        if metric in METRICS:
+        if metric in METRICS and samples:
             sample_values = []
             for sample in samples:
                 check(type(sample) is dict, "sample")
                 value = sample.get(metric)
                 _num(value)
                 sample_values.append(value)
-            sample_top = max(sample_values) if sample_values else rest_top
+            sample_top = max(sample_values)
         else:
-            sample_top = rest_top
+            sample_top = None
         row = {
             "first": float(values[0]),
             "last": float(values[-1]),
             "rest_top": float(rest_top),
-            "sample_top": float(sample_top),
+            "sample_top": None if sample_top is None else float(sample_top),
             "ts": float(ts),
             "ols": float(ols),
-            "net": float(net),
-            "ts_lo": float(min(ts_lo, ts_hi)),
-            "ts_hi": float(max(ts_lo, ts_hi)),
-            "ols_lo": float(min(ols_lo, ols_hi)),
-            "ols_hi": float(max(ols_lo, ols_hi)),
+            "net": None if net is None else float(net),
         }
         _fields(row, REST_FIELDS)
         metrics[metric] = row
     result = {
         "count": len(points),
-        "point_clock_groups": _checkpoint_groups(points, windows, False),
-        "interval_groups": _checkpoint_groups(points, windows, True),
+        "point_clock_groups": _checkpoint_groups(points, samples, windows, False),
+        "interval_groups": _checkpoint_groups(points, samples, windows, True),
         "metrics": metrics,
     }
     _fields(result, ("count", "point_clock_groups", "interval_groups", "metrics"))
@@ -589,43 +658,53 @@ def recovery(samples, intervals, baseline):
             if values[index] > values[peak_index]:
                 peak_index = index
         base = float(baseline[metric])
-        return_index = -1
-        for index in range(peak_index + 1, len(values)):
-            if values[index] <= base:
-                return_index = index
-                break
         peak_interval = intervals[peak_index]
         peak = [float(values[peak_index]), float(walls[peak_index])]
         if peak_index + 1 < len(values):
             nxt = [float(values[peak_index + 1]), float(walls[peak_index + 1])]
         else:
             nxt = [-1.0, -1.0]
-        if return_index >= 0:
-            return_wall = float(walls[return_index])
-            return_lag = float(walls[return_index] - walls[peak_index])
-            return_interval = intervals[return_index]
-            lag_lo = (
-                None
-                if peak_interval[1] is None
-                else float(return_interval[0] - peak_interval[1])
-            )
-            lag_hi = (
-                None
-                if return_interval[1] is None
-                else float(return_interval[1] - peak_interval[0])
-            )
-        else:
+        if values[peak_index] <= base:
+            state = 0
+            return_index = -1
             return_wall = -1.0
             return_lag = -1.0
             lag_lo = -1.0
             lag_hi = -1.0
+        else:
+            return_index = -1
+            for index in range(peak_index + 1, len(values)):
+                if values[index] <= base:
+                    return_index = index
+                    break
+            if return_index < 0:
+                state = 2
+                return_wall = -1.0
+                return_lag = -1.0
+                lag_lo = -1.0
+                lag_hi = -1.0
+            else:
+                state = 3 if any(value > base for value in values[return_index + 1 :]) else 1
+                return_wall = float(walls[return_index])
+                return_lag = float(walls[return_index] - walls[peak_index])
+                return_interval = intervals[return_index]
+                lag_lo = (
+                    None
+                    if peak_interval[1] is None
+                    else float(return_interval[0] - peak_interval[1])
+                )
+                lag_hi = (
+                    None
+                    if return_interval[1] is None
+                    else float(return_interval[1] - peak_interval[0])
+                )
         after = values[peak_index + 1 :]
         if after:
             min_index = peak_index + 1 + after.index(min(after))
             min_after = [float(values[min_index]), float(walls[min_index])]
         else:
             min_after = [-1.0, -1.0]
-        tail = float(median(values[-3:]))
+        tail = float(median(values[-3:])) if len(values) >= 3 else None
         row = {
             "peak": peak,
             "peak_window": [
@@ -634,6 +713,7 @@ def recovery(samples, intervals, baseline):
             ],
             "next": nxt,
             "base": base,
+            "state": state,
             "return_index": return_index,
             "return_wall_s": return_wall,
             "return_lag_s": return_lag,
@@ -678,12 +758,15 @@ def soak(rows):
     align = alignment(points)
     gap_rows = gaps(points)
     long_gaps = [gap for gap in gap_rows if gap["over"] == 1]
+    uncertain_gaps = [gap for gap in gap_rows if gap["over"] == 2]
     intervals = sample_intervals(samples, "soak")
     windows = late_windows(points, align)
     classify_out = classify(samples, intervals, windows, points)
     rest_out = rest(points, samples, align, windows)
     baseline = {metric: points[0][metric] for metric in METRICS}
     recovery_out = recovery(samples, intervals, baseline)
+    failed = sorted(history["failed"])
+    check(all(category in FAILURE_CATEGORIES for category in failed), "failed category")
     history_out = {
         "checks": history["checks"],
         "samples": history["samples"],
@@ -691,14 +774,18 @@ def soak(rows):
         "duration_s": history["duration"],
         "active_s": history["active"],
         "gap_ms": history["gap"],
-        "failed": len(history["failed"]),
+        "failed": failed,
+        "failed_count": len(failed),
     }
     _fields(
         history_out,
-        ("checks", "samples", "extra_samples", "duration_s", "active_s", "gap_ms", "failed"),
+        (
+            "checks", "samples", "extra_samples", "duration_s",
+            "active_s", "gap_ms", "failed", "failed_count",
+        ),
     )
-    gaps_out = {"count": len(gap_rows), "long": long_gaps}
-    _fields(gaps_out, ("count", "long"))
+    gaps_out = {"count": len(gap_rows), "long": long_gaps, "uncertain": uncertain_gaps}
+    _fields(gaps_out, ("count", "long", "uncertain"))
     boundary = {"reason_backfilled": 0, "through_known": 0}
     _fields(boundary, ("reason_backfilled", "through_known"))
     result = {
@@ -716,6 +803,10 @@ def soak(rows):
     _fields(result, SOAK_FIELDS)
     _out(result)
     return result
+
+
+def soak_archive(path):
+    return soak(dr.unpack(_archive_records(path, SOAK_SHA256), "soak"))
 
 
 def halt_boundary(rows, evidence):
@@ -739,8 +830,10 @@ def halt_boundary(rows, evidence):
     check(stop["stop"] == "adapter", "stop")
     used = stop["used"]
     temp = stop["temp"]
-    check(type(used) is int and used > 0, "used")
-    check(type(temp) is int and 0 <= temp < 85, "temp")
+    _int(used)
+    _int(temp)
+    check(used > 0, "used")
+    check(0 <= temp < 85, "temp")
     curves = evidence["O"]["repeat"]["curves"]["host_private_mib"]
     check(type(curves) is list and len(curves) >= 6, "curves")
     result = {
@@ -791,111 +884,30 @@ def halted(packed):
     return result
 
 
-def _p03_roles(rows):
-    check(type(rows) is list and len(rows) == 61, "p03 length")
-
-    def header(row, mode, position):
-        _fields(
-            row,
-            ("mode", "batch", "sample", "admission", "binary_match", "attempt", "position"),
-        )
-        check(row["mode"] == mode and row["batch"] == 0 and row["sample"] == 0, "header")
-        check(row["admission"] == P03_ADMISSION[mode], "admission")
-        check(row["binary_match"] is True and row["attempt"] == P03_ATTEMPT, "binary")
-        check(type(row["position"]) is int and row["position"] == position, "position")
-
-    def setup(row, label):
-        _fields(row, ("setup", "metrics"))
-        check(row["setup"] == label and type(row["metrics"]) is dict, "setup")
-
-    def load(row, arm):
-        _fields(row, ("load", "zones", "size", "device"))
-        check(row["load"] == arm, "load")
-
-    def arm(row, arm_name):
-        _fields(row, ("arm", "warm", "rows", "receipts", "roundtrip", "stale", "aux", "boundary"))
-        check(row["arm"] == arm_name, "arm")
-
-    def export(row, arm_name):
-        _fields(row, ("export", "zones"))
-        check(row["export"] == arm_name, "export")
-
-    def done(row):
-        _fields(row, ("done", "matched"))
-        check(type(row["done"]) is int and type(row["matched"]) is int, "done")
-
-    index = 0
-    header(rows[index], "A", 0)
-    index += 1
-    for label in ("B0", "S0", "R0", "reset"):
-        setup(rows[index], label)
-        index += 1
-    for arm_name in P03_ARMS:
-        load(rows[index], arm_name)
-        arm(rows[index + 1], arm_name)
-        index += 2
-        if arm_name in ("S1", "D128", "O128"):
-            export(rows[index], arm_name)
-            index += 1
-    done(rows[index])
-    index += 1
-    check(index == 31, "A block")
-    header(rows[index], "B", 1)
-    index += 1
-    for label in ("B0", "S0", "R0", "reset"):
-        setup(rows[index], label)
-        index += 1
-    for arm_name in P03_ARMS:
-        load(rows[index], arm_name)
-        arm(rows[index + 1], arm_name)
-        index += 2
-        if arm_name in ("S1", "D128"):
-            export(rows[index], arm_name)
-            index += 1
-    check(index == 58, "B block")
-    _fields(rows[58], ("inventory",))
-    check(rows[58]["inventory"] is True, "inventory")
-    _fields(rows[59], ("empty",))
-    check(rows[59]["empty"] is True, "empty")
-    _fields(rows[60], ("stop", "line"))
-    check(rows[60]["stop"] == "driver step" and rows[60]["line"] == 3, "stop")
+def halted_archive(path):
+    return halted(_archive_records(path, HALTED_SHA256))
 
 
 def p03(source, stops_source):
-    """Historical P03 is constrained by its fixed public overall identity."""
-    if isinstance(source, (str, Path)):
-        raw = Path(source).read_bytes()
-        check(hashlib.sha256(raw).hexdigest() == P03_SHA256, "p03 identity")
-        rows = _parse_records(raw)
-    elif isinstance(source, (bytes, bytearray)):
-        raw = bytes(source)
-        check(hashlib.sha256(raw).hexdigest() == P03_SHA256, "p03 identity")
-        rows = _parse_records(raw)
-    else:
-        rows = source
-    if isinstance(stops_source, (str, Path)):
-        raw = Path(stops_source).read_bytes()
-        check(hashlib.sha256(raw).hexdigest() == STOPS_SHA256, "stops identity")
-        stops = _loads(raw.decode("utf-8"))
-    elif isinstance(stops_source, (bytes, bytearray)):
-        raw = bytes(stops_source)
-        check(hashlib.sha256(raw).hexdigest() == STOPS_SHA256, "stops identity")
-        stops = _loads(raw.decode("utf-8"))
-    else:
-        stops = stops_source
+    """Historical P03 and stops are Path/bytes only, fixed by normalized bytes."""
+    rows = _parse_records(_archive_bytes(source, P03_SHA256, "p03 identity"))
+    stops = _loads(_archive_bytes(stops_source, STOPS_SHA256, "stops identity").decode("utf-8"))
     check(type(rows) is list and type(stops) is list, "inputs")
     _finite(rows)
     _finite(stops)
     live.history.pipe.stops(stops, 2)
-    check(stops == P03_STOPS, "stops identity")
     try:
         live.parse(rows, "pilot")
     except Reject:
         rejected = 1
     else:
         check(False, "p03 quarantine")
-    _p03_roles(rows)
     check(sum(isinstance(row, dict) and "done" in row for row in rows) == 1, "done count")
+    check(rows[-4] == {"export": "D128"}, "export")
+    check(
+        rows[-3:] == [{"inventory": True}, {"empty": True}, {"stop": "driver step", "line": 3}],
+        "stop",
+    )
     check(not any(isinstance(row, dict) and "desktop" in row for row in rows), "desktop marks")
     result = {
         "done": 1,
@@ -914,10 +926,9 @@ def p03(source, stops_source):
 if __name__ == "__main__":
     kind = sys.argv[1]
     if kind == "soak":
-        rows = dr.unpack(read_strict(Path(sys.argv[2])), "soak")
-        output = soak(rows)
+        output = soak_archive(Path(sys.argv[2]))
     elif kind == "halted":
-        output = halted(read_strict(Path(sys.argv[2])))
+        output = halted_archive(Path(sys.argv[2]))
     elif kind == "p03":
         output = p03(Path(sys.argv[2]), Path(sys.argv[3]))
     else:
