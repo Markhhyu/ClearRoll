@@ -91,7 +91,7 @@ jobs:
         with:
           node-version-file: .node-version
       - name: Verify transport receipts and isolated thumbnail scheduling
-        run: node --test engine/tests/imaging_next/baseline/{subject_route,mask_wire,thumb}.test.mjs
+        run: node --test engine/tests/imaging_next/baseline/{subject_route,mask_wire,thumb,thumb_cause}.test.mjs
       - name: Exercise the isolated Rust stroke store
         run: python3 -B engine/tests/imaging_next/baseline/wire_rust.py
       - name: Compare pipe frames with the ordinary Rust encoder

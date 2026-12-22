@@ -66,8 +66,8 @@ def capture(opts, tmp, files, samples, seen):
                 m["through"] = time.monotonic() - monitor.start + offset
                 samples.append(m)
             except Exception as e:  # noqa: BLE001 - propagate privately to the owner
-                if isinstance(e, ex.Reject) and "failed_sample" in e.numbers:
-                    row = e.numbers["failed_sample"]
+                if isinstance(e, ex.Reject) and ("failed_sample" in e.numbers or "partial_sample" in e.numbers):
+                    row = e.numbers.get("failed_sample") or e.numbers["partial_sample"]
                     row["wall_s"] = max(0, row["wall_s"] + offset)
                     row["through"] += offset
                 errors.append(e)
@@ -106,8 +106,9 @@ def capture(opts, tmp, files, samples, seen):
         finally:
             stopped.set()
             thread.join(10)
-        if errors:
-            raise errors[0]
+            # A broken driver pipe during shutdown must not mask a sampled stop.
+            if errors:
+                raise errors[0]
         check(not thread.is_alive(), "monitor")
         check(
             abs(time.monotonic() - monitor.start + offset - result["stopTime"] / 1000)

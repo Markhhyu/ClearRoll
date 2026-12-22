@@ -5,7 +5,7 @@ import subprocess
 import time
 from ctypes import wintypes as w
 
-from raw_checks import check
+from raw_checks import Reject, check
 
 
 class Entry(c.Structure):
@@ -142,7 +142,22 @@ class Monitor:
                 }
             )
         if checkpoint:
-            row["host_vram_mib"] = dedicated(self.host)
+            try:
+                row["host_vram_mib"] = dedicated(self.host)
+            except (OSError, ValueError):
+                raise Reject("host counter query", partial_sample=dict(
+                    row, through=time.monotonic() - self.start
+                )) from None
+        try:
+            return self.adapter(row)
+        except Reject:
+            raise
+        except (OSError, subprocess.SubprocessError, ValueError):
+            raise Reject("adapter query", partial_sample=dict(
+                row, through=time.monotonic() - self.start
+            )) from None
+
+    def adapter(self, row):
         values = subprocess.check_output(
             [
                 "nvidia-smi",
@@ -154,11 +169,13 @@ class Monitor:
             timeout=4,
         )
         used, total, temp, load = map(int, values.split(b","))
+        if not (total > 0 and 0 <= used <= total and 0 <= temp <= 150 and 0 <= load <= 100):
+            raise ValueError("adapter counters")
         row.update(
             adapter_vram_pct=100 * used / total, gpu_temp_max_c=temp, gpu_load=load
         )
         check(
-            used / total <= 0.85 and temp < 85,
+            100 * used <= 85 * total and temp < 85,
             "adapter",
             used=used,
             total=total,

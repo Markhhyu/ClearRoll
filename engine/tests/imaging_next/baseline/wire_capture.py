@@ -232,6 +232,8 @@ def run(opts, out, build=build, plan=plan, proof=Proof, pipe=False):
                 time.sleep(3)
             check(pinned() == pins, "process pins")
             opts.wire = proof(mode, opts.timed, paired)
+            if pipe:
+                opts.process_key = (attempt, block, position)
             opts.wire.settings["controls"] = opts.synthetic and mode == "B" and not opts.wire.settings.get("thumb")
             emit(
                 mode=mode,

@@ -1,13 +1,60 @@
 // Runs inside the test WebView only. No images or diagnostics go to console.
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-const assert=(condition,reason)=>{if(!condition) throw new Error(reason)};
+// Keep the first failed check, even if later cleanup fails. A missing witness
+// is unknown. Never persist an exception, stack, URL or arbitrary label.
+function firstFault(snapshot) {
+  const reasons=['local transfer','update','runtime','action timeout','generation','trace order',
+    'layer','strokes','recipe','geometry','format','readback','old trace','missing trace',
+    'unexpected inference','desktop drain','final thumb','encoded','thumb content','export'];
+  let first, sequence=0, arm=0, phase=0, step=0;
+  function enter(name,kind,iteration=0) {
+    arm=['S1','D4','O4','D16','O16','D32','O32','D64','O64','D128','O128'].indexOf(name)+1;
+    phase=kind;
+    step=iteration;
+    sequence++;
+  }
+  function record(error,reason) {
+    if(first)return first;
+    const stack=String(error?.stack??'');
+    const route=/\/__probe\/route\.js:(\d+)/.exec(stack);
+    if(route && !reason && ['missing trace','unexpected inference'].includes(error.message))reason=error.message;
+    const fault=reasons.indexOf(reason)+1;
+    const site=route??/\/__probe\/overlap\.js:(\d+)/.exec(stack);
+    const line=Number(site?.[1]??/\/__probe\/probe\.js:(\d+)/.exec(stack)?.[1]??0);
+    let category=0;
+    if(fault===3)try {
+      const t=snapshot();
+      // An evicted prefix makes even the first visible runtime error ambiguous.
+      const e=t.errorCount===t.recentErrors.length&&t.recentErrors[0];
+      if(e)category=/ResizeObserver loop/.test(e.message)?4:
+        /revoked|blob:/.test(e.message)?5:/maximum update depth/i.test(e.message)?6:
+        ['pageerror','console','unhandledrejection'].indexOf(e.kind)+1;
+    }catch{ /* no diagnostic */ }
+    return first=Object.freeze({sequence,arm,phase,step,fault,category,line,source:route?3:site?2:line?1:0});
+  }
+  function assert(condition,reason) {
+    if(condition)return;
+    const error=new Error(reason);
+    record(error,reason);
+    throw error;
+  }
+  return {assert,enter,record};
+}
+const faultLog=firstFault(()=>window.snap());
+const {assert}=faultLog;
 const call=(fn,arg)=>fn(arg);
 let stage='boot';
 for(let i=0;i<600&&!window.__CLEARROLL_TEST__;i++) await delay(100);
 const token=window.__CLEARROLL_TEST__.config.dataDir.split('\\').at(-1);
 async function send(key,value) {
-  const response=await fetch('/__probe/'+key,{method:'POST',headers:{'X-Probe':token},
-    body:value instanceof Uint8Array ? value : JSON.stringify(value)});
+  let response;
+  try {
+    response=await fetch('/__probe/'+key,{method:'POST',headers:{'X-Probe':token},
+      body:value instanceof Uint8Array ? value : JSON.stringify(value)});
+  } catch(error) {
+    faultLog.record(error,'local transfer');
+    throw error;
+  }
   assert(response.ok,'local transfer');
   return response;
 }
@@ -241,7 +288,7 @@ async function run() {
   if(overlap) {
     await take('S0','add');
     const {measure}=await import('/__probe/overlap.js');
-    await measure({overlap,root,route,send,save,state,logs,delay,geometry,assert,take});
+    await measure({overlap,root,route,send,save,state,logs,delay,geometry,assert,take,enter:faultLog.enter});
     if (synthetic && overlap.wire?.controls) {
       stage='controls';
       const {controls}=await import('/__probe/controls.js');
@@ -276,17 +323,5 @@ try {
   await send('done',{});
 } catch(error) {
   // Export only a fixed numeric diagnostic, never exception text or a stack.
-  const reasons=['local transfer','update','runtime','action timeout','generation','trace order',
-    'layer','strokes','recipe','geometry','format','readback','old trace','missing trace',
-    'unexpected inference','desktop drain','final thumb','encoded','thumb content','export'];
-  const fault=reasons.indexOf(error.message)+1;
-  let category=0;
-  if(fault===3){
-    const last=window.snap().recentErrors.at(-1);
-    if(last)category=/ResizeObserver loop/.test(last.message)?4:
-      /revoked|blob:/.test(last.message)?5:/maximum update depth/i.test(last.message)?6:
-      ['pageerror','console','unhandledrejection'].indexOf(last.kind)+1;
-  }
-  await send('failure',{stage,fault,category,line:Number(/overlap\.js:(\d+)/.exec(error.stack)?.[1]||/probe\.js:(\d+)/.exec(error.stack)?.[1]||0),
-    debug:synthetic?String(error).slice(0,200):undefined});
+  await send('failure',{stage,...faultLog.record(error)});
 }

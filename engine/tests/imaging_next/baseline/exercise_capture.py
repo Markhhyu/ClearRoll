@@ -132,6 +132,9 @@ def drive(opts, tmp, files):
             stop.set()
             if sampler:
                 sampler.join(10)
+            if errors:
+                # A stopped sampler may have closed the driver's stdin first.
+                raise errors[0]
     # Job handle was closed by desk.job. Check all previously observed children.
     check(not any(system.tree(pid) for pid in monitor.seen), "orphan")
     emit(finished=round(time.monotonic() - start, 3), exit_code=0, orphan_processes=0)

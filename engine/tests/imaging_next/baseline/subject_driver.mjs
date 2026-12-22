@@ -64,7 +64,7 @@ async function route(req,res,next){
     res.end(JSON.stringify({root,source,cold,stroke,synthetic,paired,gpu,overlap}));return;
   }
   if(key==='done'||key==='failure'){
-    if(key==='failure') writeFileSync('failure.json',buffer);
+    if(key==='failure') writeFileSync('failure.json',buffer,{flag:'wx'});
     res.end();finish(key);return;
   }
   if(['environment.json','position.json','last.json'].includes(key)||
@@ -119,7 +119,16 @@ const server=await createServer({root:desktop,logLevel:'silent',cacheDir:join(ro
     if (code.split(anchor).length !== 2) throw new Error('telemetry drift');
     return code.replace(anchor, 'else trace.event.present_ms = (trace.event.submitAt = performance.now()) - trace.received;');
   },configureServer(server){
-    server.middlewares.use((req,res,next)=>route(req,res,next).catch(()=>{res.writeHead(500).end();finish('failure')}));
+    server.middlewares.use((req,res,next)=>route(req,res,next).catch(()=>{
+      // Preserve a loopback failure even when the page cannot POST again.
+      // The page's action and assertion site are unknown on this path.
+      try {
+        writeFileSync('failure.json',JSON.stringify({stage:'driver',sequence:0,arm:0,
+          phase:0,step:0,fault:1,category:0,line:0,source:0}),{flag:'wx'});
+      } catch { /* Never overwrite a failure already received. */ }
+      res.writeHead(500).end();
+      finish('failure');
+    }));
   },transformIndexHtml:html=>html.replace('<head>',
     '<head><script>localStorage.setItem("ui2.settings",JSON.stringify({checkUpdatesOnStartup:false,aiEpPreference:"cpu"}))</script>'+
     '<script type="module" src="/__probe/probe.js"></script>')} ]});

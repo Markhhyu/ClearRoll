@@ -1,5 +1,5 @@
 // Imported only inside the opt-in loopback observer. All payloads stay private.
-export async function measure({overlap,root,route,send,save,state,logs,delay,geometry,assert,take}) {
+export async function measure({overlap,root,route,send,save,state,logs,delay,geometry,assert,take,enter}) {
   const bridge=window.__CLEARROLL_TEST__;
   const layer=()=>bridge.getFullSidecar().adjustments.local[0];
   const id=layer().id, initial=layer();
@@ -57,6 +57,7 @@ export async function measure({overlap,root,route,send,save,state,logs,delay,geo
   const fixed=overlap.lean ? Array.from({length:128},()=>new Array(5)) : null;
   let action=0;
   async function edit(arm, strokes, iteration) {
+    enter(arm,1,iteration+2);
     const exposure=iteration%2===0 ? -.75 : -1;
     const load=iteration===-1;
     const patch=load?{strokes,exposure}:{exposure};
@@ -164,6 +165,7 @@ export async function measure({overlap,root,route,send,save,state,logs,delay,geo
       traces.length=0;
     }
     await save('step',{arm,iteration,prev,after,records,observed,layer:load?layer():null,erase,...measured});
+    enter(arm,2,iteration+2);
     await send('check',{label:'step'});
   }
 
@@ -180,15 +182,20 @@ export async function measure({overlap,root,route,send,save,state,logs,delay,geo
     }
     if(overlap.exports.includes(arm)) {
       const dir=root+'\\'+arm;
+      enter(arm,3);
       await send('prepare',{label:arm});
+      enter(arm,4);
       const prior=route.mark();
       const exported=await bridge.exportCurrent({
         dir,format:'tiff',bitDepth:16,colorSpace:'sRGB',longEdge:0,instantFrame:false,existing:'overwrite'
       });
       assert(exported.kind==='written','export');
+      enter(arm,5);
       await send('export',{label:arm,path:exported.path});
       await save(arm,{path:route.tiff(prior,exported.path),observed:await logs()});
+      enter(arm,6);
       await send('check',{label:arm});
+      enter(arm,7);
     }
   }
 }
