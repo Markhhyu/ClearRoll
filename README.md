@@ -92,7 +92,7 @@ Scan with WeChat to join the photography group or with Douyin to follow my work.
 | WeChat group · 独爱小清新 | Douyin · 小新呀我是 |
 | :---: | :---: |
 | [<img src="screenshots/wechat-group-qr.png" width="240" alt="Scan with WeChat to join 独爱小清新">](screenshots/wechat-group-qr.png) | [<img src="screenshots/douyin-qr.jpg" width="240" alt="Scan with Douyin to follow 小新呀我是, ID 2122801514">](screenshots/douyin-qr.jpg) |
-| Valid before Dec 21, 2026 | Douyin ID `2122801514` |
+| Valid before Dec 30, 2026 | Douyin ID `2122801514` |
 
 If the group code has expired, leave a comment on [Issue #2](https://github.com/Markhhyu/ClearRoll/issues/2) for a new one.
 
