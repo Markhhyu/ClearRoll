@@ -120,6 +120,8 @@ jobs:
           python3 -B results17.py
           python3 -B -m unittest -v iir18.test_iir18
           python3 -B results18.py
+          python3 -B -m unittest -v iir19.test_iir19
+          python3 -B results19.py
           g++ -std=c++20 -O2 -ffp-contract=off -fno-fast-math iir15/iir15_ref.cpp -o "$RUNNER_TEMP/ref17"
           g++ -std=c++20 -O2 -ffp-contract=off -fno-fast-math iir17/tile_cpu17.cpp -o "$RUNNER_TEMP/tile17"
           t="$RUNNER_TEMP/cpu17"
