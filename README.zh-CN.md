@@ -92,7 +92,7 @@ ClearRoll 根据胶片和相纸的感光特性模拟冲印。内置 35 种胶片
 | 微信群 · 独爱小清新 | 抖音 · 小新呀我是 |
 | :---: | :---: |
 | [<img src="screenshots/wechat-group-qr.png" width="240" alt="微信扫码加入独爱小清新摄影交流群">](screenshots/wechat-group-qr.png) | [<img src="screenshots/douyin-qr.jpg" width="240" alt="抖音扫码关注小新呀我是，抖音号 2122801514">](screenshots/douyin-qr.jpg) |
-| 群码在 2026 年 12 月 21 日前有效 | 抖音号 `2122801514` |
+| 群码在 2026 年 12 月 30 日前有效 | 抖音号 `2122801514` |
 
 如果群码已过期，请在 [Issue #2](https://github.com/Markhhyu/ClearRoll/issues/2) 留言，我会更新。
 
