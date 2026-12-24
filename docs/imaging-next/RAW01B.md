@@ -1,6 +1,6 @@
 # RAW-01B · 原生分辨率补证
 
-[第一轮记录](RAW01.md) · [验收边界](RAW-QUALITY-V3.md) · [批监控](../../engine/tests/imaging_next/raw01_monitor/README.md) · [同坐标裁片](../../engine/tests/imaging_next/raw01b/DESIGN.md)
+[第一轮记录](RAW01.md) · [后续色域归因和桌面验证](RAW01C.md) · [验收边界](RAW-QUALITY-V3.md) · [批监控](../../engine/tests/imaging_next/raw01_monitor/README.md) · [同坐标裁片](../../engine/tests/imaging_next/raw01b/DESIGN.md)
 
 **仅研究，product_eligible: false。** 两张 A7 IV 实拍的研究宿主实测中，PV2 无胶片全质量预览与同版 TIFF16 全幅 RGB 逐值相同。PV1 两端存在差异。两个版本在基础解码输出已经不同。没有足够证据评定哪个更好，也没有验证桌面显示、胶片或产品默认值变更。
 
