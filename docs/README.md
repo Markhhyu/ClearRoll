@@ -6,6 +6,8 @@
 - **升级后模型包**。旧模型的兼容范围和验证方式见[内容包指南](../desktop/docs/PACKS.md#0-status)。
 - **导出性能**。首次导出复用、进度和停止操作见[验证清单](VERIFY-CHECKLIST.md)。
 
+**下一代成像引擎研发**　[第二版存档](imaging-next/README.md) · [现行第三版与修订对照](imaging-next/REVISION-3.md) · [RAW 画质验收方案](imaging-next/RAW-QUALITY-V3.md) · [研究进度](imaging-next/BOARD.md)
+
 ---
 
 ## 一、入门与用户指南
