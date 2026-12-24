@@ -1,6 +1,6 @@
 # RAW-01 · 第一轮路径诊断
 
-[第三版](REVISION-3.md) · [RAW 验收](RAW-QUALITY-V3.md) · [逐项签收条件](WORK.md) · [合成判别器](../../engine/tests/imaging_next/raw01/DESIGN.md)
+[原生分辨率补证](RAW01B.md) · [第三版](REVISION-3.md) · [RAW 验收](RAW-QUALITY-V3.md) · [逐项签收条件](WORK.md) · [合成判别器](../../engine/tests/imaging_next/raw01/DESIGN.md)
 
 **仅研究、无 V1 资格**（`product_eligible: false`）。若同一配方在版本、解码、帧归属或恢复上有矛盾，先停相应批次。缺少实际回读的项目标为缺测，不据此提名画质改动。未改默认，未比较候选、商业工具或成片优劣。
 
