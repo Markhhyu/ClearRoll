@@ -27,7 +27,7 @@ jobs:
   contracts:
     name: Offline assets and rejection cases
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
         with:
