@@ -5,7 +5,7 @@ import type * as SessionModule from './session';
 import { newSidecar } from '@shared/sidecar';
 
 const fake = vi.hoisted(() => ({
-  setParams: vi.fn(async () => ({})), renderView: vi.fn(), render: vi.fn(),
+  encode: vi.fn(), setParams: vi.fn(async () => ({})), renderView: vi.fn(), render: vi.fn(),
   open: vi.fn(), close: vi.fn(async () => {}), thumbnail: vi.fn(), sidecarLoad: vi.fn<() => Promise<unknown>>(), logs: [] as string[],
   redecode: vi.fn(), retouchApply: vi.fn(), retouchSync: vi.fn(), cancel: vi.fn(async () => true),
   cacheKey: vi.fn<(_descriptor: { configuration: Record<string, unknown> }) => Promise<string | null>>(),
@@ -16,7 +16,7 @@ vi.mock('../ports/frameCache', () => ({ frameCache: () => ({
   available: () => true, key: fake.cacheKey, write: async () => true,
 }) }));
 vi.mock('./frames', () => ({ frameImages: fake.frames }));
-vi.mock('../image/thumbnail', () => ({ makeThumbFromPrint: async () => null, THUMB_EDGE: 320 }));
+vi.mock('../image/thumbnail', () => ({ makeThumbFromPrint: fake.encode, THUMB_EDGE: 320 }));
 vi.mock('../platform', () => ({
   platform: () => ({ log: (_level: string, message: string) => fake.logs.push(message), sidecarSave: async () => '', sidecarLoad: fake.sidecarLoad }),
   baseName: (path: string) => path.split('/').pop(), dirName: () => '/owned',
@@ -38,6 +38,7 @@ beforeEach(async () => {
   fake.redecode.mockReset().mockResolvedValue({ width: 7028, height: 4688 });
   fake.retouchApply.mockReset().mockResolvedValue({});
   fake.logs.length = 0;
+  fake.encode.mockReset().mockResolvedValue('blob:fresh');
   fake.renderView.mockReset().mockResolvedValue(frame(200));
   session = await import('./session');
   session.sessionStore.setState({ selection: '/owned/frame.ARW', picked: ['/owned/frame.ARW'], engineSession: 's1',
@@ -168,7 +169,8 @@ describe('processed preview scheduling', () => {
     const sidecar = newSidecar();
     sidecar.geometry = { ...sidecar.geometry, crop: { x: 0.2, y: 0.1, width: 0.7, height: 0.8 }, quarterTurns: 1 };
     session.sessionStore.setState({ nativeSize: { width: 7028, height: 4688 }, maxTextureSize: 8192,
-      canvasPx: { width: 1600, height: 1000 }, sidecar });
+      canvasPx: { width: 1600, height: 1000 }, sidecar,
+      hostState: { phase: 'ready', hello: session.sessionStore.getState().hello! } });
     fake.renderView.mockImplementation(async (_sid: string, tier: string) => ({ ...frame(200), tier }));
     await session.requestPrint();
     await vi.advanceTimersByTimeAsync(400);
@@ -306,6 +308,23 @@ describe('processed preview scheduling', () => {
     expect(fake.renderView.mock.calls[2]![2]).toMatchObject({ adjustments: { contrast: 30 } });
     expect(fake.frames.print?.data[0]).toBe(200);
     expect(session.sessionStore.getState().imageVersion).toBe(2);
+  });
+
+  it('cancels a pending selection when the user immediately returns to the still-open frame', async () => {
+    const saved = newSidecar();
+    saved.params.filmEdge.seeded = true;
+    let release!: (value: unknown) => void;
+    fake.sidecarLoad.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    fake.open.mockResolvedValue({ session: 's2', width: 1, height: 1, kind: 'raw', metadata: {} });
+    const opening = session.select('/owned/other.ARW');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.sidecarLoad).toHaveBeenCalled();
+    await session.select('/owned/frame.ARW');
+    release(saved);
+    await opening;
+    expect(session.sessionStore.getState()).toMatchObject({ selection: '/owned/frame.ARW', engineSession: 's1' });
+    expect(fake.close).not.toHaveBeenCalled();
+    expect(fake.open).not.toHaveBeenCalled();
   });
 
   it('paints the embedded camera preview before the engine open is sent', async () => {
@@ -619,5 +638,212 @@ describe('processed preview scheduling', () => {
     expect(session.sessionStore.getState().frames.map((f) => f.path)).toEqual(['/owned/frame.ARW']);
     await session.solveNow();
     expect(session.sessionStore.getState().developing).toBe(false);
+  });
+});
+
+describe('desktop print thumbnail admission', () => {
+  beforeEach(() => {
+    const hello = session.sessionStore.getState().hello!;
+    session.sessionStore.setState({ hostState: { phase: 'ready', hello }, nativeSize: { width: 6000, height: 4000 } });
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it.each([true, false])('keeps the 400ms clock with background=%s and slow encoding', async background => {
+    const lane = session.printThumbnails;
+    expect(lane.snapshot().background).toBe(false);
+    if (background) lane.begin(true);
+    let release!: (url: string) => void;
+    fake.encode.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    await session.requestPrint();
+    await vi.advanceTimersByTimeAsync(399);
+    expect(fake.encode).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(lane.snapshot()).toMatchObject({ active: 1, enqueued: 1, detached: Number(background) });
+    expect(() => lane.begin(!background)).toThrow();
+    expect(() => lane.read()).toThrow();
+    const calls = fake.renderView.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(10);
+    await session.requestPrint();
+    expect(fake.renderView.mock.calls.length - calls).toBe(Number(background));
+    release('blob:obsolete');
+    await vi.advanceTimersByTimeAsync(400);
+    expect(lane.read()).toMatchObject({ fresh: true, url: 'blob:fresh', delta: 1,
+      stats: { committed: 1, discarded: 1, revoked: 1, overlaps: Number(background) } });
+  });
+
+  it('merges 100 refreshes, never encodes a superseded host response and finishes the winner', async () => {
+    const lane = session.printThumbnails;
+    const { renderScheduler } = await import('./renderScheduler');
+    fake.frames.print = frame(17);
+    let finish!: (reply: RenderReply) => void;
+    fake.renderView.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    for (let i = 0; i < 100; i++) lane.submit(renderScheduler.current, 's1');
+    expect(lane.snapshot()).toMatchObject({ active: 1, pending: 1, merged: 98 });
+    expect(fake.renderView).toHaveBeenCalledOnce();
+    finish(frame(5));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.encode).toHaveBeenCalledExactlyOnceWith(frame(200));
+    expect(lane.read()).toMatchObject({ fresh: true, stats: { discarded: 99, started: 2, committed: 1 } });
+  });
+
+  it.each(['reset', 'invalidate', 'reload', 'frame', 'export', 'decode', 'restart', 'close'])(
+    'never reinstalls a delayed URL after %s, including same-path reuse', async event => {
+      const { thumbs } = await import('./thumbs');
+      const { renderScheduler } = await import('./renderScheduler');
+      const store = session.sessionStore, original = store.getState(), lane = session.printThumbnails;
+      const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+      fake.frames.print = frame(1);
+      let release!: (url: string) => void;
+      fake.encode.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+      lane.submit(renderScheduler.current, 's1');
+      await vi.advanceTimersByTimeAsync(0);
+      if (event === 'reset') thumbs.reset();
+      if (event === 'invalidate') thumbs.invalidate(original.selection!);
+      if (event === 'frame') fake.frames.print = frame(2);
+      if (event === 'reload') store.setState({ engineSession: null });
+      if (event === 'export') store.setState({ batchExporting: true });
+      if (event === 'decode') store.setState({ redecoding: true });
+      if (event === 'restart') store.setState({ hostState: { phase: 'starting' } });
+      if (event === 'close') await session.prepareWindowClose();
+      store.setState(original);
+      release('blob:old');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(lane.read()).toMatchObject({ fresh: false, stats: { discarded: 1, committed: 0 } });
+      expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:old');
+      expect(thumbs.peekPrint(original.selection!)).toBeNull();
+    },
+  );
+
+  it('settles a drag and undo/redo over unfinished print requests', async () => {
+    const lane = session.printThumbnails;
+    lane.begin(true);
+    session.undoBoundary();
+    const requests: ((reply: RenderReply) => void)[] = [];
+    fake.renderView.mockImplementation((_sid, tier, options) => options.long_edge === 320
+      ? new Promise(resolve => requests.push(resolve))
+      : Promise.resolve({ ...frame(99), tier }));
+    for (let i = 1; i <= 50; i++) {
+      session.setAdjustments(a => ({ ...a, exposure: i / 50 }), { full: false, coalesce: i > 1 });
+      await vi.advanceTimersByTimeAsync(12);
+    }
+    expect(lane.snapshot().enqueued).toBe(0);
+    session.commitAdjustments();
+    await vi.advanceTimersByTimeAsync(400);
+    expect(lane.snapshot().active).toBe(1);
+    const ev = () => session.sessionStore.getState().sidecar.adjustments.exposure;
+    expect(ev()).toBe(1);
+    session.undo();
+    expect(ev()).toBe(0);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(lane.snapshot().pending).toBe(1);
+    requests.shift()!(frame(100));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(requests).toHaveLength(1);
+    session.redo();
+    expect(ev()).toBe(1);
+    requests.shift()!(frame(101));
+    await vi.advanceTimersByTimeAsync(400);
+    requests.shift()!(frame(102));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.encode).toHaveBeenCalledExactlyOnceWith(frame(102));
+    expect(lane.read()).toMatchObject({ fresh: true, stats: { committed: 1, discarded: 2 } });
+  });
+
+  it('finishes opening the chosen frame when a second draft interrupts its first render', async () => {
+    const saved = newSidecar();
+    saved.params.filmEdge.seeded = true;
+    fake.sidecarLoad.mockResolvedValue(saved);
+    fake.open.mockResolvedValue({ session: 'final', width: 1, height: 1, kind: 'raw', metadata: {} });
+    session.sessionStore.setState({ developing: true });
+    const other = session.select('/owned/other.ARW');
+    await session.select('/owned/frame.ARW');
+    await other;
+    expect(session.sessionStore.getState()).toMatchObject({
+      developing: false, engineSession: 'final', selection: '/owned/frame.ARW',
+    });
+  });
+
+  it('holds synchronous admission even for a native-size shortcut', async () => {
+    session.sessionStore.setState({ nativeSize: { width: 64, height: 64 } });
+    const lane = session.printThumbnails;
+    lane.begin(false);
+    let release!: (url: string) => void;
+    fake.encode.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    await session.requestPrint();
+    await vi.advanceTimersByTimeAsync(400);
+    await session.requestPrint();
+    await vi.advanceTimersByTimeAsync(400);
+    expect(lane.snapshot()).toMatchObject({ active: 1, enqueued: 1, overlaps: 0, waiting: 0 });
+    release('blob:old');
+    await vi.advanceTimersByTimeAsync(400);
+    expect(lane.read()).toMatchObject({ fresh: true, stats: { detached: 0, overlaps: 0 } });
+  });
+
+  it('does not supersede an external reload with a same-frame click', async () => {
+    let release!: (value: unknown) => void;
+    fake.sidecarLoad.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    fake.open.mockResolvedValue({ session: 'reloaded', width: 1, height: 1, kind: 'raw', metadata: {} });
+    const opening = session.select('/owned/frame.ARW', { externalReload: true });
+    await vi.advanceTimersByTimeAsync(0);
+    await session.select('/owned/frame.ARW');
+    const saved = newSidecar();
+    saved.params.filmEdge.seeded = true;
+    release(saved);
+    await opening;
+    expect(session.sessionStore.getState().engineSession).toBe('reloaded');
+  });
+
+  it('keeps both synchronous callers waiting through a replacement', async () => {
+    const { renderScheduler } = await import('./renderScheduler');
+    fake.frames.print = frame(1);
+    const lane = session.printThumbnails;
+    lane.begin(false);
+    const jobs: ((reply: RenderReply) => void)[] = [];
+    fake.renderView.mockImplementation(() => new Promise(resolve => jobs.push(resolve)));
+    const a = lane.submit(renderScheduler.current, 's1');
+    lane.suspend();
+    lane.restore();
+    expect(lane.snapshot()).toMatchObject({ enqueued: 1, pending: 0 });
+    const b = lane.submit(renderScheduler.current, 's1');
+    const done = vi.fn();
+    void Promise.all([a, b]).then(done);
+    expect(b).toBeInstanceOf(Promise);
+    jobs.shift()!(frame(2));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(done).not.toHaveBeenCalled();
+    jobs.shift()!(frame(3));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(done).toHaveBeenCalledOnce();
+    expect(lane.read().fresh).toBe(true);
+  });
+
+  it.each([true, false])('rearms filmstrip after a slow print with background=%s', async background => {
+    if (background) session.printThumbnails.begin(true);
+    const { thumbs } = await import('./thumbs');
+    let release!: (url: string) => void;
+    fake.encode.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    await session.requestPrint();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(session.printThumbnails.snapshot().active).toBe(1);
+    expect(thumbs.snapshot().paused).toBe(true);
+    release('blob:done');
+    await vi.advanceTimersByTimeAsync(1200);
+    expect(thumbs.snapshot().paused).toBe(false);
+  });
+
+  it('counts failures and recovers without a canvas error', async () => {
+    const { renderScheduler } = await import('./renderScheduler');
+    const lane = session.printThumbnails;
+    fake.frames.print = frame(2);
+    fake.renderView.mockRejectedValueOnce(new Error('timeout'));
+    fake.encode.mockRejectedValueOnce(new Error('encoding')).mockResolvedValueOnce(null);
+    for (let i = 0; i < 4; i++) {
+      lane.submit(renderScheduler.current, 's1');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(lane.idle()).toBe(true);
+    }
+    expect(lane.read()).toMatchObject({ fresh: true, stats: { errors: 3, committed: 1 } });
+    expect(session.sessionStore.getState().lastError).toBeNull();
+    expect(fake.logs).toContain('session: print thumbnail unavailable');
   });
 });

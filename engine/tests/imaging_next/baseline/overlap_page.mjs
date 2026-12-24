@@ -1,5 +1,5 @@
 // Imported only inside the opt-in loopback observer. All payloads stay private.
-export async function measure({overlap,root,route,send,save,state,logs,delay,geometry,assert,take}) {
+export async function measure({overlap,root,route,send,save,state,logs,delay,geometry,assert,take,enter}) {
   const bridge=window.__CLEARROLL_TEST__;
   const layer=()=>bridge.getFullSidecar().adjustments.local[0];
   const id=layer().id, initial=layer();
@@ -17,7 +17,24 @@ export async function measure({overlap,root,route,send,save,state,logs,delay,geo
   let gen=-1;
   const traces=[];
   let previousTrace=-1, groupStart, excess=[];
-  const thumb=wire?.thumb && window.__thumb;
+  const deployed=wire?.thumb==='desktop';
+  let thumb=wire?.thumb && window.__thumb, desktop;
+  if (deployed) {
+    const {printThumbnails: live}=await import('/src/state/session.ts');
+    assert(!thumb && !live.snapshot().background && !live.snapshot().detached,'desktop default or legacy transform');
+    desktop=live;
+    thumb={
+      begin:b=>live.begin(b),
+      read:()=>live.read(),
+      async drain(){
+        const start=performance.now();
+        while(!live.idle()){
+          assert(performance.now()-start<15000,'desktop drain');
+          await delay(1);
+        }
+      }
+    };
+  }
   if(wire?.thumb) {
     assert(thumb,'missing thumb lane');
     window.__wire={
@@ -40,6 +57,7 @@ export async function measure({overlap,root,route,send,save,state,logs,delay,geo
   const fixed=overlap.lean ? Array.from({length:128},()=>new Array(5)) : null;
   let action=0;
   async function edit(arm, strokes, iteration) {
+    enter(arm,1,iteration+2);
     const exposure=iteration%2===0 ? -.75 : -1;
     const load=iteration===-1;
     const patch=load?{strokes,exposure}:{exposure};
@@ -61,7 +79,8 @@ export async function measure({overlap,root,route,send,save,state,logs,delay,geo
     for (;;) {
       await delay(25);
       after=state();
-      assert(!after.errors && performance.now()-start<15000,'action timeout');
+      assert(!after.errors,'runtime');
+      assert(performance.now()-start<15000,'action timeout');
       if(after.version>prev.version && after.draws>prev.draws && after.full && after.presented && !after.busy) break;
     }
     const events=window.snap().recentRenders.slice(prev.count-after.count);
@@ -84,13 +103,13 @@ export async function measure({overlap,root,route,send,save,state,logs,delay,geo
     const frame=window.framesForTest.print;
     const side=bridge.getFullSidecar();
     const expected={...initial,exposure,strokes};
-    assert(side.adjustments.local.length===1 && match(layer(),expected)
-      && JSON.stringify(layer().strokes)===JSON.stringify(strokes)
-      && match(side.params,window.recipe) && side.params.filmStock==='kodak_vision3_50d'
-      && side.params.printStock==='kodak_2393' && side.processVersion===2 && !side.noFilm
-      && match(side.geometry,geometry(0)) && match(frame.processedGeometry,geometry(0))
-      && frame.colorSpace==='sRGB' && frame.format==='rgba16'
-      && observations.at(-1).payload===frame.data,'readback');
+    assert(side.adjustments.local.length===1 && match(layer(),expected),'layer');
+    assert(JSON.stringify(layer().strokes)===JSON.stringify(strokes),'strokes');
+    assert(match(side.params,window.recipe) && side.params.filmStock==='kodak_vision3_50d'
+      && side.params.printStock==='kodak_2393' && side.processVersion===2 && !side.noFilm,'recipe');
+    assert(match(side.geometry,geometry(0)) && match(frame.processedGeometry,geometry(0)),'geometry');
+    assert(frame.colorSpace==='sRGB' && frame.format==='rgba16','format');
+    assert(observations.at(-1).payload===frame.data,'readback');
     const records=[];
     for (const [i,event] of events.entries()) {
       assert(!seen.has(event.traceId),'old trace');
@@ -138,10 +157,15 @@ export async function measure({overlap,root,route,send,save,state,logs,delay,geo
     });
     if(overlap.attribution) delete window.__at;
     if(tail) {
+      if (desktop) {
+        const sample=desktop.snapshot();
+        measured.desktop=[Number(!window.__thumb && desktop.idle()),sample.active,sample.pending,0];
+      }
       measured.receipt=summary ?? await window.__wire.read(traces.splice(0),strokes);
       traces.length=0;
     }
     await save('step',{arm,iteration,prev,after,records,observed,layer:load?layer():null,erase,...measured});
+    enter(arm,2,iteration+2);
     await send('check',{label:'step'});
   }
 
@@ -158,15 +182,20 @@ export async function measure({overlap,root,route,send,save,state,logs,delay,geo
     }
     if(overlap.exports.includes(arm)) {
       const dir=root+'\\'+arm;
+      enter(arm,3);
       await send('prepare',{label:arm});
+      enter(arm,4);
       const prior=route.mark();
       const exported=await bridge.exportCurrent({
         dir,format:'tiff',bitDepth:16,colorSpace:'sRGB',longEdge:0,instantFrame:false,existing:'overwrite'
       });
       assert(exported.kind==='written','export');
+      enter(arm,5);
       await send('export',{label:arm,path:exported.path});
       await save(arm,{path:route.tiff(prior,exported.path),observed:await logs()});
+      enter(arm,6);
       await send('check',{label:arm});
+      enter(arm,7);
     }
   }
 }

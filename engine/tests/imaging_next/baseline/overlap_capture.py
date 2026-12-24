@@ -59,7 +59,11 @@ def resources(active=False):
         **run,
     )
     temp, load, used, total = map(int, values.split(b","))
-    check(used / total <= 0.85 and (active or load < 40) and temp < 85, "device admission")
+    check(
+        total > 0 and 0 <= 100 * used <= 85 * total and 0 <= load <= 100
+        and (active or load < 40) and 0 <= temp < 85,
+        "device admission", used=used, total=total, temp=temp, load=load,
+    )
     return [temp, load, used]
 
 
@@ -191,10 +195,16 @@ def drive(opts, tmp, source, sample, history, arms, reps, calibrate, exports):
             proc.stdin.flush()
             if proc.stdout.readline().strip() != label.encode():
                 failure = folder / "failure.json"
-                if opts.synthetic and not getattr(opts, "strict", False) and failure.exists():
-                    desk.emit(debug=desk.read(failure).get("debug", "")[:90])
-                line = desk.read(failure).get("line", 0) if failure.exists() else 0
-                raise Reject("driver " + label, line=line if type(line) is int else 0)
+                from thumb_fault import witness
+
+                try:
+                    data = desk.read(failure)
+                except (ValueError, OSError):
+                    data = None
+                raise Reject(
+                    "driver " + label,
+                    **witness(data, getattr(opts, "process_key", None)),
+                )
 
         for label in initial:
             advance(label)

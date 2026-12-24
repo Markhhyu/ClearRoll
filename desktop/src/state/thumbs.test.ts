@@ -73,6 +73,29 @@ describe('thumbnail scheduling', () => {
     expect(fake.thumbnail.mock.calls.map(([path]) => path)).toEqual(['/b', '/c', '/a']);
   });
 
+  it('protects the current print across a library reorder and releases a late embedded result', async () => {
+    let finish!: (value: object) => void;
+    fake.thumbnail.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    fake.url.mockResolvedValue('blob:late');
+    const { thumbs } = await import('./thumbs');
+    thumbs.get('/a');
+    thumbs.setPrint('/a', 'blob:one');
+    thumbs.setPrint('/a', 'blob:one');
+    finish({});
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(thumbs.get('/a')).toBe('blob:one');
+    expect(fake.revoke).toHaveBeenCalledExactlyOnceWith('blob:late');
+    for (let i = 0; i < 1000; ++i) {
+      thumbs.setPrint('/a', 'blob:print-' + i);
+      thumbs.reset('/a');
+    }
+    expect(thumbs.snapshot()).toMatchObject({ prints: 1, blobs: 1, running: 0, queued: 0 });
+    expect(thumbs.peekPrint('/a')).toBe('blob:print-999');
+    thumbs.reset();
+    expect(fake.revoke).toHaveBeenCalledTimes(1002);
+    expect(thumbs.snapshot().blobs).toBe(0);
+  });
+
   it('keeps the caller-owned pause across cache resets', async () => {
     fake.thumbnail.mockResolvedValue({}); fake.url.mockResolvedValue('blob:preview');
     const { thumbs } = await import('./thumbs');

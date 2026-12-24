@@ -25,6 +25,26 @@ class ThumbCache {
   private failed = new Set<string>();
   private revisions = new Map<string, number>();
   private epoch = 0;
+  private invalidations = new Set<(path?: string) => void>();
+
+  onInvalidate(cancel: (path?: string) => void) {
+    this.invalidations.add(cancel);
+    return () => this.invalidations.delete(cancel);
+  }
+  peekPrint(path: string) {
+    const e = this.map.get(path);
+    return e?.print ? e.url : null;
+  }
+
+  snapshot() {
+    let prints = 0, blobs = 0;
+    for (const e of this.map.values()) {
+      if (e.print) prints++;
+      if (e.url.startsWith('blob:')) blobs++;
+    }
+    return { prints, blobs, size: this.map.size, paused: this.paused, running: this.running, queued: this.queue.length };
+  }
+
   private fallback: ((path: string) => string | null) | null = null;
   private stale = new Set<string>();
 
@@ -77,15 +97,22 @@ class ThumbCache {
 
   setPrint(path: string, url: string, filmCanvas = false) {
     const old = this.map.get(path);
-    if (old) URL.revokeObjectURL(old.url);
+    if (old?.url.startsWith('blob:') && old.url !== url) URL.revokeObjectURL(old.url);
     this.map.set(path, { url, print: true, filmCanvas });
     this.emit();
   }
 
-  reset() {
+  reset(preserve?: string) {
+    // A reordered library may keep the open editor and its live print.
+    if (!preserve) for (const cancel of this.invalidations) cancel();
+    const keep = preserve ? this.map.get(preserve) : undefined;
     this.epoch++;
-    for (const e of this.map.values()) URL.revokeObjectURL(e.url);
+    for (const e of this.map.values()) {
+      if (e === keep && e.print) continue;
+      if (e.url.startsWith('blob:')) URL.revokeObjectURL(e.url);
+    }
     this.map.clear();
+    if (preserve && keep?.print) this.map.set(preserve, keep);
     this.queue = [];
     this.filmstripPaths.clear();
     this.pending.clear();
@@ -96,9 +123,10 @@ class ThumbCache {
 
   invalidate(path: string) {
     // The file changed on disk: do not serve the catalog's older JPEG again.
+    for (const cancel of this.invalidations) cancel(path);
     this.stale.add(path);
     const old = this.map.get(path);
-    if (old) URL.revokeObjectURL(old.url);
+    if (old?.url.startsWith('blob:')) URL.revokeObjectURL(old.url);
     this.map.delete(path);
     this.failed.delete(path);
     this.revisions.set(path, (this.revisions.get(path) ?? 0) + 1);
@@ -125,7 +153,7 @@ class ThumbCache {
         try {
           const img = await hostPort().thumbnail(path, 320);
           const url = await rgbaToURL(img);
-          if (url && current() && !this.map.get(path)?.print) this.map.set(path, { url, print: false });
+          if (url && current() && !this.map.has(path)) this.map.set(path, { url, print: false });
           else if (url) URL.revokeObjectURL(url);
           else if (current()) this.failed.add(path);
         } catch {

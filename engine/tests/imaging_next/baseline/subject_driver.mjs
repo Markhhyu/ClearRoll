@@ -15,7 +15,10 @@ const { createServer } = await import(pathToFileURL(require.resolve('vite')));
 const { exe, source, cold, stroke, synthetic, paired, labels, gpu, overlap } = JSON.parse(readFileSync('config.json'));
 const input=createInterface({input:process.stdin})[Symbol.asyncIterator]();
 await input.next();
-const thumb=overlap?.wire?.thumb ? await import('./thumb_overlay.mjs') : null;
+// The historical transform only understands the original blocking sources.
+// The deployed lane is imported by the page, never transformed by this driver.
+const productionThumb=overlap?.wire?.thumb === 'desktop';
+const thumb=overlap?.wire?.thumb === true ? await import('./thumb_overlay.mjs') : null;
 const token=basename(process.env.CLEARROLL_TEST_DATA_DIR);
 const client=readFileSync(join(import.meta.dirname,'subject_page.mjs'),'utf8');
 let app, finish;
@@ -61,7 +64,7 @@ async function route(req,res,next){
     res.end(JSON.stringify({root,source,cold,stroke,synthetic,paired,gpu,overlap}));return;
   }
   if(key==='done'||key==='failure'){
-    if(key==='failure') writeFileSync('failure.json',buffer);
+    if(key==='failure') writeFileSync('failure.json',buffer,{flag:'wx'});
     res.end();finish(key);return;
   }
   if(['environment.json','position.json','last.json'].includes(key)||
@@ -94,7 +97,7 @@ const server=await createServer({root:desktop,logLevel:'silent',cacheDir:join(ro
       const result=thumb.transform(code,id);
       if(result!==undefined) return result;
     }
-    if (!thumb && overlap?.wire && !overlap.wire.pipe && id.endsWith('/src/host/tauriTransport.ts')) {
+    if (!thumb && !productionThumb && overlap?.wire && !overlap.wire.pipe && id.endsWith('/src/host/tauriTransport.ts')) {
       const anchor="await invoke<ArrayBuffer>('host_request', { method, params, timeoutMs: opts.timeoutMs })";
       if(code.split(anchor).length!==2) throw new Error('transport drift');
       const source=readFileSync(join(import.meta.dirname,'mask_wire.mjs'),'utf8');
@@ -116,7 +119,16 @@ const server=await createServer({root:desktop,logLevel:'silent',cacheDir:join(ro
     if (code.split(anchor).length !== 2) throw new Error('telemetry drift');
     return code.replace(anchor, 'else trace.event.present_ms = (trace.event.submitAt = performance.now()) - trace.received;');
   },configureServer(server){
-    server.middlewares.use((req,res,next)=>route(req,res,next).catch(()=>{res.writeHead(500).end();finish('failure')}));
+    server.middlewares.use((req,res,next)=>route(req,res,next).catch(()=>{
+      // Preserve a loopback failure even when the page cannot POST again.
+      // The page's action and assertion site are unknown on this path.
+      try {
+        writeFileSync('failure.json',JSON.stringify({stage:'driver',sequence:0,arm:0,
+          phase:0,step:0,fault:1,category:0,line:0,source:0}),{flag:'wx'});
+      } catch { /* Never overwrite a failure already received. */ }
+      res.writeHead(500).end();
+      finish('failure');
+    }));
   },transformIndexHtml:html=>html.replace('<head>',
     '<head><script>localStorage.setItem("ui2.settings",JSON.stringify({checkUpdatesOnStartup:false,aiEpPreference:"cpu"}))</script>'+
     '<script type="module" src="/__probe/probe.js"></script>')} ]});

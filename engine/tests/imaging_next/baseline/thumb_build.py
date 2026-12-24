@@ -1,4 +1,4 @@
-"""Build the unmodified desktop and pin the test-only observer in an isolated tree."""
+"""Build the research desktop and pin the same-build observer in an isolated tree."""
 
 import json
 import os
@@ -9,19 +9,30 @@ from pathlib import Path
 import attribution_probe as pin
 from wire_build import HERE, ROOT, sha
 
-extra_scripts = ("thumb_overlay.mjs", "thumb_lane.mjs")
+# Do not stage either historical overlay file in the Vite tree.
+extra_scripts = ()
+DESKTOP = (
+    "state/printThumbnails.ts",
+    "state/sessionRuntime.ts",
+    "state/session.ts",
+    "state/renderScheduler.ts",
+    "state/thumbs.ts",
+    "image/thumbnail.ts",
+)
 
 
 def inputs(out):
     return [
-        HERE / k
-        for k in (
-            *extra_scripts,
-            "overlap_page.mjs",
-            "subject_driver.mjs",
-            "subject_page.mjs",
-            "subject_route.mjs",
-        )
+        *(ROOT / "desktop/src" / k for k in DESKTOP),
+        *(
+            HERE / k
+            for k in (
+                "overlap_page.mjs",
+                "subject_driver.mjs",
+                "subject_page.mjs",
+                "subject_route.mjs",
+            )
+        ),
     ]
 
 
@@ -30,6 +41,14 @@ def sources():
 
 
 def validate(out):
+    if any(
+        (out / "desktop-base" / HERE.relative_to(ROOT) / k).exists()
+        for k in ("thumb_overlay.mjs", "thumb_lane.mjs")
+    ):
+        raise ValueError("legacy experiment present")
+    for k in DESKTOP:
+        if sha(ROOT / "desktop/src" / k) != sha(out / "desktop-base/desktop/src" / k):
+            raise ValueError("desktop drift")
     src = ROOT / "desktop/src-tauri"
     copy = out / "desktop-base/desktop/src-tauri"
 
@@ -37,7 +56,8 @@ def validate(out):
         return {p.relative_to(d): sha(p) for p in (d / "src").rglob("*") if p.is_file()}
 
     if files(src) != files(copy) or any(
-        sha(src / f) != sha(copy / f) for f in ("Cargo.lock", "Cargo.toml", "build.rs", "tauri.conf.json")
+        sha(src / f) != sha(copy / f)
+        for f in ("Cargo.lock", "Cargo.toml", "build.rs", "tauri.conf.json")
     ):
         raise ValueError("Rust drift")
 
