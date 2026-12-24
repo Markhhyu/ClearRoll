@@ -1,0 +1,23 @@
+{
+  "scope": "B2",
+  "executed": false,
+  "target": "sony_a7m4",
+  "approved_aliases": [],
+  "pending_aliases": ["A7 IV", "A7M4", "Sony Alpha 7 IV"],
+  "auto": [
+    {"make": "SONY", "model": "ILCE-7M4", "expect": "target"},
+    {"make": "SONY", "model": "ILCE-7M3", "expect": "not_target"},
+    {"make": "SONY", "model": "ILCE-7RM2", "expect": "sony_a7r2"},
+    {"make": "SONY", "model": "FX3", "expect": "not_target"},
+    {"make": "SONY", "model": "ILCE-7M40", "expect": "not_target"},
+    {"make": "SONY", "model": "Unknown", "expect": "not_target"},
+    {"make": "", "model": "", "expect": "not_target"}
+  ],
+  "bypass": {
+    "apply_to": "all",
+    "camera_ssf_profile": "off",
+    "compare_with": "same input and recipe, adaptation absent",
+    "require": ["no_response_applied", "pixels_identical", "raw_settings_identical"],
+    "reject": ["changed_pixel", "changed_raw_setting", "response_applied_twice"]
+  }
+}
