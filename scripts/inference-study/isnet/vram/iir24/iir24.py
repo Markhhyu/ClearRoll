@@ -84,6 +84,7 @@ REQUESTED_BUDGET_LIMIT_BYTES = (
     BUDGET_BYTES - BUDGET_SAFETY_MARGIN_BYTES)
 MAX_BUFFERS = 8
 MAX_CHUNKS = 64
+MAX_REPEATS = 8
 MIB_BYTES = 1024 * 1024
 MB_BYTES = 1000 * 1000
 RATE_UNIT = "MiB (1048576 bytes; decimal MB=1000000 bytes is not used)"
@@ -176,6 +177,35 @@ TIMING_COMPONENTS = (
     "host_pack_ms_total",
     "host_unpack_ms_total",
 )
+GUARD_WINDOWS_MS = {
+    "ready_after_ms": 6000,
+    "drained_after_ms": 1450,
+    "total_ms": 7450,
+}
+PHASE_A_SCOPE = (
+    "sum over repeats of the Phase A top-down forward/checkpoint pass host "
+    "wall window; includes host pack, upload copies, barriers, dispatches, "
+    "fence wait and host unpack, not a pure compute time")
+PHASE_B_SCOPE = (
+    "sum over repeats of the Phase B bottom-up horizontal recompute plus "
+    "vertical forward recompute/backward/mix pass host wall window; includes "
+    "host pack, upload copies, barriers, dispatches, fence wait, readback and "
+    "host unpack, not a pure compute time")
+REPEAT_VERIFICATION_NOTE = (
+    "restore and reference arrays are allocated only when repeat_count > 1 "
+    "for same-process fixed-workload determinism checks; they are host "
+    "verification arrays excluded from the cumulative device 4 MiB budget "
+    "and from external_arrays_bytes, and are reported here separately")
+PHASE_AB_SCOPE_NOTE = (
+    "per-repeat phase_a_ms and phase_b_ms are host steady_clock wall windows "
+    "that include host pack, upload copies, barriers, dispatches, fence wait, "
+    "readback and host unpack; they are not pure compute times")
+TIMING_BREAKDOWN_NOTE = (
+    "Phase A/Phase B wall windows (including transfer and wait), "
+    "transfer/unpack, sync, drain, 6 s + 1.45 s guard windows and "
+    "whole-process time are reported separately and are not added together; "
+    "V18/V20 have no recompute phase and no separate queue-idle drain; the "
+    "original 5% full-process screening is reported separately")
 CORRECTNESS_NOTE = (
     "host stats verify output finiteness only (verification_surface none); "
     "bitwise FP32 reference comparison, seam/tail checks and disconnected "
@@ -208,6 +238,11 @@ MODEL_VS_MEASURED = {
     "fence_wait_ms_total": "measured_pure_host_vkWaitForFences",
     "stream_wall_ms": "measured_host_stream_wall",
     "drain_ms": "measured_host_queue_idle_drain",
+    "phase_a_wall_ms": "measured_host_phase_a_wall_including_transfer_and_"
+    "wait",
+    "phase_b_wall_ms": "measured_host_phase_b_wall_including_transfer_and_"
+    "wait",
+    "repeat_verification": "measured_host_same_process_repeat_identity",
     "external_arrays_bytes": "host_allocation_not_vram",
     "logical_traffic": "model_only_in_iir24_py",
     "cost_model": "model_only_in_iir24_py",
@@ -216,9 +251,11 @@ MODEL_VS_MEASURED = {
 MEASUREMENT_SURFACE = (
     "device allocations, copy payload bytes, sync counts, map/unmap and "
     "pack/unpack counts and actual ms, submit-to-wait elapsed, stream wall, "
-    "pure fence-wait time and queue-idle drain are host-measured; logical "
-    "traffic and cost estimates are model-only in iir24.py; correctness is "
-    "verified offline and kept separate")
+    "pure fence-wait time and queue-idle drain, Phase A/Phase B wall "
+    "(including transfer and wait) and same-process fixed-workload repeat "
+    "determinism are host-measured; "
+    "logical traffic and cost estimates are model-only in iir24.py; "
+    "correctness is verified offline and kept separate")
 BALANCED_REPEAT_SEQUENCE = (
     "exact", "reset-x", "reset-y", "reset-y", "reset-x", "exact")
 _HEAP_USAGE_NOTE = (
@@ -932,7 +969,218 @@ def report_sections_model(plan_or_model) -> dict:
             "note": CORRECTNESS_NOTE,
         },
         "candidate_policy": dict(CANDIDATE_POLICY),
+        "timing_breakdown": {
+            "phase_a_wall_ms": None,
+            "phase_b_wall_ms": None,
+            "transfer_unpack": {
+                "upload_bytes": plan["upload_bytes"],
+                "readback_bytes": plan["readback_bytes"],
+                "total_transfer_bytes": plan["total_transfer_bytes"],
+                "copies": plan["copies"],
+                "map_ms_total": None,
+                "unmap_ms_total": None,
+                "pack_ms_total": None,
+                "unpack_ms_total": None,
+            },
+            "sync": {
+                "elapsed_ms": None,
+                "fence_wait_ms_total": None,
+                "submissions": plan["submissions"],
+                "fence_waits": plan["fence_waits"],
+                "barriers": plan["barriers"],
+            },
+            "drain": {"drain_ms": None},
+            "guard_windows_ms": dict(GUARD_WINDOWS_MS),
+            "process_whole": {
+                "full_process_ms": None,
+                "owner": "coordinator_external_measurement",
+                "includes_guard_windows": True,
+            },
+            "original_screening_5pct": {
+                "policy": (
+                    "per-pair full-process reduction >= 5% reported "
+                    "separately"),
+                "reported_separately": True,
+                "measured_here": False,
+                "owner": "coordinator_qa",
+            },
+            "modeled": False,
+            "note": TIMING_BREAKDOWN_NOTE,
+        },
+        "repeat_verification": {
+            "repeat_count": None,
+            "same_process": True,
+            "fixed_workload": True,
+            "modeled": False,
+            "note": REPEAT_VERIFICATION_NOTE,
+        },
         "separate_sections": True,
+    }
+
+
+def timing_breakdown_model(plan) -> dict:
+    return {
+        "schema": "iir24-timing-breakdown-model-v1",
+        "phase_a_wall_ms": None,
+        "phase_b_wall_ms": None,
+        "phase_a_scope": PHASE_A_SCOPE,
+        "phase_b_scope": PHASE_B_SCOPE,
+        "transfer_unpack": {
+            "upload_bytes": plan["upload_bytes"],
+            "readback_bytes": plan["readback_bytes"],
+            "total_transfer_bytes": plan["total_transfer_bytes"],
+            "copies": plan["copies"],
+            "map_ms_total": None,
+            "unmap_ms_total": None,
+            "pack_ms_total": None,
+            "unpack_ms_total": None,
+            "note": (
+                "copy payload bytes are measured; GPU copy time is inside "
+                "elapsed_ms and is not separable from compute on this queue; "
+                "host pack/unpack/map/unmap milliseconds are separate"),
+        },
+        "sync": {
+            "elapsed_ms": None,
+            "fence_wait_ms_total": None,
+            "submissions": plan["submissions"],
+            "fence_waits": plan["fence_waits"],
+            "barriers": plan["barriers"],
+            "note": (
+                "submit-to-wait elapsed includes submitted copies, barriers, "
+                "dispatches and fence wait; pure fence wait is separate"),
+        },
+        "drain": {"drain_ms": None},
+        "guard_windows_ms": dict(GUARD_WINDOWS_MS),
+        "process_whole": {
+            "full_process_ms": None,
+            "measured_in_host": False,
+            "owner": "coordinator_external_measurement",
+            "includes_guard_windows": True,
+        },
+        "original_screening_5pct": {
+            "policy": (
+                "per-pair full-process reduction >= 5% reported separately"),
+            "reported_separately": True,
+            "measured_here": False,
+            "owner": "coordinator_qa",
+        },
+        "note": TIMING_BREAKDOWN_NOTE,
+        "model_only": True,
+        "measured": False,
+    }
+
+
+def repeat_verification_plan(tier_index=None) -> dict:
+    """Static plan for same-process fixed-workload repeats, order balance and
+    A/A.  This module never runs it; the coordinator gate executes it."""
+    tiers = []
+    for index, tier in enumerate(TIERS):
+        w, h = tier["width"], tier["height"]
+        arms = ["20", "host"] if (w, h) == (2048, 2048) else [
+            "18", "20", "host", "device"]
+        v24_arms = ["host"] if (w, h) == (2048, 2048) else [
+            "host", "device"]
+        balanced = arms + list(reversed(arms))
+        repeat_balanced = v24_arms + list(reversed(v24_arms))
+        tiers.append({
+            "index": index,
+            "width": w,
+            "height": h,
+            "arms": arms,
+            "v24_arms": v24_arms,
+            "qualification_order": [
+                {"arm": arm, "mode": mode, "phase": "qualification"}
+                for arm in arms
+                for mode in MODES
+            ],
+            "normal_balanced_order": [
+                {"arm": arm, "mode": "exact", "phase": "normal",
+                 "order": position, "direction": (
+                     "forward" if position < len(arms) else "reverse")}
+                for position, arm in enumerate(balanced)
+            ],
+            "repeat_balanced_order": [
+                {"arm": arm, "mode": "exact", "phase": "repeat",
+                 "order": position, "direction": (
+                     "forward" if position < len(v24_arms) else "reverse"),
+                 "repeat_count": 3}
+                for position, arm in enumerate(repeat_balanced)
+            ],
+            "aa_pairs": [
+                {"arm": arm, "positions": [
+                    repeat_balanced.index(arm),
+                    len(repeat_balanced) - 1 - repeat_balanced.index(arm)],
+                 "kind": "forward_reverse_same_arm"}
+                for arm in v24_arms
+            ],
+            "same_process_repeat": True,
+            "order_balanced": balanced == list(reversed(balanced)) or
+                len(balanced) == 2 * len(arms),
+            "multi_chunk": tile_plan(w, h, STRIP_ROWS, "auto")[
+                "chunk_count"] > 1,
+            "original_screening_5pct_reported_separately": True,
+        })
+    return {
+        "schema": "iir24-repeat-verification-plan-v1",
+        "repeat_count": 3,
+        "max_repeats": MAX_REPEATS,
+        "same_process": True,
+        "fixed_workload": True,
+        "input_restored_each_repeat": True,
+        "coeffs_uploaded_each_repeat": True,
+        "order_balanced": True,
+        "aa_pairs": True,
+        "timing_components": [
+            "phase_a_wall_ms", "transfer_unpack", "sync",
+            "phase_b_wall_ms", "drain_ms", "guard_windows_ms",
+            "process_whole"],
+        "guard_windows_ms": dict(GUARD_WINDOWS_MS),
+        "original_screening_5pct": {
+            "policy": (
+                "per-pair full-process reduction >= 5% reported separately"),
+            "reported_separately": True,
+            "measured_here": False,
+            "owner": "coordinator_qa",
+        },
+        "tiers": tiers,
+        "model_only": True,
+        "measured": False,
+        "static_synthetic_only": True,
+    }
+
+
+def batch_plan() -> dict:
+    """DIR-25 new whole-batch plan: all five tiers, qualification separate
+    from balanced normal runs and same-process fixed-workload repeats."""
+    plan = repeat_verification_plan()
+    for tier in plan["tiers"]:
+        w, h = tier["width"], tier["height"]
+        auto = tile_plan(w, h, STRIP_ROWS, "auto")
+        tier["checkpoint_store"] = auto["checkpoint_store"]
+        tier["chunk_rows"] = auto["chunk_rows"]
+        tier["chunk_count"] = auto["chunk_count"]
+        tier["tile_x"] = auto["tile_x"]
+        tier["tile_y"] = auto["tile_y"]
+        tier["requested_total_bytes"] = auto["requested_total_bytes"]
+        tier["external_arrays_bytes"] = auto["external_arrays_bytes"]
+        tier["device_feasible"] = (
+            (w, h) != (2048, 2048))
+        tier["v18_eligible"] = (w, h) != (2048, 2048)
+    return {
+        "schema": "iir25-batch-plan-v1",
+        "tiers": plan["tiers"],
+        "qualification_separate_from_performance": True,
+        "normal_and_disconnected_separate": True,
+        "same_process_fixed_workload_repeats": True,
+        "order_balanced_and_aa": True,
+        "original_screening_5pct_reported_separately": True,
+        "cumulative_actual_allocation_cap_bytes": BUDGET_BYTES,
+        "requested_budget_limit_bytes": REQUESTED_BUDGET_LIMIT_BYTES,
+        "fp32_verbatim": True,
+        "seam_tail_disconnected_counterexample": True,
+        "synthetic_only": True,
+        "model_only": True,
+        "measured": False,
     }
 
 
@@ -1655,42 +1903,49 @@ def _expected_dynamic_tiling(plan):
     }
 
 
-def _expected_unpack(plan):
+def _expected_unpack(plan, repeat_count=1):
+    scale = repeat_count
     return {
         "map_calls": plan["map_calls"],
         "unmap_calls": plan["unmap_calls"],
         "host_map_calls": plan["map_calls"],
         "host_unmap_calls": plan["unmap_calls"],
-        "host_pack_calls": plan["host_pack_calls"],
-        "host_pack_bytes": plan["host_pack_bytes"],
-        "host_unpack_calls": plan["host_unpack_calls"],
-        "host_unpack_bytes": plan["host_unpack_bytes"],
+        "host_pack_calls": plan["host_pack_calls"] * scale,
+        "host_pack_bytes": plan["host_pack_bytes"] * scale,
+        "host_unpack_calls": plan["host_unpack_calls"] * scale,
+        "host_unpack_bytes": plan["host_unpack_bytes"] * scale,
         "host_pack_includes_first_coeff_load": True,
         "persistent_mapping": True,
         "staging_blocks": plan["staging_blocks"],
     }
 
 
-def _expected_transfer(plan):
+def _expected_transfer(plan, repeat_count=1):
+    scale = repeat_count
     return {
-        "upload_bytes": plan["upload_bytes"],
-        "readback_bytes": plan["readback_bytes"],
-        "total_transfer_bytes": plan["total_transfer_bytes"],
-        "copies": plan["copies"],
-        "copy_breakdown": dict(plan["copy_breakdown"]),
-        "coeffs_copy_count": plan["coeffs_copy_count"],
-        "tile_upload_bytes": plan["tile_upload_bytes"],
-        "tile_readback_bytes": plan["tile_readback_bytes"],
+        "upload_bytes": plan["upload_bytes"] * scale,
+        "readback_bytes": plan["readback_bytes"] * scale,
+        "total_transfer_bytes": plan["total_transfer_bytes"] * scale,
+        "copies": plan["copies"] * scale,
+        "copy_breakdown": {
+            key: value * scale
+            for key, value in plan["copy_breakdown"].items()},
+        "coeffs_copy_count": plan["coeffs_copy_count"] * scale,
+        "tile_upload_bytes": plan["tile_upload_bytes"] * scale,
+        "tile_readback_bytes": plan["tile_readback_bytes"] * scale,
     }
 
 
-def _expected_sync(plan):
+def _expected_sync(plan, repeat_count=1):
+    scale = repeat_count
     return {
-        "commands": plan["commands"],
-        "submissions": plan["submissions"],
-        "fence_waits": plan["fence_waits"],
-        "barriers": plan["barriers"],
-        "barrier_breakdown": dict(plan["barrier_breakdown"]),
+        "commands": plan["commands"] * scale,
+        "submissions": plan["submissions"] * scale,
+        "fence_waits": plan["fence_waits"] * scale,
+        "barriers": plan["barriers"] * scale,
+        "barrier_breakdown": {
+            key: value * scale
+            for key, value in plan["barrier_breakdown"].items()},
         "chunk_count": plan["chunk_count"],
         "chunk_rows": plan["chunk_rows"],
         "submissions_formula": "2*chunk_count",
@@ -1700,7 +1955,8 @@ def _expected_sync(plan):
     }
 
 
-def _expected_batching(plan):
+def _expected_batching(plan, repeat_count=1):
+    scale = repeat_count
     return {
         "chunk_count": plan["chunk_count"],
         "chunk_rows": plan["chunk_rows"],
@@ -1712,10 +1968,10 @@ def _expected_batching(plan):
         "chunked_staging": True,
         "map_calls": plan["map_calls"],
         "unmap_calls": plan["unmap_calls"],
-        "host_pack_calls": plan["host_pack_calls"],
-        "host_pack_bytes": plan["host_pack_bytes"],
-        "host_unpack_calls": plan["host_unpack_calls"],
-        "host_unpack_bytes": plan["host_unpack_bytes"],
+        "host_pack_calls": plan["host_pack_calls"] * scale,
+        "host_pack_bytes": plan["host_pack_bytes"] * scale,
+        "host_unpack_calls": plan["host_unpack_calls"] * scale,
+        "host_unpack_bytes": plan["host_unpack_bytes"] * scale,
     }
 
 
@@ -1736,6 +1992,237 @@ def _expected_correctness():
         "reference_comparison_owner": "offline_coordinator_qa",
         "correctness_separate_from_timing": True,
         "correctness_note": CORRECTNESS_NOTE,
+    }
+
+
+def _check_ms(value, name, positive=False):
+    if type(value) not in (int, float) or not math.isfinite(value):
+        raise ValueError("invalid %s" % name)
+    if positive and value <= 0:
+        raise ValueError("invalid %s" % name)
+    if not positive and value < 0:
+        raise ValueError("invalid %s" % name)
+    return float(value)
+
+
+def _close(a, b, scale=1.0):
+    return abs(a - b) <= TIMING_COMPONENTS_PRECISION_MS * max(
+        1.0, abs(scale), abs(a), abs(b))
+
+
+_REPEAT_KEYS = {
+    "repeat_count", "same_process", "fixed_workload",
+    "input_restored_each_repeat", "coeffs_uploaded_each_repeat",
+    "repeat_identical", "repeat_mismatch_words_total", "restore_ms_total",
+    "phase_a_b_include_transfer_and_wait", "phase_a_b_scope_note",
+    "compare_ms_total", "restore_array_bytes", "reference_array_bytes",
+    "verification_only_host_arrays_note", "repeats",
+}
+_REPEAT_ENTRY_KEYS = {
+    "index", "phase_a_ms", "phase_b_ms", "repeat_wall_ms", "restore_ms",
+    "pack_ms", "unpack_ms", "elapsed_ms", "fence_wait_ms", "commands",
+    "submissions", "fence_waits", "barriers", "copies", "upload_bytes",
+    "readback_bytes", "host_pack_calls", "host_pack_bytes",
+    "host_unpack_calls", "host_unpack_bytes", "mismatch_words",
+    "identical_to_first",
+}
+_TIMING_BREAKDOWN_KEYS = {
+    "phase_a_wall_ms", "phase_b_wall_ms", "phase_a_scope",
+    "phase_b_scope", "transfer_unpack", "sync", "drain", "stream_wall_ms",
+    "stream_plus_drain_ms", "guard_windows_ms", "process_whole",
+    "original_screening_5pct", "note",
+}
+
+
+def _validate_repeat_verification(section, plan, repeat_count):
+    if set(section) != _REPEAT_KEYS:
+        raise ValueError("repeat_verification key mismatch")
+    if (section.get("same_process") is not True or
+            section.get("fixed_workload") is not True or
+            section.get("coeffs_uploaded_each_repeat") is not True):
+        raise ValueError("repeat verification flags mismatch")
+    if section.get("input_restored_each_repeat") is not (repeat_count > 1):
+        raise ValueError("input_restored_each_repeat mismatch")
+    if section.get("verification_only_host_arrays_note") != (
+            REPEAT_VERIFICATION_NOTE):
+        raise ValueError("repeat verification note mismatch")
+    if section.get("phase_a_b_include_transfer_and_wait") is not True:
+        raise ValueError("phase scope flag mismatch")
+    if section.get("phase_a_b_scope_note") != PHASE_AB_SCOPE_NOTE:
+        raise ValueError("phase scope note mismatch")
+    if section.get("repeat_identical") is not True:
+        raise ValueError("repeat determinism failed")
+    mismatch_total = section.get("repeat_mismatch_words_total")
+    if type(mismatch_total) is not int or mismatch_total != 0:
+        raise ValueError("repeat mismatch words")
+    restore_ms = _check_ms(section.get("restore_ms_total"),
+                           "restore_ms_total")
+    compare_ms = _check_ms(section.get("compare_ms_total"),
+                           "compare_ms_total")
+    expected_array = plan["n_bytes"] if repeat_count > 1 else 0
+    if (section.get("restore_array_bytes") != expected_array or
+            section.get("reference_array_bytes") != expected_array):
+        raise ValueError("repeat verification array bytes mismatch")
+    repeats = section.get("repeats")
+    if type(repeats) is not list or len(repeats) != repeat_count:
+        raise ValueError("repeat list length mismatch")
+    totals = {key: 0.0 for key in (
+        "phase_a_ms", "phase_b_ms", "restore_ms", "pack_ms", "unpack_ms",
+        "elapsed_ms", "fence_wait_ms")}
+    for i, rec in enumerate(repeats):
+        if type(rec) is not dict or set(rec) != _REPEAT_ENTRY_KEYS:
+            raise ValueError("repeat entry key mismatch")
+        if rec.get("index") != i:
+            raise ValueError("repeat index mismatch")
+        values = {key: _check_ms(rec.get(key), "repeat." + key)
+                  for key in totals}
+        wall = _check_ms(rec.get("repeat_wall_ms"),
+                         "repeat.repeat_wall_ms")
+        if values["elapsed_ms"] <= 0:
+            raise ValueError("repeat elapsed_ms must be positive")
+        if values["phase_a_ms"] + values["phase_b_ms"] > (
+                wall + 1e-6 * max(1.0, wall)):
+            raise ValueError("repeat phase timing exceeds repeat wall")
+        if values["pack_ms"] + values["unpack_ms"] + values["elapsed_ms"] > (
+                values["phase_a_ms"] + values["phase_b_ms"] +
+                TIMING_COMPONENTS_PRECISION_MS * max(
+                    1.0, values["phase_a_ms"] + values["phase_b_ms"])):
+            raise ValueError("repeat timing components exceed phases")
+        expected_counts = {
+            "commands": plan["commands"],
+            "submissions": plan["submissions"],
+            "fence_waits": plan["fence_waits"],
+            "barriers": plan["barriers"],
+            "copies": plan["copies"],
+            "upload_bytes": plan["upload_bytes"],
+            "readback_bytes": plan["readback_bytes"],
+            "host_pack_calls": plan["host_pack_calls"],
+            "host_pack_bytes": plan["host_pack_bytes"],
+            "host_unpack_calls": plan["host_unpack_calls"],
+            "host_unpack_bytes": plan["host_unpack_bytes"],
+        }
+        for key, want in expected_counts.items():
+            got = rec.get(key)
+            if type(got) is not int or got != want:
+                raise ValueError("repeat %s mismatch" % key)
+        if rec.get("mismatch_words") != 0:
+            raise ValueError("repeat entry mismatch words")
+        if rec.get("identical_to_first") is not True:
+            raise ValueError("repeat entry determinism mismatch")
+        if values["phase_a_ms"] + values["phase_b_ms"] > wall + 1e-6 * max(
+                1.0, wall):
+            raise ValueError("repeat phase wall mismatch")
+        for key in totals:
+            totals[key] += values[key]
+    if not _close(restore_ms, totals["restore_ms"]):
+        raise ValueError("repeat restore_ms_total mismatch")
+    return {
+        "repeat_count": repeat_count,
+        "repeat_identical": True,
+        "repeat_mismatch_words_total": 0,
+        "restore_ms_total": restore_ms,
+        "compare_ms_total": compare_ms,
+        "totals": totals,
+    }
+
+
+def _validate_timing_breakdown(section, plan, stats, repeat_checks):
+    if type(section) is not dict or set(section) != _TIMING_BREAKDOWN_KEYS:
+        raise ValueError("timing_breakdown key mismatch")
+    if section.get("phase_a_scope") != PHASE_A_SCOPE:
+        raise ValueError("phase_a_scope mismatch")
+    if section.get("phase_b_scope") != PHASE_B_SCOPE:
+        raise ValueError("phase_b_scope mismatch")
+    if section.get("note") != TIMING_BREAKDOWN_NOTE:
+        raise ValueError("timing_breakdown note mismatch")
+    phase_a = _check_ms(section.get("phase_a_wall_ms"), "phase_a_wall_ms")
+    phase_b = _check_ms(section.get("phase_b_wall_ms"), "phase_b_wall_ms")
+    totals = repeat_checks["totals"]
+    if not _close(phase_a, totals["phase_a_ms"]):
+        raise ValueError("phase_a_wall_ms mismatch")
+    if not _close(phase_b, totals["phase_b_ms"]):
+        raise ValueError("phase_b_wall_ms mismatch")
+    stream_wall = stats["timing"]["stream_wall_ms"]
+    drain_ms = stats["drain"]["drain_ms"]
+    if phase_a + phase_b > stream_wall + (
+            TIMING_COMPONENTS_PRECISION_MS * max(1.0, stream_wall)):
+        raise ValueError("phase timing exceeds stream wall")
+    transfer = section.get("transfer_unpack")
+    if type(transfer) is not dict or set(transfer) != {
+            "upload_bytes", "readback_bytes", "total_transfer_bytes",
+            "copies", "map_ms_total", "unmap_ms_total", "pack_ms_total",
+            "unpack_ms_total", "note"}:
+        raise ValueError("transfer_unpack key mismatch")
+    expected_transfer = {
+        "upload_bytes": stats["transfer"]["upload_bytes"],
+        "readback_bytes": stats["transfer"]["readback_bytes"],
+        "total_transfer_bytes": stats["transfer"]["total_transfer_bytes"],
+        "copies": stats["transfer"]["copies"],
+        "map_ms_total": stats["timing"]["map_ms_total"],
+        "unmap_ms_total": stats["timing"]["unmap_ms_total"],
+        "pack_ms_total": stats["timing"]["host_pack_ms_total"],
+        "unpack_ms_total": stats["timing"]["host_unpack_ms_total"],
+    }
+    for key, want in expected_transfer.items():
+        if transfer.get(key) != want:
+            raise ValueError("transfer_unpack %s mismatch" % key)
+    if transfer.get("note") != (
+            "copy payload bytes are measured; GPU copy time is inside "
+            "elapsed_ms and is not separable from compute on this queue; "
+            "host pack/unpack/map/unmap milliseconds are separate"):
+        raise ValueError("transfer_unpack note mismatch")
+    sync = section.get("sync")
+    if type(sync) is not dict or set(sync) != {
+            "elapsed_ms", "fence_wait_ms_total", "submissions",
+            "fence_waits", "barriers", "note"}:
+        raise ValueError("sync key mismatch")
+    expected_sync = {
+        "elapsed_ms": stats["timing"]["elapsed_ms"],
+        "fence_wait_ms_total": stats["timing"]["fence_wait_ms_total"],
+        "submissions": stats["sync"]["submissions"],
+        "fence_waits": stats["sync"]["fence_waits"],
+        "barriers": stats["sync"]["barriers"],
+    }
+    for key, want in expected_sync.items():
+        if sync.get(key) != want:
+            raise ValueError("timing_breakdown sync %s mismatch" % key)
+    if sync.get("note") != (
+            "submit-to-wait elapsed includes submitted copies, barriers, "
+            "dispatches and fence wait; pure fence wait is separate"):
+        raise ValueError("timing_breakdown sync note mismatch")
+    if section.get("drain") != {"drain_ms": drain_ms}:
+        raise ValueError("timing_breakdown drain mismatch")
+    if section.get("stream_wall_ms") != stream_wall:
+        raise ValueError("timing_breakdown stream_wall_ms mismatch")
+    plus = section.get("stream_plus_drain_ms")
+    if type(plus) not in (int, float) or not _close(
+            plus, stream_wall + drain_ms):
+        raise ValueError("timing_breakdown stream_plus_drain_ms mismatch")
+    if section.get("guard_windows_ms") != {
+            "ready_after_ms": 6000, "drained_after_ms": 1450,
+            "total_ms": 7450, "measured_in_host": False,
+            "owner": "coordinator_external_measurement"}:
+        raise ValueError("guard_windows_ms mismatch")
+    if section.get("process_whole") != {
+            "full_process_ms": None, "measured_in_host": False,
+            "owner": "coordinator_external_measurement",
+            "includes_guard_windows": True}:
+        raise ValueError("process_whole mismatch")
+    if section.get("original_screening_5pct") != {
+            "policy": (
+                "per-pair full-process reduction >= 5% reported separately"),
+            "reported_separately": True, "measured_here": False,
+            "owner": "coordinator_qa"}:
+        raise ValueError("original_screening_5pct mismatch")
+    return {
+        "phase_a_wall_ms": phase_a,
+        "phase_b_wall_ms": phase_b,
+        "transfer_unpack": dict(transfer),
+        "sync": dict(sync),
+        "drain_ms": drain_ms,
+        "stream_wall_ms": stream_wall,
+        "guard_windows_ms": dict(section["guard_windows_ms"]),
+        "original_screening_5pct": dict(section["original_screening_5pct"]),
     }
 
 
@@ -1766,6 +2253,7 @@ _TOP_LEVEL_KEYS = {
     "memory_budget_extension_enabled", "heaps", "caps", "timeouts",
     "verification_surface", "vendor_id", "api_version", "queue_family_index",
     "memory_type_candidates", "model_vs_measured", "measurement_surface",
+    "repeat_verification", "timing_breakdown",
     "model_only", "measured",
 }
 
@@ -1787,6 +2275,15 @@ def validate_measured_stats(stats: dict, width=None, height=None,
     s = stats.get("strip_rows") if strip_rows is None else strip_rows
     plan = tile_plan(w, h, s, variant)
     w, h, s = plan["width"], plan["height"], plan["strip_rows"]
+    repeat_section = stats.get("repeat_verification")
+    if type(repeat_section) is not dict:
+        raise ValueError("repeat_verification missing")
+    repeat_count = repeat_section.get("repeat_count")
+    if (type(repeat_count) is not int or
+            not 1 <= repeat_count <= MAX_REPEATS):
+        raise ValueError("invalid repeat_count")
+    repeat_checks = _validate_repeat_verification(
+        repeat_section, plan, repeat_count)
     deterministic = {
         "result": "ok",
         "prototype": PROTOTYPE,
@@ -1821,10 +2318,10 @@ def validate_measured_stats(stats: dict, width=None, height=None,
         "negative_control": mode != "exact",
         "protected_entry": True,
         "bare_execution_entry": False,
-        "transfer": _expected_transfer(plan),
-        "unpack": _expected_unpack(plan),
-        "sync": _expected_sync(plan),
-        "batching": _expected_batching(plan),
+        "transfer": _expected_transfer(plan, repeat_count),
+        "unpack": _expected_unpack(plan, repeat_count),
+        "sync": _expected_sync(plan, repeat_count),
+        "batching": _expected_batching(plan, repeat_count),
         "buffer_reuse": _expected_buffer_reuse(plan),
         "correctness": _expected_correctness(),
         "fixed_vram_budget": True,
@@ -2029,9 +2526,9 @@ def validate_measured_stats(stats: dict, width=None, height=None,
                        "fence_wait_ms_total", positive=False)
     if fence_ms > elapsed:
         raise ValueError("fence_wait_ms_total exceeds elapsed_ms")
-    if timing.get("submit_count") != plan["submissions"]:
+    if timing.get("submit_count") != plan["submissions"] * repeat_count:
         raise ValueError("submit_count mismatch")
-    if timing.get("fence_wait_count") != plan["fence_waits"]:
+    if timing.get("fence_wait_count") != plan["fence_waits"] * repeat_count:
         raise ValueError("fence_wait_count mismatch")
     components = {}
     for key in TIMING_COMPONENTS:
@@ -2069,6 +2566,28 @@ def validate_measured_stats(stats: dict, width=None, height=None,
         raise ValueError("full_process_owner mismatch")
     if full_process.get("full_process_note") != FULL_PROCESS_NOTE:
         raise ValueError("full_process_note mismatch")
+    repeat_totals = repeat_checks["totals"]
+    if not _close(elapsed, repeat_totals["elapsed_ms"]):
+        raise ValueError("repeat elapsed totals mismatch")
+    if not _close(fence_ms, repeat_totals["fence_wait_ms"]):
+        raise ValueError("repeat fence wait totals mismatch")
+    if not _close(components["host_pack_ms_total"],
+                  repeat_totals["pack_ms"]):
+        raise ValueError("repeat pack totals mismatch")
+    if not _close(components["host_unpack_ms_total"],
+                  repeat_totals["unpack_ms"]):
+        raise ValueError("repeat unpack totals mismatch")
+    if stats["sync"]["submissions"] != sum(
+            rec["submissions"] for rec in repeat_section["repeats"]):
+        raise ValueError("repeat submissions totals mismatch")
+    if stats["sync"]["barriers"] != sum(
+            rec["barriers"] for rec in repeat_section["repeats"]):
+        raise ValueError("repeat barriers totals mismatch")
+    if stats["transfer"]["copies"] != sum(
+            rec["copies"] for rec in repeat_section["repeats"]):
+        raise ValueError("repeat copies totals mismatch")
+    breakdown = _validate_timing_breakdown(
+        stats.get("timing_breakdown"), plan, stats, repeat_checks)
     sections = {
         "transfer": dict(stats["transfer"]),
         "unpack": dict(stats["unpack"]),
@@ -2077,6 +2596,15 @@ def validate_measured_stats(stats: dict, width=None, height=None,
         "full_process": dict(full_process),
         "correctness": dict(stats["correctness"]),
         "candidate_policy": dict(CANDIDATE_POLICY),
+        "timing_breakdown": breakdown,
+        "repeat_verification": {
+            "repeat_count": repeat_checks["repeat_count"],
+            "repeat_identical": repeat_checks["repeat_identical"],
+            "repeat_mismatch_words_total": (
+                repeat_checks["repeat_mismatch_words_total"]),
+            "restore_ms_total": repeat_checks["restore_ms_total"],
+            "compare_ms_total": repeat_checks["compare_ms_total"],
+        },
         "separate_sections": True,
     }
     measured = {
@@ -2108,6 +2636,12 @@ def validate_measured_stats(stats: dict, width=None, height=None,
         "unmap_ms_total": components["unmap_ms_total"],
         "host_pack_ms_total": components["host_pack_ms_total"],
         "host_unpack_ms_total": components["host_unpack_ms_total"],
+        "phase_a_wall_ms_total": breakdown["phase_a_wall_ms"],
+        "phase_b_wall_ms_total": breakdown["phase_b_wall_ms"],
+        "repeat_count": repeat_checks["repeat_count"],
+        "repeat_identical": repeat_checks["repeat_identical"],
+        "repeat_mismatch_words_total": (
+            repeat_checks["repeat_mismatch_words_total"]),
     }
     return {
         "model": {
@@ -2492,7 +3026,7 @@ def interface_list() -> dict:
         "cli": (
             "iir24_vulkan <exact|reset-x|reset-y> --input <in.bin> "
             "--output <out.bin> [--spv-dir <dir>] --stats <stats.json> "
-            "[--variant auto|device|host]"),
+            "[--variant auto|device|host] [--repeat 1..8]"),
         "build": {
             "shader_compile": (
                 "glslangValidator -V --target-env vulkan1.1 -o "
@@ -2525,6 +3059,7 @@ def interface_list() -> dict:
         "cumulative_budget_scope": CUMULATIVE_BUDGET_SCOPE,
         "max_buffers": MAX_BUFFERS,
         "max_chunks": MAX_CHUNKS,
+        "max_repeats": MAX_REPEATS,
         "external_arrays_formula": "2P (device store) or 2P + checkpoints (host store)",
         "external_full_frame_is_process_peak": False,
         "write_final_output_serialization_bytes_formula": "P",
@@ -2553,7 +3088,8 @@ def interface_list() -> dict:
         },
         "report_sections": [
             "transfer", "unpack", "sync", "drain", "full_process",
-            "correctness", "candidate_policy",
+            "correctness", "candidate_policy", "timing_breakdown",
+            "repeat_verification",
         ],
         "report_sections_separate": True,
         "correctness_verification_surface": "none",
@@ -2566,6 +3102,10 @@ def interface_list() -> dict:
             "device checkpoints fit (auto prefers device when it fits the "
             "cumulative 4 MiB budget)"),
         "full_frame_v20_v24_comparison": True,
+        "same_process_fixed_workload_repeats": True,
+        "timing_breakdown_separate": True,
+        "guard_windows_ms": dict(GUARD_WINDOWS_MS),
+        "original_screening_5pct_reported_separately": True,
         "candidate_policy": dict(CANDIDATE_POLICY),
         "api": [
             "tile_plan(width, height, strip_rows, variant)",
@@ -2587,6 +3127,9 @@ def interface_list() -> dict:
             "single_variable_isolations(width, height, strip_rows)",
             "common_chunking_counterexample(width, height, strip_rows)",
             "compare_full_v20_v24(width, height, strip_rows)",
+            "timing_breakdown_model(plan)",
+            "repeat_verification_plan()",
+            "batch_plan()",
             "interface_list()",
         ],
         "coordinator_gate": "experiment_gate.py double-lock owns all dynamic runs",

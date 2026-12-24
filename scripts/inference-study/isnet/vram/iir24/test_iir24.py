@@ -227,8 +227,10 @@ def _expected_copy_breakdown(plan):
     }
 
 
-def _synthetic_stats(width=512, height=512, mode="exact", variant="auto"):
+def _synthetic_stats(width=512, height=512, mode="exact", variant="auto",
+                     repeat_count=1):
     plan = iir24.tile_plan(width, height, iir24.STRIP_ROWS, variant)
+    scale = repeat_count
     w, h = plan["width"], plan["height"]
     p = plan["n_bytes"]
     store_device = plan["checkpoint_store"] == "device"
@@ -252,13 +254,13 @@ def _synthetic_stats(width=512, height=512, mode="exact", variant="auto"):
             "active_local_after": total_local,
             "peak_local_after": total_local,
         })
-    elapsed = 10.0
-    fence_ms = 5.0
+    elapsed = 10.0 * scale
+    fence_ms = 5.0 * scale
     map_ms = 1.0
     unmap_ms = 1.0
-    pack_ms = 2.0
-    unpack_ms = 2.0
-    stream_wall = 20.0
+    pack_ms = 2.0 * scale
+    unpack_ms = 2.0 * scale
+    stream_wall = 15.0 * scale + 2.0
     drain_ms = 1.0
     timing = {
         "boundary": iir24.BOUNDARY,
@@ -269,8 +271,8 @@ def _synthetic_stats(width=512, height=512, mode="exact", variant="auto"):
         "stream_wall_scope": iir24.STREAM_WALL_SCOPE,
         "elapsed_ms": elapsed,
         "fence_wait_ms_total": fence_ms,
-        "submit_count": plan["submissions"],
-        "fence_wait_count": plan["fence_waits"],
+        "submit_count": plan["submissions"] * scale,
+        "fence_wait_count": plan["fence_waits"] * scale,
         "map_ms_total": map_ms,
         "unmap_ms_total": unmap_ms,
         "host_pack_ms_total": pack_ms,
@@ -340,34 +342,38 @@ def _synthetic_stats(width=512, height=512, mode="exact", variant="auto"):
         "protected_entry": True,
         "bare_execution_entry": False,
         "transfer": {
-            "upload_bytes": plan["upload_bytes"],
-            "readback_bytes": plan["readback_bytes"],
-            "total_transfer_bytes": plan["total_transfer_bytes"],
-            "copies": plan["copies"],
-            "copy_breakdown": _expected_copy_breakdown(plan),
-            "coeffs_copy_count": 1,
-            "tile_upload_bytes": plan["upload_bytes"] - 96,
-            "tile_readback_bytes": plan["readback_bytes"],
+            "upload_bytes": plan["upload_bytes"] * scale,
+            "readback_bytes": plan["readback_bytes"] * scale,
+            "total_transfer_bytes": plan["total_transfer_bytes"] * scale,
+            "copies": plan["copies"] * scale,
+            "copy_breakdown": {
+                k: v * scale
+                for k, v in _expected_copy_breakdown(plan).items()},
+            "coeffs_copy_count": scale,
+            "tile_upload_bytes": (plan["upload_bytes"] - 96) * scale,
+            "tile_readback_bytes": plan["readback_bytes"] * scale,
         },
         "unpack": {
             "map_calls": plan["map_calls"],
             "unmap_calls": plan["unmap_calls"],
             "host_map_calls": plan["map_calls"],
             "host_unmap_calls": plan["unmap_calls"],
-            "host_pack_calls": plan["host_pack_calls"],
-            "host_pack_bytes": plan["host_pack_bytes"],
-            "host_unpack_calls": plan["host_unpack_calls"],
-            "host_unpack_bytes": plan["host_unpack_bytes"],
+            "host_pack_calls": plan["host_pack_calls"] * scale,
+            "host_pack_bytes": plan["host_pack_bytes"] * scale,
+            "host_unpack_calls": plan["host_unpack_calls"] * scale,
+            "host_unpack_bytes": plan["host_unpack_bytes"] * scale,
             "host_pack_includes_first_coeff_load": True,
             "persistent_mapping": True,
             "staging_blocks": plan["staging_blocks"],
         },
         "sync": {
-            "commands": plan["commands"],
-            "submissions": plan["submissions"],
-            "fence_waits": plan["fence_waits"],
-            "barriers": plan["barriers"],
-            "barrier_breakdown": _expected_barrier_breakdown(plan),
+            "commands": plan["commands"] * scale,
+            "submissions": plan["submissions"] * scale,
+            "fence_waits": plan["fence_waits"] * scale,
+            "barriers": plan["barriers"] * scale,
+            "barrier_breakdown": {
+                k: v * scale
+                for k, v in _expected_barrier_breakdown(plan).items()},
             "chunk_count": plan["chunk_count"],
             "chunk_rows": plan["chunk_rows"],
             "submissions_formula": "2*chunk_count",
@@ -386,10 +392,10 @@ def _synthetic_stats(width=512, height=512, mode="exact", variant="auto"):
             "chunked_staging": True,
             "map_calls": plan["map_calls"],
             "unmap_calls": plan["unmap_calls"],
-            "host_pack_calls": plan["host_pack_calls"],
-            "host_pack_bytes": plan["host_pack_bytes"],
-            "host_unpack_calls": plan["host_unpack_calls"],
-            "host_unpack_bytes": plan["host_unpack_bytes"],
+            "host_pack_calls": plan["host_pack_calls"] * scale,
+            "host_pack_bytes": plan["host_pack_bytes"] * scale,
+            "host_unpack_calls": plan["host_unpack_calls"] * scale,
+            "host_unpack_bytes": plan["host_unpack_bytes"] * scale,
         },
         "buffer_reuse": {
             "band_acc_reused_across_chunks_and_phases": True,
@@ -479,6 +485,98 @@ def _synthetic_stats(width=512, height=512, mode="exact", variant="auto"):
         },
         "model_vs_measured": dict(iir24.MODEL_VS_MEASURED),
         "measurement_surface": iir24.MEASUREMENT_SURFACE,
+        "repeat_verification": {
+            "repeat_count": scale,
+            "same_process": True,
+            "fixed_workload": True,
+            "input_restored_each_repeat": scale > 1,
+            "coeffs_uploaded_each_repeat": True,
+            "repeat_identical": True,
+            "repeat_mismatch_words_total": 0,
+            "phase_a_b_include_transfer_and_wait": True,
+            "phase_a_b_scope_note": iir24.PHASE_AB_SCOPE_NOTE,
+            "restore_ms_total": 0.5 * scale if scale > 1 else 0.0,
+            "compare_ms_total": 0.1 * scale if scale > 1 else 0.0,
+            "restore_array_bytes": p if scale > 1 else 0,
+            "reference_array_bytes": p if scale > 1 else 0,
+            "verification_only_host_arrays_note": (
+                iir24.REPEAT_VERIFICATION_NOTE),
+            "repeats": [{
+                "index": index,
+                "phase_a_ms": 6.0,
+                "phase_b_ms": 8.0,
+                "repeat_wall_ms": 14.0,
+                "restore_ms": 0.5 if scale > 1 else 0.0,
+                "pack_ms": 2.0,
+                "unpack_ms": 2.0,
+                "elapsed_ms": 10.0,
+                "fence_wait_ms": 5.0,
+                "commands": plan["commands"],
+                "submissions": plan["submissions"],
+                "fence_waits": plan["fence_waits"],
+                "barriers": plan["barriers"],
+                "copies": plan["copies"],
+                "upload_bytes": plan["upload_bytes"],
+                "readback_bytes": plan["readback_bytes"],
+                "host_pack_calls": plan["host_pack_calls"],
+                "host_pack_bytes": plan["host_pack_bytes"],
+                "host_unpack_calls": plan["host_unpack_calls"],
+                "host_unpack_bytes": plan["host_unpack_bytes"],
+                "mismatch_words": 0,
+                "identical_to_first": True,
+            } for index in range(scale)],
+        },
+        "timing_breakdown": {
+            "phase_a_wall_ms": 6.0 * scale,
+            "phase_b_wall_ms": 8.0 * scale,
+            "phase_a_scope": iir24.PHASE_A_SCOPE,
+            "phase_b_scope": iir24.PHASE_B_SCOPE,
+            "transfer_unpack": {
+                "upload_bytes": plan["upload_bytes"] * scale,
+                "readback_bytes": plan["readback_bytes"] * scale,
+                "total_transfer_bytes": (
+                    plan["total_transfer_bytes"] * scale),
+                "copies": plan["copies"] * scale,
+                "map_ms_total": map_ms,
+                "unmap_ms_total": unmap_ms,
+                "pack_ms_total": pack_ms,
+                "unpack_ms_total": unpack_ms,
+                "note": (
+                    "copy payload bytes are measured; GPU copy time is inside "
+                    "elapsed_ms and is not separable from compute on this "
+                    "queue; host pack/unpack/map/unmap milliseconds are "
+                    "separate"),
+            },
+            "sync": {
+                "elapsed_ms": elapsed,
+                "fence_wait_ms_total": fence_ms,
+                "submissions": plan["submissions"] * scale,
+                "fence_waits": plan["fence_waits"] * scale,
+                "barriers": plan["barriers"] * scale,
+                "note": (
+                    "submit-to-wait elapsed includes submitted copies, "
+                    "barriers, dispatches and fence wait; pure fence wait is "
+                    "separate"),
+            },
+            "drain": {"drain_ms": drain_ms},
+            "stream_wall_ms": stream_wall,
+            "stream_plus_drain_ms": stream_wall + drain_ms,
+            "guard_windows_ms": {
+                "ready_after_ms": 6000, "drained_after_ms": 1450,
+                "total_ms": 7450, "measured_in_host": False,
+                "owner": "coordinator_external_measurement"},
+            "process_whole": {
+                "full_process_ms": None, "measured_in_host": False,
+                "owner": "coordinator_external_measurement",
+                "includes_guard_windows": True},
+            "original_screening_5pct": {
+                "policy": (
+                    "per-pair full-process reduction >= 5% reported "
+                    "separately"),
+                "reported_separately": True, "measured_here": False,
+                "owner": "coordinator_qa"},
+            "note": iir24.TIMING_BREAKDOWN_NOTE,
+        },
         "model_only": False,
         "measured": True,
     }
@@ -502,6 +600,7 @@ class InterfaceTests(unittest.TestCase):
             iface["requested_budget_limit_bytes"], 3932160)
         self.assertIn("--stats", iface["cli"])
         self.assertIn("--variant auto|device|host", iface["cli"])
+        self.assertIn("--repeat 1..8", iface["cli"])
         self.assertTrue(iface["stats_required"])
         self.assertFalse(iface["stats_optional"])
         self.assertTrue(iface["stats_nonempty"])
@@ -514,6 +613,13 @@ class InterfaceTests(unittest.TestCase):
             [341, 512, 1024, 2048, 1031])
         self.assertEqual(iface["balanced_repeat_sequence"],
                          list(iir24.BALANCED_REPEAT_SEQUENCE))
+        self.assertEqual(iface["max_repeats"], iir24.MAX_REPEATS)
+        self.assertTrue(iface["same_process_fixed_workload_repeats"])
+        self.assertTrue(iface["timing_breakdown_separate"])
+        self.assertTrue(
+            iface["original_screening_5pct_reported_separately"])
+        self.assertEqual(
+            iface["guard_windows_ms"], iir24.GUARD_WINDOWS_MS)
         self.assertFalse(iface["candidate_policy"]["measured_here"])
         self.assertTrue(iface["candidate_policy"]["noise_judged_separately"])
 
@@ -932,6 +1038,106 @@ class ValidatorTests(unittest.TestCase):
         self.assertEqual(
             host512["model"]["plan"]["requested_total_bytes"], 3870912)
 
+    def test_accepts_same_process_repeat_stats(self):
+        for w, h in ((37, 341), (512, 512), (1024, 1024),
+                     (2048, 2048), (1021, 1031)):
+            for repeat_count in (1, 2, 3):
+                with self.subTest(w=w, h=h, repeat_count=repeat_count):
+                    stats = _synthetic_stats(
+                        w, h, "exact", "auto", repeat_count)
+                    out = iir24.validate_measured_stats(stats, w, h, 85)
+                    self.assertEqual(
+                        out["measured"]["repeat_count"], repeat_count)
+                    self.assertTrue(out["measured"]["repeat_identical"])
+                    self.assertEqual(
+                        out["measured"]["repeat_mismatch_words_total"], 0)
+                    self.assertEqual(
+                        out["measured"]["commands"],
+                        out["model"]["plan"]["commands"] * repeat_count)
+                    self.assertEqual(
+                        out["measured"]["phase_a_wall_ms_total"],
+                        6.0 * repeat_count)
+                    self.assertEqual(
+                        out["measured"]["phase_b_wall_ms_total"],
+                        8.0 * repeat_count)
+                    self.assertEqual(
+                        out["sections"]["timing_breakdown"][
+                            "guard_windows_ms"]["total_ms"], 7450)
+                    self.assertTrue(
+                        out["sections"]["timing_breakdown"][
+                            "original_screening_5pct"]["reported_separately"])
+
+    def test_rejects_repeat_verification_mutations(self):
+        base = _synthetic_stats(512, 512, "exact", "auto", 3)
+
+        def mutate(fn):
+            s = copy.deepcopy(base)
+            fn(s)
+            return s
+
+        mutations = [
+            ("repeat count missing", lambda s: s.pop("repeat_verification")),
+            ("repeat count zero",
+             lambda s: s["repeat_verification"].update({"repeat_count": 0})),
+            ("repeat count over max",
+             lambda s: s["repeat_verification"].update({"repeat_count": 9})),
+            ("repeat identical false",
+             lambda s: s["repeat_verification"].update(
+                 {"repeat_identical": False})),
+            ("repeat mismatch words",
+             lambda s: s["repeat_verification"].update(
+                 {"repeat_mismatch_words_total": 1})),
+            ("repeat list short",
+             lambda s: s["repeat_verification"]["repeats"].pop()),
+            ("repeat entry mismatch",
+             lambda s: s["repeat_verification"]["repeats"][1].update(
+                 {"mismatch_words": 1})),
+            ("repeat entry count",
+             lambda s: s["repeat_verification"]["repeats"][1].update(
+                 {"submissions": 1})),
+            ("repeat entry identical",
+             lambda s: s["repeat_verification"]["repeats"][1].update(
+                 {"identical_to_first": False})),
+            ("repeat restore flag",
+             lambda s: s["repeat_verification"].update(
+                 {"input_restored_each_repeat": False})),
+            ("repeat note",
+             lambda s: s["repeat_verification"].update(
+                 {"verification_only_host_arrays_note": "bad"})),
+            ("repeat array bytes",
+             lambda s: s["repeat_verification"].update(
+                 {"restore_array_bytes": 0})),
+            ("timing breakdown missing",
+             lambda s: s.pop("timing_breakdown")),
+            ("timing breakdown effective",
+             lambda s: s["timing_breakdown"].update(
+                 {"phase_a_wall_ms": 1.0})),
+            ("timing breakdown recompute",
+             lambda s: s["timing_breakdown"].update(
+                 {"phase_b_wall_ms": 1.0})),
+            ("timing breakdown guard",
+             lambda s: s["timing_breakdown"]["guard_windows_ms"].update(
+                 {"total_ms": 0})),
+            ("timing breakdown screening",
+             lambda s: s["timing_breakdown"][
+                 "original_screening_5pct"].update(
+                     {"reported_separately": False})),
+            ("timing breakdown transfer",
+             lambda s: s["timing_breakdown"]["transfer_unpack"].update(
+                 {"upload_bytes": 0})),
+            ("timing breakdown sync",
+             lambda s: s["timing_breakdown"]["sync"].update(
+                 {"elapsed_ms": 1.0})),
+            ("timing breakdown drain",
+             lambda s: s["timing_breakdown"]["drain"].update(
+                 {"drain_ms": 0.0})),
+        ]
+        for name, fn in mutations:
+            with self.subTest(name=name):
+                with self.assertRaises(ValueError):
+                    iir24.validate_measured_stats(
+                        mutate(fn), 512, 512, 85)
+
     def test_rejects_separate_host_chunking_counterexample(self):
         # A stats payload claiming the old host-only 155-row plan at 512x512
         # must be rejected by validate_measured_stats (common max is 153).
@@ -1185,6 +1391,95 @@ class ValidatorTests(unittest.TestCase):
                 stats = mutate(fn)
                 with self.assertRaises(ValueError):
                     iir24.validate_measured_stats(stats, 512, 512, 85)
+
+
+class BatchPlanTests(unittest.TestCase):
+    def test_repeat_verification_plan(self):
+        plan = iir24.repeat_verification_plan()
+        self.assertEqual(plan["repeat_count"], 3)
+        self.assertTrue(plan["same_process"])
+        self.assertTrue(plan["fixed_workload"])
+        self.assertTrue(plan["order_balanced"])
+        self.assertTrue(plan["aa_pairs"])
+        self.assertEqual(
+            plan["timing_components"],
+            ["phase_a_wall_ms", "transfer_unpack", "sync",
+             "phase_b_wall_ms", "drain_ms", "guard_windows_ms",
+             "process_whole"])
+        self.assertTrue(
+            plan["original_screening_5pct"]["reported_separately"])
+        self.assertFalse(plan["original_screening_5pct"]["measured_here"])
+        for tier in plan["tiers"]:
+            arms = tier["arms"]
+            self.assertEqual(
+                [row["arm"] for row in tier["normal_balanced_order"]],
+                arms + list(reversed(arms)))
+            self.assertTrue(tier["order_balanced"])
+            self.assertTrue(
+                tier["original_screening_5pct_reported_separately"])
+            for pair in tier["aa_pairs"]:
+                self.assertEqual(pair["kind"],
+                                 "forward_reverse_same_arm")
+                self.assertIn(pair["arm"], tier["v24_arms"])
+        self.assertEqual(
+            [t["arms"] for t in plan["tiers"]],
+            [["18", "20", "host", "device"],
+             ["18", "20", "host", "device"],
+             ["18", "20", "host", "device"],
+             ["20", "host"],
+             ["18", "20", "host", "device"]])
+
+    def test_batch_plan_tiers(self):
+        plan = iir24.batch_plan()
+        tiers = plan["tiers"]
+        self.assertEqual(
+            [(t["width"], t["height"]) for t in tiers],
+            [(37, 341), (512, 512), (1024, 1024), (2048, 2048),
+             (1021, 1031)])
+        self.assertEqual(
+            [t["chunk_count"] for t in tiers], [1, 4, 23, 59, 22])
+        self.assertEqual(
+            [t["multi_chunk"] for t in tiers],
+            [False, True, True, True, True])
+        self.assertEqual(
+            [t["device_feasible"] for t in tiers],
+            [True, True, True, False, True])
+        self.assertEqual(
+            [t["v18_eligible"] for t in tiers],
+            [True, True, True, False, True])
+        self.assertEqual(
+            tiers[3]["checkpoint_store"], "host")
+        self.assertEqual(tiers[3]["chunk_rows"], 35)
+        self.assertEqual(tiers[2]["chunk_rows"], 45)
+        self.assertEqual(tiers[4]["chunk_rows"], 47)
+        for tier in tiers:
+            self.assertLessEqual(
+                tier["requested_total_bytes"],
+                iir24.REQUESTED_BUDGET_LIMIT_BYTES)
+            self.assertTrue(
+                tier["original_screening_5pct_reported_separately"])
+        self.assertEqual(
+            plan["cumulative_actual_allocation_cap_bytes"],
+            iir24.BUDGET_BYTES)
+        self.assertTrue(plan["fp32_verbatim"])
+        self.assertTrue(plan["seam_tail_disconnected_counterexample"])
+
+    def test_timing_breakdown_model(self):
+        plan = iir24.tile_plan(512, 512, 85, "auto")
+        breakdown = iir24.timing_breakdown_model(plan)
+        self.assertIsNone(breakdown["phase_a_wall_ms"])
+        self.assertIsNone(breakdown["phase_b_wall_ms"])
+        self.assertEqual(
+            breakdown["transfer_unpack"]["total_transfer_bytes"],
+            plan["total_transfer_bytes"])
+        self.assertEqual(
+            breakdown["sync"]["submissions"], plan["submissions"])
+        self.assertEqual(
+            breakdown["guard_windows_ms"]["total_ms"], 7450)
+        self.assertTrue(
+            breakdown["original_screening_5pct"]["reported_separately"])
+        self.assertTrue(breakdown["model_only"])
+        self.assertFalse(breakdown["measured"])
 
 
 class ReferenceTests(unittest.TestCase):

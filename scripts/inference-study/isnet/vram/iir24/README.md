@@ -96,13 +96,37 @@ with `LoadLibraryA`.  Call interface:
 
 ```
 iir24_vulkan <exact|reset-x|reset-y> --input <in.bin> --output <out.bin> \
-  [--spv-dir <dir>] --stats <stats.json> [--variant auto|device|host]
+  [--spv-dir <dir>] --stats <stats.json> [--variant auto|device|host] \
+  [--repeat 1..8]
 ```
 
 Protected protocol sequence: `DIR10_READY`, `G`, `DIR10_DRAINED`, `X`.
 Input format is `IIR10IN1`; output is raw FP32 little-endian.  `--stats` is
 required, non-empty and independent of `--output`.  `interface.json` lists
 the API, modes, variants, tiers and stats contract.
+
+`--repeat N` (1..8, default 1) is verification-only: it runs the same fixed
+workload N times in one process, restoring the input accumulator before each
+repeat and uploading the coefficients each repeat.  All repeat counters are
+checked against the plan per repeat; top-level counters are the N-repeat
+totals and `repeat_verification.repeats[]` carries per-repeat timings and
+counters.  Repeat 0 output is kept in a host reference array and each later
+repeat is compared word-for-word; `repeat_verification.repeat_identical`
+must be true and `repeat_mismatch_words_total` must be 0.  The restore and
+reference arrays are host verification arrays allocated only when N > 1 and
+reported separately from the cumulative 4 MiB device budget and
+`external_arrays_bytes`.
+
+`timing_breakdown` reports Phase A and Phase B host wall windows
+(`phase_a_wall_ms`, `phase_b_wall_ms`) that include host pack, upload
+copies, barriers, dispatches, fence wait, readback and host unpack; they
+are explicitly not pure compute times.  It also reports transfer/unpack
+(payload bytes, copies, map/unmap/pack/unpack ms), sync (submit-to-wait
+elapsed, pure fence wait, submissions/barriers), drain, the coordinator's
+fixed 6 s + 1.45 s guard windows and whole-process time (measured
+externally) separately.  V18/V20 have no recompute phase and no separate
+queue-idle drain; the original per-pair 5% full-process screening is
+reported separately and is not claimed by the host.
 
 ## Static plan table (requested bytes, model only)
 
@@ -230,3 +254,17 @@ not claim the candidate.
   unpack 4-5x, while transfer bytes improve 2.25x.
 - Heap occupancy is a post-drain snapshot, not a heap peak.  External arrays and
   sampled process peak are reported separately from the 4 MiB device budget.
+
+## DIR-25 verification additions (algorithm unchanged)
+
+`batch_plan()` and `repeat_verification_plan()` describe the new whole batch:
+37x341 (single-chunk qualification negative control), 512x512 (K=4),
+1024x1024 (K=23 true multi-chunk), 2048x2048 (V20 and V24 host checkpoint
+only; device checkpoints infeasible), and 1021x1031 (K=22).  Qualification
+(exact/reset-x/reset-y) is kept separate from balanced normal runs and from
+same-process fixed-workload repeats; the balanced order is arms followed by
+its reverse and includes forward/reverse A/A pairs per V24 arm.  The
+original per-pair 5% full-process screening is reported separately.
+`validate_measured_stats()` accepts repeat counts 1..8, enforces the
+cumulative actual allocation cap of 4,194,304 B, and checks the separated
+timing breakdown and repeat determinism fields.

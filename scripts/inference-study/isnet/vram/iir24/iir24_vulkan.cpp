@@ -59,6 +59,7 @@ constexpr uint64_t kDir24RequestedBudgetLimitBytes =
     kDir24BudgetBytes - kDir24BudgetSafetyMarginBytes;
 constexpr uint32_t kDir24MaxBuffers = 8u;
 constexpr uint32_t kDir24MaxChunks = 64u;
+constexpr uint32_t kDir24MaxRepeats = 8u;
 constexpr uint32_t kWorkgroupSize = 64u;
 constexpr uint32_t kPrimaryTileX = 12u;
 constexpr uint32_t kPrimaryTileY = 85u;
@@ -328,13 +329,14 @@ struct Args {
     std::string stats;
     std::string spv_dir;
     std::string variant = "auto";
+    uint32_t repeat = 1u;
 };
 
 void print_usage() {
     std::printf(
         "usage: iir24_vulkan <exact|reset-x|reset-y> --input <in.bin> "
         "--output <out.bin> [--spv-dir <dir>] --stats <stats.json> "
-        "[--variant auto|device|host]\n");
+        "[--variant auto|device|host] [--repeat 1..8]\n");
 }
 
 Args parse_args(int argc, char** argv) {
@@ -348,6 +350,7 @@ Args parse_args(int argc, char** argv) {
     args.reset_x = args.mode == "reset-x";
     args.reset_y = args.mode == "reset-y";
     bool have_input = false, have_output = false, have_stats = false;
+    bool have_repeat = false;
     for (int i = 2; i < argc; ++i) {
         std::string flag = argv[i];
         if (flag == "--help" || flag == "-h") {
@@ -378,6 +381,21 @@ Args parse_args(int argc, char** argv) {
                     "--variant must be auto, device or host");
             }
             args.variant = value;
+        } else if (flag == "--repeat") {
+            if (have_repeat) throw std::runtime_error("duplicate --repeat");
+            if (value.empty() ||
+                value.find_first_not_of("0123456789") != std::string::npos) {
+                throw std::runtime_error(
+                    "--repeat must be an integer in 1..8");
+            }
+            const unsigned long parsed = std::strtoul(value.c_str(),
+                                                      nullptr, 10);
+            if (parsed < 1UL || parsed > kDir24MaxRepeats) {
+                throw std::runtime_error(
+                    "--repeat must be an integer in 1..8");
+            }
+            args.repeat = static_cast<uint32_t>(parsed);
+            have_repeat = true;
         } else {
             throw std::runtime_error("unknown flag: " + flag);
         }
@@ -1022,6 +1040,30 @@ private:
         uint64_t usage = 0;
         uint64_t budget = 0;
     };
+    struct RepeatRecord {
+        uint32_t index = 0;
+        double phase_a_ms = 0.0;
+        double phase_b_ms = 0.0;
+        double repeat_wall_ms = 0.0;
+        double restore_ms = 0.0;
+        double pack_ms = 0.0;
+        double unpack_ms = 0.0;
+        double elapsed_ms = 0.0;
+        double fence_wait_ms = 0.0;
+        uint32_t commands = 0;
+        uint32_t submissions = 0;
+        uint32_t fence_waits = 0;
+        uint32_t barriers = 0;
+        uint32_t copies = 0;
+        uint64_t upload_bytes = 0;
+        uint64_t readback_bytes = 0;
+        uint64_t host_pack_calls = 0;
+        uint64_t host_pack_bytes = 0;
+        uint64_t host_unpack_calls = 0;
+        uint64_t host_unpack_bytes = 0;
+        uint32_t mismatch_words = 0;
+        bool identical_to_first = true;
+    };
     void load_api_and_device(const TilePlan& plan, const InputData& in);
     void create_command_resources();
     uint32_t find_memory_type(uint32_t bits, VkMemoryPropertyFlags flags) const;
@@ -1106,6 +1148,16 @@ private:
     uint64_t external_ckpt_bytes_ = 0;
     bool reset_x_ = false, reset_y_ = false;
     bool checkpoint_store_device_ = true;
+    uint32_t repeat_count_ = 1u;
+    double phase_a_ms_total_ = 0.0;
+    double phase_b_ms_total_ = 0.0;
+    double repeat_restore_ms_total_ = 0.0;
+    double repeat_compare_ms_total_ = 0.0;
+    uint64_t repeat_restore_array_bytes_ = 0;
+    uint64_t repeat_reference_array_bytes_ = 0;
+    bool repeat_identical_ = true;
+    uint64_t repeat_mismatch_words_ = 0;
+    std::vector<RepeatRecord> repeats_;
 };
 
 Prototype::~Prototype() {
@@ -1739,7 +1791,8 @@ void Prototype::write_stats(const Args& args, const InputData& in,
            "\"checkpoint_upload\": " << checkpoint_upload_count_ << "}, "
            "\"coeffs_copy_count\": " << coeffs_upload_count_ << ", "
            "\"tile_upload_bytes\": "
-        << (upload_bytes_ >= 96ULL ? upload_bytes_ - 96ULL : 0ULL) << ", "
+        << (upload_bytes_ >= 96ULL * repeat_count_
+                ? upload_bytes_ - 96ULL * repeat_count_ : 0ULL) << ", "
            "\"tile_readback_bytes\": " << readback_bytes_ << "},\n";
     out << "  \"unpack\": {"
            "\"map_calls\": " << map_count_ << ", "
@@ -1873,6 +1926,117 @@ void Prototype::write_stats(const Args& args, const InputData& in,
     out << "    \"stream_wall_ms\": " << stream_wall_ms_ << ",\n";
     out << "    \"timing_components_precision_ms\": 1e-06\n";
     out << "  },\n";
+    out << "  \"repeat_verification\": {"
+           "\"repeat_count\": " << repeat_count_ << ", "
+           "\"same_process\": true, "
+           "\"fixed_workload\": true, "
+           "\"input_restored_each_repeat\": "
+        << (repeat_count_ > 1u ? "true" : "false") << ", "
+           "\"coeffs_uploaded_each_repeat\": true, "
+           "\"repeat_identical\": "
+        << (repeat_identical_ ? "true" : "false") << ", "
+           "\"repeat_mismatch_words_total\": "
+        << repeat_mismatch_words_ << ", "
+           "\"phase_a_b_include_transfer_and_wait\": true, "
+           "\"phase_a_b_scope_note\": \"per-repeat phase_a_ms and "
+           "phase_b_ms are host steady_clock wall windows that include host "
+           "pack, upload copies, barriers, dispatches, fence wait, readback "
+           "and host unpack; they are not pure compute times\", "
+           "\"restore_ms_total\": " << repeat_restore_ms_total_ << ", "
+           "\"compare_ms_total\": " << repeat_compare_ms_total_ << ", "
+           "\"restore_array_bytes\": " << repeat_restore_array_bytes_ << ", "
+           "\"reference_array_bytes\": " << repeat_reference_array_bytes_
+        << ", "
+           "\"verification_only_host_arrays_note\": \"restore and reference "
+           "arrays are allocated only when repeat_count > 1 for same-process "
+           "fixed-workload determinism checks; they are host verification "
+           "arrays excluded from the cumulative device 4 MiB budget and from "
+           "external_arrays_bytes, and are reported here separately\", "
+           "\"repeats\": [";
+    for (size_t i = 0; i < repeats_.size(); ++i) {
+        const RepeatRecord& r = repeats_[i];
+        out << (i ? ", " : "")
+            << "{\"index\": " << r.index
+            << ", \"phase_a_ms\": " << r.phase_a_ms
+            << ", \"phase_b_ms\": " << r.phase_b_ms
+            << ", \"repeat_wall_ms\": " << r.repeat_wall_ms
+            << ", \"restore_ms\": " << r.restore_ms
+            << ", \"pack_ms\": " << r.pack_ms
+            << ", \"unpack_ms\": " << r.unpack_ms
+            << ", \"elapsed_ms\": " << r.elapsed_ms
+            << ", \"fence_wait_ms\": " << r.fence_wait_ms
+            << ", \"commands\": " << r.commands
+            << ", \"submissions\": " << r.submissions
+            << ", \"fence_waits\": " << r.fence_waits
+            << ", \"barriers\": " << r.barriers
+            << ", \"copies\": " << r.copies
+            << ", \"upload_bytes\": " << r.upload_bytes
+            << ", \"readback_bytes\": " << r.readback_bytes
+            << ", \"host_pack_calls\": " << r.host_pack_calls
+            << ", \"host_pack_bytes\": " << r.host_pack_bytes
+            << ", \"host_unpack_calls\": " << r.host_unpack_calls
+            << ", \"host_unpack_bytes\": " << r.host_unpack_bytes
+            << ", \"mismatch_words\": " << r.mismatch_words
+            << ", \"identical_to_first\": "
+            << (r.identical_to_first ? "true" : "false") << "}";
+    }
+    out << "]},\n";
+    out << "  \"timing_breakdown\": {"
+           "\"phase_a_wall_ms\": " << phase_a_ms_total_ << ", "
+           "\"phase_b_wall_ms\": " << phase_b_ms_total_ << ", "
+           "\"phase_a_scope\": \"sum over repeats of the Phase A top-down "
+           "forward/checkpoint pass host wall window; includes host pack, "
+           "upload copies, barriers, dispatches, fence wait and host unpack, "
+           "not a pure compute time\", "
+           "\"phase_b_scope\": \"sum over repeats of the Phase B bottom-up "
+           "horizontal recompute plus vertical forward recompute/backward/mix "
+           "pass host wall window; includes host pack, upload copies, "
+           "barriers, dispatches, fence wait, readback and host unpack, not a "
+           "pure compute time\", "
+           "\"transfer_unpack\": {"
+           "\"upload_bytes\": " << upload_bytes_ << ", "
+           "\"readback_bytes\": " << readback_bytes_ << ", "
+           "\"total_transfer_bytes\": "
+        << (upload_bytes_ + readback_bytes_) << ", "
+           "\"copies\": " << copy_count_ << ", "
+           "\"map_ms_total\": " << map_ms_total_ << ", "
+           "\"unmap_ms_total\": " << unmap_ms_total_ << ", "
+           "\"pack_ms_total\": " << host_pack_ms_total_ << ", "
+           "\"unpack_ms_total\": " << host_unpack_ms_total_ << ", "
+           "\"note\": \"copy payload bytes are measured; GPU copy time is "
+           "inside elapsed_ms and is not separable from compute on this "
+           "queue; host pack/unpack/map/unmap milliseconds are separate\"}, "
+           "\"sync\": {"
+           "\"elapsed_ms\": " << elapsed_ms_ << ", "
+           "\"fence_wait_ms_total\": " << fence_wait_ms_total_ << ", "
+           "\"submissions\": " << submission_count_ << ", "
+           "\"fence_waits\": " << fence_wait_count_ << ", "
+           "\"barriers\": " << barrier_count_ << ", "
+           "\"note\": \"submit-to-wait elapsed includes submitted copies, "
+           "barriers, dispatches and fence wait; pure fence wait is "
+           "separate\"}, "
+           "\"drain\": {\"drain_ms\": " << drain_ms_ << "}, "
+           "\"stream_wall_ms\": " << stream_wall_ms_ << ", "
+           "\"stream_plus_drain_ms\": "
+        << (stream_wall_ms_ + drain_ms_) << ", "
+           "\"guard_windows_ms\": {\"ready_after_ms\": 6000, "
+           "\"drained_after_ms\": 1450, \"total_ms\": 7450, "
+           "\"measured_in_host\": false, "
+           "\"owner\": \"coordinator_external_measurement\"}, "
+           "\"process_whole\": {\"full_process_ms\": null, "
+           "\"measured_in_host\": false, "
+           "\"owner\": \"coordinator_external_measurement\", "
+           "\"includes_guard_windows\": true}, "
+           "\"original_screening_5pct\": {\"policy\": \"per-pair full-process "
+           "reduction >= 5% reported separately\", "
+           "\"reported_separately\": true, \"measured_here\": false, "
+           "\"owner\": \"coordinator_qa\"}, "
+           "\"note\": \"Phase A/Phase B wall windows (including transfer and "
+           "wait), transfer/unpack, sync, drain, 6 s + 1.45 s guard windows "
+           "and whole-process time are reported separately and are not added "
+           "together; V18/V20 have no recompute phase and no separate "
+           "queue-idle drain; the original 5% full-process screening is "
+           "reported separately\"},\n";
     out << "  \"fixed_vram_budget\": true,\n";
     out << "  \"budget_bytes\": " << kDir24BudgetBytes << ",\n";
     out << "  \"budget_safety_margin_bytes\": "
@@ -2006,6 +2170,12 @@ void Prototype::write_stats(const Args& args, const InputData& in,
            "\"fence_wait_ms_total\": \"measured_pure_host_vkWaitForFences\", "
            "\"stream_wall_ms\": \"measured_host_stream_wall\", "
            "\"drain_ms\": \"measured_host_queue_idle_drain\", "
+           "\"phase_a_wall_ms\": \"measured_host_phase_a_wall_including_"
+           "transfer_and_wait\", "
+           "\"phase_b_wall_ms\": \"measured_host_phase_b_wall_including_"
+           "transfer_and_wait\", "
+           "\"repeat_verification\": "
+           "\"measured_host_same_process_repeat_identity\", "
            "\"external_arrays_bytes\": \"host_allocation_not_vram\", "
            "\"logical_traffic\": \"model_only_in_iir24_py\", "
            "\"cost_model\": \"model_only_in_iir24_py\", "
@@ -2013,9 +2183,11 @@ void Prototype::write_stats(const Args& args, const InputData& in,
     out << "  \"measurement_surface\": \"device allocations, copy payload "
            "bytes, sync counts, map/unmap and pack/unpack counts and actual "
            "ms, submit-to-wait elapsed, stream wall, pure fence-wait time and "
-           "queue-idle drain are host-measured; logical traffic and cost "
-           "estimates are model-only in iir24.py; correctness is verified "
-           "offline and kept separate\",\n";
+           "queue-idle drain, Phase A/Phase B wall (including transfer and "
+           "wait) and same-process fixed-workload repeat determinism are "
+           "host-measured; logical traffic "
+           "and cost estimates are model-only in iir24.py; correctness is "
+           "verified offline and kept separate\",\n";
     out << "  \"model_only\": false,\n";
     out << "  \"measured\": true\n";
     out << "}\n";
@@ -2062,6 +2234,16 @@ void Prototype::execute(const Args& args, InputData& in) {
     readback_bytes_ = 0u;
     total_transfer_bytes_ = 0u;
     gpu_wait_failed_ = false;
+    repeat_count_ = args.repeat;
+    phase_a_ms_total_ = 0.0;
+    phase_b_ms_total_ = 0.0;
+    repeat_restore_ms_total_ = 0.0;
+    repeat_compare_ms_total_ = 0.0;
+    repeat_restore_array_bytes_ = 0u;
+    repeat_reference_array_bytes_ = 0u;
+    repeat_identical_ = true;
+    repeat_mismatch_words_ = 0u;
+    repeats_.clear();
     const TilePlan plan = make_plan(in.width, in.height, in.strip_rows,
                                     args.variant);
     checkpoint_store_device_ = plan.checkpoint_store == "device";
@@ -2291,6 +2473,16 @@ void Prototype::execute(const Args& args, InputData& in) {
         ++unmap_count_;
         mapped = false;
     };
+    std::vector<float> initial_old_acc;
+    std::vector<float> reference_output;
+    if (repeat_count_ > 1u) {
+        initial_old_acc = in.old_acc;
+        repeat_restore_array_bytes_ =
+            static_cast<uint64_t>(initial_old_acc.size()) * sizeof(float);
+        reference_output.resize(in.old_acc.size());
+        repeat_reference_array_bytes_ =
+            static_cast<uint64_t>(reference_output.size()) * sizeof(float);
+    }
     std::fprintf(stdout, "DIR10_READY\n");
     std::fflush(stdout);
     wait_for_stdin_byte('G', "DIR10_READY");
@@ -2305,6 +2497,42 @@ void Prototype::execute(const Args& args, InputData& in) {
         upload_base = static_cast<uint8_t*>(upload_map);
         ckpt_base = static_cast<uint8_t*>(ckpt_map);
         coeffs_base = static_cast<uint8_t*>(coeffs_map);
+        const size_t n_floats = in.old_acc.size();
+        for (uint32_t rep = 0u; rep < repeat_count_; ++rep) {
+            if (stream_started && remaining_stream_ns() == 0u) {
+                throw std::runtime_error(
+                    "total chunk streaming exceeded 100 s host deadline");
+            }
+            double restore_ms = 0.0;
+            if (repeat_count_ > 1u) {
+                const auto restore_start = std::chrono::steady_clock::now();
+                if (rep > 0u) {
+                    std::copy(initial_old_acc.begin(), initial_old_acc.end(),
+                              in.old_acc.begin());
+                }
+                const auto restore_end = std::chrono::steady_clock::now();
+                restore_ms = std::chrono::duration<double, std::milli>(
+                    restore_end - restore_start).count();
+                repeat_restore_ms_total_ += restore_ms;
+            }
+            first_submit = true;
+            const double prev_pack_ms = host_pack_ms_total_;
+            const double prev_unpack_ms = host_unpack_ms_total_;
+            const double prev_elapsed_ms = elapsed_ms_;
+            const double prev_fence_ms = fence_wait_ms_total_;
+            const uint32_t prev_commands = command_count_;
+            const uint32_t prev_submissions = submission_count_;
+            const uint32_t prev_fence_waits = fence_wait_count_;
+            const uint32_t prev_barriers = barrier_count_;
+            const uint32_t prev_copies = copy_count_;
+            const uint64_t prev_upload = upload_bytes_;
+            const uint64_t prev_readback = readback_bytes_;
+            const uint64_t prev_pack_calls = host_pack_calls_;
+            const uint64_t prev_pack_bytes = host_pack_bytes_;
+            const uint64_t prev_unpack_calls = host_unpack_calls_;
+            const uint64_t prev_unpack_bytes = host_unpack_bytes_;
+            const auto repeat_start = std::chrono::steady_clock::now();
+            const auto phase_a_start = repeat_start;
         // Phase A: top-down chunks, horizontal fused + vertical checkpoint.
         for (const PlanChunk& chunk : plan.chunks) {
             if (stream_started && remaining_stream_ns() == 0u) {
@@ -2411,6 +2639,8 @@ void Prototype::execute(const Args& args, InputData& in) {
                         unpack_end - unpack_start).count();
             }
         }
+            const auto phase_a_end = std::chrono::steady_clock::now();
+            const auto phase_b_start = phase_a_end;
         // Phase B: bottom-up chunks, horizontal recompute + vertical fused
         // forward/backward/mix + final readback.
         for (size_t ci = plan.chunks.size(); ci > 0u; --ci) {
@@ -2526,6 +2756,70 @@ void Prototype::execute(const Args& args, InputData& in) {
                 }
             }
         }
+            const auto phase_b_end = std::chrono::steady_clock::now();
+            const auto repeat_end = phase_b_end;
+            RepeatRecord rec;
+            rec.index = rep;
+            rec.phase_a_ms = std::chrono::duration<double, std::milli>(
+                phase_a_end - phase_a_start).count();
+            rec.phase_b_ms = std::chrono::duration<double, std::milli>(
+                phase_b_end - phase_b_start).count();
+            rec.repeat_wall_ms = std::chrono::duration<double, std::milli>(
+                repeat_end - repeat_start).count();
+            rec.restore_ms = restore_ms;
+            rec.pack_ms = host_pack_ms_total_ - prev_pack_ms;
+            rec.unpack_ms = host_unpack_ms_total_ - prev_unpack_ms;
+            rec.elapsed_ms = elapsed_ms_ - prev_elapsed_ms;
+            rec.fence_wait_ms = fence_wait_ms_total_ - prev_fence_ms;
+            rec.commands = command_count_ - prev_commands;
+            rec.submissions = submission_count_ - prev_submissions;
+            rec.fence_waits = fence_wait_count_ - prev_fence_waits;
+            rec.barriers = barrier_count_ - prev_barriers;
+            rec.copies = copy_count_ - prev_copies;
+            rec.upload_bytes = upload_bytes_ - prev_upload;
+            rec.readback_bytes = readback_bytes_ - prev_readback;
+            rec.host_pack_calls = host_pack_calls_ - prev_pack_calls;
+            rec.host_pack_bytes = host_pack_bytes_ - prev_pack_bytes;
+            rec.host_unpack_calls = host_unpack_calls_ - prev_unpack_calls;
+            rec.host_unpack_bytes = host_unpack_bytes_ - prev_unpack_bytes;
+            if (repeat_count_ > 1u) {
+                const auto compare_start = std::chrono::steady_clock::now();
+                if (rep == 0u) {
+                    std::copy(in.old_acc.begin(), in.old_acc.end(),
+                              reference_output.begin());
+                } else {
+                    uint32_t mismatch = 0u;
+                    const float* reference = reference_output.data();
+                    const float* actual = in.old_acc.data();
+                    for (size_t i = 0; i < n_floats; ++i) {
+                        uint32_t ua = 0u, ub = 0u;
+                        std::memcpy(&ua, reference + i, sizeof(ua));
+                        std::memcpy(&ub, actual + i, sizeof(ub));
+                        if (ua != ub) ++mismatch;
+                    }
+                    rec.mismatch_words = mismatch;
+                    rec.identical_to_first = (mismatch == 0u);
+                    if (!rec.identical_to_first) repeat_identical_ = false;
+                    repeat_mismatch_words_ += mismatch;
+                }
+                const auto compare_end = std::chrono::steady_clock::now();
+                repeat_compare_ms_total_ +=
+                    std::chrono::duration<double, std::milli>(
+                        compare_end - compare_start).count();
+            }
+            phase_a_ms_total_ += rec.phase_a_ms;
+            phase_b_ms_total_ += rec.phase_b_ms;
+            repeats_.push_back(rec);
+            if (stream_started) {
+                const auto now = std::chrono::steady_clock::now();
+                const auto deadline = stream_start +
+                    std::chrono::nanoseconds(kDir24TotalStreamTimeoutNs);
+                if (now > deadline) {
+                    throw std::runtime_error(
+                        "total chunk streaming exceeded 100 s host deadline");
+                }
+            }
+        }
         unmap_stage(buf_staging_upload_, upload_mapped);
         if (!checkpoint_store_device_) {
             unmap_stage(buf_staging_ckpt_, ckpt_mapped);
@@ -2553,31 +2847,43 @@ void Prototype::execute(const Args& args, InputData& in) {
     const auto drain_end = std::chrono::steady_clock::now();
     drain_ms_ = std::chrono::duration<double, std::milli>(
         drain_end - drain_start).count();
-    if (command_count_ != plan.commands ||
-        submission_count_ != plan.submissions ||
-        fence_wait_count_ != plan.fence_waits ||
-        barrier_count_ != plan.barriers ||
-        upload_barrier_count_ != plan.upload_barriers ||
-        compute_global_barrier_count_ != plan.compute_global_barriers ||
+    const uint64_t repeat_scale = repeat_count_;
+    if (repeats_.size() != repeat_count_ ||
+        command_count_ != plan.commands * repeat_scale ||
+        submission_count_ != plan.submissions * repeat_scale ||
+        fence_wait_count_ != plan.fence_waits * repeat_scale ||
+        barrier_count_ != plan.barriers * repeat_scale ||
+        upload_barrier_count_ != plan.upload_barriers * repeat_scale ||
+        compute_global_barrier_count_ !=
+            plan.compute_global_barriers * repeat_scale ||
         compute_to_transfer_barrier_count_ !=
-            plan.compute_to_transfer_barriers ||
-        transfer_to_host_barrier_count_ != plan.transfer_to_host_barriers ||
-        copy_count_ != plan.copies ||
-        coeffs_upload_count_ != plan.coeffs_copy_count ||
-        phase_a_frame_upload_count_ != plan.phase_a_frame_upload ||
-        phase_b_frame_old_upload_count_ != plan.phase_b_frame_old_upload ||
-        phase_b_readback_count_ != plan.phase_b_readback ||
-        checkpoint_readback_count_ != plan.checkpoint_readback ||
-        checkpoint_upload_count_ != plan.checkpoint_upload ||
+            plan.compute_to_transfer_barriers * repeat_scale ||
+        transfer_to_host_barrier_count_ !=
+            plan.transfer_to_host_barriers * repeat_scale ||
+        copy_count_ != plan.copies * repeat_scale ||
+        coeffs_upload_count_ != plan.coeffs_copy_count * repeat_scale ||
+        phase_a_frame_upload_count_ !=
+            plan.phase_a_frame_upload * repeat_scale ||
+        phase_b_frame_old_upload_count_ !=
+            plan.phase_b_frame_old_upload * repeat_scale ||
+        phase_b_readback_count_ != plan.phase_b_readback * repeat_scale ||
+        checkpoint_readback_count_ !=
+            plan.checkpoint_readback * repeat_scale ||
+        checkpoint_upload_count_ != plan.checkpoint_upload * repeat_scale ||
         map_count_ != plan.map_calls || unmap_count_ != plan.unmap_calls ||
-        host_pack_calls_ != plan.host_pack_calls ||
-        host_pack_bytes_ != plan.host_pack_bytes ||
-        host_unpack_calls_ != plan.host_unpack_calls ||
-        host_unpack_bytes_ != plan.host_unpack_bytes ||
-        upload_bytes_ != plan.upload_bytes ||
-        readback_bytes_ != plan.readback_bytes) {
+        host_pack_calls_ != plan.host_pack_calls * repeat_scale ||
+        host_pack_bytes_ != plan.host_pack_bytes * repeat_scale ||
+        host_unpack_calls_ != plan.host_unpack_calls * repeat_scale ||
+        host_unpack_bytes_ != plan.host_unpack_bytes * repeat_scale ||
+        upload_bytes_ != plan.upload_bytes * repeat_scale ||
+        readback_bytes_ != plan.readback_bytes * repeat_scale) {
         throw std::runtime_error(
             "recorded DIR-24 accounting mismatch against plan");
+    }
+    if (phase_a_ms_total_ + phase_b_ms_total_ >
+        stream_wall_ms_ + 1e-6) {
+        throw std::runtime_error(
+            "DIR-24 phase timing exceeds stream wall");
     }
     total_transfer_bytes_ = upload_bytes_ + readback_bytes_;
     if (allocations_.size() != plan.entries.size() ||
