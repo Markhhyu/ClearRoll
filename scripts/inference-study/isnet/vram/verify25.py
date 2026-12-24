@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""DIR-25 verification helpers for the V24 new whole batch (rework 05..11).
+"""DIR-26 verification helpers for the V24 new whole batch.
 
 Pure Python, synthetic/static only: this module never starts a process,
 compiles anything, loads a Vulkan device, writes files or uses the network.
 It validates anonymous batch records produced by the coordinator gate:
-- complete pre-start 4 regular + 40 interchecks + 4 sensors + DIR-25 dual
+- complete pre-start 4 regular + 40 interchecks + 4 sensors + DIR-26 dual
   final instantaneous readings/timestamps, 256 MiB spread and low check;
 - pre-screen replay (busy prefix allowed, full-busy and out-of-order
   rejected) and child first/gap/tail samples, pre-first missing instances and
@@ -22,6 +22,7 @@ It validates anonymous batch records produced by the coordinator gate:
 from __future__ import annotations
 
 import importlib.util
+import hashlib
 import json
 import math
 import os
@@ -111,6 +112,14 @@ DRIFT_WARN_FRACTION = 0.05
 START_TO_WAIT_SCOPE = (
     "start_to_wait_ms is process start to the DIR10_DRAINED read "
     "(DRAINED timestamp, not X send or process exit)")
+REFERENCE_FAMILY = {
+    "18": "fixed", "20": "dynamic", "host": "dynamic", "device": "dynamic",
+}
+REFERENCE_BINDING_KEYS = {
+    "arm", "mode", "width", "height", "family", "reference_file",
+    "reference_sha256", "expected_file", "expected_sha256", "words",
+    "tile_x", "tile_y", "chunk_rows", "lock_manifest",
+}
 
 
 def check(condition, message):
@@ -123,6 +132,141 @@ def new_instant(instant_trace, before_count):
     if type(instant_trace) is list and len(instant_trace) > before_count:
         return instant_trace[-1]
     return None
+
+
+def _sha256_hex(value, name):
+    check(type(value) is str and len(value) == 64 and
+          all(ch in "0123456789abcdef" for ch in value),
+          "invalid sha256: " + name)
+    return value
+
+
+def reference_binding(width, height, arm, mode, reference_bytes,
+                      expected_bytes, lock_files, tile_x, tile_y,
+                      chunk_rows, trusted_files=None):
+    """Bind one FP32 proof to the locked independent CPU reference bytes."""
+    check((width, height) in TIERS and mode in MODES, "reference geometry")
+    check(arm in REFERENCE_FAMILY, "reference arm")
+    check(type(reference_bytes) is bytes and type(expected_bytes) is bytes,
+          "reference bytes")
+    n = 12 * width * height
+    check(len(reference_bytes) == n and len(expected_bytes) == n,
+          "reference size")
+    check(type(lock_files) is dict, "reference lock manifest")
+    family = REFERENCE_FAMILY[arm]
+    reference_file = "%d/%s/%s.bin" % (width, family, mode)
+    expected_file = "%d/expected.bin" % width
+    reference_sha256 = hashlib.sha256(reference_bytes).hexdigest()
+    expected_sha256 = hashlib.sha256(expected_bytes).hexdigest()
+    check(reference_file in lock_files and expected_file in lock_files,
+          "reference missing from lock manifest")
+    _sha256_hex(lock_files[reference_file], "lock reference")
+    _sha256_hex(lock_files[expected_file], "lock expected")
+    check(reference_sha256 == lock_files[reference_file],
+          "reference bytes do not match lock manifest")
+    check(expected_sha256 == lock_files[expected_file],
+          "expected bytes do not match lock manifest")
+    if trusted_files is not None:
+        check(type(trusted_files) is dict, "trusted CPU files")
+        check(reference_file in trusted_files and
+              expected_file in trusted_files,
+              "trusted CPU reference missing")
+        check(_sha256_hex(trusted_files[reference_file], "trusted reference")
+              == reference_sha256 and
+              _sha256_hex(trusted_files[expected_file], "trusted expected")
+              == expected_sha256,
+              "reference bytes do not match trusted CPU binding")
+    if mode == "exact":
+        check(reference_bytes == expected_bytes,
+              "exact reference must equal expected baseline")
+    else:
+        check(reference_bytes != expected_bytes,
+              "reset reference must differ from exact baseline")
+    if arm in ("host", "device"):
+        plan = iir24.tile_plan(width, height, 85, arm)
+        check(chunk_rows == plan["chunk_rows"],
+              "V24 reference chunk_rows mismatch")
+    else:
+        check(chunk_rows is None, "baseline reference chunk_rows must be null")
+    check(type(tile_x) is int and type(tile_y) is int and
+          tile_x > 0 and tile_y > 0, "reference tile")
+    return {
+        "arm": arm, "mode": mode, "width": width, "height": height,
+        "family": family,
+        "reference_file": reference_file,
+        "reference_sha256": reference_sha256,
+        "expected_file": expected_file,
+        "expected_sha256": expected_sha256,
+        "words": 3 * width * height,
+        "tile_x": tile_x, "tile_y": tile_y, "chunk_rows": chunk_rows,
+        "lock_manifest": {
+            reference_file: lock_files[reference_file],
+            expected_file: lock_files[expected_file],
+        },
+    }
+
+
+def validate_reference_binding(binding, width, height, arm, mode, tile_x,
+                               tile_y, chunk_rows, proof,
+                               trusted_files=None):
+    check(type(binding) is dict, "missing reference binding")
+    _keys(binding, REFERENCE_BINDING_KEYS, "reference binding")
+    check(binding["arm"] == arm and binding["mode"] == mode and
+          binding["width"] == width and binding["height"] == height,
+          "reference binding geometry/arm/mode")
+    family = REFERENCE_FAMILY[arm]
+    check(binding["family"] == family, "reference family mismatch")
+    reference_file = "%d/%s/%s.bin" % (width, family, mode)
+    expected_file = "%d/expected.bin" % width
+    check(binding["reference_file"] == reference_file and
+          binding["expected_file"] == expected_file,
+          "reference path mismatch")
+    ref_sha = _sha256_hex(binding["reference_sha256"], "reference_sha256")
+    exp_sha = _sha256_hex(binding["expected_sha256"], "expected_sha256")
+    manifest = _keys(binding["lock_manifest"],
+                     {reference_file, expected_file},
+                     "reference lock manifest")
+    check(manifest[reference_file] == ref_sha and
+          manifest[expected_file] == exp_sha,
+          "reference binding lock manifest mismatch")
+    if trusted_files is not None:
+        check(type(trusted_files) is dict, "trusted CPU files")
+        check(reference_file in trusted_files and
+              expected_file in trusted_files,
+              "trusted CPU reference missing")
+        check(_sha256_hex(trusted_files[reference_file],
+                          "trusted reference") == ref_sha and
+              _sha256_hex(trusted_files[expected_file],
+                          "trusted expected") == exp_sha,
+              "reference binding does not match trusted CPU binding")
+    if mode == "exact":
+        check(ref_sha == exp_sha,
+              "exact reference digest differs from expected baseline")
+    else:
+        check(ref_sha != exp_sha,
+              "reset reference digest equals exact baseline")
+    check(binding["words"] == 3 * width * height == proof["words"],
+          "reference binding words mismatch")
+    check(binding["tile_x"] == tile_x and binding["tile_y"] == tile_y,
+          "reference binding tile mismatch")
+    if arm in ("host", "device"):
+        plan = iir24.tile_plan(width, height, 85, arm)
+        check(chunk_rows == plan["chunk_rows"] == binding["chunk_rows"],
+              "reference binding chunk_rows mismatch")
+    else:
+        check(chunk_rows is None and binding["chunk_rows"] is None,
+              "baseline reference binding chunk_rows must be null")
+    return {
+        "family": family,
+        "reference_file": reference_file,
+        "reference_sha256": ref_sha,
+        "expected_file": expected_file,
+        "expected_sha256": exp_sha,
+        "words": binding["words"],
+        "tile": [tile_x, tile_y],
+        "chunk_rows": chunk_rows,
+        "locked": True,
+    }
 
 
 def _is_number(value):
@@ -179,7 +323,7 @@ def validate_locked_prestart(locked, final_instantaneous, low,
                              floor=FLOOR_PROCESS, jitter=JITTER_LOCKED):
     """Validate the complete pre-launch record.
 
-    `final_instantaneous` retains both DIR-25 readings and timestamps:
+`final_instantaneous` retains both DIR-26 readings and timestamps:
     {"smi", "nvml", "smiNs", "nvmlNs"}.  All regular, all 40 interim and the
     min(smi, nvml) instantaneous values stay within the 256 MiB spread; the
     instant must be at or after the 4th regular point; sensors require
@@ -460,9 +604,12 @@ def validate_child_sample(row, launch_checks, sample, floor=FLOOR_PROCESS):
         "windows", "wallMs", "postExit", "ready_wait_ms",
         "drained_wait_ms", "guard_windows_ms", "process_ms", "warnings",
         "g_start_ms", "start_to_wait_ms", "start_to_wait_scope",
+        "sampler_stop_ms", "handoff_verify_ms",
         "x_send_ms", "proc_wait_return_ms", "summary_clock_ms",
+        "sample_times_ms", "window_cutoff_ms", "ownerFailure",
     }
     check(required_row <= set(row), "missing process row fields")
+    check(row["ownerFailure"] is None, "owner failure on passed child")
     check(_is_number(row["first"]), "missing-first-sample")
     first = _number(row["first"], "first", positive=True)
     if first > 1000:
@@ -592,6 +739,10 @@ def validate_child_sample(row, launch_checks, sample, floor=FLOOR_PROCESS):
                          positive=True)
     check(row["start_to_wait_scope"] == START_TO_WAIT_SCOPE,
           "start_to_wait_ms scope label")
+    sampler_stop = _number(row["sampler_stop_ms"], "sampler_stop_ms",
+                           positive=True)
+    handoff_verify = _number(row["handoff_verify_ms"],
+                             "handoff_verify_ms", positive=True)
     x_send = _number(row["x_send_ms"], "x_send_ms", positive=True)
     wait_return = _number(row["proc_wait_return_ms"],
                           "proc_wait_return_ms", positive=True,
@@ -599,16 +750,61 @@ def validate_child_sample(row, launch_checks, sample, floor=FLOOR_PROCESS):
     summary_clock = _number(row["summary_clock_ms"], "summary_clock_ms",
                             positive=True, maximum=100001)
     check(start_wait > g_start, "start_to_wait clock order")
-    check(abs((start_wait - g_start) - wall) <= 0.01,
+    check(abs((start_wait - g_start) - wall) <= 1e-6,
           "G-to-DRAINED wall clock mismatch")
-    check(start_wait >= ready + wall - 0.001,
+    check(start_wait >= ready + wall,
           "start-to-wait before ready+wall")
-    check(x_send >= start_wait + drained - 0.001,
-          "X send before drained wait")
-    check(wait_return >= x_send - 0.001,
+    check(sampler_stop >= start_wait + drained,
+          "sampler stop before DRAINED wait")
+    check(handoff_verify >= sampler_stop,
+          "ownership handoff verify before sampler stop")
+    check(x_send >= handoff_verify,
+          "X send before ownership handoff verify")
+    check(wait_return >= x_send,
           "proc.wait return before X send")
-    check(summary_clock >= wait_return - 0.001,
+    check(summary_clock >= wait_return,
           "summary clock before proc.wait return")
+    times = row["sample_times_ms"]
+    check(type(times) is list and len(times) == samples,
+          "per-point relative sample times")
+    previous = None
+    for when in times:
+        _number(when, "sample relative time", 0)
+        if previous is not None:
+            check(when > previous, "sample relative time order")
+        previous = when
+    check(abs(times[0] - first) <= 1e-9,
+          "first relative time mismatch")
+    recomputed_gap = max(
+        b - a for a, b in zip(times, times[1:]))
+    check(abs(recomputed_gap - gap) <= 1e-6,
+          "gapMs not recomputable from sample times")
+    if recomputed_gap > 1000:
+        raise ValueError("missing-measurement: gapMs late")
+    check(abs(tail - (wait_return - times[-1])) <= 1e-6,
+          "tailMs must use the proc.wait return point")
+    if tail > 1000:
+        raise ValueError("late-tail-sample")
+    cutoffs = row["window_cutoff_ms"]
+    check(type(cutoffs) is list and len(cutoffs) == 2,
+          "window cutoffs")
+    _number(cutoffs[0], "ready window cutoff", 0)
+    _number(cutoffs[1], "drained window cutoff", 0)
+    check(cutoffs[1] > cutoffs[0], "window cutoff order")
+    check(ready <= cutoffs[0] <= g_start,
+          "ready window cutoff outside ready/g_start")
+    check(start_wait + drained <= cutoffs[1] <= sampler_stop,
+          "drained window cutoff outside drained/sampler stop")
+    check(times[-1] <= sampler_stop,
+          "last sample after sampler stop")
+    for i, cutoff in enumerate(cutoffs):
+        win = [t for t in times if cutoff - 1000 <= t <= cutoff]
+        span = win[-1] - win[0] if len(win) >= 2 else 0.0
+        check(len(win) >= 5 and 550 <= span <= 1000,
+              "window recomputation")
+        check(windows[i][0] == len(win) and
+              abs(windows[i][1] - span) <= 1e-6,
+              "window record mismatch")
     check(abs(process_ms - 1000.0 * elapsed) <= 0.01,
           "process whole mismatch")
     check(abs(process_ms - round(process_ms)) <= 1e-6,
@@ -644,6 +840,7 @@ def validate_child_sample(row, launch_checks, sample, floor=FLOOR_PROCESS):
         },
         "samples": samples,
         "ticks": ticks,
+        "ownerFailure": row["ownerFailure"],
         "owner_checks": owner,
         "preflight_free": preflight,
         "final_instantaneous": dict(
@@ -660,6 +857,8 @@ def validate_child_sample(row, launch_checks, sample, floor=FLOOR_PROCESS):
         "g_start_ms": float(g_start),
         "start_to_wait_ms": float(start_wait),
         "start_to_wait_scope": row["start_to_wait_scope"],
+        "sampler_stop_ms": float(sampler_stop),
+        "handoff_verify_ms": float(handoff_verify),
         "x_send_ms": float(x_send),
         "proc_wait_return_ms": float(wait_return),
         "summary_clock_ms": float(summary_clock),
@@ -1171,15 +1370,22 @@ def validate_v24_stats(stats, width, height, arm, mode,
 
 def expected_difference(index, arm, mode):
     check(mode in MODES, "mode")
-    if index == 0:
-        return {"exact": 0, "reset-x": 37851, "reset-y": 31533}[mode]
-    if index == 1:
-        if arm == "18":
-            table = {"exact": 0, "reset-x": 786432, "reset-y": 689312}
-        else:
-            table = {"exact": 0, "reset-x": 614387, "reset-y": 613140}
-        return table[mode]
-    return None
+    fixed = arm == "18"
+    counts = {
+        (0, True): (37851, 31533),
+        (0, False): (37851, 31533),
+        (1, True): (786432, 689312),
+        (1, False): (614387, 613140),
+        (2, True): (3145723, 2819514),
+        (2, False): (3113387, 3111926),
+        (3, False): (12582401, 12582080),
+        (4, True): (3157951, 2833057),
+        (4, False): (3131228, 3129613),
+    }
+    if (index, fixed) not in counts:
+        raise ValueError("tier/arm has no independent CPU reference count")
+    reset_x, reset_y = counts[(index, fixed)]
+    return {"exact": 0, "reset-x": reset_x, "reset-y": reset_y}[mode]
 
 
 def extended_proof(expected, actual, baseline, width, height, mode, tile_x,
@@ -1555,11 +1761,11 @@ def _repeat_count(arm, phase=None):
     return 1
 
 
-def validate_entry(entry, plan, row_schedule):
+def validate_entry(entry, plan, row_schedule, trusted_files=None):
     check(type(entry) is dict, "missing entry")
     for key in ("arm", "mode", "phase", "order", "direction",
                 "repeat_count", "launch_checks", "instant", "row", "sample",
-                "stats", "proof", "postExit"):
+                "stats", "proof", "reference_binding", "postExit"):
         check(key in entry, "missing entry field: %s" % key)
     check(entry["arm"] == row_schedule["arm"] and
           entry["mode"] == row_schedule["mode"] and
@@ -1593,7 +1799,7 @@ def validate_entry(entry, plan, row_schedule):
             stats, width, height, entry["arm"], entry["mode"],
             entry["repeat_count"])
         check(stats["timing"]["stream_wall_ms"] +
-              stats["drain"]["drain_ms"] <= row["wallMs"] + 0.001,
+              stats["drain"]["drain_ms"] <= row["wallMs"],
               "V24 stream+drain exceeds G-to-DRAINED")
         chunk_rows = stat_info["chunk_rows"]
     else:
@@ -1604,6 +1810,10 @@ def validate_entry(entry, plan, row_schedule):
         entry["proof"], width, height, entry["mode"], stats["tile_x"],
         stats["tile_y"], chunk_rows,
         expected_difference(plan["index"], entry["arm"], entry["mode"]))
+    binding = validate_reference_binding(
+        entry["reference_binding"], width, height, entry["arm"],
+        entry["mode"], stats["tile_x"], stats["tile_y"], chunk_rows, proof,
+        trusted_files=trusted_files)
     timing = timing_components(entry, stats, entry["arm"])
     return {
         "arm": entry["arm"],
@@ -1615,6 +1825,7 @@ def validate_entry(entry, plan, row_schedule):
         "child": child,
         "stats": stat_info,
         "proof": proof,
+        "reference_binding": binding,
         "timing": timing,
         "warnings": child["warnings_count"],
     }
@@ -1743,11 +1954,16 @@ def _validate_failure_partial(partial):
     _keys(partial, {
         "stage", "pre_first_missing", "post_first_missing", "first",
         "gapMs", "tailMs", "ready_wait_ms", "drained_wait_ms", "wallMs",
-        "process_ms", "g_start_ms", "start_to_wait_ms", "x_send_ms",
-        "proc_wait_return_ms", "summary_clock_ms"},
+        "process_ms", "g_start_ms", "start_to_wait_ms", "sampler_stop_ms",
+        "handoff_verify_ms", "x_send_ms", "proc_wait_return_ms",
+        "summary_clock_ms", "ownerFailure"},
         "failure partial")
     check(type(partial["stage"]) is str and partial["stage"] != "",
           "failure partial stage")
+    check(partial["ownerFailure"] is None or
+          (type(partial["ownerFailure"]) is str and
+           partial["ownerFailure"] != ""),
+          "failure partial ownerFailure")
     missing = _keys(partial["pre_first_missing"], {
         "no-instance", "no-positive-local", "events"},
         "failure partial pre-first")
@@ -1792,7 +2008,8 @@ def _validate_failure_partial(partial):
           "failure post-first count mismatch")
     for key in ("first", "gapMs", "tailMs", "ready_wait_ms",
                 "drained_wait_ms", "wallMs", "process_ms", "g_start_ms",
-                "start_to_wait_ms", "x_send_ms", "proc_wait_return_ms",
+                "start_to_wait_ms", "sampler_stop_ms",
+                "handoff_verify_ms", "x_send_ms", "proc_wait_return_ms",
                 "summary_clock_ms"):
         if partial[key] is not None:
             _number(partial[key], "failure partial " + key, 0)
@@ -1802,6 +2019,7 @@ def _validate_failure_partial(partial):
                   "failure pre-first event after first sample")
     return {
         "stage": partial["stage"],
+        "ownerFailure": partial["ownerFailure"],
         "pre_first_missing": {
             "no-instance": counts["no-instance"],
             "no-positive-local": counts["no-positive-local"],
@@ -2022,7 +2240,8 @@ def validate_batch_record(record):
         check(entries == [], "failed batch entries must be empty")
         failure = _keys(record["failure"], {
             "reason", "message", "type", "stage", "entry_index", "hosts",
-            "secondary", "partial"}, "failure")
+            "secondary", "partial", "unknown_start", "clean"},
+            "failure")
         check(type(failure["reason"]) is str and failure["reason"] != "",
               "missing first error reason")
         check(type(failure["message"]) is str, "missing first error message")
@@ -2036,6 +2255,9 @@ def validate_batch_record(record):
               "failure hosts")
         check(type(failure["secondary"]) is list,
               "missing secondary errors")
+        _bool(failure["unknown_start"], "failure unknown_start")
+        _bool(failure["clean"], "failure clean")
+        check(failure["clean"] is True, "failed batch failure cleanup")
         partial = _validate_failure_partial(failure["partial"])
         check(record["clean"] is True, "failed batch not cleaned")
         scan_info = validate_failed_prescreen(record["scan"])

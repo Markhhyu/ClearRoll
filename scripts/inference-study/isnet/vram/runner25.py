@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Guarded per-process DIR-25 IIR runner (coordinator gate only).
+"""Guarded per-process DIR-26 IIR runner (coordinator gate only).
 
 Uses the existing common19 guard/prototype; does not create locks, guess
 gate ownership, override safety/ownership checks or invent fallback paths.
@@ -24,6 +24,7 @@ from unittest.mock import patch
 
 import reliable11
 import verify25
+import meter26
 
 READY_WAIT_S = 6.0
 DRAINED_WAIT_S = 1.45
@@ -86,7 +87,9 @@ def run_one25(exe, case, folder, basic, native, guard, mode, strip, count,
         "ready_wait_ms": None, "drained_wait_ms": None,
         "wallMs": None, "process_ms": None, "g_start_ms": None,
         "start_to_wait_ms": None, "x_send_ms": None,
+        "sampler_stop_ms": None, "handoff_verify_ms": None,
         "proc_wait_return_ms": None, "summary_clock_ms": None,
+        "ownerFailure": None,
     }
     stderr_path = folder / "stderr"
     try:
@@ -106,13 +109,16 @@ def run_one25(exe, case, folder, basic, native, guard, mode, strip, count,
         if repeat_count != 1:
             verify25.check(1 <= repeat_count <= 8, "repeat count")
             args += ["--repeat", str(repeat_count)]
-        token = owner.Owner(basic, tm.exclusive, exe)
+        token = meter26.Owner(basic, tm.exclusive, exe)
         env = tm.env(folder)
         with ExitStack() as stack:
             stack.enter_context(owner.checked_close(tm.launch.k))
             stack.enter_context(patch.object(tm, "exclusive", token.guard))
-            stack.enter_context(patch.object(monitor, "query",
-                                             owner.CheckedQuery(q)))
+            stack.enter_context(patch.object(
+                monitor, "query",
+                meter26.StrictQuery(
+                    owner.CheckedQuery(q), token, guard.adapter,
+                    tm.INSTANCE)))
             stack.enter_context(patch.object(c.m, "current_ws",
                                              cap.f.checked_working_set))
             native()
@@ -143,6 +149,7 @@ def run_one25(exe, case, folder, basic, native, guard, mode, strip, count,
                     args, cwd=folder, stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE, stderr=stderr_stream, env=env,
                     creationflags=subprocess.CREATE_NO_WINDOW))
+            count()
 
             def kill():
                 if proc.poll() is None:
@@ -159,41 +166,57 @@ def run_one25(exe, case, folder, basic, native, guard, mode, strip, count,
                 verify25.check(not alarm.is_alive(), "timer")
 
             stack.callback(disarm)
-            count()
             first_seen = [False]
+            last_positive = [None]
             original_readings = c.m.tm.readings
 
             def readings(query, pids):
                 result = original_readings(query, pids)
                 if pids:
                     values = result.get(pids[0], {})
-                    positive = any(
-                        stat.get("local", 0) > 0
-                        for stat in values.values())
-                    if positive:
-                        first_seen[0] = True
-                    else:
-                        reason = ("no-instance" if not values
-                                  else "no-positive-local")
-                        when = 1000 * (c.clock() - h.start)
-                        if first_seen[0]:
+                    try:
+                        value = meter26.reading(
+                            values, guard.adapter, first_seen[0])
+                    except BaseException as exc:
+                        if (first_seen[0] and
+                                str(exc) == "missing-after-first"):
+                            reason = ("no-instance" if not values
+                                      else "no-positive-local")
+                            when = 1000 * (c.clock() - h.start)
                             post_missing_events.append([when, reason])
                             partial["post_first_missing"][reason] += 1
                             partial["post_first_missing"][
                                 "events"].append([when, reason])
-                        else:
-                            missing_events.append([when, reason])
-                            partial["pre_first_missing"][reason] += 1
-                            partial["pre_first_missing"]["events"].append(
-                                [when, reason])
+                        raise
+                    if not isinstance(value, str):
+                        now = 1000 * (c.clock() - h.start)
+                        if last_positive[0] is None:
+                            if now > 1000:
+                                partial["first"] = now
+                                raise ValueError("late-first-sample")
+                        elif now - last_positive[0] > 1000:
+                            partial["gapMs"] = now - last_positive[0]
+                            raise ValueError(
+                                "missing-measurement: gapMs late")
+                        first_seen[0] = True
+                        last_positive[0] = now
+                    else:
+                        when = 1000 * (c.clock() - h.start)
+                        missing_events.append([when, value])
+                        partial["pre_first_missing"][value] += 1
+                        partial["pre_first_missing"]["events"].append(
+                            [when, value])
+                        if when > 1000:
+                            raise ValueError("late-first-sample")
                 return result
 
             class Observed(cap.Samples):
                 def summary(self):
                     now = c.clock()
                     self.summary_clock_ms = 1000 * (now - self.h.start)
+                    tail_end = getattr(self, "tail_end", now)
                     self.tail_ms = (
-                        1000 * (now - self.rows[-1][0])
+                        1000 * (tail_end - self.rows[-1][0])
                         if self.rows else None)
                     return super().summary()
 
@@ -201,11 +224,24 @@ def run_one25(exe, case, folder, basic, native, guard, mode, strip, count,
                     patch.object(cap, "Samples", Observed):
                 with cap.Samples(monitor, guard, h) as obs:
                     partial["stage"] = "child"
+
+                    def wait_checked(seconds):
+                        end = c.clock() + seconds
+                        while True:
+                            if obs.failure is not None:
+                                raise obs.failure
+                            if proc.poll() is not None:
+                                raise ValueError("premature-exit")
+                            remaining = end - c.clock()
+                            if remaining <= 0:
+                                return
+                            time.sleep(min(0.05, remaining))
+
                     verify25.check(
                         proc.stdout.readline().strip() == b"DIR10_READY",
                         "load")
                     ready_start = c.clock()
-                    time.sleep(READY_WAIT_S)
+                    wait_checked(READY_WAIT_S)
                     ready_wait_ms = 1000 * (c.clock() - ready_start)
                     partial["ready_wait_ms"] = ready_wait_ms
                     verify25.check(obs.rows, "missing-first-sample")
@@ -218,7 +254,8 @@ def run_one25(exe, case, folder, basic, native, guard, mode, strip, count,
                         obs.adapters == {guard.adapter} and
                         guard.low >= 1536 and not obs.failure, "registration")
                     token.verify(proc.pid)
-                    before = gate(obs.rows.copy(), c.clock(), guard, obs)
+                    ready_cutoff = c.clock()
+                    before = gate(obs.rows.copy(), ready_cutoff, guard, obs)
                     start = c.clock()
                     g_start_ms = 1000 * (start - h.start)
                     partial["g_start_ms"] = g_start_ms
@@ -233,25 +270,37 @@ def run_one25(exe, case, folder, basic, native, guard, mode, strip, count,
                     partial["wallMs"] = wall
                     partial["start_to_wait_ms"] = start_to_wait_ms
                     drained_start = c.clock()
-                    time.sleep(DRAINED_WAIT_S)
+                    wait_checked(DRAINED_WAIT_S)
                     drained_wait_ms = 1000 * (c.clock() - drained_start)
                     partial["drained_wait_ms"] = drained_wait_ms
                     token.verify(proc.pid)
-                    after = gate(obs.rows.copy(), c.clock(), guard, obs)
-                    proc.stdin.write(b"X")
-                    proc.stdin.flush()
-                    x_send_ms = 1000 * (c.clock() - h.start)
-                    partial["x_send_ms"] = x_send_ms
-                    verify25.check(proc.wait(timeout=10) == 0, "exit")
-                    proc_wait_return_ms = 1000 * (c.clock() - h.start)
-                    partial["proc_wait_return_ms"] = proc_wait_return_ms
-                    verify25.check(
-                        proc_wait_return_ms >= x_send_ms - 0.001,
-                        "proc.wait return before X send")
+                    drained_cutoff = c.clock()
+                    after = gate(obs.rows.copy(), drained_cutoff, guard, obs)
+                # Stop sampling first: __exit__ sets done and joins the
+                # in-flight query/thread before any exit request.  Ownership
+                # is verified while the child is still alive, then X is sent.
+                verify25.check(proc.poll() is None, "premature-exit")
+                sampler_stop_ms = 1000 * (c.clock() - h.start)
+                partial["sampler_stop_ms"] = sampler_stop_ms
+                token.verify(proc.pid)
+                handoff_verify_ms = 1000 * (c.clock() - h.start)
+                partial["handoff_verify_ms"] = handoff_verify_ms
+                proc.stdin.write(b"X")
+                proc.stdin.flush()
+                x_send_ms = 1000 * (c.clock() - h.start)
+                partial["x_send_ms"] = x_send_ms
+                verify25.check(proc.wait(timeout=10) == 0, "exit")
+                proc_wait_return_ms = 1000 * (c.clock() - h.start)
+                partial["proc_wait_return_ms"] = proc_wait_return_ms
+                obs.tail_end = h.start + proc_wait_return_ms / 1000.0
+                verify25.check(
+                    proc_wait_return_ms >= x_send_ms,
+                    "proc.wait return before X send")
             verify25.check(stderr_stream.tell() == 0, "child-stderr")
             token.guard()
             native()
             post_exit = guard.free()
+            verify25.check(token.failure is None, "owner failure")
             sample = obs.summary()
             for key in ("preflightFree", "free", "samples", "peak",
                         "gapMs", "elapsedSec", "extCpuBusyPct", "shared",
@@ -259,6 +308,12 @@ def run_one25(exe, case, folder, basic, native, guard, mode, strip, count,
                 verify25.check(key in sample and sample[key] is not None,
                                "missing-measurement: %s" % key)
             ticks = len(obs.device_rows) - 1
+            verify25.check(ticks >= 0, "negative ticks")
+            sample_times_ms = [
+                1000 * (r[0] - h.start) for r in obs.rows]
+            window_cutoff_ms = [
+                1000 * (ready_cutoff - h.start),
+                1000 * (drained_cutoff - h.start)]
             first = 1000 * (obs.rows[0][0] - h.start)
             gap = sample["gapMs"]
             tail = obs.tail_ms
@@ -271,6 +326,8 @@ def run_one25(exe, case, folder, basic, native, guard, mode, strip, count,
                 "process_ms": process_ms, "g_start_ms": g_start_ms,
                 "start_to_wait_ms": start_to_wait_ms,
                 "x_send_ms": x_send_ms,
+                "sampler_stop_ms": sampler_stop_ms,
+                "handoff_verify_ms": handoff_verify_ms,
                 "proc_wait_return_ms": proc_wait_return_ms,
                 "summary_clock_ms": summary_clock_ms,
             })
@@ -333,11 +390,15 @@ def run_one25(exe, case, folder, basic, native, guard, mode, strip, count,
                 "sample": sample,
                 "coverage": [ticks, token.count],
                 "windows": [before, after],
+                "sample_times_ms": sample_times_ms,
+                "window_cutoff_ms": window_cutoff_ms,
                 "wallMs": wall,
                 "g_start_ms": g_start_ms,
                 "start_to_wait_ms": start_to_wait_ms,
                 "start_to_wait_scope": verify25.START_TO_WAIT_SCOPE,
                 "x_send_ms": x_send_ms,
+                "sampler_stop_ms": sampler_stop_ms,
+                "handoff_verify_ms": handoff_verify_ms,
                 "proc_wait_return_ms": proc_wait_return_ms,
                 "summary_clock_ms": summary_clock_ms,
                 "postExit": post_exit,
@@ -347,11 +408,14 @@ def run_one25(exe, case, folder, basic, native, guard, mode, strip, count,
                 "process_ms": process_ms,
                 "warnings": warnings,
                 "instant": point,
+                "ownerFailure": token.failure,
             }
             stats_data = json.loads(stats.read_text(encoding="utf-8-sig"))
             return row, launch_checks, stats_data, output
     except BaseException as exc:
         primary = exc
+        if "token" in locals() and getattr(token, "failure", None) is not None:
+            partial["ownerFailure"] = token.failure
         try:
             exc.partial = partial
         except Exception:

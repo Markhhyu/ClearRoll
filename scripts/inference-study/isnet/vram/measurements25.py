@@ -1,6 +1,7 @@
 """Numerical replay of the excluded 37 x 341 tier. No device entry."""
 import ladder as L
 from ladder import check, number
+from archived_sample25 import archived_sample, archived_partial
 import proof25
 import verify25 as v
 
@@ -25,7 +26,7 @@ def audit_prefix(e, guard, ref):
     r = e["row"]
     check(r["instant"] == guard["final_instantaneous"] and
           r["checks"] == guard["regular"] and r["mode"] == e["mode"], "binding")
-    v.validate_child_sample(r, guard, r["sample"])
+    archived_sample(r, guard, r["sample"])
     check(e["proof"] == ref, "CPU reference")
     expected = v.baseline_expect("18", 37, 341)
     check(sorted(b[0] for b in e["blocks"]) == sorted(expected["req"]), "requests")
@@ -63,7 +64,7 @@ def replay(data, cpu):
         check(e["mode"] == l["mode"], "mode")
         rows.append(audit_prefix(e, l["launch_checks"], cpu[0]["18"][e["mode"]]))
     p = data["partial"]
-    v._validate_failure_partial(p)
+    archived_partial(p)
     check(data["reason"] == "ownership" and data["location"] == "second-verify" and
           data["secondary"] == [] and data["childExit"] == 0 and p["stage"] == "child", "failure")
     check(all(p[k] is None for k in ("gapMs", "tailMs", "process_ms", "summary_clock_ms")),

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import importlib.util
 import json
 import unittest
@@ -255,15 +256,51 @@ def _baseline_stats(arm, mode, width=W, height=H):
     return stats
 
 
+def _binding(arm, mode, width=W, height=H, tile_x=TILE_X,
+             tile_y=TILE_Y, chunk_rows=None):
+    family = verify25.REFERENCE_FAMILY[arm]
+    reference_file = "%d/%s/%s.bin" % (width, family, mode)
+    expected_file = "%d/expected.bin" % width
+    expected_sha = hashlib.sha256(
+        ("expected-%d-%d" % (width, height)).encode()).hexdigest()
+    if mode == "exact":
+        reference_sha = expected_sha
+    else:
+        reference_sha = hashlib.sha256(
+            ("reference-%s-%d-%d-%s" % (
+                family, width, height, mode)).encode()).hexdigest()
+    return {
+        "arm": arm, "mode": mode, "width": width, "height": height,
+        "family": family,
+        "reference_file": reference_file,
+        "reference_sha256": reference_sha,
+        "expected_file": expected_file,
+        "expected_sha256": expected_sha,
+        "words": 3 * width * height,
+        "tile_x": tile_x, "tile_y": tile_y, "chunk_rows": chunk_rows,
+        "lock_manifest": {
+            reference_file: reference_sha,
+            expected_file: expected_sha,
+        },
+    }
+
+
 def _entry(arm, mode, phase, order, direction, repeat_count,
            process_ms=7650.0, wall_ms=100.0, first=120.0, gap=90.0,
            tail=80.0, index=0, width=W, height=H):
     launch_checks = _locked_record()
     elapsed = process_ms / 1000.0
+    wait_return_ms = process_ms - 0.5
+    samples = 60
+    last_time_ms = wait_return_ms - tail
+    sample_times_ms = [
+        first + (last_time_ms - first) * i / (samples - 1)
+        for i in range(samples)]
+    gap = max(b - a for a, b in zip(sample_times_ms, sample_times_ms[1:]))
     sample = {
         "preflightFree": 4500,
         "free": 3500,
-        "samples": 60,
+        "samples": samples,
         "peak": 100.0,
         "gapMs": gap,
         "elapsedSec": elapsed,
@@ -286,9 +323,17 @@ def _entry(arm, mode, phase, order, direction, repeat_count,
                 int(tail > 250)}
     g_start_ms = process_ms - 1450.0 - 1.0 - wall_ms
     start_to_wait_ms = g_start_ms + wall_ms
+    sampler_stop_ms = process_ms - 0.95
+    handoff_verify_ms = process_ms - 0.92
     x_send_ms = process_ms - 0.9
-    proc_wait_return_ms = process_ms - 0.5
+    proc_wait_return_ms = wait_return_ms
     summary_clock_ms = process_ms - 0.2
+    window_cutoff_ms = [g_start_ms, sampler_stop_ms]
+    windows = []
+    for cutoff in window_cutoff_ms:
+        win = [t for t in sample_times_ms
+               if cutoff - 1000 <= t <= cutoff]
+        windows.append([len(win), win[-1] - win[0]])
     row = {
         "first": first,
         "first_late": first > 250,
@@ -308,14 +353,19 @@ def _entry(arm, mode, phase, order, direction, repeat_count,
         },
         "sample": sample,
         "coverage": [60, 100],
-        "windows": [[6, 900.0], [6, 900.0]],
+        "windows": windows,
+        "sample_times_ms": sample_times_ms,
+        "window_cutoff_ms": window_cutoff_ms,
         "wallMs": wall_ms,
         "g_start_ms": g_start_ms,
         "start_to_wait_ms": start_to_wait_ms,
         "start_to_wait_scope": verify25.START_TO_WAIT_SCOPE,
+        "sampler_stop_ms": sampler_stop_ms,
+        "handoff_verify_ms": handoff_verify_ms,
         "x_send_ms": x_send_ms,
         "proc_wait_return_ms": proc_wait_return_ms,
         "summary_clock_ms": summary_clock_ms,
+        "ownerFailure": None,
         "postExit": 4500,
         "ready_wait_ms": 6000.0,
         "drained_wait_ms": 1450.0,
@@ -335,6 +385,8 @@ def _entry(arm, mode, phase, order, direction, repeat_count,
         chunk_rows = None
     proof = _proof(mode, index, arm, stats["tile_x"], stats["tile_y"],
                    chunk_rows=chunk_rows)
+    binding = _binding(arm, mode, width, height, stats["tile_x"],
+                       stats["tile_y"], chunk_rows)
     return {
         "arm": arm,
         "mode": mode,
@@ -348,6 +400,7 @@ def _entry(arm, mode, phase, order, direction, repeat_count,
         "sample": sample,
         "stats": stats,
         "proof": proof,
+        "reference_binding": binding,
         "postExit": 4500,
     }
 
@@ -608,14 +661,15 @@ class ChildAndTimingTests(unittest.TestCase):
         self.assertEqual(out["start_to_wait_scope"],
                          verify25.START_TO_WAIT_SCOPE)
         self.assertIn("DRAINED", out["start_to_wait_scope"])
-        self.assertLess(out["start_to_wait_ms"], out["x_send_ms"])
+        self.assertLess(out["start_to_wait_ms"], out["sampler_stop_ms"])
+        self.assertLess(out["sampler_stop_ms"], out["handoff_verify_ms"])
+        self.assertLess(out["handoff_verify_ms"], out["x_send_ms"])
         self.assertLess(out["x_send_ms"], out["proc_wait_return_ms"])
         self.assertLess(out["proc_wait_return_ms"],
                         out["summary_clock_ms"])
         self.assertFalse(out["first_late"])
-        late = copy.deepcopy(self.entry)
-        late["row"].update({"first": 300.0, "first_late": True})
-        late["row"]["warnings"].update({"first": True, "count": 1})
+        late = _entry("host", "exact", "normal", 12, "forward", 1,
+                      first=300.0)
         out = verify25.validate_child_sample(
             late["row"], late["launch_checks"], late["sample"])
         self.assertTrue(out["first_late"])
@@ -678,6 +732,10 @@ class ChildAndTimingTests(unittest.TestCase):
              lambda e: e["row"].pop("g_start_ms")),
             ("missing start to wait",
              lambda e: e["row"].pop("start_to_wait_ms")),
+            ("missing sampler stop",
+             lambda e: e["row"].pop("sampler_stop_ms")),
+            ("missing handoff verify",
+             lambda e: e["row"].pop("handoff_verify_ms")),
             ("missing summary clock",
              lambda e: e["row"].pop("summary_clock_ms")),
             ("missing start to wait scope",
@@ -691,6 +749,49 @@ class ChildAndTimingTests(unittest.TestCase):
              lambda e: e["row"].pop("proc_wait_return_ms")),
             ("x send before drained wait",
              lambda e: e["row"].__setitem__("x_send_ms", 6199.0)),
+            ("sampler stop before drained wait",
+             lambda e: e["row"].__setitem__("sampler_stop_ms", 7598.5)),
+            ("handoff verify before sampler stop",
+             lambda e: e["row"].__setitem__("handoff_verify_ms", 7599.0)),
+            ("x send before handoff verify",
+             lambda e: e["row"].__setitem__("x_send_ms", 7599.0)),
+            ("handoff verify tiny reverse",
+             lambda e: e["row"].__setitem__("handoff_verify_ms", 7599.0495)),
+            ("x send tiny reverse",
+             lambda e: e["row"].__setitem__("x_send_ms", 7599.0795)),
+            ("proc wait return tiny reverse",
+             lambda e: e["row"].__setitem__("proc_wait_return_ms", 7599.0995)),
+            ("summary clock tiny reverse",
+             lambda e: e["row"].__setitem__("summary_clock_ms", 7599.4995)),
+            ("gap not recomputable",
+             lambda e: (
+                 e["row"].__setitem__("gapMs", e["row"]["gapMs"] + 0.5),
+                 e["sample"].__setitem__("gapMs", e["sample"]["gapMs"] + 0.5))),
+            ("tail not wait point",
+             lambda e: e["row"].__setitem__(
+                 "tailMs", e["row"]["tailMs"] + 0.5)),
+            ("sample time order",
+             lambda e: e["row"]["sample_times_ms"].__setitem__(
+                 slice(0, 2), list(reversed(e["row"]["sample_times_ms"][:2])))),
+            ("window cutoff order",
+             lambda e: e["row"]["window_cutoff_ms"].reverse()),
+            ("ready cutoff before ready wait",
+             lambda e: e["row"]["window_cutoff_ms"].__setitem__(0, 5999.5)),
+            ("ready cutoff after g start",
+             lambda e: e["row"]["window_cutoff_ms"].__setitem__(
+                 0, e["row"]["g_start_ms"] + 0.5)),
+            ("drained cutoff before drained wait",
+             lambda e: e["row"]["window_cutoff_ms"].__setitem__(
+                 1, e["row"]["start_to_wait_ms"] +
+                 e["row"]["drained_wait_ms"] - 0.5)),
+            ("drained cutoff after sampler stop",
+             lambda e: e["row"]["window_cutoff_ms"].__setitem__(
+                 1, e["row"]["sampler_stop_ms"] + 0.5)),
+            ("last sample after sampler stop",
+             lambda e: e["row"]["sample_times_ms"].__setitem__(
+                 -1, e["row"]["sampler_stop_ms"] + 0.5)),
+            ("window record mismatch",
+             lambda e: e["row"]["windows"][0].__setitem__(0, 99)),
             ("proc wait return before x send",
              lambda e: e["row"].__setitem__("proc_wait_return_ms", 7600.0)),
             ("summary before proc wait return",
@@ -699,8 +800,17 @@ class ChildAndTimingTests(unittest.TestCase):
              lambda e: e["row"]["post_first_missing"].update(
                  {"no-instance": 1,
                   "events": [[7649.95, "no-instance"]]})),
+            ("missing owner failure",
+             lambda e: e["row"].pop("ownerFailure")),
+            ("owner failure on passed child",
+             lambda e: e["row"].__setitem__(
+                 "ownerFailure", "after-alive")),
             ("wall clock mismatch",
              lambda e: e["row"].__setitem__("start_to_wait_ms", 6150.5)),
+            ("wall clock tiny mismatch",
+             lambda e: e["row"].__setitem__(
+                 "start_to_wait_ms",
+                 e["row"]["start_to_wait_ms"] + 0.0005)),
             ("summary before drained",
              lambda e: e["row"].__setitem__("summary_clock_ms", 7000.0)),
             ("process not 1ms basis",
@@ -756,6 +866,119 @@ class ChildAndTimingTests(unittest.TestCase):
 
 
 class BaselineAndV24StatsTests(unittest.TestCase):
+    def test_reference_binding_positive_and_counterexamples(self):
+        width, height = W, H
+        n = 12 * width * height
+        expected = bytes(n)
+        reset = bytes([1]) * n
+        expected_sha = hashlib.sha256(expected).hexdigest()
+        reset_sha = hashlib.sha256(reset).hexdigest()
+        lock = {
+            "%d/fixed/exact.bin" % width: expected_sha,
+            "%d/fixed/reset-x.bin" % width: reset_sha,
+            "%d/expected.bin" % width: expected_sha,
+        }
+        exact = verify25.reference_binding(
+            width, height, "18", "exact", expected, expected, lock,
+            12, 85, None)
+        verify25.validate_reference_binding(
+            exact, width, height, "18", "exact", 12, 85, None,
+            _proof("exact", 0, "18"))
+        reset_b = verify25.reference_binding(
+            width, height, "18", "reset-x", reset, expected, lock,
+            12, 85, None)
+        verify25.validate_reference_binding(
+            reset_b, width, height, "18", "reset-x", 12, 85, None,
+            _proof("reset-x", 0, "18"))
+        lock_host = {
+            "%d/dynamic/exact.bin" % width: expected_sha,
+            "%d/expected.bin" % width: expected_sha,
+        }
+        host = verify25.reference_binding(
+            width, height, "host", "exact", expected, expected,
+            lock_host, 12, 85, 341)
+        verify25.validate_reference_binding(
+            host, width, height, "host", "exact", 12, 85, 341,
+            _proof("exact", 0, "host", 12, 85, 341))
+        trusted = {
+            "%d/dynamic/exact.bin" % width: expected_sha,
+            "%d/expected.bin" % width: expected_sha,
+        }
+        verify25.validate_reference_binding(
+            host, width, height, "host", "exact", 12, 85, 341,
+            _proof("exact", 0, "host", 12, 85, 341),
+            trusted_files=trusted)
+        verify25.reference_binding(
+            width, height, "host", "exact", expected, expected,
+            lock_host, 12, 85, 341, trusted_files=trusted)
+        fake_sha = hashlib.sha256(b"fake").hexdigest()
+        both = copy.deepcopy(host)
+        both["reference_sha256"] = fake_sha
+        both["expected_sha256"] = fake_sha
+        both["lock_manifest"] = {
+            "%d/dynamic/exact.bin" % width: fake_sha,
+            "%d/expected.bin" % width: fake_sha,
+        }
+        verify25.validate_reference_binding(
+            both, width, height, "host", "exact", 12, 85, 341,
+            _proof("exact", 0, "host", 12, 85, 341))
+        with self.assertRaises(ValueError):
+            verify25.validate_reference_binding(
+                both, width, height, "host", "exact", 12, 85, 341,
+                _proof("exact", 0, "host", 12, 85, 341),
+                trusted_files=trusted)
+        for name, fn in [
+            ("exact reference differs",
+             lambda: verify25.reference_binding(
+                 width, height, "18", "exact", reset, expected, lock,
+                 12, 85, None)),
+            ("reset reference equals",
+             lambda: verify25.reference_binding(
+                 width, height, "18", "reset-x", expected, expected,
+                 lock, 12, 85, None)),
+            ("lock digest mismatch",
+             lambda: verify25.reference_binding(
+                 width, height, "18", "exact", expected, expected,
+                 dict(lock, **{"%d/expected.bin" % width: reset_sha}),
+                 12, 85, None)),
+            ("missing lock entry",
+             lambda: verify25.reference_binding(
+                 width, height, "18", "exact", expected, expected,
+                 {"%d/expected.bin" % width: expected_sha},
+                 12, 85, None)),
+            ("host chunk missing",
+             lambda: verify25.reference_binding(
+                 width, height, "host", "exact", expected, expected,
+                 lock_host, 12, 85, None)),
+            ("baseline chunk set",
+             lambda: verify25.reference_binding(
+                 width, height, "18", "exact", expected, expected, lock,
+                 12, 85, 341)),
+        ]:
+            with self.subTest(name=name):
+                with self.assertRaises(ValueError):
+                    fn()
+        for name, mutate in [
+            ("family", lambda b: b.update({"family": "fixed"})),
+            ("reference file",
+             lambda b: b.update(
+                 {"reference_file": "%d/fixed/exact.bin" % width})),
+            ("lock manifest",
+             lambda b: b["lock_manifest"].update(
+                 {"%d/expected.bin" % width: reset_sha})),
+            ("digest equality",
+             lambda b: b.update({"reference_sha256": reset_sha})),
+            ("tile", lambda b: b.update({"tile_x": 13})),
+            ("chunk rows", lambda b: b.update({"chunk_rows": 340})),
+        ]:
+            with self.subTest(name="validate " + name):
+                trial = copy.deepcopy(host)
+                mutate(trial)
+                with self.assertRaises(ValueError):
+                    verify25.validate_reference_binding(
+                        trial, width, height, "host", "exact", 12, 85,
+                        341, _proof("exact", 0, "host", 12, 85, 341))
+
     def test_timing_components_real_baseline_fields_and_v24(self):
         for arm in ("18", "20"):
             entry = _entry(arm, "exact", "normal", 12, "forward", 1)
@@ -898,6 +1121,35 @@ class BaselineAndV24StatsTests(unittest.TestCase):
 
 
 class ProofTests(unittest.TestCase):
+    def test_expected_differences_match_independent_cpu_reference(self):
+        table = {
+            (0, "18"): (37851, 31533),
+            (0, "20"): (37851, 31533),
+            (1, "18"): (786432, 689312),
+            (1, "20"): (614387, 613140),
+            (2, "18"): (3145723, 2819514),
+            (2, "20"): (3113387, 3111926),
+            (3, "20"): (12582401, 12582080),
+            (4, "18"): (3157951, 2833057),
+            (4, "20"): (3131228, 3129613),
+        }
+        for (index, arm), (rx, ry) in table.items():
+            self.assertEqual(
+                verify25.expected_difference(index, arm, "exact"), 0)
+            self.assertEqual(
+                verify25.expected_difference(index, arm, "reset-x"), rx)
+            self.assertEqual(
+                verify25.expected_difference(index, arm, "reset-y"), ry)
+        for arm in ("host", "device"):
+            self.assertEqual(
+                verify25.expected_difference(2, arm, "reset-x"),
+                3113387)
+            self.assertEqual(
+                verify25.expected_difference(4, arm, "reset-y"),
+                3129613)
+        with self.assertRaises(ValueError):
+            verify25.expected_difference(3, "18", "reset-x")
+
     def test_extended_proof_small_geometry(self):
         width, height, tx, ty = 5, 7, 2, 3
         n = 3 * width * height
@@ -981,6 +1233,18 @@ class ProofTests(unittest.TestCase):
 
 
 class BatchRecordTests(unittest.TestCase):
+    def test_all_five_tier_records_positive(self):
+        for index in range(5):
+            with self.subTest(index=index):
+                out = verify25.validate_batch_record(_record(index))
+                self.assertTrue(out["passed"])
+                self.assertEqual(
+                    out["valid_entries"],
+                    verify25.batch_plan(index)["expected_entries"])
+                self.assertTrue(out["same_process_repeats"])
+                self.assertTrue(out["seam_tail_disconnected"])
+                self.assertTrue(out["budget_ok"])
+
     def test_previous_qualification_same_pin_and_build_lock(self):
         tier1 = _record(1)
         out = verify25.validate_batch_record(tier1)
@@ -1022,7 +1286,8 @@ class BatchRecordTests(unittest.TestCase):
         record["failure"] = {
             "reason": "late-first-sample", "message": "late",
             "type": "ValueError", "stage": "launch", "entry_index": 1,
-            "hosts": 1, "secondary": [], "partial": {
+            "hosts": 1, "secondary": [], "unknown_start": False,
+            "clean": True, "partial": {
                 "stage": "child",
                 "pre_first_missing": {
                     "no-instance": 2, "no-positive-local": 1,
@@ -1036,8 +1301,10 @@ class BatchRecordTests(unittest.TestCase):
                 "ready_wait_ms": 6001.0, "drained_wait_ms": None,
                 "wallMs": None, "process_ms": None,
                 "g_start_ms": None, "start_to_wait_ms": None,
+                "sampler_stop_ms": None, "handoff_verify_ms": None,
                 "x_send_ms": None, "proc_wait_return_ms": None,
                 "summary_clock_ms": None,
+                "ownerFailure": None,
             }}
         record["launches"] = record["launches"][:1]
         record["instant"] = record["instant"][:1]
@@ -1062,6 +1329,14 @@ class BatchRecordTests(unittest.TestCase):
         bad["failure"] = None
         with self.assertRaises(ValueError):
             verify25.validate_batch_record(bad)
+        bad = copy.deepcopy(record)
+        bad["failure"]["clean"] = False
+        with self.assertRaises(ValueError):
+            verify25.validate_batch_record(bad)
+        bad = copy.deepcopy(record)
+        bad["failure"].pop("unknown_start")
+        with self.assertRaises(ValueError):
+            verify25.validate_batch_record(bad)
         # A guard.stable rejection before instant has launch instant None,
         # never the previous arm's point.
         record = _record()
@@ -1081,7 +1356,8 @@ class BatchRecordTests(unittest.TestCase):
         record["failure"] = {
             "reason": "stop", "message": "stop", "type": "RuntimeError",
             "stage": "stable", "entry_index": 1, "hosts": 0,
-            "secondary": ["original-secondary"], "partial": None}
+            "secondary": ["original-secondary"], "unknown_start": False,
+            "clean": True, "partial": None}
         record["scan"] = None
         out = verify25.validate_batch_record(record)
         self.assertFalse(out["passed"])
@@ -1102,7 +1378,7 @@ class BatchRecordTests(unittest.TestCase):
                 "reason": "stop", "message": "stop",
                 "type": "RuntimeError", "stage": "prescreen",
                 "entry_index": 1, "hosts": 1, "secondary": [],
-                "partial": None}
+                "unknown_start": False, "clean": True, "partial": None}
             record["scan"] = scan
             return record
 
@@ -1200,6 +1476,17 @@ class BatchRecordTests(unittest.TestCase):
             ("v24 repeat count",
              lambda r: r["entries"][20]["stats"]["repeat_verification"].update(
                  {"repeat_count": 1})),
+            ("missing reference binding",
+             lambda r: r["entries"][0].pop("reference_binding")),
+            ("reference binding family",
+             lambda r: r["entries"][0]["reference_binding"].update(
+                 {"family": "dynamic"})),
+            ("reference binding lock",
+             lambda r: r["entries"][0]["reference_binding"][
+                 "lock_manifest"].update({"37/expected.bin": "0" * 64})),
+            ("reference binding tile",
+             lambda r: r["entries"][0]["reference_binding"].update(
+                 {"tile_x": 13})),
             ("repeat block repeat count",
              lambda r: r["entries"][20].update({"repeat_count": 1})),
             ("normal repeat count",
