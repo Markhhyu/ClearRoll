@@ -21,7 +21,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SOURCE = Path(__file__).resolve().parents[3] / "src"
-REPO_ROOT = Path(__file__).resolve().parents[4]
+_PARENTS = Path(__file__).resolve().parents
+REPO_ROOT = _PARENTS[4] if len(_PARENTS) > 4 else None
 
 HEADERS = {
     "engine/src/io/raw03a_tap.hpp": "raw03a_tap.hpp",
@@ -662,7 +663,7 @@ def bounded_only_sources(sources: dict[str, str]) -> dict[str, str]:
 
 def apply_to_tree(fresh: Path, *, bounded_only: bool = False) -> list[str]:
     fresh = fresh.resolve()
-    if fresh == REPO_ROOT.resolve():
+    if REPO_ROOT is not None and fresh == REPO_ROOT.resolve():
         raise ValueError("refusing to instrument the repository worktree itself")
     if not (fresh / "engine/src").is_dir():
         raise ValueError("target is not a ClearRoll source tree")
