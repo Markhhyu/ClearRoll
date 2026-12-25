@@ -740,6 +740,13 @@ def apply_to_tree(fresh: Path, *, bounded_only: bool = False,
         if text == texts[rel]:
             raise ValueError(f"instrumentation did not apply to {rel}")
     header = (HERE / "raw03c_tap.hpp").read_text(encoding="utf-8")
+    # Tracked header ends with a single newline (git diff --check clean).
+    # Frozen generated probe trees keep the original one-blank-line tail so
+    # the six generated source hashes and bindings stay byte-identical.
+    if not header.endswith("\n"):
+        header += "\n"
+    if not header.endswith("\n\n"):
+        header += "\n"
     (fresh / HEADER).write_text(header, encoding="utf-8", newline="\n")
     for rel, text in modified.items():
         (fresh / rel).write_text(text, encoding="utf-8", newline="\n")

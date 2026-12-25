@@ -141,4 +141,3 @@ inline bool dump_image(spk::gpu::Gpu* gpu, const spk::Image& image, const char* 
 }
 
 }  // namespace raw03c
-
