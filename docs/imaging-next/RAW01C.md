@@ -1,6 +1,6 @@
 # RAW-01C · PV1 色域归因与真实桌面复核
 
-[前次观测](RAW01B.md) · [第三版边界](RAW-QUALITY-V3.md) · [离树探针](../../engine/tests/imaging_next/raw01c_probe/README.md) · [归因工具](../../engine/tests/imaging_next/raw01c/DESIGN.md)
+[前次观测](RAW01B.md) · [全幅跟进](RAW01D.md) · [第三版边界](RAW-QUALITY-V3.md) · [离树探针](../../engine/tests/imaging_next/raw01c_probe/README.md) · [归因工具](../../engine/tests/imaging_next/raw01c/DESIGN.md)
 
 **仅研究，product_eligible: false。** 在两张 A7 IV 的无胶片全幅样本上，PV1 普通预览与 TIFF16 的差异可由输出端 CAM16-UCS 色域压缩开关复现。将两端都关或都开，差异均降为零。真实桌面上一张同源样本的 PV1 软打样与量化后的 TIFF16 相同。整幅胶片触及显存分段预算，只有独立窗口获得成片证据。未改默认、算法或旧作，B5 九条路线仍阻断。
 
