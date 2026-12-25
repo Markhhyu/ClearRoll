@@ -5,7 +5,7 @@
 > **ACK RAW03C-D。原人 DeepSeek Harness。研究记录，`product_eligible: false`，`campaign_kind: "quality_only"`，`timing_claims_allowed: false`。**
 > 本文件只记录合成图、脱敏数学、静态测试与离树构建/绑定，不含实拍、私人样片、本地绝对路径或完整哈希。
 > 基线 `a5282a2`；工作树仅新增 `engine/tests/imaging_next/raw03c/` 与本文档；未改产品、默认参数、PV1、历史或旧 RAW03B 证据。
-> 所有动态测试/构建均通过 `experiment_gate.py` 与双锁；正式 GPU 在独立协议放行后执行，当前未运行正式 GPU。
+> 所有动态测试/构建/正式合成均通过 `experiment_gate.py` 与双锁；R3 正式 GPU 已按独立协议放行完成，脱敏结果见 §8。
 
 ## 1. 交付物与当前冻结状态
 
@@ -119,5 +119,5 @@ D 亮度曲线 `T_D(Y) = B_tone(Y; g)`：`x < 0` 恒等；`0 <= x <= p` 时 `x -
 | QualityWatch/准入 | 90/90 `watch_ok`，无 flags；`max_batch_idle_points=69`，最小 idle 5；最大温度 59.24 °C，最大显存 2684 MiB，最小物理余量 43349 MiB，最小提交余量 40273 MiB |
 | 分析检查 | 门禁 test `-28`：`ok: true`，`failures: []`，`warnings` 3 条（均为 C 已知色相负证据：c50/neg25/pos15 保护线 abs=12.98/13.62/14.18°、deg=3.65/4.87/1.38°）；`operator_checks`、INV-04、INV-07 全过 |
 | 原版对照/PV1 | 31/31 `baseline_comparisons` 全部 `exact_bytes: true`（含 A 对 control、zero/disabled/film_c0 各臂及 PV1 A/control；view/proof/export 多表面）；PV1 仅 A/default，C/D/D2 显式拒绝；15/15 `grade_input_identity` 全一致 |
-| D2 色相 | D2 全部 5 条色相审计 `ok: true`、无保护线告警；最大绝对色相偏移 0.14°（保护线 c50/neg25/pos15 为 0.086/0.055/0.075°），相对 A 最大退化 0.05°；D 最大 0.21°；C 3 条保护线告警保留为已知负证据 |
+| D2 色相 | D2 全部 5 条色相审计 `ok: true`、无保护线告警；全图最大绝对色相偏移 0.14°（c100；全图 c50/neg25/pos15 分别为 0.0859/0.0550/0.0750°）；保护线 c50/neg25/pos15 分别为 0.0587/0.0550/0.0587°，全图与保护线口径不混用；相对 A 最大退化 0.05°；D 全图最大 0.21°；C 3 条保护线告警保留为已知负证据 |
 | 摘要/隐私 | 脱敏 summary 无摘要/哈希键、无 64 位十六进制摘要；报告无本地路径；未读取私人数据或原始日志；未推送 |
