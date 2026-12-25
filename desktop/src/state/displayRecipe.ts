@@ -5,7 +5,7 @@ import { GEOMETRY_DEFAULT, outputSize } from '@shared/geometry';
 import { PAIR_SIDES, pairSnapshotFor } from '@shared/pair';
 import { fullDelta, type FilmParams } from '@shared/params';
 import { wireRetouchOps } from '@shared/retouch';
-import { legacyProcessVersions, renderProcessVersion, type DecodeSettings } from '@shared/sidecar';
+import { hasUnsupportedProcessVersion, legacyProcessVersions, renderProcessVersion, type DecodeSettings } from '@shared/sidecar';
 import { modeOf } from '@shared/whiteBalance';
 import type { DisplayCacheDescriptor } from './displayCache';
 import type { SessionState } from './session';
@@ -53,6 +53,7 @@ export function viewLongEdge(s: Pick<SessionState, 'nativeSize' | 'sidecar' | 't
 /** Only bounded fit pictures go to disk. Their exact render snapshot is part
  * of the key; they can warm the display but can never satisfy engine work. */
 export function cachedDisplayDescriptor(kind: 'print' | 'original', s: SessionState, tier: 'full' | 'live' = 'full', preview = previewEdge()): DisplayCacheDescriptor | null {
+  if (hasUnsupportedProcessVersion(s.sidecar, s.hello?.process_versions ?? legacyProcessVersions)) return null;
   if (!s.selection || s.batchExporting || !s.view.fit || s.tool === 'crop' || s.pairPlacing || s.sidecar.placementNeedsFit) return null;
   // A cached frame cannot establish that the pinned pack is still usable.
   if (kind === 'print' && s.sidecar.adjustments.lookLut?.strength) return null;
@@ -71,6 +72,7 @@ export function cachedDisplayDescriptor(kind: 'print' | 'original', s: SessionSt
   const processVersion = renderProcessVersion(s.sidecar, s.hello?.process_versions ?? legacyProcessVersions);
   return { kind, sources: [s.selection, ...(s.pair ? PAIR_SIDES.flatMap((side) => s.pair![side] ? [s.pair![side]!.path] : []) : [])],
     configuration: { version: kind === 'print' ? 4 : 3, decode: canonicalDecode(s.sidecar.decode), pair, display: s.displaySpace,
+      ...(kind === 'original' ? { processVersion } : {}),
       ...(subject ? { subject: [1, s.segmentationModelKey, s.hello?.ai_runtime?.ep_preference, s.hello?.ai_runtime?.device_id] } : {}),
       ...(kind === 'print' && s.softProof.enabled ? { softProof: s.softProof.targetColorSpace } : {}),
       format: kind === 'print' ? (s.softProof.enabled ? 'rgba8' : viewFormatFor(s, tier, longEdge, preview)) : 'rgba8', longEdge,

@@ -2,6 +2,8 @@
 
 更新于 2026-12-25。研究分支 `research/imaging-next`，第二版规划对照 [61776a8](https://github.com/Markhhyu/ClearRoll/commit/61776a8c2049288d97e30441e7193a42d06b73d8)。早期实验基线 [00f0923](https://github.com/Markhhyu/ClearRoll/commit/00f09234d802324111c38c8bd91f4b61dc4c76d6)。[工作包定义、文件范围和依赖](WORK.md)与[验收判据](VALIDATION.md)仍然有效。这里记录任务进度、派单及交接。编号中的 R 表示实验轮次，与[长期规划](README.md)的期数分开计。
 
+**RAW-02B · ed440e4。** [R-HEAP 实拍](RAW02B.md)在一张 A7 IV 上记录了无胶片、默认风格及 50D + 2383 的全幅差异。外部三项缺测，不能判定优劣。[吸管和原图缓存](RAW02-FLOW.md)单独验收。Codex 负责画质准入、离线实拍与集成，DeepSeek Harness 在独立工作树修复，Antigravity 独立冻结反例与复验。仅研究线，PV2 优先，PV1 对照。动态任务共用跨 Run 门禁与项目双锁，串行执行。
+
 **RAW-02 · 当前 PV2 覆盖不足。** [对照与准入记录](RAW02.md)和[桌面流程](RAW02-FLOW.md)分开验收。合成宿主上 PV2 普通预览与 TIFF16 一致，切版吸管、原图缓存、DI 和半格仍有缺口。强化排空核查后合成批停止，无宿主自检在第 19 点因 CPU 超线关闭实拍。无画质优劣结论，不切换产品默认。
 
 **第三版第一轮 · RAW-01**　[实拍路径矩阵、M 复现和逐项阻断表](RAW01.md)。从 647ebc4 起步，Codex 集成并独占离线实拍，DeepSeek Harness 实现合成判别器，Antigravity 独立验收。M 824f5f5 桌面首批触发资源保护，封存。M 与研究线另测宿主，半幅 2×2，全幅 PV1 Malvar、PV2 RCD。M 原生侧车读写复现回到同一内容后新快照保存冲突。仅备高光方案和机型夹具。B5 八项及输入侧均阻断，未提名。

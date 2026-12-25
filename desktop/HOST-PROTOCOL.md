@@ -244,10 +244,10 @@ a pair whose settings omit the keys keeps the pre-WP-3I wire and pixels.
 | `open` | `{path, decode?: {raw_mode?: "compatible16"\|"headroom", white_balance?: {mode: "as_shot"\|"custom", temperature_k?, tint?}, lens_correction?: boolean, lens_effects?: {distortion?, tca?, vignetting?}, lens_selection?: {camera?, lens, focal_mm?, aperture?}, lens_opcodes?: "ignore"\|"apply", camera_profile?: {source: "embedded"}\|{source: "file", path}, color_calibration?: "decoder"\|"dng-dual", half_size?: boolean, input_color_space_override?: "auto"\|"srgb"\|"display-p3"\|"adobe-rgb"\|"linear-prophoto"}, params?: <full or partial params JSON>}` | `{session: "<sid>", width, height, kind, metadata, params, detected_input, input_profile?: {source: "embedded-icc"\|"assumed-linear-prophoto"\|"assumed-srgb"\|"user-override", profile_name?}, output_color_space, timings_ms: {decode, open}, coupler_scale?: 0…1}` — any other `decode` key is `unsupported`; `input_color_space_override` applies to non-RAW TIFF/PNG/JPEG inputs (default `"auto"` preserves legacy untagged 16-bit TIFF -> linear ProPhoto); `coupler_scale` is the DIR amount the build applied (1 = untrimmed, <1 = the monotone guard trimmed it; see the DIR note below) |
 | `redecode` | `{session, decode}` | as `open` (same `session` id, params kept): decode the session's file again with other decode settings. The engine session is replaced; on failure the old one is untouched (R2) |
 | `close` | `{session}` | `{}` |
-| `render_source` | `{session,display:"srgb"\|"display-p3",long_edge?,generation?}` | `{image,generation,source:"decoded"}` + RGBA8 of the current decoded source; film/grade edits do not affect it |
+| `render_source` | `{session,display:"srgb"\|"display-p3",long_edge?,generation?,process_version?}` | `{image,generation,source:"decoded",process_version}` + RGBA8 of the current decoded source; film/grade edits do not affect it. An explicit `process_version` binds the reply to that decoded source (a Bayer source re-decodes when needed); the reply always reports the effective version. A half-frame pair is PV1-only: explicit PV2 is `unsupported`. |
 | `mask_preview` | `{session, width, height, adjustments: {localAdjustments: [layer]}, geometry?, source_geometry?, process_version?, no_film?}` | `{width,height,subject_ai?}` + top-first UNORM8 mask coverage with exactly `width * height` bytes |
-| `pick_neutral` | `{session,x,y,side?:"left"\|"right"}` | `{temperature_k,tint}` from calibrated RAW source, normalized whole-source coordinates and 5×5 patch. Pair requires `side`, rejects gap/edge/other-hole samples, removes that hole's exposure gain, and retains calibration on cache hits. Non-RAW is unsupported. |
-| `sample_linear_print` | `{session,x,y,radius?}` | `{rgb:[r,g,b],width,height,radius}` — the mean of one small patch of the **live-tier PV2 linear print**, before Layer 2 and before the display transform (see below). `x`/`y` are normalized whole-source coordinates (0..1, top-left origin), `radius` a print-pixel radius (0..8, default 2 = the 5×5 mean). `rgb` is linear ProPhoto float, signed and unclamped; `width`/`height` are the print's own dimensions. PV2 only (`unsupported`), and out-of-range coordinates, an invalid radius or an unknown session are `bad_request`. |
+| `pick_neutral` | `{session,x,y,side?:"left"\|"right",process_version?}` | `{temperature_k,tint,process_version}` from calibrated RAW source, normalized whole-source coordinates and 5×5 patch. Pair requires `side`, rejects gap/edge/other-hole samples, removes that hole's exposure gain, and retains calibration on cache hits. Non-RAW is unsupported. An explicit `process_version` binds the sample to that decoded source (a Bayer source re-decodes when needed) and is echoed as the effective version; a half-frame pair is PV1-only and explicit PV2 is `unsupported`. |
+| `sample_linear_print` | `{session,x,y,radius?,process_version?}` | `{rgb:[r,g,b],width,height,radius,process_version?}` — the mean of one small patch of the **live-tier PV2 linear print**, before Layer 2 and before the display transform (see below). `x`/`y` are normalized whole-source coordinates (0..1, top-left origin), `radius` a print-pixel radius (0..8, default 2 = the 5×5 mean). `rgb` is linear ProPhoto float, signed and unclamped; `width`/`height` are the print's own dimensions. PV2 only (`unsupported`), and out-of-range coordinates, an invalid radius or an unknown session are `bad_request`. An explicit `process_version` binds the sample to that decoded source (a Bayer source re-decodes when needed) and is echoed when supplied. |
 | `set_params` | `{session, delta: {...}}` | `{params, coupler_scale?: 0…1}` (the delta is applied transactionally: on error the session is unchanged; `coupler_scale` follows the rebuild) |
 | `get_params` | `{session}` | `{params}` |
 | `solve` | `{session, target}` | `<spk_solve JSON>` |
@@ -397,11 +397,24 @@ use shared system memory.
 host executes. A host with the linear grading shaders lists `[1, 2]`. Clients
 can assume version 1 when an older host omits the list. The frozen recipe
 supplies an optional top-level `process_version` on open/redecode, pair
-requests, `render_view`, soft proof and export. A new session or a standalone
+requests, `render_view`, `render_source`, `pick_neutral`, `sample_linear_print`,
+soft proof and export. A new session or a standalone
 export defaults to 1. A render or export through an existing session defaults
 to the version selected on open. An explicit recipe selects a version for
-its own render or export. Open and rendered-view replies report the version
-as `process_version`.
+its own render or export. An explicit version on `render_source`, `pick_neutral`
+or `sample_linear_print` selects that decoded source for the request (a Bayer
+source re-decodes when needed), so a stale request cannot read another
+version's decode. Open and rendered-view replies report the version as
+`process_version`; `render_source` and `pick_neutral` report the effective
+source version, and `sample_linear_print` echoes it when the request supplies
+one. `process_version` is a request-envelope field, not a film parameter: it is
+not listed in `params_schema` and is rejected inside `params` as an unknown
+parameter. A real host advertises available versions in `hello.process_versions`
+and the picker/source methods in `hello.methods`; `hello.capabilities.backend`
+reports the active GPU, render core and math mode, and `params_schema.subject_ai`
+matches `hello.capabilities.subject_ai`. The desktop rejects a successful
+reply that omits or mismatches the requested `process_version`; there is no
+legacy exception for explicit versioned requests.
 
 Version 2 uses GPU Ratio Corrected Demosaicing (RCD) for supported full-size
 Bayer RAWs. With valid sensor white levels it first reconstructs clipped
@@ -549,6 +562,8 @@ installed.
 
 The method serves `process_version` 2 sessions only. A version 1 session, a
 half-frame pair, or an explicit `process_version: 1` returns `unsupported`.
+An explicit `process_version: 2` binds the sample to the PV2 decoded source
+(re-decoding a Bayer session if needed). Refusals leave the session untouched.
 Coordinates outside 0..1, a `radius` outside 0..8 or one that is not a whole
 number, and an unknown session id are readable `bad_request` refusals — no
 value is clamped silently, and a refusal leaves the session untouched.

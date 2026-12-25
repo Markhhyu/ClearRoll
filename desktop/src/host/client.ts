@@ -89,6 +89,14 @@ export class Host {
     return { result: r.result as T, payload: r.payload };
   }
 
+  /** A versioned picker/source reply must echo the requested process version;
+   * a missing echo is rejected as strictly as a mismatched one. */
+  private verifyProcessVersionEcho(method: string, requested: number,
+                                   echoed: number | undefined, mismatch: string): void {
+    if (echoed === undefined) throw new HostCallError(method, 'internal', `${method}: process version echo missing`);
+    if (echoed !== requested) throw new HostCallError(method, 'internal', mismatch);
+  }
+
   state(): Promise<HostState> {
     return this.transport.state().then((s) => {
       this.cachedReadyState = s.phase === 'ready' ? s : null;
@@ -145,12 +153,14 @@ export class Host {
   async redecode(session: string, decode: object, processVersion?: number): Promise<OpenResult> {
     return (await this.call<OpenResult>('redecode', { session, decode, process_version: processVersion }, 300_000)).result;
   }
-  async renderSource(session: string, opts: { long_edge: number; display: 'srgb' | 'display-p3'; generation: number }): Promise<RgbaImage> {
-    const r = await this.call<{ image: ImageInfo; generation: number }>('render_source', { session, ...opts }, 180_000);
+  async renderSource(session: string, opts: { long_edge: number; display: 'srgb' | 'display-p3'; generation: number; process_version: number }): Promise<RgbaImage> {
+    const r = await this.call<{ image: ImageInfo; generation: number; process_version?: number }>('render_source', { session, ...opts }, 180_000);
     const i = r.result.image;
     if (r.result.generation !== opts.generation || !i || i.width <= 0 || i.height <= 0 ||
         i.row_bytes !== i.width * 4 || r.payload.byteLength !== i.width * i.height * 4)
       throw new HostCallError('render_source', 'internal', 'invalid or outdated decoded source response');
+    this.verifyProcessVersionEcho('render_source', opts.process_version, r.result.process_version,
+      'decoded source process version mismatch');
     return displayImage(i, r.payload);
   }
   async maskPreview(session: string, options: MaskPreviewOptions): Promise<MaskPreviewReply> {
@@ -162,8 +172,12 @@ export class Host {
       throw new HostCallError('mask_preview', 'internal', 'invalid mask coverage payload');
     return { pixels: r.payload, subjectOutcome: r.result.subject_ai };
   }
-  async pickNeutral(session: string, x: number, y: number, side?: 'left' | 'right'): Promise<{ temperature_k: number; tint: number }> {
-    return (await this.call<{ temperature_k: number; tint: number }>('pick_neutral', { session, x, y, ...(side ? { side } : {}) }, 30_000)).result;
+  async pickNeutral(session: string, x: number, y: number, processVersion: number, side?: 'left' | 'right'): Promise<{ temperature_k: number; tint: number }> {
+    const r = await this.call<{ temperature_k: number; tint: number; process_version?: number }>(
+      'pick_neutral', { session, x, y, process_version: processVersion, ...(side ? { side } : {}) }, 30_000);
+    this.verifyProcessVersionEcho('pick_neutral', processVersion, r.result.process_version,
+      'neutral pick process version mismatch');
+    return { temperature_k: r.result.temperature_k, tint: r.result.tint };
   }
   /**
    * The mean of one small patch of the PV2 linear print, before Layer 2
@@ -171,16 +185,18 @@ export class Host {
    * `radius` is a print-pixel radius (0…8, the host defaults to 2 = 5×5).
    * The host answers `unsupported` for a process version 1 session.
    */
-  async sampleLinearPrint(session: string, x: number, y: number, radius?: number): Promise<SampleLinearPrintResult> {
-    const r = await this.call<SampleLinearPrintResult>('sample_linear_print',
-      { session, x, y, ...(radius === undefined ? {} : { radius }) }, 30_000);
+  async sampleLinearPrint(session: string, x: number, y: number, processVersion: number, radius?: number): Promise<SampleLinearPrintResult> {
+    const r = await this.call<SampleLinearPrintResult & { process_version?: number }>('sample_linear_print',
+      { session, x, y, process_version: processVersion, ...(radius === undefined ? {} : { radius }) }, 30_000);
     const sample = r.result;
     if (!sample || !Array.isArray(sample.rgb) || sample.rgb.length !== 3 || !sample.rgb.every(Number.isFinite)
       || !Number.isSafeInteger(sample.width) || sample.width <= 0
       || !Number.isSafeInteger(sample.height) || sample.height <= 0
       || !Number.isInteger(sample.radius) || sample.radius < 0 || sample.radius > 8)
       throw new HostCallError('sample_linear_print', 'internal', 'invalid linear print sample');
-    return sample;
+    this.verifyProcessVersionEcho('sample_linear_print', processVersion, sample.process_version,
+      'linear print process version mismatch');
+    return { rgb: sample.rgb, width: sample.width, height: sample.height, radius: sample.radius };
   }
   async close(session: string): Promise<void> {
     await this.call('close', { session });

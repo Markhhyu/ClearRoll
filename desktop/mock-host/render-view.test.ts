@@ -169,6 +169,10 @@ describe("Don't Apply Film Simulation in the mock protocol (PROTOCOL-REQUESTS R4
     expect(hello.frame_options).toEqual(['no-film', 'instant-card', 'instant-paper']);
     const source = await request(host, 'render_source', { session: p.session, display: 'srgb', long_edge: 20, generation: 3 });
     expect(result(source)).toMatchObject({ generation: 3, source: 'decoded', image: { width: 20, height: 12 } });
+    expect(result(await request(host, 'render_source', { session: p.session, display: 'srgb', long_edge: 20,
+      generation: 4, process_version: 2 }))).toMatchObject({ generation: 4, process_version: 2 });
+    expect((await request(host, 'render_source', { session: p.session, display: 'srgb', long_edge: 20,
+      generation: 5, process_version: 99 })).header).toMatchObject({ ok: false, error: { code: 'bad_request' } });
     await request(host, 'set_params', { session: p.session, delta: { exposure_compensation_ev: 2 } });
     const proof = (noFilm?: boolean) => request(host, 'render_proof', { session: p.session, generation: 1, proof_long_edge: 40,
       display: 'srgb', format: 'jpeg', adjustments: p.adjustments, geometry: p.geometry, no_film: noFilm });

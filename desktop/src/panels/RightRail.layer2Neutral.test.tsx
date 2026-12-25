@@ -97,7 +97,7 @@ it('enters the pick mode and writes the solved white balance in one undo step', 
   expect(state().status).toContain('Click a neutral area');
 
   await act(async () => { await pickLayer2NeutralAt(0.5, 0.5); });
-  expect(host.sampleLinearPrint).toHaveBeenCalledWith('s1', 0.5, 0.5);
+  expect(host.sampleLinearPrint).toHaveBeenCalledWith('s1', 0.5, 0.5, 2);
   // [0.5, 0.6, 0.7] is the model's own hand check: temperature 93, tint 23.
   expect(adjustments().temperature).toBe(93);
   expect(adjustments().tint).toBe(23);

@@ -88,7 +88,7 @@ describe('neutral RAW white balance', () => {
     session.startNeutralPick();
     expect(state()).toMatchObject({ tool: 'neutral', showingOriginal: true });
     await session.pickNeutralAt(.25, .75);
-    expect(fake.pick).toHaveBeenCalledWith('s1', .25, .75);
+    expect(fake.pick).toHaveBeenCalledWith('s1', .25, .75, 1);
     expect(state()).toMatchObject({ tool: 'select', showingOriginal: false,
       sidecar: { decode: { whiteBalance: 'Custom', temperature: 6300, tint: 12 } } });
     expect(state().undo).toHaveLength(1);

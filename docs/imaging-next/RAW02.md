@@ -1,5 +1,7 @@
 # RAW-02 · PV2 能否覆盖当前工作流
 
+后续新批见 [RAW-02B](RAW02B.md)。本页保留 #383 的原始停批与反例，下文的未实拍和未修复均指当时。
+
 [第三版](REVISION-3.md) · [比较方法](RAW-QUALITY-V3.md) · [上轮全幅证据](RAW01D.md) · [本轮脱敏读数](RAW02.json) · [原生对照和离线补测](../../engine/tests/imaging_next/raw02/DESIGN.md)
 
 [保存及兼容性证据](RAW02-FLOW.md)

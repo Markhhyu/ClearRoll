@@ -106,15 +106,15 @@ export interface HostPort {
   renderView(session: string, tier: Tier, opts: RenderViewOptions): Promise<RenderReply>;
   prepareLinearPreview?(session: string, opts: RenderViewOptions, isCurrent: () => boolean): Promise<LinearPreviewInput>;
   maskPreview?(session: string, options: MaskPreviewOptions): Promise<MaskPreviewReply>;
-  renderSource(session: string, opts: { long_edge: number; display: DisplaySpace; generation: number }): Promise<HostImage>;
+  renderSource(session: string, opts: { long_edge: number; display: DisplaySpace; generation: number; process_version: number }): Promise<HostImage>;
   updatePair(session: string, pair: HalfFramePair, params: WireParams, processVersion?: number): Promise<OpenResult>;
   setParams(session: string, delta: WireParams): Promise<WireParams>;
   redecode(session: string, decode: object, processVersion?: number): Promise<OpenResult>;
   sceneLatitude(session: string, request: Record<string, unknown>, snapshot?: { params?: WireParams; source_geometry?: Geometry }): Promise<Record<string, unknown>>;
   solve(session: string, target?: string): Promise<Record<string, unknown>>;
-  pickNeutral(session: string, x: number, y: number, side?: 'left' | 'right'): Promise<{ temperature_k: number; tint: number }>;
+  pickNeutral(session: string, x: number, y: number, processVersion: number, side?: 'left' | 'right'): Promise<{ temperature_k: number; tint: number }>;
   /** The PV2 linear print's pre-grade colour at one normalized source point. */
-  sampleLinearPrint(session: string, x: number, y: number, radius?: number): Promise<SampleLinearPrintResult>;
+  sampleLinearPrint(session: string, x: number, y: number, processVersion: number, radius?: number): Promise<SampleLinearPrintResult>;
   thumbnail(path: string, longEdge: number, embeddedOnly?: boolean): Promise<HostImage>;
   probe(path: string): Promise<ProbeResult>;
   prefetch?(items: PrefetchItem[]): Promise<void>;

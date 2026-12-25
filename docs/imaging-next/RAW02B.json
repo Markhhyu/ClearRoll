@@ -1,0 +1,1608 @@
+{
+  "campaign_kind": "quality_only",
+  "timing_claims_allowed": false,
+  "product_eligible": false,
+  "no_ground_truth": true,
+  "ranking_allowed": false,
+  "prohibited_claims": [
+    "quality_superiority",
+    "external_ranking",
+    "full_replacement",
+    "B5_signoff",
+    "performance_claim"
+  ],
+  "external": {
+    "capture_one": "DEFERRED_EXTERNAL",
+    "lightroom_classic": "DEFERRED_EXTERNAL",
+    "dxo_photolab": "DEFERRED_EXTERNAL"
+  },
+  "separate_film_section": true,
+  "batches": {
+    "sm01": {
+      "processes": 8,
+      "temperature_max": 54.4,
+      "gap_max": 0.2137,
+      "device_peak_mib": 2886.0,
+      "max_end_delta_mib": 10.0,
+      "min_memory_mib": 37437,
+      "values": [
+        {
+          "pv": 2,
+          "size": [
+            512,
+            384
+          ],
+          "l1": 0,
+          "over": 0,
+          "peak": 0,
+          "proof_peak": 0
+        },
+        {
+          "pv": 1,
+          "size": [
+            512,
+            384
+          ],
+          "l1": 297195,
+          "over": 0,
+          "peak": 7,
+          "proof_peak": 0
+        }
+      ]
+    },
+    "sp01": {
+      "processes": 6,
+      "temperature_max": 54.57,
+      "gap_max": 0.2158,
+      "device_peak_mib": 3135.0,
+      "max_end_delta_mib": 0.0,
+      "min_memory_mib": 37183,
+      "values": [
+        {
+          "pv": 2,
+          "size": [
+            3584,
+            2560
+          ],
+          "l1": 0,
+          "over": 0,
+          "peak": 0,
+          "proof_peak": 0
+        },
+        {
+          "pv": 1,
+          "size": [
+            3584,
+            2560
+          ],
+          "l1": 7529425802,
+          "over": 692396,
+          "peak": 40039,
+          "proof_peak": 0
+        }
+      ]
+    },
+    "fu01": {
+      "processes": 6,
+      "temperature_max": 57.87,
+      "gap_max": 0.3026,
+      "device_peak_mib": 3284.0,
+      "max_end_delta_mib": 0.0,
+      "min_memory_mib": 35978,
+      "values": [
+        {
+          "pv": 2,
+          "size": [
+            7040,
+            4704
+          ],
+          "l1": 0,
+          "over": 0,
+          "peak": 0,
+          "proof_peak": 0
+        },
+        {
+          "pv": 1,
+          "size": [
+            7040,
+            4704
+          ],
+          "l1": 26663679966,
+          "over": 2451561,
+          "peak": 40039,
+          "proof_peak": 0
+        }
+      ]
+    },
+    "sr01": {
+      "processes": 6,
+      "temperature_max": 56.82,
+      "gap_max": 0.2327,
+      "device_peak_mib": 2627.0,
+      "max_end_delta_mib": 0.0,
+      "min_memory_mib": 37337,
+      "values": [
+        {
+          "pv": 2,
+          "size": [
+            512,
+            384
+          ],
+          "l1": 0,
+          "over": 0,
+          "peak": 0,
+          "proof_peak": 0
+        },
+        {
+          "pv": 1,
+          "size": [
+            512,
+            384
+          ],
+          "l1": 268985,
+          "over": 0,
+          "peak": 5,
+          "proof_peak": 0
+        }
+      ]
+    },
+    "fr01": {
+      "processes": 6,
+      "temperature_max": 58.71,
+      "gap_max": 0.696,
+      "device_peak_mib": 3244.0,
+      "max_end_delta_mib": 0.0,
+      "min_memory_mib": 35227,
+      "values": [
+        {
+          "pv": 2,
+          "size": [
+            7040,
+            4704
+          ],
+          "l1": 0,
+          "over": 0,
+          "peak": 0,
+          "proof_peak": 0
+        },
+        {
+          "pv": 1,
+          "size": [
+            7040,
+            4704
+          ],
+          "l1": 18546829101,
+          "over": 1771751,
+          "peak": 27337,
+          "proof_peak": 0
+        }
+      ]
+    },
+    "sf01": {
+      "processes": 6,
+      "temperature_max": 57.78,
+      "gap_max": 0.1862,
+      "device_peak_mib": 2662.0,
+      "max_end_delta_mib": 0.0,
+      "min_memory_mib": 37352,
+      "values": [
+        {
+          "pv": 2,
+          "size": [
+            512,
+            384
+          ],
+          "l1": 0,
+          "over": 0,
+          "peak": 0,
+          "proof_peak": 0
+        },
+        {
+          "pv": 1,
+          "size": [
+            512,
+            384
+          ],
+          "l1": 389791,
+          "over": 0,
+          "peak": 157,
+          "proof_peak": 0
+        }
+      ]
+    },
+    "mf01": {
+      "processes": 4,
+      "temperature_max": 56.93,
+      "gap_max": 0.1786,
+      "device_peak_mib": 3361.0,
+      "max_end_delta_mib": 0.0,
+      "min_memory_mib": 36212,
+      "values": [
+        {
+          "pv": 2,
+          "size": [
+            3584,
+            2560
+          ],
+          "l1": 0,
+          "over": 0,
+          "peak": 0,
+          "proof_peak": 0
+        },
+        {
+          "pv": 1,
+          "size": [
+            3584,
+            2560
+          ],
+          "l1": 3919996270,
+          "over": 550289,
+          "peak": 20529,
+          "proof_peak": 0
+        }
+      ]
+    },
+    "ff01": {
+      "processes": 6,
+      "temperature_max": 60.99,
+      "gap_max": 0.296,
+      "device_peak_mib": 3308.0,
+      "max_end_delta_mib": 1.0,
+      "min_memory_mib": 33842,
+      "values": [
+        {
+          "pv": 2,
+          "size": [
+            7040,
+            4704
+          ],
+          "l1": 0,
+          "over": 0,
+          "peak": 0,
+          "proof_peak": 0
+        },
+        {
+          "pv": 1,
+          "size": [
+            7040,
+            4704
+          ],
+          "l1": 14250521395,
+          "over": 1998213,
+          "peak": 20637,
+          "proof_peak": 0
+        }
+      ]
+    },
+    "sd01": {
+      "processes": 6,
+      "temperature_max": 57.61,
+      "gap_max": 0.173,
+      "device_peak_mib": 2659.0,
+      "max_end_delta_mib": 0.0,
+      "min_memory_mib": 37264,
+      "values": [
+        {
+          "pv": 2,
+          "size": [
+            512,
+            384
+          ],
+          "l1": 0,
+          "over": 0,
+          "peak": 0,
+          "proof_peak": 0
+        },
+        {
+          "pv": 1,
+          "size": [
+            512,
+            384
+          ],
+          "l1": 569931,
+          "over": 0,
+          "peak": 353,
+          "proof_peak": 0
+        }
+      ]
+    },
+    "md01": {
+      "processes": 4,
+      "temperature_max": 57.05,
+      "gap_max": 0.1874,
+      "device_peak_mib": 3361.0,
+      "max_end_delta_mib": 0.0,
+      "min_memory_mib": 36061,
+      "values": [
+        {
+          "pv": 2,
+          "size": [
+            3584,
+            2560
+          ],
+          "l1": 0,
+          "over": 0,
+          "peak": 0,
+          "proof_peak": 0
+        },
+        {
+          "pv": 1,
+          "size": [
+            3584,
+            2560
+          ],
+          "l1": 3159900046,
+          "over": 495852,
+          "peak": 26862,
+          "proof_peak": 0
+        }
+      ]
+    },
+    "fd01": {
+      "processes": 6,
+      "temperature_max": 62.01,
+      "gap_max": 0.3697,
+      "device_peak_mib": 3309.0,
+      "max_end_delta_mib": 0.0,
+      "min_memory_mib": 33989,
+      "values": [
+        {
+          "pv": 2,
+          "size": [
+            7040,
+            4704
+          ],
+          "l1": 0,
+          "over": 0,
+          "peak": 0,
+          "proof_peak": 0
+        },
+        {
+          "pv": 1,
+          "size": [
+            7040,
+            4704
+          ],
+          "l1": 3415054615,
+          "over": 531822,
+          "peak": 18562,
+          "proof_peak": 0
+        }
+      ]
+    },
+    "ar01": {
+      "processes": 4,
+      "temperature_max": 58.36,
+      "gap_max": 0.1889,
+      "device_peak_mib": 3246.0,
+      "max_end_delta_mib": 0.0,
+      "min_memory_mib": 35440,
+      "values": [
+        {
+          "pv": 2,
+          "size": [
+            7028,
+            4688
+          ],
+          "l1": 0,
+          "over": 0,
+          "peak": 0,
+          "proof_peak": 0,
+          "target_levels": [
+            0.11456395010299839,
+            0.4062398321507591,
+            0.8668478048371095
+          ],
+          "clip": 0,
+          "black": 4,
+          "pixels": 32947264,
+          "registration": {
+            "zero": 1.0,
+            "alternative": 0.7131803022807842,
+            "reversed": 0.04152756671301315
+          },
+          "regions": {
+            "detail": {
+              "mean": 0.314326,
+              "rgb": [
+                0.250619,
+                0.326064,
+                0.385634
+              ],
+              "clip": 0,
+              "gradient": 5.44167,
+              "residual": 1.87786
+            },
+            "warm": {
+              "mean": 0.434549,
+              "rgb": [
+                0.389888,
+                0.444215,
+                0.470297
+              ],
+              "clip": 0,
+              "gradient": 2.55254,
+              "residual": 0.90538
+            },
+            "light": {
+              "mean": 0.631082,
+              "rgb": [
+                0.615389,
+                0.634883,
+                0.639648
+              ],
+              "clip": 0,
+              "gradient": 1.94245,
+              "residual": 0.08511
+            },
+            "dark": {
+              "mean": 0.135159,
+              "rgb": [
+                0.082081,
+                0.14574,
+                0.18664
+              ],
+              "clip": 0,
+              "gradient": 2.20675,
+              "residual": 1.02728
+            },
+            "contrast": {
+              "mean": 0.427057,
+              "rgb": [
+                0.383832,
+                0.436107,
+                0.464697
+              ],
+              "clip": 0,
+              "gradient": 1.97179,
+              "residual": 0.63127
+            }
+          }
+        },
+        {
+          "pv": 1,
+          "size": [
+            7028,
+            4688
+          ],
+          "l1": 7047787877,
+          "over": 2619091,
+          "peak": 33907,
+          "proof_peak": 0,
+          "target_levels": [
+            0.11363065461203936,
+            0.40613521171892875,
+            0.9316858252841986
+          ],
+          "clip": 1368181,
+          "black": 11,
+          "pixels": 32947264,
+          "registration": {
+            "zero": 0.9478263148479199,
+            "alternative": 0.6713707903909247,
+            "reversed": 0.04781854641923198
+          },
+          "cross": [
+            72557510511,
+            18885079,
+            37931
+          ],
+          "regions": {
+            "detail": {
+              "mean": 0.314073,
+              "rgb": [
+                0.248634,
+                0.326372,
+                0.384934
+              ],
+              "clip": 22,
+              "gradient": 6.20729,
+              "residual": 2.34795
+            },
+            "warm": {
+              "mean": 0.435388,
+              "rgb": [
+                0.390663,
+                0.445076,
+                0.47111
+              ],
+              "clip": 390,
+              "gradient": 2.96424,
+              "residual": 1.29208
+            },
+            "light": {
+              "mean": 0.684712,
+              "rgb": [
+                0.669227,
+                0.688485,
+                0.692935
+              ],
+              "clip": 125019,
+              "gradient": 2.30318,
+              "residual": 0.14982
+            },
+            "dark": {
+              "mean": 0.134936,
+              "rgb": [
+                0.081868,
+                0.14553,
+                0.186264
+              ],
+              "clip": 0,
+              "gradient": 2.76264,
+              "residual": 1.56536
+            },
+            "contrast": {
+              "mean": 0.456029,
+              "rgb": [
+                0.413479,
+                0.464921,
+                0.493245
+              ],
+              "clip": 60393,
+              "gradient": 2.4573,
+              "residual": 1.02197
+            }
+          }
+        }
+      ],
+      "recipe": "none"
+    },
+    "af01": {
+      "processes": 4,
+      "temperature_max": 61.22,
+      "gap_max": 0.395,
+      "device_peak_mib": 3257.0,
+      "max_end_delta_mib": 0.0,
+      "min_memory_mib": 34571,
+      "values": [
+        {
+          "pv": 2,
+          "size": [
+            7028,
+            4688
+          ],
+          "l1": 0,
+          "over": 0,
+          "peak": 0,
+          "proof_peak": 0,
+          "target_levels": [
+            0.021012405279621577,
+            0.3731834210727092,
+            0.7987523785763329
+          ],
+          "clip": 0,
+          "black": 0,
+          "pixels": 32947264,
+          "registration": {
+            "zero": 1.0000000000000002,
+            "alternative": 0.6770047623659556,
+            "reversed": 0.06029823777978714
+          },
+          "regions": {
+            "detail": {
+              "mean": 0.268631,
+              "rgb": [
+                0.199181,
+                0.282186,
+                0.338862
+              ],
+              "clip": 0,
+              "gradient": 8.47889,
+              "residual": 2.3643
+            },
+            "warm": {
+              "mean": 0.393439,
+              "rgb": [
+                0.333107,
+                0.407286,
+                0.433916
+              ],
+              "clip": 0,
+              "gradient": 5.35399,
+              "residual": 1.9133
+            },
+            "light": {
+              "mean": 0.561509,
+              "rgb": [
+                0.540922,
+                0.567904,
+                0.558783
+              ],
+              "clip": 0,
+              "gradient": 3.43021,
+              "residual": 0.1523
+            },
+            "dark": {
+              "mean": 0.043935,
+              "rgb": [
+                0.002242,
+                0.051184,
+                0.09489
+              ],
+              "clip": 0,
+              "gradient": 3.67206,
+              "residual": 1.78639
+            },
+            "contrast": {
+              "mean": 0.349297,
+              "rgb": [
+                0.317337,
+                0.356139,
+                0.375635
+              ],
+              "clip": 0,
+              "gradient": 2.78473,
+              "residual": 0.82889
+            }
+          }
+        },
+        {
+          "pv": 1,
+          "size": [
+            7028,
+            4688
+          ],
+          "l1": 33426597952,
+          "over": 10101964,
+          "peak": 16597,
+          "proof_peak": 0,
+          "target_levels": [
+            0.019994068665598535,
+            0.3732071885252155,
+            0.7989394763103682
+          ],
+          "clip": 0,
+          "black": 0,
+          "pixels": 32947264,
+          "registration": {
+            "zero": 0.9481491105917907,
+            "alternative": 0.6210636790994258,
+            "reversed": 0.06282343046145729
+          },
+          "cross": [
+            53878958488,
+            20435267,
+            52617
+          ],
+          "regions": {
+            "detail": {
+              "mean": 0.268722,
+              "rgb": [
+                0.197814,
+                0.282728,
+                0.338779
+              ],
+              "clip": 0,
+              "gradient": 9.44155,
+              "residual": 2.81023
+            },
+            "warm": {
+              "mean": 0.393276,
+              "rgb": [
+                0.333242,
+                0.407084,
+                0.433272
+              ],
+              "clip": 0,
+              "gradient": 6.17519,
+              "residual": 2.68845
+            },
+            "light": {
+              "mean": 0.561379,
+              "rgb": [
+                0.541201,
+                0.567688,
+                0.558297
+              ],
+              "clip": 0,
+              "gradient": 3.8565,
+              "residual": 0.20405
+            },
+            "dark": {
+              "mean": 0.044384,
+              "rgb": [
+                0.003025,
+                0.051453,
+                0.096138
+              ],
+              "clip": 0,
+              "gradient": 4.59648,
+              "residual": 2.7688
+            },
+            "contrast": {
+              "mean": 0.349601,
+              "rgb": [
+                0.317897,
+                0.356319,
+                0.376405
+              ],
+              "clip": 0,
+              "gradient": 3.40838,
+              "residual": 1.24608
+            }
+          }
+        }
+      ],
+      "recipe": "film"
+    },
+    "ad01": {
+      "processes": 4,
+      "temperature_max": 60.05,
+      "gap_max": 0.4384,
+      "device_peak_mib": 3395.0,
+      "max_end_delta_mib": 1.0,
+      "min_memory_mib": 34866,
+      "values": [
+        {
+          "pv": 2,
+          "size": [
+            7028,
+            4688
+          ],
+          "l1": 0,
+          "over": 0,
+          "peak": 0,
+          "proof_peak": 0,
+          "target_levels": [
+            0.07558671290150301,
+            0.37873348897535664,
+            0.7997495092698554
+          ],
+          "clip": 0,
+          "black": 10,
+          "pixels": 32947264,
+          "registration": {
+            "zero": 1.0000000000000002,
+            "alternative": 0.739904892407652,
+            "reversed": 0.05592112251613638
+          },
+          "regions": {
+            "detail": {
+              "mean": 0.307652,
+              "rgb": [
+                0.219894,
+                0.326251,
+                0.381827
+              ],
+              "clip": 0,
+              "gradient": 4.13017,
+              "residual": 1.13794
+            },
+            "warm": {
+              "mean": 0.400273,
+              "rgb": [
+                0.341647,
+                0.414282,
+                0.434126
+              ],
+              "clip": 0,
+              "gradient": 3.28612,
+              "residual": 1.12799
+            },
+            "light": {
+              "mean": 0.586462,
+              "rgb": [
+                0.561094,
+                0.59301,
+                0.596299
+              ],
+              "clip": 0,
+              "gradient": 2.19056,
+              "residual": 0.37268
+            },
+            "dark": {
+              "mean": 0.086726,
+              "rgb": [
+                0.037969,
+                0.096823,
+                0.130286
+              ],
+              "clip": 0,
+              "gradient": 1.09108,
+              "residual": 0.46272
+            },
+            "contrast": {
+              "mean": 0.38984,
+              "rgb": [
+                0.348797,
+                0.398992,
+                0.420042
+              ],
+              "clip": 0,
+              "gradient": 1.47821,
+              "residual": 0.42073
+            }
+          }
+        },
+        {
+          "pv": 1,
+          "size": [
+            7028,
+            4688
+          ],
+          "l1": 23178412562,
+          "over": 6162636,
+          "peak": 15626,
+          "proof_peak": 0,
+          "target_levels": [
+            0.0754759211108568,
+            0.37873927061875334,
+            0.8000117683680472
+          ],
+          "clip": 0,
+          "black": 11,
+          "pixels": 32947264,
+          "registration": {
+            "zero": 0.9690782975455197,
+            "alternative": 0.7260963930385416,
+            "reversed": 0.05574872250993714
+          },
+          "cross": [
+            26873455188,
+            11696455,
+            24530
+          ],
+          "regions": {
+            "detail": {
+              "mean": 0.307749,
+              "rgb": [
+                0.218519,
+                0.326862,
+                0.381165
+              ],
+              "clip": 0,
+              "gradient": 4.4278,
+              "residual": 1.27677
+            },
+            "warm": {
+              "mean": 0.400281,
+              "rgb": [
+                0.341702,
+                0.414282,
+                0.434088
+              ],
+              "clip": 0,
+              "gradient": 3.41553,
+              "residual": 1.20561
+            },
+            "light": {
+              "mean": 0.586566,
+              "rgb": [
+                0.561372,
+                0.593088,
+                0.596147
+              ],
+              "clip": 0,
+              "gradient": 2.2571,
+              "residual": 0.40292
+            },
+            "dark": {
+              "mean": 0.086702,
+              "rgb": [
+                0.038533,
+                0.096627,
+                0.13023
+              ],
+              "clip": 0,
+              "gradient": 1.24392,
+              "residual": 0.60233
+            },
+            "contrast": {
+              "mean": 0.389855,
+              "rgb": [
+                0.348987,
+                0.398966,
+                0.419947
+              ],
+              "clip": 0,
+              "gradient": 1.56903,
+              "residual": 0.50511
+            }
+          }
+        }
+      ],
+      "recipe": "default"
+    },
+    "ac01": {
+      "processes": 4,
+      "temperature_max": 55.86,
+      "gap_max": 0.264,
+      "device_peak_mib": 3340.0,
+      "max_end_delta_mib": 0.0,
+      "min_memory_mib": 36423,
+      "values": [
+        {
+          "pv": 2,
+          "size": [
+            7028,
+            4688
+          ],
+          "l1": 0,
+          "over": 0,
+          "peak": 0,
+          "proof_peak": 0,
+          "target_levels": [
+            0.3354544625009536,
+            0.416723628595407,
+            0.7970591755550469
+          ],
+          "clip": 0,
+          "black": 0,
+          "pixels": 32947264,
+          "registration": {
+            "zero": 0.9999999999999998,
+            "alternative": 0.7926499279512991,
+            "reversed": 0.049983121635903
+          },
+          "regions": {
+            "detail": {
+              "mean": 0.411806,
+              "rgb": [
+                0.360201,
+                0.421371,
+                0.469003
+              ],
+              "clip": 0,
+              "gradient": 2.38257,
+              "residual": 0.43906
+            },
+            "warm": {
+              "mean": 0.445247,
+              "rgb": [
+                0.410904,
+                0.452535,
+                0.474186
+              ],
+              "clip": 0,
+              "gradient": 1.315,
+              "residual": 0.42785
+            },
+            "light": {
+              "mean": 0.625656,
+              "rgb": [
+                0.61458,
+                0.62835,
+                0.63158
+              ],
+              "clip": 0,
+              "gradient": 1.0599,
+              "residual": 0.03757
+            },
+            "dark": {
+              "mean": 0.33801,
+              "rgb": [
+                0.325424,
+                0.340193,
+                0.353456
+              ],
+              "clip": 0,
+              "gradient": 0.26983,
+              "residual": 0.12501
+            },
+            "contrast": {
+              "mean": 0.513902,
+              "rgb": [
+                0.492407,
+                0.518323,
+                0.533406
+              ],
+              "clip": 0,
+              "gradient": 0.61515,
+              "residual": 0.12071
+            }
+          },
+          "in_target": false
+        },
+        {
+          "pv": 1,
+          "size": [
+            7028,
+            4688
+          ],
+          "l1": 1205370607,
+          "over": 86164,
+          "peak": 19305,
+          "proof_peak": 0,
+          "target_levels": [
+            0.19047554436560615,
+            0.388913089188983,
+            0.8029684647898064
+          ],
+          "clip": 0,
+          "black": 0,
+          "pixels": 32947264,
+          "registration": {
+            "zero": 0.8993195514242577,
+            "alternative": 0.6991698687556287,
+            "reversed": 0.06601221341472702
+          },
+          "cross": [
+            339733686156,
+            28719722,
+            28218
+          ],
+          "regions": {
+            "detail": {
+              "mean": 0.332458,
+              "rgb": [
+                0.275316,
+                0.343177,
+                0.394539
+              ],
+              "clip": 0,
+              "gradient": 4.3621,
+              "residual": 1.54158
+            },
+            "warm": {
+              "mean": 0.413616,
+              "rgb": [
+                0.374671,
+                0.422024,
+                0.445009
+              ],
+              "clip": 0,
+              "gradient": 2.21702,
+              "residual": 0.96582
+            },
+            "light": {
+              "mean": 0.610427,
+              "rgb": [
+                0.596948,
+                0.61372,
+                0.617489
+              ],
+              "clip": 0,
+              "gradient": 1.69646,
+              "residual": 0.10693
+            },
+            "dark": {
+              "mean": 0.203004,
+              "rgb": [
+                0.165284,
+                0.210209,
+                0.242703
+              ],
+              "clip": 0,
+              "gradient": 1.62313,
+              "residual": 0.91793
+            },
+            "contrast": {
+              "mean": 0.443071,
+              "rgb": [
+                0.408936,
+                0.450097,
+                0.473988
+              ],
+              "clip": 0,
+              "gradient": 1.59634,
+              "residual": 0.6579
+            }
+          },
+          "in_target": false
+        }
+      ],
+      "recipe": "recover"
+    },
+    "sl01": {
+      "processes": 6,
+      "temperature_max": 55.91,
+      "gap_max": 0.1872,
+      "device_peak_mib": 2743.0,
+      "max_end_delta_mib": 0.0,
+      "min_memory_mib": 38607,
+      "values": [
+        {
+          "pv": 2,
+          "size": [
+            512,
+            384
+          ],
+          "l1": 0,
+          "over": 0,
+          "peak": 0,
+          "proof_peak": 0
+        },
+        {
+          "pv": 1,
+          "size": [
+            512,
+            384
+          ],
+          "l1": 286325,
+          "over": 0,
+          "peak": 28,
+          "proof_peak": 0
+        }
+      ]
+    },
+    "ml01": {
+      "processes": 4,
+      "temperature_max": 56.23,
+      "gap_max": 0.249,
+      "device_peak_mib": 3445.0,
+      "max_end_delta_mib": 0.0,
+      "min_memory_mib": 37629,
+      "values": [
+        {
+          "pv": 2,
+          "size": [
+            3584,
+            2560
+          ],
+          "l1": 0,
+          "over": 0,
+          "peak": 0,
+          "proof_peak": 0
+        },
+        {
+          "pv": 1,
+          "size": [
+            3584,
+            2560
+          ],
+          "l1": 2396906991,
+          "over": 436838,
+          "peak": 17745,
+          "proof_peak": 0
+        }
+      ]
+    },
+    "fl01": {
+      "processes": 6,
+      "temperature_max": 60.67,
+      "gap_max": 0.3997,
+      "device_peak_mib": 3392.0,
+      "max_end_delta_mib": 0.0,
+      "min_memory_mib": 35200,
+      "values": [
+        {
+          "pv": 2,
+          "size": [
+            7040,
+            4704
+          ],
+          "l1": 0,
+          "over": 0,
+          "peak": 0,
+          "proof_peak": 0
+        },
+        {
+          "pv": 1,
+          "size": [
+            7040,
+            4704
+          ],
+          "l1": 8809630305,
+          "over": 1590010,
+          "peak": 17807,
+          "proof_peak": 0
+        }
+      ]
+    },
+    "stune": {
+      "processes": 6,
+      "temperature_max": 56.96,
+      "gap_max": 0.1875,
+      "device_peak_mib": 2711.0,
+      "max_end_delta_mib": 0.0,
+      "min_memory_mib": 38762,
+      "values": [
+        {
+          "pv": 2,
+          "size": [
+            512,
+            384
+          ],
+          "l1": 0,
+          "over": 0,
+          "peak": 0,
+          "proof_peak": 0
+        },
+        {
+          "pv": 1,
+          "size": [
+            512,
+            384
+          ],
+          "l1": 313286,
+          "over": 0,
+          "peak": 8,
+          "proof_peak": 0
+        }
+      ]
+    },
+    "ftune": {
+      "processes": 6,
+      "temperature_max": 56.96,
+      "gap_max": 0.2338,
+      "device_peak_mib": 3328.0,
+      "max_end_delta_mib": 0.0,
+      "min_memory_mib": 36563,
+      "values": [
+        {
+          "pv": 2,
+          "size": [
+            7040,
+            4704
+          ],
+          "l1": 0,
+          "over": 0,
+          "peak": 0,
+          "proof_peak": 0
+        },
+        {
+          "pv": 1,
+          "size": [
+            7040,
+            4704
+          ],
+          "l1": 27813757395,
+          "over": 2447243,
+          "peak": 39314,
+          "proof_peak": 0
+        }
+      ]
+    },
+    "al01": {
+      "processes": 4,
+      "temperature_max": 59.79,
+      "gap_max": 0.3103,
+      "device_peak_mib": 3473.0,
+      "max_end_delta_mib": 8.0,
+      "min_memory_mib": 34878,
+      "values": [
+        {
+          "pv": 2,
+          "size": [
+            7028,
+            4688
+          ],
+          "l1": 0,
+          "over": 0,
+          "peak": 0,
+          "proof_peak": 0,
+          "target_levels": [
+            0.3284071142137789,
+            0.4020396368352789,
+            0.7173333110551611
+          ],
+          "clip": 0,
+          "black": 0,
+          "pixels": 32947264,
+          "registration": {
+            "zero": 1.0,
+            "alternative": 0.7498069681834449,
+            "reversed": 0.05061957886043611
+          },
+          "regions": {
+            "detail": {
+              "mean": 0.404969,
+              "rgb": [
+                0.353304,
+                0.414579,
+                0.461903
+              ],
+              "clip": 0,
+              "gradient": 3.7959,
+              "residual": 0.67634
+            },
+            "warm": {
+              "mean": 0.42905,
+              "rgb": [
+                0.391219,
+                0.437407,
+                0.457668
+              ],
+              "clip": 0,
+              "gradient": 2.17589,
+              "residual": 0.78904
+            },
+            "light": {
+              "mean": 0.567233,
+              "rgb": [
+                0.55814,
+                0.570575,
+                0.560906
+              ],
+              "clip": 0,
+              "gradient": 1.33213,
+              "residual": 0.04622
+            },
+            "dark": {
+              "mean": 0.329797,
+              "rgb": [
+                0.321912,
+                0.330743,
+                0.343638
+              ],
+              "clip": 0,
+              "gradient": 0.2439,
+              "residual": 0.11434
+            },
+            "contrast": {
+              "mean": 0.479045,
+              "rgb": [
+                0.467817,
+                0.481496,
+                0.48782
+              ],
+              "clip": 0,
+              "gradient": 0.59565,
+              "residual": 0.09183
+            }
+          },
+          "in_target": false
+        },
+        {
+          "pv": 1,
+          "size": [
+            7028,
+            4688
+          ],
+          "l1": 10668110639,
+          "over": 3346725,
+          "peak": 15124,
+          "proof_peak": 0,
+          "target_levels": [
+            0.13479601785305562,
+            0.36428327916380554,
+            0.7005491929503316
+          ],
+          "clip": 0,
+          "black": 0,
+          "pixels": 32947264,
+          "registration": {
+            "zero": 0.802752077642813,
+            "alternative": 0.56028338838388,
+            "reversed": 0.04164465202423799
+          },
+          "cross": [
+            465388812978,
+            29091123,
+            34146
+          ],
+          "regions": {
+            "detail": {
+              "mean": 0.302235,
+              "rgb": [
+                0.240151,
+                0.314418,
+                0.364359
+              ],
+              "clip": 0,
+              "gradient": 7.03588,
+              "residual": 2.15144
+            },
+            "warm": {
+              "mean": 0.383404,
+              "rgb": [
+                0.333029,
+                0.3949,
+                0.417864
+              ],
+              "clip": 0,
+              "gradient": 4.43862,
+              "residual": 1.97227
+            },
+            "light": {
+              "mean": 0.519212,
+              "rgb": [
+                0.502697,
+                0.524442,
+                0.516041
+              ],
+              "clip": 0,
+              "gradient": 2.69615,
+              "residual": 0.15059
+            },
+            "dark": {
+              "mean": 0.149772,
+              "rgb": [
+                0.105477,
+                0.157196,
+                0.206654
+              ],
+              "clip": 0,
+              "gradient": 2.65233,
+              "residual": 1.53401
+            },
+            "contrast": {
+              "mean": 0.370009,
+              "rgb": [
+                0.339377,
+                0.376214,
+                0.398735
+              ],
+              "clip": 0,
+              "gradient": 2.21776,
+              "residual": 0.88527
+            }
+          },
+          "in_target": false
+        }
+      ],
+      "recipe": "lift"
+    },
+    "at01": {
+      "processes": 4,
+      "temperature_max": 56.29,
+      "gap_max": 0.2212,
+      "device_peak_mib": 3470.0,
+      "max_end_delta_mib": 9.0,
+      "min_memory_mib": 36175,
+      "values": [
+        {
+          "pv": 2,
+          "size": [
+            7028,
+            4688
+          ],
+          "l1": 0,
+          "over": 0,
+          "peak": 0,
+          "proof_peak": 0,
+          "target_levels": [
+            0.11122859983215076,
+            0.46058207064927137,
+            0.8748527518120082
+          ],
+          "clip": 0,
+          "black": 213655,
+          "pixels": 32947264,
+          "registration": {
+            "zero": 0.9999999999999998,
+            "alternative": 0.7017205664079303,
+            "reversed": 0.042077259360278056
+          },
+          "regions": {
+            "detail": {
+              "mean": 0.332215,
+              "rgb": [
+                0.269332,
+                0.343754,
+                0.403074
+              ],
+              "clip": 0,
+              "gradient": 6.84434,
+              "residual": 2.38497
+            },
+            "warm": {
+              "mean": 0.485654,
+              "rgb": [
+                0.440081,
+                0.495588,
+                0.521443
+              ],
+              "clip": 0,
+              "gradient": 2.59434,
+              "residual": 0.90761
+            },
+            "light": {
+              "mean": 0.656017,
+              "rgb": [
+                0.639358,
+                0.660044,
+                0.665181
+              ],
+              "clip": 0,
+              "gradient": 2.01341,
+              "residual": 0.08542
+            },
+            "dark": {
+              "mean": 0.143847,
+              "rgb": [
+                0.064559,
+                0.16058,
+                0.211563
+              ],
+              "clip": 0,
+              "gradient": 3.42595,
+              "residual": 1.61391
+            },
+            "contrast": {
+              "mean": 0.440023,
+              "rgb": [
+                0.386717,
+                0.451517,
+                0.48313
+              ],
+              "clip": 0,
+              "gradient": 2.74033,
+              "residual": 0.80025
+            }
+          },
+          "in_target": true
+        },
+        {
+          "pv": 1,
+          "size": [
+            7028,
+            4688
+          ],
+          "l1": 15362652887,
+          "over": 5731198,
+          "peak": 40224,
+          "proof_peak": 0,
+          "target_levels": [
+            0.09214369451438163,
+            0.43957547112230105,
+            0.9018036719310278
+          ],
+          "clip": 0,
+          "black": 0,
+          "pixels": 32947264,
+          "registration": {
+            "zero": 0.9300710173992375,
+            "alternative": 0.6281177736730695,
+            "reversed": 0.03947248630641303
+          },
+          "cross": [
+            155033196673,
+            32760208,
+            40215
+          ],
+          "regions": {
+            "detail": {
+              "mean": 0.318465,
+              "rgb": [
+                0.249635,
+                0.331377,
+                0.393236
+              ],
+              "clip": 0,
+              "gradient": 6.79593,
+              "residual": 2.60214
+            },
+            "warm": {
+              "mean": 0.464152,
+              "rgb": [
+                0.416279,
+                0.474618,
+                0.501447
+              ],
+              "clip": 0,
+              "gradient": 3.05956,
+              "residual": 1.33398
+            },
+            "light": {
+              "mean": 0.669365,
+              "rgb": [
+                0.652057,
+                0.673588,
+                0.678494
+              ],
+              "clip": 0,
+              "gradient": 2.33852,
+              "residual": 0.14367
+            },
+            "dark": {
+              "mean": 0.120653,
+              "rgb": [
+                0.050182,
+                0.135211,
+                0.183958
+              ],
+              "clip": 0,
+              "gradient": 3.70347,
+              "residual": 2.12533
+            },
+            "contrast": {
+              "mean": 0.438107,
+              "rgb": [
+                0.387867,
+                0.448786,
+                0.480261
+              ],
+              "clip": 0,
+              "gradient": 2.94178,
+              "residual": 1.16792
+            }
+          },
+          "in_target": true
+        }
+      ],
+      "recipe": "match"
+    }
+  }
+}

@@ -425,6 +425,12 @@ Json m_sample_linear_print(const Request& q) {
         radius = uint32_t(r);
     }
 
+    // Bind the sample to the requested decoded source: a PV2 request on a
+    // session whose Bayer source is still PV1 re-decodes it first, the same
+    // way render_view does for an explicit process_version. Refusals above
+    // must leave the session untouched.
+    ensure_bayer_process_version(g, s, version);
+
     spk::view::Request req;
     req.process_version = version;
     req.tier = "live";      // the tier the linear viewport captures, so the print is shared
@@ -453,6 +459,7 @@ Json m_sample_linear_print(const Request& q) {
     result.set("width", number(view.width));
     result.set("height", number(view.height));
     result.set("radius", number(view.sample_radius));
+    if (q.params.has("process_version")) result.set("process_version", number(int(version)));
     return result;
 }
 
@@ -668,7 +675,13 @@ Json m_render_view(const Request& q, std::vector<uint8_t>& payload,
 
 Json m_render_source(const Request& q, std::vector<uint8_t>& payload) {
     auto s = g.find_session(q.params);
-    const auto req = view_request(g, q.params, false);
+    const ProcessVersion current = s->bayer_process_version.value_or(s->process_version);
+    const auto req = view_request(g, q.params, false, current);
+    if (s->pair_source && req.process_version != ProcessVersion::Encoded)
+        throw HostError{"unsupported", "render_source is unavailable for a half-frame pair in process_version 2"};
+    // An explicit version selects the decoded source just like render_view:
+    // render_source must never answer with another version's decode.
+    ensure_bayer_process_version(g, s, req.process_version);
     spk::view::Result v;
     std::string error;
     if (!spk::view::render_source(s->handle, req.long_edge, req.target_space, v, error))
@@ -680,6 +693,7 @@ Json m_render_source(const Request& q, std::vector<uint8_t>& payload) {
     Json r = Json::object(); r.set("image", std::move(image));
     r.set("generation", q.params.at("generation"));
     r.set("source", str("decoded"));
+    r.set("process_version", number(int(req.process_version)));
     payload = std::move(v.pixels); return r;
 }
 
@@ -687,13 +701,16 @@ Json m_pick_neutral(const Request& q) {
     auto s = g.find_session(q.params);
     const Json& x = q.params.at("x"); const Json& y = q.params.at("y");
     if (!x.is_number() || !y.is_number()) throw HostError{"bad_request", "x and y must be normalized source coordinates"};
-    const auto* raw=&s->raw_metadata;
-    double gain=1;
+    const ProcessVersion source_version = q.params.has("process_version")
+        ? g.request_process_version(q.params)
+        : s->bayer_process_version.value_or(s->process_version);
+    if (s->pair_source && source_version != ProcessVersion::Encoded)
+        throw HostError{"unsupported", "neutral picking is unavailable for a half-frame pair in process_version 2"};
+    std::string side;
     if (s->pair_source) {
-        const auto side=optional_string(q.params,"side");
+        side=optional_string(q.params,"side");
         if(side!="left"&&side!="right")throw HostError{"bad_request","pair neutral picking requires left or right side"};
         const size_t i=side=="left"?0:1;
-        raw=&s->pair_raw_metadata[i];gain=s->pair_gains[i];
         const auto& gate=s->pair_info.at("gates").items().at(i);
         // The GPU samples a 5x5 source patch. Keep the entire patch in this
         // hole, away from the black film gap and the neighbouring exposure.
@@ -703,6 +720,10 @@ Json m_pick_neutral(const Request& q) {
         if(!std::isfinite(px)||!std::isfinite(py)||px-2<gx||py-2<gy||px+2>=gx+gw||py+2>=gy+gh)
             throw HostError{"bad_request","neutral pick must lie inside the selected pair hole, away from its edge"};
     }
+    if (q.params.has("process_version")) ensure_bayer_process_version(g, s, source_version);
+    const size_t pair_index = side == "right" ? 1 : 0;
+    const auto* raw = s->pair_source ? &s->pair_raw_metadata[pair_index] : &s->raw_metadata;
+    const double gain = s->pair_source ? s->pair_gains[pair_index] : 1.0;
     if (!*raw) throw HostError{"unsupported", "neutral picking requires a RAW source"};
     spk::view::SourceSample sample; std::string error;
     if (!spk::view::sample_source(s->handle, x.as_double(), y.as_double(), sample, error))
@@ -716,6 +737,7 @@ Json m_pick_neutral(const Request& q) {
     if (!neutral_temperature_tint(**raw, sample.mean, temperature, tint, error))
         throw HostError{"bad_request", error};
     Json r = Json::object(); r.set("temperature_k", number(temperature)); r.set("tint", number(tint));
+    r.set("process_version", number(int(source_version)));
     return r;
 }
 

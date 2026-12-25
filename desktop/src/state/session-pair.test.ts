@@ -250,7 +250,7 @@ describe('half-frame pair editing lifecycle', () => {
     session.startNeutralPick(); await session.pickNeutralAt(.2, .5);
     expect(fake.pick).not.toHaveBeenCalled();
     await session.pickNeutralAt(.8, .5); await settle();
-    expect(fake.pick).toHaveBeenCalledWith('pair-session', .8, .5, 'right');
+    expect(fake.pick).toHaveBeenCalledWith('pair-session', .8, .5, 1, 'right');
     expect(state().pair!.right!.decode).toMatchObject({ whiteBalance: 'Custom', temperature: 6200, tint: 5 });
     expect(state().pair!.left!.decode.whiteBalance).toBe('As Shot');
     await vi.advanceTimersByTimeAsync(281);
@@ -260,6 +260,19 @@ describe('half-frame pair editing lifecycle', () => {
     session.setPairLayer('left'); finish({ temperature_k: 9000, tint: 30 }); await pending;
     expect(state().pair!.left!.decode.whiteBalance).toBe('As Shot');
     expect(state().pair!.right!.decode.temperature).toBe(6200);
+  });
+  it('a rejected out-of-hole second pair click still cancels the in-flight first pick', async () => {
+    await session.select(path); session.setPairLayer('left');
+    expect(session.canPickNeutral()).toBe(true);
+    let finish!: (v: { temperature_k: number; tint: number }) => void;
+    fake.pick.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    session.startNeutralPick();
+    const pending = session.pickNeutralAt(.2, .5);
+    await settle();
+    await session.pickNeutralAt(.9, .5);
+    finish({ temperature_k: 9000, tint: 30 });
+    await pending;
+    expect(state().pair!.left!.decode.whiteBalance).toBe('As Shot');
   });
   it('keeps a hole white-balance edit bound to the source sidecar revision originally opened', async () => {
     const token = { key: '/store/a.json', base: 'a'.repeat(64) };

@@ -64,6 +64,8 @@ def owns_gate(record_path):
 class Watch:
     """One immutable sequence per stage budget. Flush before returning or raising."""
 
+    idle_cpu_limit = 40
+
     def __init__(self, path, mode, *, read=sample_gpu, clock=time.monotonic):
         self.limit = LIMITS[mode]
         self.read, self.clock = read, clock
@@ -98,7 +100,7 @@ class Watch:
                    ts_mono_s=now, elapsed_s=now-self.zero, gap_s=now-self.last,
                    stage=stage, limit_pct=self.limit, ceiling_mib=self.ceiling,
                    admitted=self.ceiling is not None,
-                   temp_limit_c=85, idle_load_limit_pct=40,
+                   temp_limit_c=85, idle_load_limit_pct=40, idle_cpu_limit_pct=self.idle_cpu_limit,
                    sampled_peak_is_lower_bound=True, breach_flags=flags, **fields)
         self.last = now
         self.log.write(json.dumps(row, allow_nan=False, separators=(",", ":")) + "\n")
@@ -125,7 +127,7 @@ class Watch:
                 flags.append("cpu_missing")
             else:
                 stats["cpu_load_pct"] = cpu
-                if stage == "idle" and cpu >= 40:
+                if stage == "idle" and self.idle_cpu_limit is not None and cpu >= self.idle_cpu_limit:
                     flags.append("cpu_load_breach")
             total = stats["vram_total_mib"]
             used = stats["vram_used_mib"]

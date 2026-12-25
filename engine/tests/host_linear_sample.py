@@ -6,7 +6,9 @@ the pixel the viewport actually shows -- the linear ProPhoto print immediately
 after print EDR, before Layer 2 and before the display transform. This test
 pins the wire contract on a real host:
 
-* it is advertised, and only answers, for a process-version 2 session;
+* it is advertised, accepts an explicit process_version 2 (re-decoding a
+  Bayer source when needed) and echoes it, while a PV1 session without an
+  explicit version is refused as `unsupported`;
 * the patch it returns is exactly the mean of that window of the whole print
   `render_linear_print` publishes, so the eyedropper and the canvas agree;
 * above-white values survive (nothing is clamped on the way out);
@@ -62,13 +64,18 @@ def patch_mean(payload, width, height, x, y, radius):
     return [value / count for value in total], values
 
 
-def sample(host, params, radius=None):
+def sample(host, params, radius=None, process_version=None):
     request = {"session": params["session"], "x": params["x"], "y": params["y"]}
     if radius is not None:
         request["radius"] = radius
+    if process_version is not None:
+        request["process_version"] = process_version
     reply, payload = good(host, "sample_linear_print", request)
     assert not payload, "sample_linear_print must not return a pixel payload"
-    assert set(reply) == SAMPLE_KEYS, reply
+    expected_keys = SAMPLE_KEYS | ({"process_version"} if process_version is not None else set())
+    assert set(reply) == expected_keys, reply
+    if process_version is not None:
+        assert reply["process_version"] == process_version, reply
     rgb = reply["rgb"]
     assert isinstance(rgb, list) and len(rgb) == 3, reply
     for value in rgb:
@@ -112,6 +119,7 @@ def exercise(host, photo):
     hello, _ = good(host, "hello")
     assert hello["process_versions"] == [1, 2], hello["process_versions"]
     assert "sample_linear_print" in hello["methods"], hello["methods"]
+    assert hello["capabilities"]["backend"]["gpu_available"] is True
     opened, _ = good(host, "open", {"path": str(photo), "process_version": 2, "params": dict(CALM)})
     session = opened["session"]
     assert opened["process_version"] == 2, opened
@@ -122,6 +130,8 @@ def exercise(host, photo):
     assert (first["width"], first["height"]) == PHOTO, first
     assert first["radius"] == 2, first
     assert any(value != 0 for value in first["rgb"]), first
+    explicit = sample(host, centre, process_version=2)
+    assert explicit["rgb"] == first["rgb"] and explicit["width"] == first["width"] and explicit["height"] == first["height"], (explicit, first)
 
     # 2. Same point twice: identical, because the print is cached and deterministic.
     assert sample(host, centre) == first, "a cached print must not move"
@@ -193,8 +203,9 @@ def exercise(host, photo):
         reject(host, {**centre, "radius": radius}, "bad_request", "between 0 and 8")
     message = reject(host, {"session": "no-such-session", "x": 0.5, "y": 0.5}, "bad_request", "no session")
     print(f"unknown session refused: {message}")
+    for bad in (None, False, "1", 0, 1.5, 99):
+        reject(host, {**centre, "process_version": bad}, "bad_request", "process_version")
     reject(host, {**centre, "process_version": 1}, "unsupported", "process_version 2")
-    reject(host, {**centre, "process_version": 99}, "bad_request", "process_version")
 
     # 9. The refusals above changed nothing: the edited print still samples.
     assert sample(host, centre) == brighter, "a refusal disturbed the session"
@@ -203,6 +214,9 @@ def exercise(host, photo):
     legacy, _ = good(host, "open", {"path": str(photo), "process_version": 1, "params": dict(CALM)})
     message = reject(host, {"session": legacy["session"], "x": 0.5, "y": 0.5}, "unsupported", "process_version 2")
     print(f"PV1 refused: {message}")
+    legacy_pv2 = sample(host, {"session": legacy["session"], "x": 0.5, "y": 0.5}, process_version=2)
+    assert (legacy_pv2["width"], legacy_pv2["height"]) == (first["width"], first["height"]), legacy_pv2
+    agrees(legacy_pv2, first["rgb"], "PV1 session explicit PV2")
     good(host, "close", {"session": legacy["session"]})
     good(host, "close", {"session": session})
     print(f"PV2 eyedropper: {first['width']}x{first['height']} print, centre "

@@ -17,6 +17,13 @@ def exercise(host, root, raw):
     params = {'auto_exposure': False, 'grain_active': False, 'halation_active': False, 'glare_active': False}
     opened, _ = good(host, 'open_pair', {'path': str(path), 'pair': pair, 'params': params})
     sid = opened['session']; gates = opened['pair_info']['gates']
+    for method, request in (
+        ('render_source', {'session': sid, 'display': 'srgb', 'long_edge': 128, 'generation': 1, 'process_version': 2}),
+        ('pick_neutral', {'session': sid, 'side': 'left', 'x': gates[0]['x'] + .5 * gates[0]['width'], 'y': .5, 'process_version': 2}),
+    ):
+        reply, payload = host.call(method, request)
+        assert not reply.get('ok') and not payload and reply['error']['code'] == 'unsupported', (method, reply)
+        assert 'half-frame pair' in reply['error']['message'] and 'process_version 2' in reply['error']['message'], (method, reply)
     picked = []
     for side, gate in zip(('left', 'right'), gates):
         found = None

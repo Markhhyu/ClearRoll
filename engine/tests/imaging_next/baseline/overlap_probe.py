@@ -87,8 +87,12 @@ def host_overlay():
     anchor = "    if (!spk::view::render(s->handle, req, v, error)) {"
     if (
         digest
-        # #363 main.cpp has mixed line endings. Both pins are for LF-normalized text.
-        not in {"fd88d4bbd9de0f7d6b935f5fa6a1f23460cad46e", "94f77f7295f10077ce14e7307e21208b9140c79f"}
+        # LF-normalized. RAW-02B changes two pickers and render_source only.
+        not in {
+            "fd88d4bbd9de0f7d6b935f5fa6a1f23460cad46e",
+            "94f77f7295f10077ce14e7307e21208b9140c79f",
+            "2a493ef315dc2be19021699ca420a2aeb674674d",
+        }
         or src.count(anchor) != 1
     ):
         raise ValueError("review host source drift")

@@ -351,6 +351,12 @@ class Controls(unittest.TestCase):
             generated = (out / "engine/host/session_handlers.cpp").read_text(encoding="utf8")
             self.assertIn('cr65::mark("+warm", q.id)', generated)
             self.assertEqual(generated.count("join_warmer.finish();"), 1)
+            main = (out / "engine/host/main.cpp").read_text(encoding="utf8")
+            self.assertEqual(main.count('cr65::mark("+init");'), 1)
+            self.assertIn(
+                'cr65::mark("+init");\ng.engine = spk_engine_create(resources.c_str(), nullptr);\ncr65::mark("-init");',
+                main,
+            )
         with self.assertRaises(ValueError):
             reopen_overlay.instrument("host/main.cpp", "drift")
         with self.assertRaises(ValueError):

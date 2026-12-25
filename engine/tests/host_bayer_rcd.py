@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Exercise process-version dispatch on an oriented Bayer RAW with the real Vulkan host."""
+"""Exercise process-version dispatch on an oriented Bayer RAW with the real Vulkan host.
+
+render_source explicit process_version switches bind and echo the decoded
+source version; illegal versions are rejected without changing the source.
+"""
 
 import argparse
 import hashlib
@@ -37,13 +41,19 @@ def exercise(host, photo, baseline, directory, check_wb):
     view = {**sid, **frozen, "tier": "live", "long_edge": 1024, "format": "rgba16",
             "geometry": {"quarterTurns": 1, "flipV": True}, "generation": 1}
 
-    def decoded(identity):
+    def decoded(identity, expected_version=None):
         result, payload = good(host, "render_source", {**identity, "long_edge": 1400})
+        if expected_version is not None:
+            assert result["process_version"] == expected_version, result
         image = result["image"]
         assert len(payload) == image["width"] * image["height"] * 4
         return image, payload
 
-    original = decoded(sid)
+    original = decoded(sid, 1)
+    # Explicit render_source versions select the decoded source without a
+    # preceding render_view, and switching back restores exact pixels.
+    switched_pv2 = decoded({**sid, "process_version": 2}, 2)
+    assert decoded({**sid, "process_version": 1}, 1) == original
     first, pv1 = good(host, "render_view", view)
     digest = {
         "source": hashlib.sha256(original[1]).hexdigest(),
@@ -53,9 +63,17 @@ def exercise(host, photo, baseline, directory, check_wb):
         return digest
 
     _, pv2 = good(host, "render_view", {**view, "process_version": 2})
-    rcd = decoded(sid)
+    rcd = decoded(sid, 2)
+    assert rcd == switched_pv2, "explicit PV2 source differs from a PV2 render_view switch"
     assert rcd[0] == original[0], "RCD changed decoded dimensions/orientation"
     assert rcd[1] != original[1] and pv2 != pv1, "PV2 never installed the RCD source"
+    assert decoded({**sid, "process_version": 1}, 1) == original
+    assert decoded({**sid, "process_version": 2}, 2) == rcd
+    for bad in (None, False, "1", 0, 1.5, 99):
+        reply, payload = host.call("render_source", {**sid, "long_edge": 1400, "process_version": bad})
+        assert not reply.get("ok") and not payload, (bad, reply)
+        assert reply["error"]["code"] == "bad_request" and "process_version" in reply["error"]["message"], (bad, reply)
+    assert decoded(sid, 2) == rcd, "an illegal version changed the live decoded source"
 
     proof = {**view, "proof_long_edge": 384, "process_version": 1,
              "color_space": "sRGB", "format": "tiff16", "long_edge": 384}
@@ -66,7 +84,7 @@ def exercise(host, photo, baseline, directory, check_wb):
     del detached["session"]
     detached_header, detached_proof = good(host, "render_proof", detached)
     assert live_header["image"] == detached_header["image"] and live_proof == detached_proof
-    assert decoded(sid) == rcd, "a frozen PV1 proof modified the live PV2 source"
+    assert decoded(sid, 2) == rcd, "a frozen PV1 proof modified the live PV2 source"
 
     # Exporting through the editor and opening a source-only export agree.
     # The latter uses the host's staged export pipeline.

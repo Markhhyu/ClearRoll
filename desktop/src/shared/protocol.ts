@@ -567,6 +567,8 @@ export interface SampleLinearPrintResult {
   height: number;
   /** The patch radius in print pixels (0 = one pixel, 8 = 17×17). */
   radius: number;
+  /** Effective photograph process version echoed when the request supplied one. */
+  process_version?: number;
 }
 
 /** File-resolution processing and selected-depth quantisation precede the

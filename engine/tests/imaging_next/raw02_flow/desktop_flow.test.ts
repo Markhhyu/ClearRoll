@@ -23,7 +23,13 @@ const fake = vi.hoisted(() => ({
 }));
 
 vi.mock('../../../../desktop/src/ports/host', () => ({
-  HostCallError: class extends Error {},
+  HostCallError: class extends Error {
+    readonly code: string;
+    readonly method: string;
+    constructor(method: string, code: string, message: string) {
+      super(message); this.code = code; this.method = method;
+    }
+  },
   hostPort: () => ({
     renderSource: fake.source, pickNeutral: fake.pick, redecode: fake.redecode,
     renderView: fake.renderView, render: fake.render, open: fake.open, openPair: fake.openPair,
@@ -162,77 +168,226 @@ describe('RAW-02 PV2 new photo and version boundaries', () => {
 });
 
 describe('RAW-02 neutral picker request version and late response', () => {
-  async function latePickAcrossSwitch() {
-    let finish!: (value: { temperature_k: number; tint: number }) => void;
-    fake.pick.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
-    session.startNeutralPick();
-    expect(state().tool).toBe('neutral');
-    const pending = session.pickNeutralAt(0.5, 0.5);
-    await settle();
-    expect(fake.pick).toHaveBeenCalledWith('s1', 0.5, 0.5);
-    session.setProcessVersion(2);
-    expect(state().sidecar.processVersion).toBe(2);
-    finish({ temperature_k: 7000, tint: 10 });
-    await pending;
-    return state();
-  }
-
-  it('reproduces a late PV1 neutral response landing on a PV2 photo', async () => {
-    const s = await latePickAcrossSwitch();
-    expect(s.sidecar.decode).toMatchObject({ whiteBalance: 'Custom', temperature: 7000, tint: 10 });
-  });
-
-  it.fails('ignores a late neutral pick response after a process-version switch', async () => {
-    const s = await latePickAcrossSwitch();
-    expect(s.sidecar.decode.whiteBalance).toBe('As Shot');
-  });
-
-  it('reproduces pick_neutral and render_source requests without a process version', async () => {
-    const { Host } = await import('../../../../desktop/src/host/client');
+  function wireHost(replyVersion: () => number | undefined) {
     const calls: { method: string; params: Record<string, unknown> }[] = [];
     const transport = {
       kind: 'tauri' as const,
       request: async (method: string, params: Record<string, unknown>) => {
         calls.push({ method, params });
         return method === 'render_source'
-          ? { result: { image: { width: 1, height: 1, row_bytes: 4, format: 'rgba8', color_space: 'sRGB' }, generation: 1 }, payload: new Uint8Array(4) }
-          : { result: { temperature_k: 6000, tint: 0 }, payload: new Uint8Array() };
+          ? { result: { image: { width: 1, height: 1, row_bytes: 4, format: 'rgba8', color_space: 'sRGB' },
+            generation: params.generation, process_version: replyVersion() }, payload: new Uint8Array(4) }
+          : { result: { temperature_k: 6000, tint: 0, process_version: replyVersion() }, payload: new Uint8Array() };
       },
       state: async () => ({ phase: 'ready' as const, hello: {} as HelloResult }),
       onState: () => () => {}, onEvent: () => () => {},
       restart: async () => {}, diagnostics: async () => ({}),
     };
+    return { calls, transport };
+  }
+
+  it('sends explicit process_version on pick_neutral and render_source and rejects mismatched replies', async () => {
+    const { Host } = await import('../../../../desktop/src/host/client');
+    let replyVersion: number | undefined = 2;
+    const { calls, transport } = wireHost(() => replyVersion);
     const host = new Host(transport);
-    await host.pickNeutral('s1', 0.5, 0.5);
-    await host.renderSource('s1', { long_edge: 2560, display: 'srgb', generation: 1 });
-    expect(calls.find((call) => call.method === 'pick_neutral')?.params).not.toHaveProperty('process_version');
-    expect(calls.find((call) => call.method === 'render_source')?.params).not.toHaveProperty('process_version');
+    await host.pickNeutral('s1', 0.5, 0.5, 2, 'left');
+    await host.renderSource('s1', { long_edge: 2560, display: 'srgb', generation: 7, process_version: 2 });
+    expect(calls.find((call) => call.method === 'pick_neutral')?.params)
+      .toMatchObject({ session: 's1', x: 0.5, y: 0.5, side: 'left', process_version: 2 });
+    expect(calls.find((call) => call.method === 'render_source')?.params)
+      .toMatchObject({ session: 's1', long_edge: 2560, generation: 7, process_version: 2 });
+    replyVersion = 1;
+    await expect(host.pickNeutral('s1', 0.5, 0.5, 2)).rejects.toThrow(/process version/i);
+    await expect(host.renderSource('s1', { long_edge: 2560, display: 'srgb', generation: 8, process_version: 2 }))
+      .rejects.toThrow(/process version/i);
+  });
+
+  it('rejects a missing process_version echo for explicit picker and source requests', async () => {
+    const { Host } = await import('../../../../desktop/src/host/client');
+    const make = (processVersions: number[]) => new Host({
+      kind: 'tauri' as never,
+      request: async (method: string, params: Record<string, unknown>) => {
+        if (method === 'render_source') {
+          return { result: { image: { width: 1, height: 1, row_bytes: 4, format: 'rgba8', color_space: 'sRGB' },
+            generation: params.generation }, payload: new Uint8Array(4) };
+        }
+        return { result: { temperature_k: 6000, tint: 0 }, payload: new Uint8Array() };
+      },
+      state: async () => ({ phase: 'ready', hello: { ...hello, process_versions: processVersions } as HelloResult }),
+      onState: () => () => {}, onEvent: () => () => {},
+      restart: async () => {}, diagnostics: async () => ({}),
+    });
+    for (const versions of [[1, 2], [1]]) {
+      const host = make(versions);
+      for (const version of [1, 2]) {
+        await expect(host.pickNeutral('s1', 0.5, 0.5, version)).rejects.toThrow(/process version/i);
+        await expect(host.renderSource('s1', { long_edge: 2560, display: 'srgb', generation: 1, process_version: version }))
+          .rejects.toThrow(/process version/i);
+      }
+    }
+  });
+
+  it('ignores a late neutral response after a process-version switch and disarms the tool', async () => {
+    let finish!: (value: { temperature_k: number; tint: number }) => void;
+    fake.pick.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    session.startNeutralPick();
+    expect(state().tool).toBe('neutral');
+    const pending = session.pickNeutralAt(0.5, 0.5);
+    await settle();
+    expect(fake.pick).toHaveBeenCalledWith('s1', 0.5, 0.5, 1);
+    session.setProcessVersion(2);
+    expect(state().sidecar.processVersion).toBe(2);
+    expect(state().tool).toBe('select');
+    finish({ temperature_k: 7000, tint: 10 });
+    await pending;
+    expect(state().sidecar.decode).toEqual(newSidecar().decode);
+  });
+
+  it('drops a late neutral response after tool cancel or a photo switch and switch-back', async () => {
+    let finish!: (value: { temperature_k: number; tint: number }) => void;
+    fake.pick.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    session.startNeutralPick();
+    const cancelled = session.pickNeutralAt(0.4, 0.4);
+    await settle();
+    session.setTool('select');
+    finish({ temperature_k: 7000, tint: 10 });
+    await cancelled;
+    expect(state().sidecar.decode.whiteBalance).toBe('As Shot');
+
+    const selection = state().selection, engineSession = state().engineSession;
+    fake.pick.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    session.startNeutralPick();
+    const switched = session.pickNeutralAt(0.5, 0.5);
+    await settle();
+    session.sessionStore.setState({ selection: '/owned/b.ARW', engineSession: 's2' });
+    session.sessionStore.setState({ selection, engineSession });
+    finish({ temperature_k: 7100, tint: 11 });
+    await switched;
+    expect(state().sidecar.decode.whiteBalance).toBe('As Shot');
+  });
+
+  it('keeps only the latest RAW neutral click on out-of-order double-clicks', async () => {
+    let first!: (value: { temperature_k: number; tint: number }) => void;
+    let second!: (value: { temperature_k: number; tint: number }) => void;
+    fake.pick
+      .mockImplementationOnce(() => new Promise((resolve) => { first = resolve; }))
+      .mockImplementationOnce(() => new Promise((resolve) => { second = resolve; }));
+    session.startNeutralPick();
+    const p1 = session.pickNeutralAt(0.2, 0.2);
+    const p2 = session.pickNeutralAt(0.8, 0.8);
+    await settle();
+    second({ temperature_k: 6200, tint: 5 });
+    await p2;
+    expect(state().sidecar.decode).toMatchObject({ whiteBalance: 'Custom', temperature: 6200, tint: 5 });
+    first({ temperature_k: 8000, tint: 30 });
+    await p1;
+    expect(state().sidecar.decode).toMatchObject({ temperature: 6200, tint: 5 });
+  });
+
+  it('does not let a late first RAW click overwrite a failed second click', async () => {
+    let late!: (value: { temperature_k: number; tint: number }) => void;
+    fake.pick
+      .mockImplementationOnce(() => new Promise((resolve) => { late = resolve; }))
+      .mockRejectedValueOnce(new Error('The sample is clipped'));
+    session.startNeutralPick();
+    const stale = session.pickNeutralAt(0.3, 0.3);
+    const failed = session.pickNeutralAt(0.7, 0.7);
+    await settle();
+    await failed;
+    expect(state().tool).toBe('neutral');
+    late({ temperature_k: 7600, tint: 20 });
+    await stale;
+    expect(state().sidecar.decode).toEqual(newSidecar().decode);
+  });
+
+  it('invalidates an in-flight RAW pick when the session or full-resolution redecode generation changes', async () => {
+    let first!: (value: { temperature_k: number; tint: number }) => void;
+    fake.pick.mockImplementationOnce(() => new Promise((resolve) => { first = resolve; }));
+    session.startNeutralPick();
+    const p1 = session.pickNeutralAt(0.5, 0.5);
+    await settle();
+    session.sessionStore.setState({ engineSession: 's2' });
+    session.sessionStore.setState({ engineSession: 's1' });
+    session.startNeutralPick();
+    let second!: (value: { temperature_k: number; tint: number }) => void;
+    fake.pick.mockImplementationOnce(() => new Promise((resolve) => { second = resolve; }));
+    const p2 = session.pickNeutralAt(0.4, 0.4);
+    await settle();
+    session.sessionStore.setState({ redecoding: true });
+    session.sessionStore.setState({ redecoding: false, nativeSize: { width: 7028, height: 4688 } });
+    second({ temperature_k: 7400, tint: 15 });
+    await p2;
+    expect(state().sidecar.decode).toEqual(newSidecar().decode);
+    first({ temperature_k: 6000, tint: 0 });
+    await p1;
+    expect(state().sidecar.decode).toEqual(newSidecar().decode);
+  });
+
+  it('a rejected out-of-bounds second RAW click still supersedes the in-flight first click', async () => {
+    let first!: (value: { temperature_k: number; tint: number }) => void;
+    fake.pick.mockImplementationOnce(() => new Promise((resolve) => { first = resolve; }));
+    session.startNeutralPick();
+    const p1 = session.pickNeutralAt(0.5, 0.5);
+    await settle();
+    await session.pickNeutralAt(1.5, 0.5);
+    first({ temperature_k: 6700, tint: 9 });
+    await p1;
+    expect(state().sidecar.decode).toEqual(newSidecar().decode);
+  });
+
+  it('keeps an in-flight pick across unrelated updates without deep-serializing state', async () => {
+    let finish!: (value: { temperature_k: number; tint: number }) => void;
+    fake.pick.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    session.startNeutralPick();
+    const pending = session.pickNeutralAt(0.5, 0.5);
+    await settle();
+    const stringify = vi.spyOn(JSON, 'stringify');
+    try {
+      session.sessionStore.setState({ status: 'unrelated' });
+      expect(stringify).not.toHaveBeenCalled();
+    } finally {
+      stringify.mockRestore();
+    }
+    finish({ temperature_k: 6300, tint: 12 });
+    await pending;
+    expect(state().sidecar.decode).toMatchObject({ whiteBalance: 'Custom', temperature: 6300, tint: 12 });
   });
 });
 
 describe('RAW-02 original image cache across a process-version switch', () => {
-  it('reproduces the original refresh being reused after switching PV1 to PV2', async () => {
+  it('refreshes the decoded original with explicit process_version and isolates in-flight switches', async () => {
     await session.refreshOriginal();
     await settle();
     expect(fake.source).toHaveBeenCalledTimes(1);
-    session.setProcessVersion(2);
-    await settle();
-    await session.refreshOriginal();
-    await settle();
-    expect(fake.source).toHaveBeenCalledTimes(1);
-  });
-
-  it.fails('refreshes the decoded original after a process-version switch', async () => {
-    await session.refreshOriginal();
-    await settle();
+    expect(fake.source).toHaveBeenLastCalledWith('s1', expect.objectContaining({ process_version: 1, generation: expect.any(Number) }));
     session.setProcessVersion(2);
     await settle();
     await session.refreshOriginal();
     await settle();
     expect(fake.source).toHaveBeenCalledTimes(2);
+    expect(fake.source).toHaveBeenLastCalledWith('s1', expect.objectContaining({ process_version: 2 }));
+
+    session.setProcessVersion(1);
+    await settle();
+    let finish!: (im: RgbaImage) => void;
+    fake.source.mockImplementationOnce(() => new Promise<RgbaImage>((resolve) => { finish = resolve; }));
+    const pending = session.refreshOriginal();
+    await settle();
+    expect(fake.source).toHaveBeenCalledTimes(3);
+    expect(fake.source).toHaveBeenLastCalledWith('s1', expect.objectContaining({ process_version: 1 }));
+    session.setProcessVersion(2);
+    await settle();
+    session.setProcessVersion(1);
+    await settle();
+    finish(image('stale'));
+    await pending;
+    await settle();
+    expect(frames.frameImages.original?.colorSpace).not.toBe('stale');
+    expect(fake.source.mock.calls.at(-1)?.[1]).toMatchObject({ process_version: 1 });
   });
 
-  it.fails('keys the original display cache entry by process version', async () => {
+  it('keys the original display cache entry by process version', async () => {
     const { cachedDisplayDescriptor } = await import('../../../../desktop/src/state/displayRecipe');
     const snapshot = {
       ...state(), selection: '/owned/a.ARW', view: { ...state().view, fit: true },
@@ -241,7 +396,50 @@ describe('RAW-02 original image cache across a process-version switch', () => {
     const pv1 = cachedDisplayDescriptor('original', snapshot);
     const pv2 = cachedDisplayDescriptor('original', { ...snapshot, sidecar: { ...snapshot.sidecar, processVersion: 2 as const } });
     expect(pv1).not.toBeNull();
+    expect(pv2).not.toBeNull();
+    expect((pv1!.configuration as { processVersion?: number }).processVersion).toBe(1);
+    expect((pv2!.configuration as { processVersion?: number }).processVersion).toBe(2);
     expect(JSON.stringify(pv1)).not.toBe(JSON.stringify(pv2));
+  });
+
+  it('refreshes the visible original when undo/redo switches the process version', async () => {
+    session.sessionStore.setState({
+      sidecar: { ...newSidecar(), processVersion: 1 },
+      undo: [], redo: [], view: { ...state().view, fit: true },
+    });
+    session.setProcessVersion(2);
+    await settle();
+    session.setOriginal(true);
+    await settle();
+    expect(frames.frameImages.original).not.toBeNull();
+    const callsBeforeUndo = fake.source.mock.calls.length;
+    const versionBeforeUndo = state().imageVersion;
+    session.undo();
+    await settle();
+    expect(sidecarProcessVersion(state().sidecar)).toBe(1);
+    expect(state().showingOriginal).toBe(true);
+    expect(frames.frameImages.original).not.toBeNull();
+    expect(fake.source.mock.calls.length).toBeGreaterThan(callsBeforeUndo);
+    expect(state().imageVersion).toBeGreaterThan(versionBeforeUndo);
+    const callsBeforeRedo = fake.source.mock.calls.length;
+    session.redo();
+    await settle();
+    expect(sidecarProcessVersion(state().sidecar)).toBe(2);
+    expect(frames.frameImages.original).not.toBeNull();
+    expect(fake.source.mock.calls.length).toBeGreaterThan(callsBeforeRedo);
+  });
+
+  it('discards a decoded source started before a full-resolution redecode', async () => {
+    let finish!: (im: RgbaImage) => void;
+    fake.source.mockImplementationOnce(() => new Promise<RgbaImage>((resolve) => { finish = resolve; }));
+    const pending = session.refreshOriginal();
+    await settle();
+    session.sessionStore.setState({ redecoding: true });
+    session.sessionStore.setState({ redecoding: false, nativeSize: { width: 7028, height: 4688 } });
+    finish(image('stale'));
+    await pending;
+    await settle();
+    expect(frames.frameImages.original?.colorSpace).not.toBe('stale');
   });
 });
 

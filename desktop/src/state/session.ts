@@ -248,6 +248,55 @@ const set = (p: Partial<SessionState>) => sessionStore.setState(p);
 const hostProcessVersions = (s: Pick<SessionState, 'hello'> = get()): readonly number[] =>
   s.hello?.process_versions ?? legacyProcessVersions;
 
+/** The photograph's effective process version, or null when unsupported. */
+function processVersionOf(s: Pick<SessionState, 'sidecar' | 'hello'>): number | null {
+  const available = hostProcessVersions(s);
+  return hasUnsupportedProcessVersion(s.sidecar, available) ? null : renderProcessVersion(s.sidecar, available);
+}
+
+// ------------------------------------------------------------ preview queue
+
+const frameOpen = createFrameOpenLifecycle();
+let sourceEpoch = 0;
+let lastOriginalKey: string | null = null;
+let lastFrameOpen = frameOpen.current;
+function bumpSourceEpoch(): void {
+  sourceEpoch++;
+  lastOriginalKey = null;
+  renderScheduler.bumpOriginal();
+  renderScheduler.bumpNeutral();
+}
+sessionStore.subscribe((s, prev) => {
+  if (!prev) return;
+  // Reference/primitive checks only: unrelated store updates (status, params,
+  // adjustments) must not deep-serialize the frame or decode state.
+  const sourceChanged =
+    s.selection !== prev.selection ||
+    s.engineSession !== prev.engineSession ||
+    s.sidecar.processVersion !== prev.sidecar.processVersion ||
+    s.sidecar.decode !== prev.sidecar.decode ||
+    s.pair !== prev.pair ||
+    s.hello?.process_versions !== prev.hello?.process_versions ||
+    s.redecoding !== prev.redecoding ||
+    frameOpen.current !== lastFrameOpen;
+  lastFrameOpen = frameOpen.current;
+  if (sourceChanged) bumpSourceEpoch();
+  const versionChanged =
+    (prev.sidecar.processVersion ?? 1) !== (s.sidecar.processVersion ?? 1) ||
+    prev.hello?.process_versions !== s.hello?.process_versions;
+  const selectionChanged = prev.selection !== s.selection;
+  const sessionChanged = selectionChanged || prev.engineSession !== s.engineSession;
+  // Version switches invalidate both eyedroppers. A layer 2 picker also
+  // disarms whenever its PV2 print precondition no longer holds.
+  if (s.tool === 'layer2-neutral' && (versionChanged || sessionChanged || layer2NeutralBlockedReason() !== null)) setTool('select');
+  else if (s.tool === 'neutral' && (versionChanged || sessionChanged)) setTool('select');
+  if (versionChanged || selectionChanged || ((prev.pair === null) !== (s.pair === null))) {
+    const hadOriginal = frameImages.original !== null;
+    frameImages.original = null;
+    if (hadOriginal) sessionStore.setState({ imageVersion: s.imageVersion + 1 });
+  }
+});
+
 const {
   clearLatitude, refreshLatitude, scheduleLatitudeRefresh, placementReady, currentPlacementWindow,
   resetScenePlacement, placeScene, resolvePendingPlacement, placementPending,
@@ -410,10 +459,7 @@ function historyActions(): HistoryActions {
   return historyActionsCache;
 }
 
-// ------------------------------------------------------------ preview queue
-
 const pendingPairDecodes = new Map<string, DecodeSettings>();
-const frameOpen = createFrameOpenLifecycle();
 const cameraDescriptor = (path: string): DisplayCacheDescriptor => ({ kind: 'original', sources: [path],
   configuration: { version: 1, embeddedCameraPreview: true, longEdge: IMPORT_PREVIEW_LONG_EDGE, display: 'srgb', format: 'rgba8' } });
 
@@ -554,7 +600,6 @@ let agentPollTimer: ReturnType<typeof setInterval> | null = null;
 const pendingExternalPaths = new Set<string>();
 const pairSourceSidecars = new Map<string, Sidecar>();
 let originalInFlight = false;
-let lastOriginalKey: string | null = null;
 let neutralPairSide: PairSide | null = null;
 let neutralPreviousOriginal: boolean | null = null;
 interface OpenTrace {
@@ -650,6 +695,7 @@ function cacheDisplay(key: string | null, image: Parameters<typeof writeDisplayC
 }
 async function warmDisplayFromCache(path: string, generation: number, cameraPending: boolean) {
   const s = get();
+  const epoch = sourceEpoch;
   await Promise.all((['print', 'original'] as const).map(async (kind) => {
     const descriptor = cachedDisplayDescriptor(kind, s); if (!descriptor) return;
     const stamp = JSON.stringify(descriptor);
@@ -662,7 +708,8 @@ async function warmDisplayFromCache(path: string, generation: number, cameraPend
     }
     if (!image && kind === 'original' && !s.pair && !cameraPending)
       image = await readDisplayCache(await displayCacheKey(cameraDescriptor(path)), { retain: false });
-    if (!image || generation !== frameOpen.current || get().selection !== path || JSON.stringify(cachedDisplayDescriptor(kind, get())) !== stamp) return;
+    if (!image || generation !== frameOpen.current || sourceEpoch !== epoch || get().selection !== path
+      || JSON.stringify(cachedDisplayDescriptor(kind, get())) !== stamp) return;
     if (kind === 'print') {
       if (frameImages.print) return;
       frameImages.print = { ...image, tier, reprinted: false, ms: 0 };
@@ -1223,8 +1270,15 @@ export function setProcessVersion(version: number) {
       !hostProcessVersions(s).includes(version) || sidecarProcessVersion(s.sidecar) === version) return;
   resetUndoCoalescing(-Infinity);
   pushUndo();
-  set({ sidecar: { ...s.sidecar, processVersion: version }, showingOriginal: false, comparing: false });
+  if (s.tool === 'neutral' || s.tool === 'layer2-neutral') setTool('select');
+  frameImages.original = null;
+  lastOriginalKey = null;
+  renderScheduler.bumpOriginal();
+  renderScheduler.bumpNeutral();
+  set({ sidecar: { ...s.sidecar, processVersion: version }, showingOriginal: false, comparing: false,
+    imageVersion: get().imageVersion + 1 });
   scheduleSave();
+  if (originalVisible(get())) void refreshOriginal();
   void requestPrint();
 }
 
@@ -1362,6 +1416,7 @@ async function redecodeNow(reason: 'white-balance' | 'full-resolution' = 'white-
     return;
   }
   const gen = ++redecodeGen;
+  bumpSourceEpoch();
   let finishDecode!: () => void;
   redecodeInFlight = new Promise<void>((resolve) => { finishDecode = resolve; });
   const fullResolution = reason === 'full-resolution';
@@ -1384,13 +1439,13 @@ async function redecodeNow(reason: 'white-balance' | 'full-resolution' = 'white-
     recordDecode(r.timings_ms?.decode);
     sentDecode = key;
     sessionRuntime.clearSubjectCache();
+    bumpSourceEpoch();
     set({
       nativeSize: { width: r.width, height: r.height },
       metadata: r.metadata ?? get().metadata,
       inputProfile: r.input_profile ?? null,
       status: '',
     });
-    lastOriginalKey = null;
     const cur = get();
     if (
       fullResolution
@@ -1458,6 +1513,7 @@ export function beginGesture() {
 function restore(e: UndoEntry) {
   const s = get();
   const decodeMoved = !jsonEqual(e.decode, s.sidecar.decode);
+  const versionMoved = sidecarProcessVersion({ processVersion: e.processVersion }) !== sidecarProcessVersion(s.sidecar);
   const retouchMoved = !jsonEqual(wireRetouchOps(e.retouch), wireRetouchOps(s.sidecar.retouch));
   const noFilm = e.noFilm ?? false;
   const packs = { ...s.sidecar.packs };
@@ -1486,6 +1542,7 @@ function restore(e: UndoEntry) {
     }),
   });
   if (noFilm !== s.sidecar.noFilm) discardModePreview();
+  if (versionMoved && !decodeMoved && originalVisible(get())) void refreshOriginal();
   for (const side of PAIR_SIDES) {
     const hole = e.pair?.[side];
     if (hole && !jsonEqual(hole.decode, s.pair?.[side]?.decode))
@@ -2244,8 +2301,10 @@ async function readCameraPreview(path: string, gen: number) {
 
 async function loadOriginal(path: string, gen: number) {
   const started = performance.now();
+  const epoch = sourceEpoch;
   const publish = (img: Parameters<typeof writeDisplayCache>[1]) => {
-    if (gen !== frameOpen.current || lastOriginalKey !== null || frameImages.original) return;
+    if (gen !== frameOpen.current || sourceEpoch !== epoch || get().selection !== path
+      || lastOriginalKey !== null || frameImages.original) return;
     if (openTrace?.generation === gen) openTrace.originalMs = elapsed(started);
     frameImages.original = img;
     if (!frameImages.print) noteVisible('camera-preview');
@@ -2254,11 +2313,12 @@ async function loadOriginal(path: string, gen: number) {
   try {
     const key = await displayCacheKey(cameraDescriptor(path));
     const img = await readDisplayCache(key, { retain: false });
-    if (gen !== frameOpen.current || lastOriginalKey !== null || frameImages.original || frameImages.print) return;
+    if (gen !== frameOpen.current || sourceEpoch !== epoch || get().selection !== path
+      || lastOriginalKey !== null || frameImages.original || frameImages.print) return;
     if (img) publish(img);
     else void hostPort().thumbnail(path, 2048, isRawPath(path) && !!get().hello?.thumbnail_options?.includes('embedded-only'))
       .then((image) => {
-        if (gen !== frameOpen.current) return;
+        if (gen !== frameOpen.current || sourceEpoch !== epoch || get().selection !== path) return;
         void writeDisplayCache(key, image, { retain: false, category: isRawPath(path) ? 'camera' : 'print' });
         publish(image);
       }).catch(() => {});
@@ -2279,18 +2339,31 @@ export async function refreshOriginal(): Promise<void> {
     for (;;) {
       const s = get(), sid = s.engineSession, frame = s.selection;
       if (!sid || !frame || s.batchExporting || s.redecoding || renderScheduler.decodePending() || !s.hello?.methods?.includes('render_source')) return;
-      const gen = renderScheduler.currentOriginal, decode = JSON.stringify(s.sidecar.decode);
+      const version = processVersionOf(s);
+      if (version === null) return;
+      const gen = renderScheduler.currentOriginal, epoch = sourceEpoch;
+      const decode = JSON.stringify(s.sidecar.decode), pair = s.pair ? JSON.stringify(s.pair) : null;
       const edge = viewLongEdge({ ...s, sidecar: { ...s.sidecar, geometry: GEOMETRY_DEFAULT } });
-      const key = JSON.stringify([sid, decode, edge, s.displaySpace]);
+      const key = JSON.stringify([sid, frame, version, decode, pair, edge, s.displaySpace]);
       if (lastOriginalKey === key) return;
-      const current = () => get().engineSession === sid && get().selection === frame
-        && JSON.stringify(get().sidecar.decode) === decode && get().displaySpace === s.displaySpace
-        && !get().redecoding && !renderScheduler.decodePending();
+      const descriptor = cachedDisplayDescriptor('original', s);
+      const descriptorStamp = descriptor ? JSON.stringify(descriptor) : null;
+      const current = () => {
+        const cur = get();
+        if (cur.engineSession !== sid || cur.selection !== frame || sourceEpoch !== epoch
+          || processVersionOf(cur) !== version
+          || JSON.stringify(cur.sidecar.decode) !== decode
+          || (cur.pair ? JSON.stringify(cur.pair) : null) !== pair
+          || cur.displaySpace !== s.displaySpace
+          || viewLongEdge({ ...cur, sidecar: { ...cur.sidecar, geometry: GEOMETRY_DEFAULT } }) !== edge
+          || cur.redecoding || renderScheduler.decodePending()) return false;
+        const now = cachedDisplayDescriptor('original', cur);
+        return (now ? JSON.stringify(now) : null) === descriptorStamp;
+      };
       try {
-        const descriptor = cachedDisplayDescriptor('original', s);
         const cacheKey = descriptor ? await displayCacheKey(descriptor) : null;
         if (gen !== renderScheduler.currentOriginal || !current()) continue;
-        const image = await hostPort().renderSource(sid, { long_edge: edge, display: s.displaySpace, generation: gen });
+        const image = await hostPort().renderSource(sid, { long_edge: edge, display: s.displaySpace, generation: gen, process_version: version });
         if (gen === renderScheduler.currentOriginal && current()) {
           frameImages.original = image;
           lastOriginalKey = key;
@@ -2311,7 +2384,7 @@ export function canPickNeutral(): boolean {
   const side = pairFocus(s), raw = s.pair ? !!side && s.pairInfo?.[side]?.kind === 'raw' && s.pairInfo[side]?.available === true : isRawFrame();
   const sourceReady = s.pair ? !renderScheduler.pairPending() && JSON.stringify(pairSnapshotFor(s.pair, s.sidecar.params)) === renderSync.sentPair
     : !sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, s.sidecar.noFilm);
-  return sourceReady && !!s.engineSession && !!s.selection && raw && !s.batchExporting && !s.developing
+  return sourceReady && processVersionOf(s) !== null && !!s.engineSession && !!s.selection && raw && !s.batchExporting && !s.developing
     && !s.redecoding && !renderScheduler.decodePending() && !!s.hello?.methods?.includes('pick_neutral') && hostRedecodes(s.hello.methods);
 }
 
@@ -2327,9 +2400,15 @@ export function startNeutralPick() {
 }
 
 export async function pickNeutralAt(x: number, y: number): Promise<void> {
-  if (get().tool !== 'neutral' || !canPickNeutral() || ![x, y].every(Number.isFinite)
+  if (get().tool !== 'neutral') return;
+  // A click while the tool is armed always supersedes an older in-flight
+  // pick, even when this click is rejected by bounds/hole validation.
+  const gen = renderScheduler.bumpNeutral();
+  if (!canPickNeutral() || ![x, y].every(Number.isFinite)
     || x < 0 || x > 1 || y < 0 || y > 1) return;
   const s = get(), sid = s.engineSession!, frame = s.selection, decode = JSON.stringify(s.sidecar.decode);
+  const version = processVersionOf(s);
+  if (version === null) return;
   const side = neutralPairSide, pair = JSON.stringify(s.pair);
   if (s.pair && side) {
     const rect = pairRects(s.pair)[side];
@@ -2337,12 +2416,19 @@ export async function pickNeutralAt(x: number, y: number): Promise<void> {
       set({ status: t('session.pickANeutralAreaInsideTheSelected') }); return;
     }
   }
-  const gen = renderScheduler.bumpNeutral();
-  const current = () => gen === renderScheduler.currentNeutral && get().engineSession === sid && get().selection === frame
-    && get().tool === 'neutral' && JSON.stringify(get().sidecar.decode) === decode && JSON.stringify(get().pair) === pair && neutralPairSide === side;
+  const epoch = sourceEpoch;
+  const current = () => {
+    const cur = get();
+    return gen === renderScheduler.currentNeutral && sourceEpoch === epoch
+      && cur.engineSession === sid && cur.selection === frame
+      && cur.tool === 'neutral' && processVersionOf(cur) === version
+      && JSON.stringify(cur.sidecar.decode) === decode
+      && JSON.stringify(cur.pair) === pair && neutralPairSide === side
+      && !cur.redecoding && !renderScheduler.decodePending();
+  };
   set({ status: t('session.measuringNeutralWhiteBalance') });
   try {
-    const wb = side ? await hostPort().pickNeutral(sid, x, y, side) : await hostPort().pickNeutral(sid, x, y);
+    const wb = side ? await hostPort().pickNeutral(sid, x, y, version, side) : await hostPort().pickNeutral(sid, x, y, version);
     if (!current()) return;
     if (!Number.isFinite(wb.temperature_k) || !Number.isFinite(wb.tint)
       || wb.temperature_k < 2000 || wb.temperature_k > 50000 || Math.abs(wb.tint) > 150)
@@ -2405,16 +2491,29 @@ function layer2NeutralRefusal(reason: NeutralRefusal): string {
 }
 
 export async function pickLayer2NeutralAt(x: number, y: number): Promise<void> {
-  if (get().tool !== 'layer2-neutral' || layer2NeutralBlockedReason() !== null
+  if (get().tool !== 'layer2-neutral') return;
+  const gen = renderScheduler.bumpNeutral();
+  if (layer2NeutralBlockedReason() !== null
     || ![x, y].every(Number.isFinite) || x < 0 || x > 1 || y < 0 || y > 1) return;
   const s = get(), sid = s.engineSession!, frame = s.selection, decode = JSON.stringify(s.sidecar.decode);
+  const version = processVersionOf(s);
+  if (version !== LINEAR_PROCESS_VERSION) return;
+  const params = JSON.stringify(s.sidecar.params);
+  const noFilm = s.sidecar.noFilm;
   // A late answer must not land on another frame, another decode or a picker
   // the user already left (the same guard the RAW picker uses).
-  const current = () => get().tool === 'layer2-neutral' && get().engineSession === sid
-    && get().selection === frame && JSON.stringify(get().sidecar.decode) === decode;
+  const epoch = sourceEpoch;
+  const current = () => {
+    const cur = get();
+    return gen === renderScheduler.currentNeutral && sourceEpoch === epoch
+      && cur.tool === 'layer2-neutral' && cur.engineSession === sid && cur.selection === frame
+      && processVersionOf(cur) === version && JSON.stringify(cur.sidecar.decode) === decode
+      && JSON.stringify(cur.sidecar.params) === params && cur.sidecar.noFilm === noFilm
+      && layer2NeutralBlockedReason() === null && !cur.redecoding && !renderScheduler.decodePending();
+  };
   set({ status: t('gradeTab.layer2NeutralSampling') });
   try {
-    const sample = await hostPort().sampleLinearPrint(sid, x, y);
+    const sample = await hostPort().sampleLinearPrint(sid, x, y, version);
     if (!current()) return;
     const solution = solveLayer2Neutral(sample.rgb);
     if (!solution.ok) {
@@ -2723,11 +2822,13 @@ export function setTool(tool: Tool) {
   const leavingRetouch = get().retouchActive;
   if (tool === 'crop' && previous !== 'crop') set({ cropSnapshot: structuredClone(get().sidecar.geometry) });
   if (previous === 'crop' && tool !== 'crop') set({ cropSnapshot: null });
-  if (previous === 'neutral' && tool !== 'neutral') {
+  if ((previous === 'neutral' || previous === 'layer2-neutral') && tool !== previous) {
     renderScheduler.bumpNeutral();
-    neutralPairSide = null;
-    if (neutralPreviousOriginal !== null) set({ showingOriginal: neutralPreviousOriginal });
-    neutralPreviousOriginal = null;
+    if (previous === 'neutral') {
+      neutralPairSide = null;
+      if (neutralPreviousOriginal !== null) set({ showingOriginal: neutralPreviousOriginal });
+      neutralPreviousOriginal = null;
+    }
   }
   set({ tool, ...(leavingRetouch ? { retouchActive: false } : {}) });
   if (tool === 'crop') void refreshOriginal();

@@ -115,7 +115,8 @@ describe('persistent display warmup', () => {
     const before = descriptors.find((d) => d.kind === 'original')!;
     const after = descriptors.filter((d) => d.kind === 'original').at(-1)!;
     expect(before).toEqual(after);
-    expect(before.configuration).toMatchObject({ decode: { whiteBalance: 'As Shot', temperature: 0, tint: 0 }, display: 'srgb', longEdge: 2560 });
+    expect(before.configuration).toMatchObject({ decode: { whiteBalance: 'As Shot', temperature: 0, tint: 0 },
+      display: 'srgb', longEdge: 2560, processVersion: 1 });
     expect(descriptors.find((d) => d.kind === 'print' && (d.configuration as { tier?: string }).tier === 'full'))
       .toMatchObject({ sources: ['/owned/a.ARW'], configuration: { format: 'rgba16', tier: 'full',
         adjustments: expect.any(Object), params: expect.any(Object), sourceGeometry: GEOMETRY_DEFAULT, geometry: GEOMETRY_DEFAULT } });

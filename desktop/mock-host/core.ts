@@ -1071,6 +1071,11 @@ export class MockHost {
         // instead of re-deriving the model. The mock has no PV2 pipeline, so
         // the version gate stays the caller's (hello.methods + process version).
         const s = this.session(p);
+        const version = p.process_version;
+        if (version !== undefined && version !== 1 && version !== 2)
+          throw new HostError('bad_request', 'unsupported process_version; this host supports versions 1 and 2');
+        if (version === 1)
+          throw new HostError('unsupported', 'sample_linear_print requires a process_version 2 session');
         const { x, y } = p;
         if (typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)
           || x < 0 || x > 1 || y < 0 || y > 1)
@@ -1078,18 +1083,23 @@ export class MockHost {
         const radius = p.radius === undefined ? 2 : p.radius;
         if (typeof radius !== 'number' || !Number.isInteger(radius) || radius < 0 || radius > 8)
           throw new HostError('bad_request', 'sample_linear_print: radius must be a whole number of pixels between 0 and 8');
-        return { result: { rgb: [0.5, 0.6, 0.7], width: s.width, height: s.height, radius } };
+        return { result: { rgb: [0.5, 0.6, 0.7], width: s.width, height: s.height, radius,
+          ...(version === undefined ? {} : { process_version: version }) } };
       }
       case 'render_source': {
         // The decoded source, before film, grade and crop: the synthetic picture without a print.
         const s = this.session(p);
+        const version = p.process_version;
+        if (version !== undefined && version !== 1 && version !== 2)
+          throw new HostError('bad_request', 'unsupported process_version; this host supports versions 1 and 2');
+        const processVersion = version === undefined ? 1 : version;
         const display = String(p.display ?? 'srgb');
         if (display !== 'srgb' && display !== 'display-p3') throw new HostError('bad_request', 'display must be srgb or display-p3');
         const le = Number(p.long_edge ?? 0);
         const k = le > 0 ? Math.min(1, le / Math.max(s.width, s.height)) : 1;
         const w = Math.max(1, Math.round(s.width * k)), h = Math.max(1, Math.round(s.height * k));
         return { result: { image: { ...imageInfo(w, h), color_space: display === 'display-p3' ? 'Display P3' : 'sRGB' },
-          generation: p.generation, source: 'decoded' }, payload: paint(w, h, s.seed, null) };
+          generation: p.generation, source: 'decoded', process_version: processVersion }, payload: paint(w, h, s.seed, null) };
       }
       case 'scene_latitude':
         return { result: latitude(this.session(p), (p.request ?? {}) as Record<string, unknown>) };
