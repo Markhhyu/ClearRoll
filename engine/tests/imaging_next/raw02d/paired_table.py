@@ -49,20 +49,20 @@ def value(row, column):
     return row
 
 
-def write(frames, stream):
+def write(frames, stream, *, plan=schedule):
     writer = csv.writer(stream, lineterminator="\n")
     writer.writerow(HEADER)
-    for frame, mode, arm in schedule():
+    for frame, mode, arm in plan():
         row = frames[frame][mode][arm]
         writer.writerow([frame, mode, arm, *[value(row, name) for name in HEADER[3:]]])
 
 
-def read(stream):
+def read(stream, *, plan=schedule):
     reader = csv.reader(stream)
     if next(reader, None) != HEADER:
         raise ValueError("unexpected columns")
     out = {}
-    for triple, record in zip(schedule(), reader, strict=True):
+    for triple, record in zip(plan(), reader, strict=True):
         if tuple(record[:3]) != triple:
             raise ValueError("unexpected frame, mode or arm")
         row = out[triple] = {}

@@ -35,12 +35,120 @@ class Intake(unittest.TestCase):
         self.assertEqual(info["icc"], "exact")
         self.assertEqual(info["size"], [288, 256])
 
+    def test_regression(self):
+        import regression as reg
+        self.assertFalse(set(reg.NEW.values()) & set(reg.SEEN.values()))
+        self.assertEqual(len(set(reg.SEEN.values())), 8)
+        self.assertEqual(len(set(reg.schedule())), 203)
+        a = dict(light=.5, chroma=.03, hue=359)
+        small = reg.colour_guard(dict(a, hue=1), a, a)
+        self.assertAlmostEqual(small["ab"], .06 * np.sin(np.pi / 180))
+        self.assertFalse(small["veto"])
+        for changed in (dict(a, light=.525), dict(a, chroma=.037), dict(a, hue=None)):
+            self.assertTrue(reg.colour_guard(changed, a, a)["veto"])
+        self.assertTrue(reg.colour_guard(dict(a, chroma=.014), a, a)["low"])
+
+    def test_grouped_regression(self):
+        import regression as reg
+        import diagnostics
+        image = np.full((512, 512, 3), [8000, 3000, 2000], dtype=np.uint16)
+        boxes = dict.fromkeys(("warm", "light", "detail", "dark", "contrast"), (0, 0, 512, 0))
+        base = diagnostics.measure(image, image, image, boxes)
+        rows = {}
+        for frame, mode, arm in reg.schedule():
+            new = 0
+            if mode == "none" and frame == "S01":
+                new = 300 if arm == "A" else 120
+            rows[frame, mode, arm] = dict(base, new=new, black=new)
+        by_key = {(r["split"], r["mode"], r["arm"]): r for r in reg.findings(rows)}
+        self.assertEqual(by_key["seen", "none", "A"]["frames"]["S01"]["flags"], [])
+        self.assertEqual(by_key["seen", "neg", "D2"]["groups"], 3)
+        self.assertEqual(by_key["new", "neg", "D2"]["groups"], 1)
+        result = by_key["seen", "none", "D2"]
+        self.assertIn("anchor", result["frames"]["S01"]["flags"])
+        self.assertEqual(result["frame_reductions"], 1)
+        self.assertEqual(result["reductions"], 1)
+        self.assertAlmostEqual(result["new_rate"], 120 / 512**2 / 3 / 8)
+
     def test_format_veto(self):
         for data in (frame(self.image, None), frame(self.image, b"srgb"),
                      frame(self.image, direction=6), frame(self.image, pages=2),
                      frame(self.image.astype("u1")), frame(self.image // 257 * 257), frame(self.image)[:-1]):
             with self.assertRaises(ref.Reject):
                 ref.decode(data, ICC)
+
+    def test_native_geometry(self):
+        import observation
+        rng = np.random.default_rng(76)
+        image = rng.integers(0, 65536, (390, 480, 3), dtype=np.uint16)
+        ref_image = np.pad(image, ((8, 8), (10, 10), (0, 0)))
+        aligned = observation.geometry(ref_image, image)
+        self.assertTrue(aligned["upright_support"])
+        self.assertFalse(aligned["same_size"] or aligned["pixel_comparison"])
+        self.assertTrue(all(c["supported"] and c["dx"] == c["dy"] == 0
+                            for c in aligned["cells"]))
+        shifted = observation.geometry(ref_image, np.roll(image, 8, axis=1))
+        self.assertTrue(all(c["dx"] == 8 for c in shifted["cells"]))
+        self.assertFalse(observation.geometry(ref_image, image[::-1])["upright_support"])
+        self.assertEqual(observation.distribution(image)["pixels"], 390 * 480)
+
+    def test_observation_is_separate_and_bounded(self):
+        def sample(thumb=None, orientation=True, profile=ICC):
+            buf = io.BytesIO()
+            with tifffile.TiffWriter(buf) as writer:
+                writer.write(self.image, photometric="rgb", metadata=None, iccprofile=profile,
+                             extratags=[(274, "H", 1, 1, False)] if orientation else [])
+                if thumb is not None:
+                    writer.write(thumb, photometric="rgb", metadata=None)
+            return buf.getvalue()
+
+        mini = self.image[::8, ::8].astype("u1")
+        for data, app, flag in [(sample(mini), "CaptureOne", "extra_pages_thumbnail_only"),
+                                (sample(orientation=False), "Lightroom",
+                                 "orientation_tag_omitted_assumed_1")]:
+            with self.assertRaises(ref.Reject):
+                ref.decode(data, ICC)
+            a, info = ref.observe_default(data, ICC, app, (280, 308))
+            np.testing.assert_array_equal(self.image, a)
+            self.assertTrue(info[flag])
+            self.assertFalse(info["pixel_comparison"] or info["same_size"])
+            self.assertEqual(info["status"], "DEFERRED_EXTERNAL")
+            with self.assertRaises(ref.Reject):
+                ref.observe_default(data, ICC, app, (308, 280))
+        for data in (frame(self.image, pages=2), frame(self.image, direction=6),
+                     sample(orientation=False), sample(mini, profile=None),
+                     sample(self.image.astype("u1")), sample(self.image[::8, ::8]),
+                     sample(mini)[:-1]):
+            with self.assertRaises(ref.Reject):
+                ref.observe_default(data, ICC, "DxO", (280, 308))
+
+    def test_dxo_exif_only(self):
+        stream = io.BytesIO()
+        tifffile.imwrite(stream, self.image, photometric="rgb", byteorder="<", metadata=None,
+                         extratags=[(274, "H", 1, 1, False), (65000, "I", 1, 1, False)])
+        # Replace a placeholder entry with an EXIF pointer to a one-tag IFD.
+        blob = bytearray(stream.getvalue())
+        pos = blob.index(struct.pack("<HHII", 65000, 4, 1, 1))
+        struct.pack_into("<HHII", blob, pos, 34665, 4, 1, len(blob))
+        for space in (1, 65535):
+            data = blob + struct.pack("<HHHIIII", 1, 40961, 3, 1, space, 0, 0)
+            with self.assertRaises(ref.Reject):
+                ref.decode(data, ICC)
+            if space == 1:
+                a, info = ref.observe_default(data, ICC, "DxO", (280, 308))
+                self.assertEqual(info["icc"], "icc_missing_exif_srgb_only")
+                np.testing.assert_array_equal(a, self.image)
+            else:
+                with self.assertRaises(ref.Reject):
+                    ref.observe_default(data, ICC, "DxO", (280, 308))
+
+    def test_stray_tiff_names(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory) / "DxO" / "Default"
+            folder.mkdir(parents=True)
+            for name in ("S01_DxO.tif", "S02.tiff", "S13.tif", "S01_copy.tiff", "extra.txt"):
+                (folder / name).touch()
+            self.assertEqual(ref.stray_tiff_count(Path(directory), "DxO", "Default"), 2)
 
     def test_icc(self):
         import icc
@@ -135,6 +243,29 @@ class Intake(unittest.TestCase):
             (folder / "S01.tif").write_bytes(data)
             self.assertEqual(ref.scan(root, "Default", ICC)["S01"]["DxO"]["status"], "duplicate")
             self.assertEqual(path.read_bytes(), data)
+
+    def test_dxo_default_alias_is_one_to_one(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            data = frame(self.image)
+            for app, batch in (("DxO", "Default"), ("DxO", "Neutral"), ("CaptureOne", "Default")):
+                folder = root / app / batch
+                folder.mkdir(parents=True)
+                for name in ("S12_DxO.tif", "S01_DxO.tiff", "S03_DxO_1.tif", "S2_DxO.tif"):
+                    path = folder / name
+                    path.write_bytes(data)
+                    os.utime(path, (1700000000, 1700000000))
+                allowed = (app, batch) == ("DxO", "Default")
+                for key in ("S01", "S02", "S03", "S12"):
+                    if allowed and key in ("S01", "S12"):
+                        np.testing.assert_array_equal(ref.inspect(root, app, batch, key, ICC)[0], self.image)
+                    else:
+                        with self.assertRaisesRegex(ref.Reject, "missing"):
+                            ref.inspect(root, app, batch, key, ICC)
+            for name in ("S01.tif", "S12_DxO.tiff"):
+                (root / "DxO" / "Default" / name).write_bytes(data)
+                with self.assertRaisesRegex(ref.Reject, "duplicate"):
+                    ref.inspect(root, "DxO", "Default", name[:3], ICC)
 
     def test_path_veto(self):
         with self.assertRaises(ref.Reject):

@@ -109,8 +109,39 @@ def profile_kind(blob, standard):
 
 
 def decode(data, standard):
+    return _decode(data, standard, False)
+
+
+def observe_default(data, standard, app, expected_shape):
+    """Opt in to native inspection only. Never submit these records to scan."""
+    if app not in APPS:
+        raise Reject("slot")
+    pixels, info = _decode(data, standard, app)
+    h, w = pixels.shape[:2]
+    if (w > h) != (expected_shape[1] > expected_shape[0]):
+        raise Reject("upright_aspect_mismatch")
+    return pixels, dict(info, status="DEFERRED_EXTERNAL", pixel_comparison=False,
+                        orientation_verified=False, operator_settings="unknown",
+                        same_size=tuple(expected_shape[:2]) == (h, w))
+
+
+def _thumbnail(page, w, h):
+    if (page.subifds or page.dtype != np.uint8 or page.samplesperpixel != 3
+            or page.photometric != 2 or page.planarconfig != 1 or page.extrasamples
+            or not 0 < page.imagewidth <= min(512, w // 4)
+            or not 0 < page.imagelength <= min(512, h // 4)
+            or page.tags.valueof(254) not in (None, 0, 1)
+            or page.compression != 1 or page.is_tiled):
+        raise Reject("extra_page_unknown")
+    if (not page.dataoffsets or sum(page.databytecounts) != 3 * page.imagewidth * page.imagelength):
+        raise Reject("extra_page_bounds")
+    return list(zip(page.dataoffsets, page.databytecounts, strict=True))
+
+
+def _decode(data, standard, observation):
     with tifffile.TiffFile(io.BytesIO(data)) as tif:
-        if len(tif.pages) != 1 or tif.pages[0].subifds:
+        n = len(tif.pages)
+        if n not in ((1, 2) if observation else (1,)) or tif.pages[0].subifds:
             raise Reject("pages")
         page = tif.pages[0]
         if (page.dtype != np.uint16 or page.bitspersample != 16
@@ -120,13 +151,15 @@ def decode(data, standard):
         h, w = page.imagelength, page.imagewidth
         if min(h, w) < 64 or max(h, w) > 16384 or h * w > 64_000_000:
             raise Reject("dimensions")
-        if page.tags.valueof(274) != 1:
+        omitted = 274 not in page.tags
+        if page.tags.valueof(274) != 1 and not (omitted and observation == "Lightroom"):
             raise Reject("orientation_unknown_or_not_upright")
         if page.compression not in (1, 5, 8, 32946):
             raise Reject("compression")
         spans = sorted(zip(page.dataoffsets, page.databytecounts, strict=True))
         end = 8
-        for start, count in spans:
+        extra = _thumbnail(tif.pages[1], w, h) if n == 2 else []
+        for start, count in sorted(spans + extra):
             if start < end or count <= 0 or start + count > len(data):
                 raise Reject("strip_bounds")
             end = start + count
@@ -147,23 +180,47 @@ def decode(data, standard):
                     or len(spans) != ((h + th - 1) // th) * ((w + tw - 1) // tw)
                     or (page.compression == 1 and any(n != th * tw * 6 for _, n in spans))):
                 raise Reject("tiles")
-        profile = profile_kind(page.tags.valueof(34675), standard)
+        if observation == "DxO" and 34675 not in page.tags:
+            exif = page.tags.valueof(34665) or {}
+            if not isinstance(exif, dict) or exif.get("ColorSpace") != 1:
+                raise Reject("unknown_encoding")
+            profile = "icc_missing_exif_srgb_only"
+        else:
+            profile = profile_kind(page.tags.valueof(34675), standard)
         image = page.asarray(maxworkers=1)
         if image.shape != (h, w, 3) or image.dtype != np.uint16:
             raise Reject("decoded_shape")
         if all(np.count_nonzero(np.bincount(image[..., k].ravel(), minlength=65536)) <= 256
                for k in range(3)):
             raise Reject('suspected_8bit')
-        return image, dict(scale_warning=bool(image.max() <= 32768), size=[w, h],
+        flags = dict(extra_pages_thumbnail_only=bool(extra),
+                     orientation_tag_omitted_assumed_1=omitted) if observation else {}
+        return image, dict(**flags, scale_warning=bool(image.max() <= 32768), size=[w, h],
                            byteorder=tif.byteorder, icc=profile, compression=int(page.compression),
-                           depth=16, orientation=1)
+                           depth=16, orientation=None if omitted else 1)
+
+
+def stems_for(app, batch, key):
+    if app not in APPS or batch not in BATCHES or key not in IDS:
+        raise Reject("slot")
+    # The operator's DxO Default exports append this exact stem suffix.
+    # An alias never takes precedence over another file for the same slot.
+    return (key, key + "_DxO") if (app, batch) == ("DxO", "Default") else (key,)
+
+
+def stray_tiff_count(root, app, batch):
+    """Optional names-only audit. Do not open or report unexpected files."""
+    allowed = {stem + ext for key in IDS for stem in stems_for(app, batch, key)
+               for ext in (".tif", ".tiff")}
+    folder = local(root / app / batch)
+    return sum(p.suffix.lower() in (".tif", ".tiff") and p.name not in allowed
+               for p in folder.iterdir())
 
 
 def inspect(root, app, batch, key, standard):
-    if app not in APPS or batch not in BATCHES or key not in IDS:
-        raise Reject("slot")
+    stems = stems_for(app, batch, key)
     folder = local(root / app / batch)
-    paths = [local(folder / (key + ext)) for ext in (".tif", ".tiff")]
+    paths = [local(folder / (stem + ext)) for stem in stems for ext in (".tif", ".tiff")]
     found = []
     for path in paths:
         try:
