@@ -163,7 +163,7 @@ class CalibrationTest(unittest.TestCase):
     def test_d_preserves_chromaticity(self):
         rgb = np.array([[0.4, 0.1, 0.05], [0.05, 0.3, 0.2], [0.02, 0.01, 0.005],
                         [0.18, 0.18, 0.18]], dtype=np.float32)
-        for arm in ("C", "D"):
+        for arm in ("D",):
             for s in (-50, 4, 40, 100):
                 out = ops.apply_operator(rgb, arm, s)
                 yin = rgb @ ops.LUMA
@@ -172,6 +172,28 @@ class CalibrationTest(unittest.TestCase):
                 cout = out / yout[:, None]
                 self.assertLess(float(np.max(np.abs(cin - cout))), 1e-5)
                 self.assertTrue(np.all(np.isfinite(out)))
+
+    def test_c_is_per_channel_and_negative_contrast_bounded(self):
+        blue = np.array([[0.0, 0.0, 1.0], [0.0, 0.0, 0.5],
+                         [0.001, 0.001, 0.5]], dtype=np.float32)
+        for s in (-100.0, -50.0, -25.0, -10.0, 4.0, 15.0, 50.0, 100.0):
+            g = ops.calibrate(s)["g_C"]
+            out = ops.apply_operator(blue, "C", s)
+            self.assertTrue(np.all(np.isfinite(out)))
+            expected_b = ops.f_c_scalar(blue[:, 2], g).astype(np.float32)
+            np.testing.assert_allclose(out[:, 2], expected_b, atol=1e-6)
+            for ch in range(3):
+                expected_ch = ops.f_c_scalar(blue[:, ch], g).astype(np.float32)
+                np.testing.assert_allclose(out[:, ch], expected_ch, atol=1e-6)
+            self.assertGreaterEqual(float(out[:, 2].min()), 0.0)
+            # INV-08 bright-channel negative-contrast ceiling max(in, 1.5).
+            if s < 0.0:
+                for row, in_b in zip(out, blue[:, 2]):
+                    self.assertLessEqual(abs(float(row[2])), max(float(in_b), 1.5))
+            # RGB ratio bound is 4 across the full slider.
+            pos = blue[:, 2] > 0.0
+            ratio = np.abs(out[pos, 2]) / blue[pos, 2]
+            self.assertLessEqual(float(ratio.max()), ops.GAIN_CAP + 1e-6)
 
     def test_property_report_passes(self):
         report = ops.property_report()

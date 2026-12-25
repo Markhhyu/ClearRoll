@@ -9,15 +9,17 @@ Arms (``s`` is the Layer 2 contrast slider in percent, pivot ``p = 0.18``):
 * A -- current PV2 linear contrast: ``f(x) = p + (x - p) * g`` with
   ``g = 1 + 1.2 * s / 100`` (unchanged baseline).
 * B -- smooth shadow protection: identity for ``x < 0``; for
-  ``0 <= x <= p``, ``x - (g - 1) * (p - x) * u**2 * (2 - u)**2`` with
-  ``u = x / p``; for ``x > p`` the same linear arm as A.
-* C -- log exposure domain: identity for ``Y <= 0``; for luminance ``Y > 0``
-  the log-log curve ``p * (Y / p) ** g`` whose local slope is capped at
-  ``GAIN_CAP`` (2.5), turning linear beyond the high cap point, or a linear
-  low-end segment with slope ``GAIN_CAP`` below the low cap point when
-  ``g < 1`` (INV-06 smoothness diagnostic flags the slope step at that
-  point for review); then RGB is scaled by ``T(Y) / Y`` (chromaticity
-  preserved; negative channels stay negative, low-Y blue is bounded).
+  ``0 <= x <= p``, ``x - (g - 1) * (p - x) * (4u**2 - 4u**3 + u**4)``
+  with ``u = clamp(x / p, 0, 1)`` (equivalently ``u**2 * (2 - u)**2``);
+  for ``x > p`` the same linear arm as A.
+* C -- per-channel log exposure domain (formal RAW03B.md arm C, not
+  luminance-scaled): identity for ``x <= 0``; for ``x > 0`` the power
+  curve ``p * (x / p) ** g`` with a tangent-slope cap of
+  ``GAIN_CAP = 4`` at the high end when ``g > 1`` (``x_cap =
+  p * (4 / g) ** (1 / (g - 1))``, linear beyond with slope 4), and the
+  low-end ``min(4x, p * (x / p) ** g)`` cap when ``g < 1`` (``x_cap =
+  p * 4 ** (1 / (g - 1))``, ``4x`` below it).  Per channel, so negative
+  channels stay negative and low-Y blue is never divided by Y.
 * D -- zone luminance: the scalar tone curve of B applied to the linear
   ProPhoto luminance ``Y``; for ``Y > 0`` the pixel is scaled by
   ``T(Y) / Y`` so chromaticity is preserved, for ``Y <= 0`` it is identity.
@@ -40,7 +42,7 @@ import numpy as np
 
 MID_GREY = 0.18
 SLOPE_GAIN = 1.2
-GAIN_CAP = 2.5
+GAIN_CAP = 4.0
 USABLE_MIN = -100.0
 USABLE_MAX = 100.0
 SLOPE_FLOOR = 0.05
@@ -141,7 +143,7 @@ def _tone_d_scalar(x, g):
 
 
 def f_c_scalar(x, g):
-    """Capped log-exposure scalar curve for any g > 0."""
+    """Per-channel log-exposure curve with tangent slope cap 4."""
     x = np.asarray(x)
     g = float(g)
     dtype = np.result_type(x, np.float32)
@@ -167,8 +169,7 @@ def f_c_scalar(x, g):
                 vals[~below] = cap + GAIN_CAP * (xp[~below] - xc)
             out[pos] = vals
         else:
-            # g < 1: bounded low-end linear segment with slope GAIN_CAP that
-            # meets the power law at xc; f(0)=0, f(p)=p stay fixed.
+            # g < 1: low-end min(4x, p*(x/p)^g): 4x below xc, power above.
             xc = MID_GREY * np.exp(np.clip(np.log(GAIN_CAP) / (g - 1.0), -690.0, 690.0))
             below = xp <= xc
             vals = np.empty_like(xp)
@@ -208,13 +209,7 @@ def operator_c(rgb, contrast_percent: float):
     if contrast_percent == 0.0:
         return arr.copy()
     g = np.float32(calibrate(contrast_percent)["g_C"])
-    y = np.tensordot(arr, LUMA, axes=([-1], [0])).astype(np.float32)
-    out = arr.copy()
-    pos = y > np.float32(1e-12)
-    if np.any(pos):
-        t = f_c_scalar(y[pos], g).astype(np.float32)
-        out[pos] = arr[pos] * (t / y[pos])[..., None]
-    return out
+    return f_c_scalar(arr, g).astype(np.float32)
 
 
 def operator_d(rgb, contrast_percent: float):

@@ -205,16 +205,16 @@ float raw03b_C1(float x, float g)
         return 0.0;
     if (g > 1.0)
     {
-        const float xc = (g - 1.0 < 1e-6) ? 1e30 : midGrey * pow(2.5 / g, 1.0 / (g - 1.0));
+        const float xc = (g - 1.0 < 1e-6) ? 1e30 : midGrey * pow(4.0 / g, 1.0 / (g - 1.0));
         if (x <= xc)
             return midGrey * pow(x / midGrey, g);
-        return midGrey * pow(xc / midGrey, g) + 2.5 * (x - xc);
+        return midGrey * pow(xc / midGrey, g) + 4.0 * (x - xc);
     }
     if (g < 1.0)
     {
-        const float xc = midGrey * pow(2.5, 1.0 / (g - 1.0));
+        const float xc = midGrey * pow(4.0, 1.0 / (g - 1.0));
         if (x <= xc)
-            return 2.5 * x;
+            return 4.0 * x;
         return midGrey * pow(x / midGrey, g);
     }
     return x;
@@ -222,10 +222,7 @@ float raw03b_C1(float x, float g)
 
 float3 raw03b_C(float3 rgb, float g)
 {
-    const float y = luminance(rgb);
-    if (!(y > 1e-12))
-        return rgb;
-    return rgb * (raw03b_C1(y, g) / y);
+    return float3(raw03b_C1(rgb.r, g), raw03b_C1(rgb.g, g), raw03b_C1(rgb.b, g));
 }
 
 float3 raw03b_D(float3 rgb, float g)
@@ -313,21 +310,21 @@ float raw03b_C1_0(float x_0, float g_0)
         }
         else
         {
-            xc_0 = 0.18000000715255737 * pow(2.5 / g_0, 1.0 / (g_0 - 1.0));
+            xc_0 = 0.18000000715255737 * pow(4.0 / g_0, 1.0 / (g_0 - 1.0));
         }
         if(x_0 <= xc_0)
         {
             return 0.18000000715255737 * pow(x_0 / 0.18000000715255737, g_0);
         }
         float cap_0 = 0.18000000715255737 * pow(xc_0 / 0.18000000715255737, g_0);
-        return cap_0 + 2.5 * (x_0 - xc_0);
+        return cap_0 + 4.0 * (x_0 - xc_0);
     }
     if(g_0 < 1.0)
     {
-        float xc_0 = 0.18000000715255737 * pow(2.5, 1.0 / (g_0 - 1.0));
+        float xc_0 = 0.18000000715255737 * pow(4.0, 1.0 / (g_0 - 1.0));
         if(x_0 <= xc_0)
         {
-            return 2.5 * x_0;
+            return 4.0 * x_0;
         }
         return 0.18000000715255737 * pow(x_0 / 0.18000000715255737, g_0);
     }
@@ -335,12 +332,7 @@ float raw03b_C1_0(float x_0, float g_0)
 }
 vec3 raw03b_C_0(vec3 x_0, float g_0)
 {
-    float y_0 = luminance_0(x_0);
-    if(!(y_0 > 1e-12))
-    {
-        return x_0;
-    }
-    return x_0 * (raw03b_C1_0(y_0, g_0) / y_0);
+    return vec3(raw03b_C1_0(x_0.x, g_0), raw03b_C1_0(x_0.y, g_0), raw03b_C1_0(x_0.z, g_0));
 }
 vec3 raw03b_D_0(vec3 rgb_0, float g_0)
 {
