@@ -2,7 +2,7 @@
 
 [第三版验收](RAW-QUALITY-V3.md) · [RAW-02B 观测](RAW02B.md) · [RAW-02B 数字](RAW02B.json) · [数字摘要](RAW03A.json)
 
-**仅研究，`product_eligible: false`。** 基线研究线 `71e3088`。本阶段只新增 `engine/tests/imaging_next/raw03a/` 下的研究工具、离树探针、测试和本文件及同名 JSON；没有读取任何实拍、指针、原日志、商业软件或主控私有目录，没有改产品默认、迁移旧作或删除 PV1，也没有推送或开 PR。全部动态运行由协调者 C 在实验门禁和 RAW02B 画质准入下执行（d75a2ae 两宿主，显式 `adjustments.enabled=true`）；本工作者只构建过离树探针并复算/汇总 C 放行的脱敏结果（仅 `paths01.json`、`cohort01.json`、`ablate01.json`，未访问任何实拍目录）。本文第四节数字来自合成数组或合成阶段目录，第六节来自 S01 汇总与 C 的受控臂通知；受控臂没有产品端对应 override 对照。没有包围曝光真值，不声称恢复了真实高光细节，也不做画质优劣排名。
+**仅研究，`product_eligible: false`。** 基线研究线 `71e3088`。本阶段只新增 `engine/tests/imaging_next/raw03a/` 下的研究工具、离树探针、测试和本文件及同名 JSON；没有读取任何实拍、指针、原日志、商业软件或主控私有目录，没有改产品默认、迁移旧作或删除 PV1，也没有推送或开 PR。全部动态运行由协调者 C 在实验门禁和 RAW02B 画质准入下执行（d75a2ae 两宿主，显式 `adjustments.enabled=true`）；本工作者只构建过离树探针并复算/汇总 C 放行的脱敏结果（`paths01.json`、`cohort01.json`、`ablate01.json`、`paths03.json`、`reverse03.json`，未访问任何实拍目录）。本文第四节数字来自合成数组或合成阶段目录，第六节来自 S01 汇总与 C 的受控臂/headroom 通知；受控臂没有产品端对应 override 对照。没有包围曝光真值，不声称恢复了真实高光细节，也不做画质优劣排名。
 
 ## 一、给 C 的最小接口与真实运行法
 
@@ -253,7 +253,7 @@ C 定义：`negative` 为任一通道为负；`nonpositive` 为三通道均非�
 ### 6.5 边界与待补
 
 - 以上全部是 S01 在给定配方下的编码端计数与 float32 参考重放；`ablate01.json` 不是新增 GPU 运行，也不是最终 TIFF 计数；`cohort01` 的 exposure/contrast/brightness/shadows/highlights 为离线重放，其余阶段为 GPU 实测。
-- 首批所有例 `headroom=false`；单变量 compatible16/headroom、同坐标统计、完整 Malvar/RCD × lc=false/true × matrix_only 交叉及更多输出映射统计仍待 C 后续脱敏汇总补送。
+- 6.1–6.4 首批所有例 `headroom=false`；6.7 已补入 headroom 全幅与 14 臂同坐标；完整同坐标 cohort、修正 probe2 实测及更多工具统计仍待 C 后续脱敏汇总补送。
 - 无包围曝光真值，不声称恢复真实高光纹理或暗部细节；不据此判定 PV1/PV2 画质优劣，也不改产品默认或旧作。
 
 ### 6.6 复跑、受控臂与首个损失/首次跨上界
@@ -277,4 +277,61 @@ C 通知（非本工作者运行）：d75a2ae 两宿主在实拍上显式传 `ad
 
 **等价性口径。** C 报告 `1`/`2` 同参分析均为 0 errors、0 path_errors、`checks.ok=true`；离线打包模型与 GPU 并非逐值等价（PV1 最大差 1 码，`pack_model.close=true`、`exact=false`），而插桩/对照输出逐值等价、探针 pack 与 TIFF 输出逐值等价。分析器的 `actual_output` 只输出匹配布尔，不输出任何哈希。
 
-**严格局限。** 本工作者只复算/汇总 C 放行的三份脱敏汇总，不访问任何实拍目录、不新增 GPU 运行；`ablate01` 与 `cohort01` 的 replay 阶段为 numpy float32 离线重放，不是最终 TIFF 计数；首批全部 `headroom=false`；受控臂无产品端 override 对照；仅 S01 与给定配方；无包围曝光真值；不据此判定画质优劣或真实细节恢复。D-F07 修复后 GPU 位 16/17 禁用，`raw_at_white`/`recovered_used` 由 CPU 复算；旧构建的相关 GPU 标志不可用，C 的端点数由 TIFF、对照和 CPU 复算确认。D-F05/D-F06/D-F07 修订见 1e3771f。
+**严格局限。** 本工作者只复算/汇总 C 放行的脱敏汇总，不访问任何实拍目录、不新增 GPU 运行；`ablate01` 与 `cohort01` 的 replay 阶段为 numpy float32 离线重放，不是最终 TIFF 计数；首批全部 `headroom=false`（headroom 见 6.7）；受控臂无产品端 override 对照；仅 S01 与给定配方；无包围曝光真值；不据此判定画质优劣或真实细节恢复。D-F07 修复后 GPU 位 16/17 禁用，`raw_at_white`/`recovered_used` 由 CPU 复算；旧构建的相关 GPU 标志作废，C 的端点数由 TIFF、对照和 CPU 复算确认。D-F05/D-F06/D-F07 修订见 1e3771f。
+
+### 6.7 Headroom 全幅与 14 臂同坐标（`paths03.json`、`reverse03.json`）
+
+C 通知：未插桩 TIFF headroom 的 PV1 同参为 82,476 clip / 11 black，PV2 同参 113/77，分版 PV2 243/213,658；ta03 六个 override 及 ta04 均排空通过。上游 Bayer 全部相同；固定去马赛克的输出干预均逐字节验证 `demosaic`/`grade`/`matrix` 不变。以下 `paths03` 14 臂与 `reverse03` 15 对均来自 C 放行汇总；旧 `probe-build` 的 RCD GPU `raw_at_white`/`recovered_used` 两个误读 flag 已作废，修正 `probe2-build` 实测待 C 另传。
+
+| 臂 | 核 | lc | gamut | headroom | clip | black | has_control | clip_both / black_both（对 reference） |
+| --- | --- | --- | --- | --- | ---: | ---: | --- | --- |
+| 1 | malvar | false | true | false | 1,368,181 | 11 | true | 1,368,181 / 11 |
+| 1head | malvar | false | true | true | 82,476 | 11 | true | 76,361 / 11（reference 1） |
+| 1on | malvar | true | true | false | 0 | 11 | false | 0 / 11（reference 1） |
+| 1tune | malvar | false | true | false | 0 | 0 | true | 0 / 0 |
+| 2 | rcd | true | true | false | 0 | 4 | true | 0 / 4 |
+| 2head | rcd | true | true | true | 113 | 77 | true | 0 / 3（reference 2） |
+| 2mal | malvar | true | true | false | 0 | 11 | false | 0 / 11 |
+| 2malmatrix | malvar | true | false | false | 1,654,811 | 11 | false | 0 / 11（reference 2mal） |
+| 2maloff | malvar | false | true | false | 1,368,131 | 11 | false | 0 / 11（reference 2mal） |
+| 2matrix | rcd | true | false | false | 1,641,779 | 4 | false | 0 / 4（reference 2） |
+| 2off | rcd | false | true | false | 1,363,311 | 4 | false | 0 / 4（reference 2） |
+| 2tune | rcd | true | true | false | 0 | 213,655 | true | 0 / 213,655 |
+| 2tuneflat | rcd | true | true | false | 0 | 0 | true | 0 / 0（reference 2tune） |
+| 2tunehead | rcd | true | true | true | 243 | 213,658 | true | 0 / 213,648（reference 2tune） |
+
+`reverse03` 数值顺序为 `[仅左, 两者, 仅右]`（左臂减右臂同坐标变化）：
+
+| 对（左 - 右） | clip [仅左, 两者, 仅右] | black [仅左, 两者, 仅右] |
+| --- | --- | --- |
+| 1 - 1head | 1,291,820 / 76,361 / 6,115 | 0 / 11 / 0 |
+| 1 - 1on | 1,368,181 / 0 / 0 | 0 / 11 / 0 |
+| 1 - 2malmatrix | 18 / 1,368,163 / 286,648 | 0 / 11 / 0 |
+| 1 - 2maloff | 59 / 1,368,122 / 9 | 0 / 11 / 0 |
+| 1 - 2off | 14,539 / 1,353,642 / 9,669 | 11 / 0 / 4 |
+| 2 - 2head | 0 / 0 / 113 | 1 / 3 / 74 |
+| 2mal - 2 | 0 / 0 / 0 | 11 / 0 / 4 |
+| 2malmatrix - 2maloff | 286,702 / 1,368,109 / 22 | 0 / 11 / 0 |
+| 2maloff - 2mal | 1,368,131 / 0 / 0 | 0 / 11 / 0 |
+| 2maloff - 2off | 14,513 / 1,353,618 / 9,693 | 11 / 0 / 4 |
+| 2matrix - 2off | 278,599 / 1,363,180 / 131 | 0 / 4 / 0 |
+| 2off - 2 | 1,363,311 / 0 / 0 | 0 / 4 / 0 |
+| 2tune - 1tune | 0 / 0 / 0 | 213,655 / 0 / 0 |
+| 2tune - 2tuneflat | 0 / 0 / 0 | 213,655 / 0 / 0 |
+| 2tune - 2tunehead | 0 / 0 / 243 | 7 / 213,648 / 10 |
+
+**Headroom 全幅（未插桩 TIFF 计数）。**
+
+- PV1 同参：compatible16 的 1,368,181 clip 在 headroom 降到 82,476（`1 - 1head`：仅左 1,291,820、两者 76,361、仅右 6,115），black 保持 11 且同坐标全部共享；headroom 消掉大部分触顶但仍留 82,476（76,361 与 compatible16 共享、6,115 新增），且不改变 11 个全黑。仅开 lc（`1on`）才把 compatible16 的 1,368,181 clip 全部消掉（`1 - 1on`：仅左 1,368,181），black 11 共享。
+- PV2 同参：compatible16 0 clip / 4 black 在 headroom 变为 113 clip / 77 black（`2 - 2head`：clip 仅右 113；black 仅左 1、两者 3、仅右 74）；headroom 新增 113 个触顶并显著改变全黑集合，仅 3 个 black 同坐标共享。
+- PV2 分版：compatible16 0 clip / 213,655 black 在 headroom 变为 243 clip / 213,658 black（`2tune - 2tunehead`：clip 仅右 243；black 仅左 7、两者 213,648、仅右 10）；headroom 基本保留 213,648 个全黑，仅移出 7、新增 10，并新增 243 个触顶。因此 headroom 不消除 PV2 分版全黑，也不是其修复。
+
+**14 臂同坐标归因。**
+
+- PV2 固定 RCD：`lc_off`（2off 1,363,311 clip / 4 black）到 `lc_on`（2 0 / 4）消掉全部 1,363,311 个 clip（`2off - 2`：仅左 1,363,311；black 4 共享）；`matrix_only`（2matrix 1,641,779 / 4）与 `lc_off` 相比共享 1,363,180 个 clip，matrix_only 新增 278,599、lc_off 新增 131（`2matrix - 2off`），black 4 共享。即 RCD 下矩阵-only 的额外触顶主要落在 1,363,180 共享集之外新增的 278,599 个像素；lc_on 把 lc_off 的触顶全部消掉。
+- PV2 强制 Malvar：`lc_off`（2maloff 1,368,131 / 11）到 `lc_on`（2mal 0 / 11）消掉全部 1,368,131 个 clip（`2maloff - 2mal`：仅左 1,368,131；black 11 共享）；`matrix_only`（2malmatrix 1,654,811 / 11）与 `lc_off` 共享 1,368,109，matrix_only 新增 286,702、lc_off 新增 22（`2malmatrix - 2maloff`），black 11 共享。
+- 去马赛克核差异：同开 lc_on 时 `2mal - 2` 的 clip 全为 0，但 black 完全不共享（Malvar 仅左 11、RCD 仅右 4）；同关 lc（lc_off）时 `2maloff - 2off` 共享 1,353,618 个 clip，Malvar 独有 14,513、RCD 独有 9,693，black 同样完全不共享（11 对 4）。说明核切换改变的是像素集合（少量触顶与全部全黑位置），而 lc 开关改变的是绝大多数触顶的有无。
+- 与 PV1 同参对照：`1 - 2maloff` 共享 1,368,122 个 clip（PV1 独有 59、PV2-Malvar-lc_off 独有 9），black 11 全部共享；`1 - 2malmatrix` 共享 1,368,163（PV1 独有 18、Malvar-matrix-only 独有 286,648），black 11 共享；而 `1 - 2off` 共享 1,353,642（PV1 独有 14,539、RCD-lc_off 独有 9,669），black 不共享（PV1 仅左 11、RCD 仅右 4）。即 PV1 同参的触顶集合与“PV2 强制 Malvar + lc_off”几乎重合（仅 59 / 9 差异），与 RCD lc_off 差异较大，进一步支持“输出矩阵超 1 + cam16 亮度压缩开关 + 核/黑位集合”的分解。
+- 分版：`2tune - 1tune` 与 `2tune - 2tuneflat` 都是 black 仅左 213,655、clip 无差异，再次确认 PV2 分版全黑由对比度触发，而非触顶或 PV1 编码路径。
+
+**严格局限（补）。** `paths03`/`reverse03` 只含 C 放行的端点与同坐标计数，不含阶段分布；headroom 计数为未插桩 TIFF 结果（C 通知，`paths03` 的 1head/2head/2tunehead 数值一致）；修正 `probe2-build` 的逐阶段实测与旧 RCD GPU flag 作废后的 CPU 复算结果仍待 C 另传；受控臂无产品端 override 对照；无包围真值，不据此判断画质优劣或真实细节恢复。

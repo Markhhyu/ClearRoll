@@ -387,12 +387,12 @@
   },
   "real_run": {
     "owner": "coordinator_C",
-    "status": "s01_with_controlled_arms",
+    "status": "s01_with_controlled_arms_headroom_and_14arms",
     "baseline": "71e3088",
     "hosts_built_from_commit": "d75a2ae",
     "worker_role": "recompute_and_summarize_released_desensitised_summaries_only",
     "real_capture_run_by": "coordinator_C",
-    "sources_read": ["paths01.json", "cohort01.json", "ablate01.json"],
+    "sources_read": ["paths01.json", "cohort01.json", "ablate01.json", "paths03.json", "reverse03.json"],
     "real_capture_directory_accessed_by_worker": false,
     "control_check": "C reported both hosts passed synthetic small/medium/full and S01 same-parameter and version-matched reruns with value-by-value agreement",
     "reproduction_check": {
@@ -412,6 +412,61 @@
       "product_override_control": false,
       "note": "research-only arms; no product-side corresponding override control; do not infer product defaults or UI behavior"
     },
+    "headroom_tiff": {
+      "source": "uninstrumented TIFF counts reported by C; paths03 1head/2head/2tunehead values agree",
+      "pv1_same_parameter": {"clip": 82476, "black": 11},
+      "pv2_same_parameter": {"clip": 113, "black": 77},
+      "pv2_version_matched": {"clip": 243, "black": 213658},
+      "ta03_six_overrides_and_ta04_gate_drain_passed": true
+    },
+    "paths03_14arms": {
+      "note": "all arms share the same upstream Bayer; fixed-demosaic output interventions were byte-verified unchanged at demosaic/grade/matrix by C",
+      "arms": {
+        "1": {"kernel": "malvar", "lc": false, "gamut": true, "headroom": false, "clip": 1368181, "black": 11, "has_control": true, "reference": "1", "clip_both": 1368181, "black_both": 11},
+        "1head": {"kernel": "malvar", "lc": false, "gamut": true, "headroom": true, "clip": 82476, "black": 11, "has_control": true, "reference": "1", "clip_both": 76361, "black_both": 11},
+        "1on": {"kernel": "malvar", "lc": true, "gamut": true, "headroom": false, "clip": 0, "black": 11, "has_control": false, "reference": "1", "clip_both": 0, "black_both": 11},
+        "1tune": {"kernel": "malvar", "lc": false, "gamut": true, "headroom": false, "clip": 0, "black": 0, "has_control": true, "reference": "1tune", "clip_both": 0, "black_both": 0},
+        "2": {"kernel": "rcd", "lc": true, "gamut": true, "headroom": false, "clip": 0, "black": 4, "has_control": true, "reference": "2", "clip_both": 0, "black_both": 4},
+        "2head": {"kernel": "rcd", "lc": true, "gamut": true, "headroom": true, "clip": 113, "black": 77, "has_control": true, "reference": "2", "clip_both": 0, "black_both": 3},
+        "2mal": {"kernel": "malvar", "lc": true, "gamut": true, "headroom": false, "clip": 0, "black": 11, "has_control": false, "reference": "2mal", "clip_both": 0, "black_both": 11},
+        "2malmatrix": {"kernel": "malvar", "lc": true, "gamut": false, "headroom": false, "clip": 1654811, "black": 11, "has_control": false, "reference": "2mal", "clip_both": 0, "black_both": 11},
+        "2maloff": {"kernel": "malvar", "lc": false, "gamut": true, "headroom": false, "clip": 1368131, "black": 11, "has_control": false, "reference": "2mal", "clip_both": 0, "black_both": 11},
+        "2matrix": {"kernel": "rcd", "lc": true, "gamut": false, "headroom": false, "clip": 1641779, "black": 4, "has_control": false, "reference": "2", "clip_both": 0, "black_both": 4},
+        "2off": {"kernel": "rcd", "lc": false, "gamut": true, "headroom": false, "clip": 1363311, "black": 4, "has_control": false, "reference": "2", "clip_both": 0, "black_both": 4},
+        "2tune": {"kernel": "rcd", "lc": true, "gamut": true, "headroom": false, "clip": 0, "black": 213655, "has_control": true, "reference": "2tune", "clip_both": 0, "black_both": 213655},
+        "2tuneflat": {"kernel": "rcd", "lc": true, "gamut": true, "headroom": false, "clip": 0, "black": 0, "has_control": true, "reference": "2tune", "clip_both": 0, "black_both": 0},
+        "2tunehead": {"kernel": "rcd", "lc": true, "gamut": true, "headroom": true, "clip": 243, "black": 213658, "has_control": true, "reference": "2tune", "clip_both": 0, "black_both": 213648}
+      }
+    },
+    "reverse03": {
+      "order": ["left_only", "both", "right_only"],
+      "pairs": {
+        "1-1head": {"clip": [1291820, 76361, 6115], "black": [0, 11, 0]},
+        "1-1on": {"clip": [1368181, 0, 0], "black": [0, 11, 0]},
+        "1-2malmatrix": {"clip": [18, 1368163, 286648], "black": [0, 11, 0]},
+        "1-2maloff": {"clip": [59, 1368122, 9], "black": [0, 11, 0]},
+        "1-2off": {"clip": [14539, 1353642, 9669], "black": [11, 0, 4]},
+        "2-2head": {"clip": [0, 0, 113], "black": [1, 3, 74]},
+        "2mal-2": {"clip": [0, 0, 0], "black": [11, 0, 4]},
+        "2malmatrix-2maloff": {"clip": [286702, 1368109, 22], "black": [0, 11, 0]},
+        "2maloff-2mal": {"clip": [1368131, 0, 0], "black": [0, 11, 0]},
+        "2maloff-2off": {"clip": [14513, 1353618, 9693], "black": [11, 0, 4]},
+        "2matrix-2off": {"clip": [278599, 1363180, 131], "black": [0, 4, 0]},
+        "2off-2": {"clip": [1363311, 0, 0], "black": [0, 4, 0]},
+        "2tune-1tune": {"clip": [0, 0, 0], "black": [213655, 0, 0]},
+        "2tune-2tuneflat": {"clip": [0, 0, 0], "black": [213655, 0, 0]},
+        "2tune-2tunehead": {"clip": [0, 0, 243], "black": [7, 213648, 10]}
+      }
+    },
+    "headroom_and_14arm_attribution": {
+      "headroom": "PV1 same-parameter clip drops from 1,368,181 to 82,476 (1-1head left-only 1,291,820, both 76,361, right-only 6,115) while black stays 11 shared; headroom does not clear PV1 clip fully. PV2 same-parameter goes from 0 clip / 4 black to 113 clip / 77 black (black left-only 1, both 3, right-only 74); PV2 version-matched goes from 0 clip / 213,655 black to 243 clip / 213,658 black (black left-only 7, both 213,648, right-only 10). Headroom does not remove PV2 version-matched all-black.",
+      "pv2_rcd_arms": "lc_off 1,363,311 clip / 4 black to lc_on 0 / 4 removes all 1,363,311 clip (2off-2 left-only 1,363,311; black 4 shared). matrix_only 1,641,779 / 4 versus lc_off shares 1,363,180 clip with 278,599 matrix-only and 131 lc_off-only; black 4 shared.",
+      "pv2_malvar_arms": "lc_off 1,368,131 clip / 11 black to lc_on 0 / 11 removes all 1,368,131 clip (2maloff-2mal left-only 1,368,131; black 11 shared). matrix_only 1,654,811 / 11 versus lc_off shares 1,368,109 clip with 286,702 matrix-only and 22 lc_off-only; black 11 shared.",
+      "kernel_swap": "At lc_on, 2mal-2 has zero clip difference but disjoint black sets (Malvar-only 11, RCD-only 4). At lc_off, 2maloff-2off shares 1,353,618 clip with 14,513 Malvar-only and 9,693 RCD-only, and disjoint black sets (11 vs 4). Kernel changes the pixel sets while lc toggles remove most clip.",
+      "pv1_vs_pv2": "1-2maloff shares 1,368,122 clip (PV1-only 59, PV2-Malvar-lc_off-only 9) with all 11 black shared; 1-2malmatrix shares 1,368,163 clip (PV1-only 18, matrix-only-only 286,648) with black 11 shared; 1-2off shares 1,353,642 clip (PV1-only 14,539, RCD-lc_off-only 9,669) with disjoint black sets (PV1-only 11, RCD-only 4). PV1 same-parameter clip nearly coincides with PV2 forced Malvar lc_off.",
+      "tuned": "2tune-1tune and 2tune-2tuneflat both have black left-only 213,655 and zero clip difference, confirming contrast-triggered PV2 all-black.",
+      "withdrawn_old_flags": "Old probe-build RCD GPU raw_at_white/recovered_used flags are withdrawn; corrected probe2-build measurements are pending from C."
+    },
     "analysis_status": {
       "same_parameter_1_and_2": {"errors": 0, "path_errors": 0, "checks_ok": true},
       "offline_pack_model_vs_gpu": "not value-equal; PV1 max abs code diff 1; pack_model close true, exact false",
@@ -427,6 +482,7 @@
       "probe2_build": "independent corrected probe build retained in private local artifact directory",
       "probe2_source": "fresh baseline archive plus raw03a_instrument.py at 1e3771f",
       "old_probe_and_control_preserved": true,
+      "old_probe_rcd_gpu_flags_withdrawn": true,
       "use": "pair probe2-build with existing control-build for corrected reruns"
     },
     "definitions": {
@@ -565,8 +621,8 @@
       "replay_ablation": "PV1 baseline replay: contrast creates 75,230 any-negative and 6,733 nonpositive; shadows +1 clears nonpositive to 0; zeroing brightness increases shadows/highlights negative to 60,917; zeroing contrast removes negative; zeroing shadows keeps contrast 75,230 negative and highlights 6,733 nonpositive. PV2 baseline replay: contrast creates 449,195 negative, 166,872 nonpositive and 152,234 at_black; brightness keeps the same scale; shadows +1 lowers to 302,021 negative, 106,615 nonpositive and 106,615 at_black, held by highlights; zeroing contrast clears shadows/highlights nonpositive to 0; zeroing brightness lowers highlights nonpositive to 59,460; zeroing shadows raises highlights nonpositive to 166,872; brightness max-clamp-zero variant leaves brightness negative 0 with same nonpositive and clears shadows/highlights nonpositive to 0. All ablate01 values are float32 offline replay, not final TIFF counts."
     },
     "pending": [
-      "single-variable compatible16 versus headroom runs for S01",
-      "same-coordinate S01 statistics and remaining controlled malvar/rcd x lc_off/lc_on x matrix_only cross statistics",
+      "corrected probe2-build rerun measurements from C after old RCD GPU flags were withdrawn",
+      "full same-coordinate cohort statistics and remaining per-stage/tool statistics",
       "S01 active area versus legal border and tool-statistics handoff from C",
       "final report completion after C hands off remaining desensitised summaries"
     ],
@@ -612,7 +668,8 @@
     "synthetic DNG crop and legal-border parsing by LibRaw is still a synthetic fixture check; S01 active area versus legal border counts are pending in the next desensitised summary batch",
     "D-F07 fixed at 1e3771f: GPU raw_at_white/recovered_used flag bits are disabled and unavailable; analyzer computes them on CPU from raw_bayer.u16 and highlight.f32; probe2-build is built from 1e3771f and old probe-build/control-build are preserved; C reruns corrected probe2 with control-build",
     "guided highlight reconstruction is recorded as a flag and recovered-value/direction statistics only; guided kernel contribution is not separated",
-    "first S01 batch has headroom false in all cases; compatible16 versus headroom, same-coordinate statistics and full mapping cross remain pending",
+    "first S01 batch has headroom false; headroom full-frame TIFF counts and 14-arm paths03/reverse03 same-coordinate results are now recorded; corrected probe2-build per-stage measurements and full same-coordinate cohort remain pending",
+    "old probe-build RCD GPU raw_at_white/recovered_used flags are withdrawn as misread; corrected probe2-build measurements are pending from C",
     "controlled arms have no product-side corresponding override control and must not be read as product defaults or UI behavior",
     "ablate01 is numpy float32 offline replay and not final TIFF counts; cohort01 replay stages are offline replay and not new GPU runs",
     "no bracketed ground truth: output observations are encoding-end phenomena and do not establish real detail recovery"
