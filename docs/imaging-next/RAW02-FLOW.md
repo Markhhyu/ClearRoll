@@ -2,7 +2,16 @@
 
 [第三版](REVISION-3.md) · [RAW 验收](RAW-QUALITY-V3.md) · [RAW-01 路径诊断](RAW01.md) · [逐项签收](WORK.md) · [合成流程工具与探针](../../engine/tests/imaging_next/raw02_flow/DESIGN.md)
 
-**仅研究，`product_eligible: false`。** 只用合成占位图和自建临时副本；未访问实拍、私人信息、主控私有目录或日志；未启动 GPU 负载或实拍重试。当前证据基于 `research/imaging-next` `ed440e4`（`#383` 合入点，含前一轮 `ef9a98e` 侧车与桌面流程证据），对照 `main` `824f5f5`；优先评估 PV2 当下全面替代，PV1 只作必要基线反例，不考虑历史矩阵或双轨。未改默认、未删除 PV1、未迁移旧作，未推送、未创建 PR、未发布。
+**仅研究，`product_eligible: false`。** 本文分开记录主控的真实桌面合成验证和开发者的模块回归。实拍只见[画质记录](RAW02B.md)。当前证据基于 `research/imaging-next` `ed440e4`（`#383` 合入点，含前一轮 `ef9a98e` 侧车与桌面流程证据），对照 `main` `824f5f5`；优先评估 PV2 当下全面替代，PV1 只作必要基线反例，不考虑历史矩阵或双轨。未改默认、未删除 PV1、未迁移旧作。
+
+## RAW-02B 集成验证
+
+- 主控在隔离 Windows 设备上使用 91512ec 重建的 Release 宿主。d14863a 仅收紧客户端缺失回显的拒绝条件并同步测试和文档。真实 Vulkan 的 process_version、source、bayer_rcd、linear_sample、pair 五个宿主 CTest 各 1/1 通过，另跑 host_pair_neutral.py，核双孔校准、暖缓存、曝光变更及错误孔位拒绝。输入均为合成数据。未把半格 PV2 拒绝算作支持。
+- 真实 Tauri 调试壳、WebView2、上述宿主与 d14863a 前端，单独隔离应用数据和缓存。用应用测试桥及本地传输观察器保留真实 IPC 和像素，延后交付两次成功响应。512 × 384 合成 Bayer DNG 含可逆相机矩阵及中性块，关闭胶片。PV2 → PV1 原图不同，切回、原图可见时撤销及重做均与对应版逐字节一致。PV1 中性取样后切至 PV2 再交付，白平衡未变。PV2 Layer 2 取样后取消再交付，调整未变。最后正常完成 PV2 中性取样并核实白平衡写入。
+- 早期探针等待错误的预览层级，另有合成 DNG 无可逆色彩校准，均停止并放弃整批。改按实际 live 预览检查，补合成校准后独立开新批。未观察私图或执行真实桌面大 RAW 验收。旧的侧车保存 IPC 专项与 Rust 测试本轮未重跑。
+- 约两分钟复核。按[画质门禁](../../engine/tests/imaging_next/raw02/RAW02B.md)启动独立桌面与合成 DNG，用原图对照切两版并撤销重做，预期不空白、不串版。开始吸管后立即切版或退出，预期旧响应不改参数。重新点中性块应写入新值。精确乱序及失败时序见 [raw02_flow](../../engine/tests/imaging_next/raw02_flow/DESIGN.md) 用例。
+
+下文的“未运行”只指开发者的独立分工。
 
 ## 范围与基线
 
