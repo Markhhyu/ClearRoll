@@ -1,6 +1,6 @@
 # 研发任务台账与并行派单
 
-**RAW-02 · 当前工作流。** 基线 ef9a98e，对照 main 824f5f5。Codex 独占新批实拍、原生对照工具和集成，DeepSeek Harness 在独立子树负责保存冲突与兼容回归，Antigravity 独立冻结反例与验收。静态并行，构建与测试按跨 Run 锁和设备双锁串行。仅研究当下功能，保留产品默认。
+**RAW-02 · 研究线 ef9a98e，对照 main 824f5f5。** Codex 负责[原生对照工具](../../engine/tests/imaging_next/raw02/DESIGN.md)、实拍准入与集成，DeepSeek Harness 在独立子树负责[侧车回归与工作流探针](../../engine/tests/imaging_next/raw02_flow/DESIGN.md)，Antigravity 独立制定反例及复验。静态并行，构建与测试按跨 Run 锁和设备双锁串行。7ac4750 关闭 C-F01 至 C-F04，复验含 13 项工具测试、2 项离线 TIFF 与 4 项独立反例。只接受研究工具及[四组早期合成诊断](RAW02.json)，未通过实拍准入。
 
 **B1/B4 · 缩略图准入。** 从 #371 合入点 `70081c2` 开独立研究树。Codex 负责[测试覆盖、离线实拍、复验与交付](../../engine/tests/imaging_next/baseline/THUMB.md)，Antigravity 负责预登记、合成反例、只读审查、原人复验与匿名复算。12 月 21 日独占设备，显存上限 85%。首次正式批完成 9 进程后 B0 停批，视口尺寸往返复现后固定两臂容器，整套重跑。09:32–11:36 正式批 96 进程，已释放。仅支持继续评审长尾改善，不移植产品。
 
