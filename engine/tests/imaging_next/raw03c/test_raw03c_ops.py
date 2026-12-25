@@ -235,18 +235,20 @@ class CalibrationTest(unittest.TestCase):
             self.assertAlmostEqual(j, ops.d2_positive_params(k)["j"], delta=1e-15)
             self.assertEqual(float(ops.f_d2_scalar(np.array([0.0]), k)[0]), 0.0)
             self.assertEqual(float(ops.f_d2_scalar(np.array([-0.01]), k)[0]), -0.01)
-            low_ys = [1e-12, 1e-9, 1e-6, t * 0.5, t, j * 0.9]
+            for y in (1e-13, 1e-12):
+                self.assertEqual(float(ops.f_d2_scalar(np.array([y]), k)[0]), y)
+            low_ys = [1e-9, 1e-6, t * 0.5, t, j * 0.9]
             if 0.12 < j:
                 low_ys.append(0.12)
             for y in low_ys:
-                expected = (k / 3.0) * y * (y / j) ** 2
+                expected = max(ops.D2_EPS, (k / 3.0) * y * (y / j) ** 2)
                 self.assertAlmostEqual(float(ops.f_d2_scalar(np.array([y]), k)[0]),
                                        expected, delta=1e-12)
             high_ys = [j, j * 1.1, ops.MID_GREY, 1.0]
             if 0.12 >= j:
                 high_ys.append(0.12)
             for y in high_ys:
-                expected = ops.MID_GREY + (y - ops.MID_GREY) * k
+                expected = max(ops.D2_EPS, k * (y - t))
                 self.assertAlmostEqual(float(ops.f_d2_scalar(np.array([y]), k)[0]),
                                        expected, delta=1e-12)
             # C1 at j: derivative matches A slope k from both sides.
@@ -273,15 +275,17 @@ class CalibrationTest(unittest.TestCase):
                     expected = ops.MID_GREY + (y - ops.MID_GREY) * k
                     self.assertAlmostEqual(float(ops.f_d2_scalar(np.array([y]), k)[0]),
                                            expected, delta=1e-12)
-        # Positive branch removes the Y<=1e-12 identity cutoff: scalar
-        # neutral is continuous and monotone through zero, no 1e-12 drop.
+        # Positive branch keeps Y<=eps identity and uses max(eps,T_orig):
+        # scalar neutral is non-decreasing with a tiny T=eps plateau, no drop.
         for s in (4, 15, 50, 100):
             k = ops.slope_a(s)
             ys = np.array([0.0, 1e-15, 1e-12, 1e-9, 1e-6, 1e-4, 0.001])
             vals = ops.f_d2_scalar(ys, k)
             self.assertTrue(np.all(np.diff(vals) >= 0.0), f"D2 s={s} near zero")
-            self.assertLess(float(vals[2]), 1e-12)
-            self.assertLess(float(vals[2]), float(vals[3]))
+            self.assertEqual(float(vals[2]), ops.D2_EPS)
+            self.assertEqual(float(vals[3]), ops.D2_EPS)
+            seam = ops.d2_positive_seam(k)
+            self.assertGreater(seam, ops.D2_EPS)
         report = ops.d2_conflict_report()
         self.assertEqual(report["feasible_slider"], [ops.D2_MIN_S, ops.D2_MAX_S])
         self.assertGreater(report["colored_outside_band"]["max_abs_diff"], 1e-3)
@@ -291,7 +295,14 @@ class CalibrationTest(unittest.TestCase):
         self.assertTrue(report["positive_region"]["fixed_band_rejected"][0]["old_equals_D"])
         self.assertFalse(report["positive_region"]["fixed_band_rejected"][0]["new_equals_D"])
         self.assertTrue(report["smoothness_positive"]["c1_at_j"])
-        self.assertIn("no Y<=1e-12 cutoff", report["identity_1e12_handling"]["positive_branch"])
+        self.assertIn("keep Y<=eps identity", report["identity_1e12_handling"]["positive_branch"])
+        self.assertIn("max(eps,T)", report["identity_1e12_handling"]["positive_branch"])
+        self.assertLess(
+            report["identity_1e12_handling"]["raw_drop_counterexample"]["raw_cubic_without_max"],
+            report["identity_1e12_handling"]["raw_drop_counterexample"]["max_with_eps"])
+        self.assertLess(
+            report["identity_1e12_handling"]["mixed_negative_near_eps"]["max_abs_diff_vs_below"],
+            0.05)
         self.assertIn("Y<=1e-12 identity", report["identity_1e12_handling"]["negative_branch"])
         self.assertGreater(report["mixed_negative_channel"]["Y_mixed"], 1e-12)
         self.assertLess(report["mixed_negative_channel"]["Y_negative"], 0.0)
@@ -360,7 +371,7 @@ class CalibrationTest(unittest.TestCase):
                             self.assertAlmostEqual(row["low_end_true_derivative"], 1.0,
                                                    delta=1e-9)
                         elif arm == "D2":
-                            expected = 0.0 if s > 0 else 1.0
+                            expected = 1.0
                             self.assertAlmostEqual(row["low_end_true_derivative"],
                                                    expected, delta=1e-9)
                         else:

@@ -28,12 +28,14 @@ pivot ``p = 0.18``, ``k = 1 + 1.2 c``):
   ``Y <= 1e-12`` identity; ``Y <= 0.06`` D tone ``B_tone(Y; max(k,0.05))``;
   ``0.06 < Y < 0.12`` Fritsch-Carlson-clamped monotone cubic Hermite to
   ``L_A(0.12)``; ``Y >= 0.12`` ``L_A(Y)``; output ``RGB * T/Y``.
-  Positive contrast deliberately has no ``Y <= 1e-12`` identity cutoff:
-  identity only for ``Y <= 0``; the cubic's ``T'(0)=0`` is continuous and
-  monotone through zero, eliminating the 1e-12 drop; mixed-sign RGB with
-  exact ``Y=0`` remains identity while the ``Y->0+`` limit is 0 (explicit
-  documented conflict).  Negative branch keeps the 1e-12 identity because
-  its ``B_tone'(0)=1`` makes the cutoff continuous and monotone.
+  Positive contrast keeps the fixed ``Y <= eps = 1e-12`` identity and for
+  ``Y > eps`` uses ``T = max(eps, T_orig)``: inner ratio is
+  ``max(eps/Y, (k/3)(Y/j)^2)``; outer uses the stable ``k (Y - t)``
+  (no cancellation near ``t``) under the same ``max(eps, T)``.  This is
+  continuous and non-decreasing, fixes mixed-sign continuity at ``eps``,
+  and creates only a tiny ``T=eps`` plateau with C0 seam diagnostics at
+  ``eps`` and the plateau seam.  Negative branch keeps the original
+  fixed-band protection and ``Y <= 1e-12`` identity.
   Feasible slider region: ``c in [-5/6, 1]`` (slider
   ``[-83.3333, 100]``); ``k < 0`` is impossible and rejected.  D2 is
   luminance-scaled, so outside the dark region it matches A's luminance
@@ -66,6 +68,7 @@ ARMS = ("A", "C", "D", "D2")
 D2_Y_LO = 0.06
 D2_Y_HI = 0.12
 D2_POS_J_FACTOR = 1.5
+D2_EPS = 1e-12
 D2_MIN_C = -5.0 / 6.0
 D2_MIN_S = 100.0 * D2_MIN_C
 D2_MAX_S = 100.0
@@ -285,33 +288,49 @@ def d2_positive_params(k: float) -> dict:
     return {"t": t, "j": j, "guard": not (j > 0.0)}
 
 
+def d2_positive_seam(k: float) -> float:
+    """Y where positive max(eps, T_orig) leaves the eps plateau (if any)."""
+    prm = d2_positive_params(k)
+    if prm["guard"]:
+        return 0.0
+    t, j = prm["t"], prm["j"]
+    if j > D2_EPS:
+        y_seam = (3.0 * D2_EPS * j * j / k) ** (1.0 / 3.0)
+        if y_seam < j:
+            return y_seam
+    return max(j, t + D2_EPS / k)
+
+
 def f_d2_scalar(y, k):
     """D2 luminance tone.
 
     k <= 1: original negative branch (Y<=1e-12 identity, fixed band
     [0,0.06] D tone, [0.06,0.12] Hermite, [0.12,inf) A luminance).
     k > 1: positive dynamic narrow region t=p(k-1)/k, j=1.5t;
-    Y<=0 identity, 0<Y<j cubic (k/3)Y(Y/j)^2, Y>=j A luminance.
+    Y<=eps identity; Y>eps T=max(eps, T_orig) with T_orig=(k/3)Y(Y/j)^2
+    below j and stable k(Y-t) at/above j.
     """
     y = np.asarray(y)
     dtype = np.result_type(y, np.float32)
     out = np.empty_like(y, dtype=dtype)
     k = float(k)
     if k > 1.0:
-        tiny = y <= 0.0
+        tiny = y <= D2_EPS
         out[tiny] = y[tiny]
         prm = d2_positive_params(k)
         if prm["guard"]:
             out[~tiny] = y[~tiny]
             return out
+        t = prm["t"]
         j = prm["j"]
-        pos = y > 0.0
+        pos = y > D2_EPS
         low = pos & (y < j)
         high = pos & (y >= j)
         if np.any(low):
-            out[low] = (k / 3.0) * y[low] * (y[low] / j) ** 2
+            out[low] = np.maximum(
+                D2_EPS, (k / 3.0) * y[low] * (y[low] / j) ** 2)
         if np.any(high):
-            out[high] = MID_GREY + (y[high] - MID_GREY) * k
+            out[high] = np.maximum(D2_EPS, k * (y[high] - t))
         return out
     g = max(k, SLOPE_FLOOR)
     tiny = y <= 1e-12
@@ -351,16 +370,20 @@ def operator_d2(rgb, contrast_percent: float):
         prm = d2_positive_params(k)
         if prm["guard"]:
             return out
+        t = np.float32(prm["t"])
         j = np.float32(prm["j"])
-        pos = y > np.float32(0.0)
+        pos = y > np.float32(D2_EPS)
         low = pos & (y < j)
         high = pos & (y >= j)
         if np.any(low):
-            ratio = np.float32(k / 3.0) * (y[low] / j) ** 2
+            ratio = np.maximum(
+                np.float32(D2_EPS) / y[low],
+                np.float32(k / 3.0) * (y[low] / j) ** 2)
             out[low] = arr[low] * ratio[..., None]
         if np.any(high):
-            la = np.float32(MID_GREY) + (y[high] - np.float32(MID_GREY)) * np.float32(k)
-            out[high] = arr[high] * (la / y[high])[..., None]
+            torig = np.float32(k) * (y[high] - t)
+            ratio = np.maximum(np.float32(D2_EPS), torig) / y[high]
+            out[high] = arr[high] * ratio[..., None]
         return out
     pos = y > np.float32(1e-12)
     if np.any(pos):
@@ -546,8 +569,9 @@ def piecewise_bounds(contrast_percent: float, arm: str) -> dict:
                 "ratio": [0.0, max(1.0, k)],
                 "ratio_kind": "d2_piecewise",
                 "note": "D2 k>1 dynamic region: t=p(k-1)/k, j=1.5t; "
-                        "Y<=0 identity, 0<Y<j cubic (k/3)Y(Y/j)^2 "
-                        "(ratio (k/3)(Y/j)^2), Y>=j A luminance (ratio -> k)",
+                        "Y<=eps identity; Y>eps T=max(eps,T_orig), "
+                        "inner T_orig=(k/3)Y(Y/j)^2 ratio (k/3)(Y/j)^2, "
+                        "outer stable k(Y-t); ratio -> k",
             }
         prm = d2_hermite_params(k)
         g = max(k, SLOPE_FLOOR)
@@ -586,7 +610,7 @@ def scalar_properties(contrast_percent: float, arm: str) -> dict:
     elif arm == "D":
         low_end_limit = 1.0
     elif arm == "D2":
-        low_end_limit = 0.0 if slope_a(s) > 1.0 else 1.0
+        low_end_limit = 1.0
     else:
         g_c = calibrate(s)["g_C"]
         if g_c > 1.0:
@@ -861,8 +885,8 @@ def d2_conflict_report() -> dict:
     colored_diff = float(np.max(np.abs(a - d2)))
     # 2) Negative contrast true-black conflict vs A outside.
     c_neg = -25.0
-    a_zero = apply_operator(np.array([[0.0, 0.0, 0.0]], dtype=np.float32), "A", c_neg)
-    d2_zero = apply_operator(np.array([[0.0, 0.0, 0.0]], dtype=np.float32), "D2", c_neg)
+    a_zero = apply_operator(np.zeros((1, 3), dtype=np.float32), "A", c_neg)
+    d2_zero = apply_operator(np.zeros((1, 3), dtype=np.float32), "D2", c_neg)
     # 3) Input monotonicity fails outside feasible region c < -5/6 (A slope < 0).
     k_bad = slope_a(-100.0)
     y_a, y_b = 0.2, 0.5
@@ -885,13 +909,29 @@ def d2_conflict_report() -> dict:
             "new_equals_D": abs(new_val - old_val) < 1e-12,
         })
     pos = {}
+    seams = {}
     for cs in (4.0, 15.0, 50.0, 100.0):
         kk = slope_a(cs)
         prm = d2_positive_params(kk)
-        pos[str(cs)] = {"k": kk, "t": prm["t"], "j": prm["j"]}
-    # 5) Smoothness: positive branch is C1 at j, has a slope kink at Y=0
-    #    (left identity slope 1 vs right cubic slope 0), and mixed-sign
-    #    exact Y=0 is identity while the Y->0+ limit is 0.
+        y_seam = d2_positive_seam(kk)
+        pos[str(cs)] = {"k": kk, "t": prm["t"], "j": prm["j"],
+                        "plateau_seam": y_seam}
+        raw_at = (kk / 3.0) * y_seam * (y_seam / prm["j"]) ** 2
+        seams[str(cs)] = {
+            "eps": D2_EPS, "plateau_end": y_seam,
+            "T_at_eps": float(f_d2_scalar(np.array([D2_EPS]), kk)[0]),
+            "T_at_plateau_end": float(f_d2_scalar(np.array([y_seam]), kk)[0]),
+            "raw_cubic_at_plateau_end": raw_at,
+            "raw_at_eps_times_1_01": (kk / 3.0) * (D2_EPS * 1.01)
+            * ((D2_EPS * 1.01) / prm["j"]) ** 2,
+            "max_at_eps_times_1_01": float(f_d2_scalar(
+                np.array([D2_EPS * 1.01]), kk)[0]),
+            "c0_at_eps": "identity T'=1 -> plateau T'=0",
+            "c0_at_plateau_end": "plateau T'=0 -> cubic T'>0",
+            "c1_at_j": True,
+        }
+    # 5) Smoothness: positive branch is C1 at j; tiny eps plateau has C0
+    #    seams at eps and plateau end; outer uses stable k*(Y-t).
     k100 = slope_a(100.0)
     prm100 = d2_positive_params(k100)
     j100 = prm100["j"]
@@ -899,23 +939,32 @@ def d2_conflict_report() -> dict:
     j_hi = float(f_d2_scalar(np.array([j100 + 1e-6]), k100)[0])
     j_slope_lo = (float(f_d2_scalar(np.array([j100]), k100)[0]) - j_lo) / 1e-6
     j_slope_hi = (j_hi - float(f_d2_scalar(np.array([j100]), k100)[0])) / 1e-6
-    # 6) Mixed-sign negative channel: positive branch identity for Y<=0,
-    #    scales for Y>0; negative branch identity for Y<=1e-12.
+    # 6) Mixed-sign negative values near eps: Y<=eps identity, Y>eps
+    #    max(eps/Y, cubic ratio) -> ratio approaches 1 at eps, continuous.
     mixed = np.array([[-0.02, 0.05, 0.50]], dtype=np.float32)
     neg_y = np.array([[-0.02, 0.008, 0.50]], dtype=np.float32)
     mixed_out = apply_operator(mixed, "D2", 50.0)
     neg_out = apply_operator(neg_y, "D2", 50.0)
     mixed_neg_branch = apply_operator(mixed, "D2", -50.0)
-    # 7) Exact mixed-sign Y=0 counterexample for the identity-vs-limit conflict.
-    mixed_zero = np.array([[-0.02, 0.02 * 0.288 / 0.7119, 0.0]], dtype=np.float64)
-    mixed_zero_y = float(mixed_zero[0] @ LUMA.astype(np.float64))
-    mixed_zero_out = apply_operator(mixed_zero.astype(np.float32), "D2", 50.0)
+    y_mixed = float(mixed[0] @ LUMA.astype(np.float64))
+    near_below = mixed * (D2_EPS * 0.99 / y_mixed)
+    near_above = mixed * (D2_EPS * 1.01 / y_mixed)
+    near_below_out = apply_operator(near_below.astype(np.float32), "D2", 50.0)
+    near_above_out = apply_operator(near_above.astype(np.float32), "D2", 50.0)
+    near_diff = float(np.max(np.abs(near_above_out.astype(np.float64)
+                                   - near_below.astype(np.float64))))
+    # 7) Along-zero seam counterexample: without max(eps,T) the cubic drops
+    #    below identity at eps; max(eps,T) makes a tiny plateau.
+    seam_c4 = seams["4.0"]
     return {
         "feasible_slider": [D2_MIN_S, D2_MAX_S],
         "feasible_c": [D2_MIN_C, 1.0],
+        "eps": D2_EPS,
         "positive_region": {
-            "rule": "k>1: t=p(k-1)/k, j=1.5t; Y<=0 identity; "
-                    "0<Y<j T=(k/3)Y(Y/j)^2; Y>=j L_A(Y)",
+            "rule": "k>1: t=p(k-1)/k, j=1.5t; Y<=eps identity; "
+                    "Y>eps T=max(eps,T_orig), T_orig=(k/3)Y(Y/j)^2 below j "
+                    "and stable k(Y-t) at/above j; inner ratio "
+                    "max(eps/Y,(k/3)(Y/j)^2)",
             "max_t": MID_GREY * (2.2 - 1.0) / 2.2,
             "max_j": D2_POS_J_FACTOR * MID_GREY * (2.2 - 1.0) / 2.2,
             "examples": pos,
@@ -949,31 +998,47 @@ def d2_conflict_report() -> dict:
             "t_100": prm100["t"], "j_100": j100,
             "slope_left_at_j": j_slope_lo, "slope_right_at_j": j_slope_hi,
             "c1_at_j": abs(j_slope_lo - k100) < 1e-3 and abs(j_slope_hi - k100) < 1e-3,
-            "slope_kink_at_zero": "left identity T'(0-)=1, right cubic T'(0+)=0",
-            "note": "positive cubic is C1 at j; kink at Y=0 is a smoothness "
-                    "diagnostic; mixed-sign exact Y=0 discontinuity below",
+            "c0_at_eps": "identity slope 1 -> plateau slope 0",
+            "c0_at_plateau_end": "plateau slope 0 -> cubic slope >0",
+            "outer_stable": "Y>=j uses k*(Y-t), no p+(Y-p)k cancellation",
+            "note": "positive cubic is C1 at j; eps plateau seams are C0 "
+                    "diagnostics; no monotonic drop",
         },
         "identity_1e12_handling": {
-            "positive_branch": "no Y<=1e-12 cutoff; identity only Y<=0; "
-                               "ratio computed as (k/3)(Y/j)^2 for 0<Y<j",
+            "positive_branch": "keep Y<=eps identity; Y>eps T=max(eps,T_orig); "
+                               "inner ratio max(eps/Y,(k/3)(Y/j)^2); "
+                               "outer stable k(Y-t) under max(eps,T)",
             "negative_branch": "keep Y<=1e-12 identity; D tone T'(0)=1, "
                                "ratio->1, continuous and monotone near 1e-12",
-            "scalar_near_zero_monotone": True,
-            "mixed_sign_exact_zero": {
-                "rgb": mixed_zero[0].tolist(), "Y": mixed_zero_y,
-                "out": mixed_zero_out[0].tolist(),
-                "note": "Y=0 identity returns RGB; Y->0+ limit is 0 "
-                        "(ratio ~Y^2); explicit conflict if strict mixed-sign "
-                        "continuity at Y=0 is required",
+            "seams": seams,
+            "raw_drop_counterexample": {
+                "contrast": 4.0, "y": D2_EPS * 1.01,
+                "identity_at_eps": D2_EPS,
+                "raw_cubic_without_max": seam_c4["raw_at_eps_times_1_01"],
+                "max_with_eps": seam_c4["max_at_eps_times_1_01"],
+                "note": "without max(eps,T) the cubic drops below eps at "
+                        "eps+; max(eps,T) holds a tiny T=eps plateau",
+            },
+            "mixed_negative_near_eps": {
+                "base_rgb": mixed[0].tolist(), "base_Y": y_mixed,
+                "below_eps_Y": D2_EPS * 0.99,
+                "below_out": near_below_out[0].tolist(),
+                "above_eps_Y": D2_EPS * 1.01,
+                "above_out": near_above_out[0].tolist(),
+                "max_abs_diff_vs_below": near_diff,
+                "note": "identity at/below eps and max(eps/Y,cubic) above "
+                        "eps approach ratio 1, so mixed-sign is continuous "
+                        "at eps; exact Y=0 is inside identity",
             },
         },
         "mixed_negative_channel": {
-            "Y_mixed": float(mixed[0] @ LUMA.astype(np.float64)),
+            "Y_mixed": y_mixed,
             "out_mixed": mixed_out[0].tolist(),
             "Y_negative": float(neg_y[0] @ LUMA.astype(np.float64)),
             "out_negative": neg_out[0].tolist(),
             "out_mixed_negative_branch": mixed_neg_branch[0].tolist(),
-            "note": "positive k>1: Y<=0 identity, Y>0 scales all channels; "
-                    "negative k<=1: Y<=1e-12 identity, Y>1e-12 scales",
+            "note": "positive k>1: Y<=eps identity, Y>eps max(eps,T) scales "
+                    "all channels including negative; negative k<=1: "
+                    "Y<=1e-12 identity, Y>1e-12 scales",
         },
     }

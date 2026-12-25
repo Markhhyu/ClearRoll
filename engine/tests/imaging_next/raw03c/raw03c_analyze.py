@@ -264,7 +264,7 @@ def operator_checks() -> dict:
                         failures.append(f"{arm} s={s}: low-end derivative "
                                         f"{row['low_end_true_derivative']} != 1")
                 elif arm == "D2":
-                    expected = 0.0 if s > 0 else 1.0
+                    expected = 1.0
                     if abs(row["low_end_true_derivative"] - expected) > 1e-9:
                         failures.append(f"D2 s={s}: low-end derivative "
                                         f"{row['low_end_true_derivative']} != {expected}")

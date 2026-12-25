@@ -292,18 +292,23 @@ float raw03c_D2_tone(float y, float k)
              + (-2.0 * t3 + 3.0 * t2) * v1
              + (t3 - t2) * h * c1;
     }
-    if (y <= 0.0)
+    if (y <= 1e-12)
         return y;
     const float t = midGrey * (k - 1.0) / k;
     const float j = 1.5 * t;
     if (!(j > 0.0))
         return y;
+    float torig;
     if (y < j)
     {
         const float r = y / j;
-        return (k / 3.0) * y * r * r;
+        torig = (k / 3.0) * y * r * r;
     }
-    return midGrey + (y - midGrey) * k;
+    else
+    {
+        torig = k * (y - t);
+    }
+    return max(1e-12, torig);
 }
 
 float3 raw03c_D2(float3 rgb, float k)
@@ -315,7 +320,7 @@ float3 raw03c_D2(float3 rgb, float k)
             return rgb;
         return rgb * (raw03c_D2_tone(y, k) / y);
     }
-    if (!(y > 0.0))
+    if (!(y > 1e-12))
         return rgb;
     const float t = midGrey * (k - 1.0) / k;
     const float j = 1.5 * t;
@@ -324,9 +329,10 @@ float3 raw03c_D2(float3 rgb, float k)
     if (y < j)
     {
         const float r = y / j;
-        return rgb * ((k / 3.0) * r * r);
+        return rgb * max(1e-12 / y, (k / 3.0) * r * r);
     }
-    return rgb * ((midGrey + (y - midGrey) * k) / y);
+    const float torig = k * (y - t);
+    return rgb * (max(1e-12, torig) / y);
 }
 """
 
@@ -494,7 +500,7 @@ float raw03c_D2_tone_0(float y_0, float k_0)
              + (-2.0 * t3_0 + 3.0 * t2_0) * v1_0
              + (t3_0 - t2_0) * h_0 * c1_0;
     }
-    if(y_0 <= 0.0)
+    if(y_0 <= 1e-12)
     {
         return y_0;
     }
@@ -504,12 +510,17 @@ float raw03c_D2_tone_0(float y_0, float k_0)
     {
         return y_0;
     }
+    float torig_0;
     if(y_0 < j_0)
     {
         float r_0 = y_0 / j_0;
-        return (k_0 / 3.0) * y_0 * r_0 * r_0;
+        torig_0 = (k_0 / 3.0) * y_0 * r_0 * r_0;
     }
-    return 0.18000000715255737 + (y_0 - 0.18000000715255737) * k_0;
+    else
+    {
+        torig_0 = k_0 * (y_0 - t_0);
+    }
+    return max(1e-12, torig_0);
 }
 
 vec3 raw03c_D2_0(vec3 rgb_0, float k_0)
@@ -523,7 +534,7 @@ vec3 raw03c_D2_0(vec3 rgb_0, float k_0)
         }
         return rgb_0 * (raw03c_D2_tone_0(y_0, k_0) / y_0);
     }
-    if(!(y_0 > 0.0))
+    if(!(y_0 > 1e-12))
     {
         return rgb_0;
     }
@@ -536,9 +547,10 @@ vec3 raw03c_D2_0(vec3 rgb_0, float k_0)
     if(y_0 < j_0)
     {
         float r_0 = y_0 / j_0;
-        return rgb_0 * ((k_0 / 3.0) * r_0 * r_0);
+        return rgb_0 * max(1e-12 / y_0, (k_0 / 3.0) * r_0 * r_0);
     }
-    return rgb_0 * ((0.18000000715255737 + (y_0 - 0.18000000715255737) * k_0) / y_0);
+    float torig_0 = k_0 * (y_0 - t_0);
+    return rgb_0 * (max(1e-12, torig_0) / y_0);
 }
 """
 
