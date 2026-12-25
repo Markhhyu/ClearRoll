@@ -127,12 +127,21 @@
     ],
     "controlled_arms": {
       "RAW03A_DEMOSAIC": {
-        "values": ["malvar", "rcd", "default"],
+        "values": [
+          "malvar",
+          "rcd",
+          "default"
+        ],
         "scope": "full-size Bayer only; rcd requires at least 9x9; invalid value fails",
         "default": "native PV1 Malvar and PV2 RCD"
       },
       "RAW03A_OUTPUT": {
-        "values": ["lc_off", "lc_on", "matrix_only", "default"],
+        "values": [
+          "lc_off",
+          "lc_on",
+          "matrix_only",
+          "default"
+        ],
         "scope": "no_film, sRGB, proof_long_edge zero, non-linear output, non-Cineon; invalid value fails",
         "default": "native PV1 preview display transform, PV1 export cam16 with lightness compression off, PV2 cam16 with lightness compression on",
         "preview_rule": "analyzer rejects lc_off/lc_on for PV1 preview (export_intent false, working_linear false) with output_arm_preview_lc_not_applicable; matrix_only/gamut false reports lightness_compression_active null and applicable false; measured export pixels unchanged"
@@ -142,14 +151,21 @@
         "default": "compatible16"
       }
     },
-    "gpu_disabled_flag_bits": ["recovered_used", "raw_at_white"],
+    "gpu_disabled_flag_bits": [
+      "recovered_used",
+      "raw_at_white"
+    ],
     "cpu_flag_recompute": {
       "raw_at_white": "CPU from raw_bayer.u16 and raw metadata white per CFA slot in output orientation",
       "recovered_used": "CPU from raw_bayer.u16 and highlight.f32 at same coordinates: clipped and recovered > base + 1e-7",
       "stale_gpu_bits": "ignored with warning gpu_raw_highlight_flag_bits_ignored",
       "highlight_direction_fields": [
-        "recovered_changed_up", "recovered_changed_down", "recovered_still_base",
-        "recovered_at_one", "recovered_to_one_from_below", "recovered_above_one",
+        "recovered_changed_up",
+        "recovered_changed_down",
+        "recovered_still_base",
+        "recovered_at_one",
+        "recovered_to_one_from_below",
+        "recovered_above_one",
         "recovered_below_zero"
       ]
     },
@@ -157,7 +173,11 @@
       "path_json": "written per request with arms, actual kernels, transform flags, prepack_stage and full adjustments",
       "RAW03A_RECEIPT": "optional append-only copy of each path JSON line",
       "pack_json": "records prepack_stage and is checked against the last dumped float stage",
-      "rheap_logs": ["RAW01D_HEAPS", "RAW01D_STAGES", "memory_report audit_faults and pending_bytes"]
+      "rheap_logs": [
+        "RAW01D_HEAPS",
+        "RAW01D_STAGES",
+        "memory_report audit_faults and pending_bytes"
+      ]
     },
     "analyzer_command": "python -B engine/tests/imaging_next/raw03a/raw03a_analyze.py --manifest <private/manifest.json> --out <private/summary.json>",
     "synth_command": "python -B engine/tests/imaging_next/raw03a/raw03a_synth.py --out <private_dir>",
@@ -169,7 +189,11 @@
       "actual_sha256": "optional label -> SHA-256 of unmodified host output pixel bytes, used locally for comparison only and never echoed",
       "actual_bytes": "optional label -> path to unmodified host output pixel bytes"
     },
-    "pair_variables": ["process_version", "raw_mode", "output_mapping"],
+    "pair_variables": [
+      "process_version",
+      "raw_mode",
+      "output_mapping"
+    ],
     "stage_files": [
       "raw.json",
       "raw_bayer.u16",
@@ -265,7 +289,10 @@
     "raw01d_probe_regression": "python -B -m unittest discover -s engine/tests/imaging_next/raw01d_probe: 6 tests pass",
     "cases": {
       "highlight_gradient": {
-        "size": [64, 32],
+        "size": [
+          64,
+          32
+        ],
         "black": 512,
         "white": 65535,
         "known_features": [
@@ -275,13 +302,33 @@
         ]
       },
       "dark_steps": {
-        "size": [52, 24],
+        "size": [
+          52,
+          24
+        ],
         "black": 1024,
         "white": 65535,
-        "bands": [0, 512, 1023, 1024, 1025, 1026, 1032, 1088, 4096, 8192, 32768, 65534, 65535]
+        "bands": [
+          0,
+          512,
+          1023,
+          1024,
+          1025,
+          1026,
+          1032,
+          1088,
+          4096,
+          8192,
+          32768,
+          65534,
+          65535
+        ]
       },
       "known_clip_cells": {
-        "size": [16, 16],
+        "size": [
+          16,
+          16
+        ],
         "black": 0,
         "known_features": [
           "all four CFA samples saturated in one 2x2 cell",
@@ -291,12 +338,24 @@
         ]
       },
       "legal_black_border": {
-        "raw_size": [32, 24],
-        "crop_origin": [4, 4],
-        "crop_size": [24, 16],
+        "raw_size": [
+          32,
+          24
+        ],
+        "crop_origin": [
+          4,
+          4
+        ],
+        "crop_size": [
+          24,
+          16
+        ],
         "active_pixels": 384,
         "legal_border_pixels": 384,
-        "border_values": [0, 65535]
+        "border_values": [
+          0,
+          65535
+        ]
       }
     },
     "model_checks": {
@@ -358,10 +417,29 @@
     "desensitisation": {
       "rejects_local_path": true,
       "rejects_any_drive_qualified_path": true,
-      "rejects_extensions": ["ARW", "DNG", "TIF", "TIFF", "PNG", "NEF", "CR3"],
+      "rejects_extensions": [
+        "ARW",
+        "DNG",
+        "TIF",
+        "TIFF",
+        "PNG",
+        "NEF",
+        "CR3"
+      ],
       "rejects_negative_count": true,
       "allows_signed_adjustment_fields": true,
-      "signed_adjustment_fields": ["exposure", "contrast", "brightness", "highlights", "shadows", "blackPoint", "whitePoint", "saturation", "temperature", "tint"],
+      "signed_adjustment_fields": [
+        "exposure",
+        "contrast",
+        "brightness",
+        "highlights",
+        "shadows",
+        "blackPoint",
+        "whitePoint",
+        "saturation",
+        "temperature",
+        "tint"
+      ],
       "rejects_ratio_mismatch": true,
       "rejects_long_list": true,
       "rejects_oversized_summary": true,
@@ -381,7 +459,13 @@
       "old_rgb_suffix_names_rejected": true,
       "missing_optional_payload_reported": true,
       "adjustments_enabled_default": true,
-      "highlight_guard_checks": ["empty dimensions", "row range", "read bounds", "row overlap", "incomplete rows"],
+      "highlight_guard_checks": [
+        "empty dimensions",
+        "row range",
+        "read bounds",
+        "row overlap",
+        "incomplete rows"
+      ],
       "demosaic_flags_scope": "RCD demosaic_flags are pre_chroma_filter (written by spk_bayer_rcd_rgb_strip before chroma_denoise/defringe writes demosaic.f32); demosaic.f32 is post_chroma_filter; Malvar both demosaic_output",
       "path_lc_normalisation": "gamut_applied false sets lightness_compression_active null, applicable false, status not_applicable"
     },
@@ -394,256 +478,101 @@
   },
   "real_run": {
     "owner": "coordinator_C",
-    "status": "s01_with_controlled_arms_headroom_and_14arms",
+    "status": "probe2_rerun_core5_and_remaining9_released",
     "baseline": "71e3088",
-    "hosts_built_from_commit": "d75a2ae",
+    "hosts_built_from_commit": {
+      "probe2": "1e3771f (tool 6b048bd)",
+      "control": "d75a2ae bounded-only baseline, verified with probe2"
+    },
     "worker_role": "recompute_and_summarize_released_desensitised_summaries_only",
     "real_capture_run_by": "coordinator_C",
     "s01_active_area": {
-      "raw_w": 7168,
-      "raw_h": 5120,
+      "w": 7028,
+      "h": 4688,
       "out_w": 7028,
       "out_h": 4688,
-      "non_active_pixels": 3752896,
-      "source": "C/review report geometry; no real capture directory accessed"
+      "raw_w": 7168,
+      "raw_h": 5120,
+      "left_margin": 0,
+      "top_margin": 0,
+      "right_margin": 140,
+      "bottom_margin": 432,
+      "legal_border_pixels": 3752896,
+      "active_pixels": 32947264,
+      "flip": 0,
+      "cfa": [
+        0,
+        1,
+        1,
+        2
+      ],
+      "black": [
+        512.0,
+        512.0,
+        512.0,
+        512.0
+      ],
+      "white": [
+        15360.0,
+        15360.0,
+        15360.0,
+        15360.0
+      ],
+      "inv_span": 6.300800305325538e-05,
+      "clipped_cells_mask_bits": 702168,
+      "headroom": false
     },
-    "sources_read": ["paths01.json", "cohort01.json", "ablate01.json", "paths03.json", "reverse03.json"],
+    "sources_read": [
+      "summary31.json",
+      "summary32.json",
+      "cohort21.json",
+      "paths21.json",
+      "reverse21.json",
+      "repeat21.json",
+      "resources21.json"
+    ],
     "real_capture_directory_accessed_by_worker": false,
-    "control_check": "C reported both hosts passed synthetic small/medium/full and S01 same-parameter and version-matched reruns with value-by-value agreement",
-    "reproduction_check": {
-      "enabled_explicit": true,
-      "new_batch_vs_raw02c_same_parameter_and_version_matched_four_outputs": "value-identical",
-      "groups": 5,
-      "includes_2tuneflat_native_control": true,
-      "native_control_diff": 0,
-      "ta03_gate_drain_passed": true
-    },
-    "controlled_arms_s01_compatible16": {
-      "pv1_same_parameter_clip": 1368181,
-      "pv1_same_parameter_lc_on_only_clip": 0,
-      "pv2_linear_fixed_rcd": {"matrix_only": 1641779, "cam16_lc_off": 1363311, "cam16_lc_on": 0},
-      "pv2_forced_malvar": {"matrix_only": 1654811, "cam16_lc_off": 1368131, "cam16_lc_on": 0},
-      "path_and_probe_pack_equal_tiff": true,
-      "product_override_control": false,
-      "note": "research-only arms; no product-side corresponding override control; do not infer product defaults or UI behavior"
-    },
     "headroom_tiff": {
-      "source": "uninstrumented TIFF counts reported by C; paths03 1head/2head/2tunehead values agree",
-      "pv1_same_parameter": {"clip": 82476, "black": 11},
-      "pv2_same_parameter": {"clip": 113, "black": 77},
-      "pv2_version_matched": {"clip": 243, "black": 213658},
-      "ta03_six_overrides_and_ta04_gate_drain_passed": true
-    },
-    "paths03_14arms": {
-      "note": "all arms share the same upstream Bayer; fixed-demosaic output interventions were byte-verified unchanged at demosaic/grade/matrix by C",
-      "arms": {
-        "1": {"kernel": "malvar", "lc": false, "gamut": true, "headroom": false, "clip": 1368181, "black": 11, "has_control": true, "reference": "1", "clip_both": 1368181, "black_both": 11},
-        "1head": {"kernel": "malvar", "lc": false, "gamut": true, "headroom": true, "clip": 82476, "black": 11, "has_control": true, "reference": "1", "clip_both": 76361, "black_both": 11},
-        "1on": {"kernel": "malvar", "lc": true, "gamut": true, "headroom": false, "clip": 0, "black": 11, "has_control": false, "reference": "1", "clip_both": 0, "black_both": 11},
-        "1tune": {"kernel": "malvar", "lc": false, "gamut": true, "headroom": false, "clip": 0, "black": 0, "has_control": true, "reference": "1tune", "clip_both": 0, "black_both": 0},
-        "2": {"kernel": "rcd", "lc": true, "gamut": true, "headroom": false, "clip": 0, "black": 4, "has_control": true, "reference": "2", "clip_both": 0, "black_both": 4},
-        "2head": {"kernel": "rcd", "lc": true, "gamut": true, "headroom": true, "clip": 113, "black": 77, "has_control": true, "reference": "2", "clip_both": 0, "black_both": 3},
-        "2mal": {"kernel": "malvar", "lc": true, "gamut": true, "headroom": false, "clip": 0, "black": 11, "has_control": false, "reference": "2mal", "clip_both": 0, "black_both": 11},
-        "2malmatrix": {"kernel": "malvar", "lc": null, "lc_raw_unused": true, "lc_applicable": false, "gamut": false, "headroom": false, "clip": 1654811, "black": 11, "has_control": false, "reference": "2mal", "clip_both": 0, "black_both": 11},
-        "2maloff": {"kernel": "malvar", "lc": false, "gamut": true, "headroom": false, "clip": 1368131, "black": 11, "has_control": false, "reference": "2mal", "clip_both": 0, "black_both": 11},
-        "2matrix": {"kernel": "rcd", "lc": null, "lc_raw_unused": true, "lc_applicable": false, "gamut": false, "headroom": false, "clip": 1641779, "black": 4, "has_control": false, "reference": "2", "clip_both": 0, "black_both": 4},
-        "2off": {"kernel": "rcd", "lc": false, "gamut": true, "headroom": false, "clip": 1363311, "black": 4, "has_control": false, "reference": "2", "clip_both": 0, "black_both": 4},
-        "2tune": {"kernel": "rcd", "lc": true, "gamut": true, "headroom": false, "clip": 0, "black": 213655, "has_control": true, "reference": "2tune", "clip_both": 0, "black_both": 213655},
-        "2tuneflat": {"kernel": "rcd", "lc": true, "gamut": true, "headroom": false, "clip": 0, "black": 0, "has_control": true, "reference": "2tune", "clip_both": 0, "black_both": 0},
-        "2tunehead": {"kernel": "rcd", "lc": true, "gamut": true, "headroom": true, "clip": 243, "black": 213658, "has_control": true, "reference": "2tune", "clip_both": 0, "black_both": 213648}
+      "source": "uninstrumented TIFF counts reported by C; paths21 1head/2head/2tunehead, summary32 headroom runs and resources21 a24 controls agree",
+      "pv1_same_parameter": {
+        "clip": 82476,
+        "black": 11
+      },
+      "pv2_same_parameter": {
+        "clip": 113,
+        "black": 77
+      },
+      "pv2_version_matched": {
+        "clip": 243,
+        "black": 213658
       }
     },
-    "reverse03": {
-      "order": ["left_only", "both", "right_only"],
-      "pairs": {
-        "1-1head": {"clip": [1291820, 76361, 6115], "black": [0, 11, 0]},
-        "1-1on": {"clip": [1368181, 0, 0], "black": [0, 11, 0]},
-        "1-2malmatrix": {"clip": [18, 1368163, 286648], "black": [0, 11, 0]},
-        "1-2maloff": {"clip": [59, 1368122, 9], "black": [0, 11, 0]},
-        "1-2off": {"clip": [14539, 1353642, 9669], "black": [11, 0, 4]},
-        "2-2head": {"clip": [0, 0, 113], "black": [1, 3, 74]},
-        "2mal-2": {"clip": [0, 0, 0], "black": [11, 0, 4]},
-        "2malmatrix-2maloff": {"clip": [286702, 1368109, 22], "black": [0, 11, 0]},
-        "2maloff-2mal": {"clip": [1368131, 0, 0], "black": [0, 11, 0]},
-        "2maloff-2off": {"clip": [14513, 1353618, 9693], "black": [11, 0, 4]},
-        "2matrix-2off": {"clip": [278599, 1363180, 131], "black": [0, 4, 0]},
-        "2off-2": {"clip": [1363311, 0, 0], "black": [0, 4, 0]},
-        "2tune-1tune": {"clip": [0, 0, 0], "black": [213655, 0, 0]},
-        "2tune-2tuneflat": {"clip": [0, 0, 0], "black": [213655, 0, 0]},
-        "2tune-2tunehead": {"clip": [0, 0, 243], "black": [7, 213648, 10]}
-      }
-    },
-    "headroom_and_14arm_attribution": {
-      "headroom": "PV1 same-parameter clip drops from 1,368,181 to 82,476 (1-1head left-only 1,291,820, both 76,361, right-only 6,115) while black stays 11 shared; headroom does not clear PV1 clip fully. PV2 same-parameter goes from 0 clip / 4 black to 113 clip / 77 black (black left-only 1, both 3, right-only 74); PV2 version-matched goes from 0 clip / 213,655 black to 243 clip / 213,658 black (black left-only 7, both 213,648, right-only 10). Headroom does not remove PV2 version-matched all-black.",
-      "pv2_rcd_arms": "lc_off 1,363,311 clip / 4 black to lc_on 0 / 4 removes all 1,363,311 clip (2off-2 left-only 1,363,311; black 4 shared). matrix_only 1,641,779 / 4 versus lc_off shares 1,363,180 clip with 278,599 matrix-only and 131 lc_off-only; black 4 shared.",
-      "pv2_malvar_arms": "lc_off 1,368,131 clip / 11 black to lc_on 0 / 11 removes all 1,368,131 clip (2maloff-2mal left-only 1,368,131; black 11 shared). matrix_only 1,654,811 / 11 versus lc_off shares 1,368,109 clip with 286,702 matrix-only and 22 lc_off-only; black 11 shared.",
-      "kernel_swap": "At lc_on, 2mal-2 has zero clip difference but disjoint black sets (Malvar-only 11, RCD-only 4). At lc_off, 2maloff-2off shares 1,353,618 clip with 14,513 Malvar-only and 9,693 RCD-only, and disjoint black sets (11 vs 4). Kernel changes the pixel sets while lc toggles remove most clip.",
-      "pv1_vs_pv2": "1-2maloff shares 1,368,122 clip (PV1-only 59, PV2-Malvar-lc_off-only 9) with all 11 black shared; 1-2malmatrix shares 1,368,163 clip (PV1-only 18, matrix-only-only 286,648) with black 11 shared; 1-2off shares 1,353,642 clip (PV1-only 14,539, RCD-lc_off-only 9,669) with disjoint black sets (PV1-only 11, RCD-only 4). PV1 same-parameter clip nearly coincides with PV2 forced Malvar lc_off.",
-      "tuned": "2tune-1tune and 2tune-2tuneflat both have black left-only 213,655 and zero clip difference, confirming contrast-triggered PV2 all-black.",
-      "withdrawn_old_flags": "Old probe-build RCD GPU raw_at_white/recovered_used flags are withdrawn; corrected probe2-build measurements are pending from C."
-    },
-    "f04_replay_conflict_note": "cohort01 2tuneflat reports exposure.negative 17 but contrast/brightness negative 0, contradicting contrast==0 no-op and ablate01 2contrast (contrast 17, brightness 17, shadows 0). C is fixing cohort01 replay under F04; the contradictory 0 values are kept only as original data and are not used for conclusions.",
-    "f05_order_and_label_fix": "cohort01 2tune/2tuneflat stages are ordered exposure -> contrast -> brightness -> shadows -> highlights -> grade(GPU) -> matrix -> cam16; 2power is the PV2 brightness max(c,0) truncation variant while 1power is the PV1 sign-preserving variant.",
-    "analysis_status": {
-      "same_parameter_1_and_2": {"errors": 0, "path_errors": 0, "checks_ok": true},
-      "offline_pack_model_vs_gpu": "not value-equal; PV1 max abs code diff 1; pack_model close true, exact false",
-      "instrumented_vs_control_output": "value-equal",
-      "probe_pack_vs_tiff_output": "value-equal"
-    },
-    "first_loss_vs_first_above_one": "first_loss counts per-pixel pipeline clamp/quantize events and same-coordinate final endpoint intersections; above_one counts any channel strictly greater than 1 at a stage. PV1 same-parameter demosaic/print/grade have zero above_one and zero negative; output matrix first has 1,654,749 above_one; cam16 lc=false leaves 1,368,003 above_one and final clip is 1,368,181 (178 endpoint rounding). PV2 version-matched cam16 has zero above_one and zero clip, yet final black 213,655 comes from Layer2 contrast negative/nonpositive, not from crossing above one.",
     "tool_fixes": {
-      "commit": "1e3771f",
-      "D-F05": "Unix uses native os.symlink; Windows uses timeout-bounded junction fallback without text decoding or shell string concatenation; analyzer subprocesses have timeouts and explicit UTF-8 error handling",
-      "D-F06": "validate_summary allows negative integers only in known signed adjustment fields under adjustments; counts and privacy gates remain",
-      "D-F07": "RCD shader no longer rereads raw/recovered buffer; GPU bits 16/17 disabled and marked unavailable; CPU computes raw_at_white and recovered_used from raw_bayer.u16 and highlight.f32 with direction/clamp fields; HighlightTap guards empty dimensions, row range, read bounds, overlap and incomplete rows",
-      "probe2_build": "independent corrected probe build retained in private local artifact directory",
-      "probe2_source": "fresh baseline archive plus raw03a_instrument.py at 1e3771f",
+      "tool_commit": "6b048bd",
+      "host_commit": "1e3771f",
+      "D-F05": "Unix os.symlink, Windows timeout-bounded junction fallback, subprocess timeouts/UTF-8",
+      "D-F06": "validate_summary allows negative integers only for known signed adjustment fields under adjustments; counts and privacy gates remain",
+      "D-F07": "RCD shader raw/recovered reread removed; GPU bits 16/17 disabled and unavailable; CPU raw_at_white/recovered_used with direction/clamp fields; HighlightTap guards",
+      "F06": "checks.ok validation, any drive-qualified path and ARW/DNG/TIF/TIFF/PNG/NEF/CR3 extensions blocked, 8-bit/16-bit rounding codes",
+      "F07": "RCD demosaic_flags pre_chroma_filter vs demosaic.f32 post_chroma_filter; old raw/recovered flags withdrawn",
+      "F08": "PV1 preview forced lc rejected; gamut false lightness_compression_active null/not applicable; measured export pixels unchanged",
+      "probe2_build": "probe2-build at 1e3771f fully rerun by C; two hosts and all resources file-verified; old shader misconfig attempts invalidated",
       "old_probe_and_control_preserved": true,
       "old_probe_rcd_gpu_flags_withdrawn": true,
-      "use": "pair probe2-build with existing control-build for corrected reruns"
-    },
-    "definitions": {
-      "negative": "any channel negative",
-      "nonpositive": "all three channels nonpositive",
-      "above_one": "any channel strictly greater than 1",
-      "black_nonpositive": "same-coordinate intersection of three-channel nonpositive with final black pixels",
-      "clip_above_one": "same-coordinate intersection of any-channel above one with final clip pixels",
-      "gpu_measured_stages": "all stages in cohort01 except exposure/contrast/brightness/shadows/highlights for 2tune and 2tuneflat",
-      "replay_stages": "exposure, contrast, brightness, shadows, highlights in cohort01 for 2tune/2tuneflat and all ablate01 stages are C numpy float32 offline replay, not new GPU runs and not final TIFF counts"
-    },
-    "paths01": {
-      "all_headroom": false,
-      "all_gamut": true,
-      "all_same_input": true,
-      "all_has_control": true,
-      "cases": {
-        "1": {"recipe": "PV1 same-parameter", "kernel": "malvar", "working_linear": false, "lc": false, "clip": 1368181, "black": 11, "clip_both": 1368181, "black_both": 11},
-        "2": {"recipe": "PV2 same-parameter", "kernel": "rcd", "working_linear": true, "lc": true, "clip": 0, "black": 4, "clip_both": 0, "black_both": 4},
-        "1tune": {"recipe": "PV1 version-matched", "kernel": "malvar", "working_linear": false, "lc": false, "clip": 0, "black": 0, "clip_both": 0, "black_both": 0},
-        "2tune": {"recipe": "PV2 version-matched", "kernel": "rcd", "working_linear": true, "lc": true, "clip": 0, "black": 213655, "clip_both": 0, "black_both": 213655},
-        "2tuneflat": {"recipe": "PV2 version-matched contrast 4 to 0", "kernel": "rcd", "working_linear": true, "lc": true, "clip": 0, "black": 0, "clip_both": 0, "black_both": 0, "reference": "2tune"}
-      }
-    },
-    "cohort01": {
-      "fields": ["negative", "above_one", "nonpositive", "black_nonpositive", "clip_above_one"],
-      "1": {
-        "demosaic": [0, 0, 11, 11, 0],
-        "print": [0, 0, 11, 11, 0],
-        "grade": [0, 0, 11, 11, 0],
-        "matrix": [319996, 1654749, 11, 11, 1368163],
-        "cam16": [679, 1368003, 0, 0, 1368003]
-      },
-      "2": {
-        "demosaic": [17, 0, 4, 4, 0],
-        "grade": [17, 0, 4, 4, 0],
-        "matrix": [128274, 1641422, 4, 4, 0],
-        "cam16": [86, 0, 0, 0, 0]
-      },
-      "1tune": {
-        "demosaic": [0, 0, 11, 0, 0],
-        "print": [0, 0, 11, 0, 0],
-        "grade": [0, 0, 0, 0, 0],
-        "matrix": [2354762, 8044, 0, 0, 0],
-        "cam16": [460, 0, 0, 0, 0]
-      },
-      "2tune": {
-        "demosaic": [17, 0, 4, 4, 0],
-        "exposure": [17, 1823009, 4, 4, 0],
-        "contrast": [449195, 1877773, 166872, 152234, 0],
-        "brightness": [449195, 1877773, 166872, 152234, 0],
-        "shadows": [302021, 1877773, 106615, 106615, 0],
-        "highlights": [302021, 1708346, 106615, 106615, 0],
-        "grade": [302020, 1708347, 106615, 106615, 0],
-        "matrix": [2145371, 1745528, 91387, 91387, 0],
-        "cam16": [224322, 0, 213155, 213155, 0],
-        "replay_peak": 3.5762786865234375e-07,
-        "replay_nonpositive_disagree": 0
-      },
-      "2tuneflat": {
-        "demosaic": [17, 0, 4, 0, 0],
-        "exposure": [17, 1823009, 4, 0, 0],
-        "contrast": [0, 1823009, 4, 0, 0],
-        "brightness": [0, 1823009, 4, 0, 0],
-        "shadows": [0, 1823009, 0, 0, 0],
-        "highlights": [0, 48727, 0, 0, 0],
-        "grade": [0, 48727, 0, 0, 0],
-        "matrix": [14264, 237780, 0, 0, 0],
-        "cam16": [0, 0, 0, 0, 0],
-        "replay_peak": 2.384185791015625e-07,
-        "replay_nonpositive_disagree": 0
-      }
-    },
-    "ablate01": {
-      "note": "numpy float32 replay only; at_black is baseline final-black positions with three channels nonpositive; input is GPU PV1 print or PV2 demosaic; highlights is last float and PV1 is quantized afterwards; peak is max float difference including PV1 quantization and GPU grade",
-      "1baseline": {
-        "input": {"negative": 0, "nonpositive": 11, "at_black": 0, "minimum": 0.0},
-        "contrast": {"negative": 75230, "nonpositive": 6733, "at_black": 0, "minimum": -0.046283990144729614},
-        "brightness": {"negative": 0, "nonpositive": 6733, "at_black": 0, "minimum": 0.0},
-        "shadows": {"negative": 0, "nonpositive": 0, "at_black": 0, "minimum": 0.00033354965853504837},
-        "highlights": {"negative": 0, "nonpositive": 0, "at_black": 0, "minimum": 0.00031473609851673245},
-        "peak": 1.531839370727539e-05,
-        "disagree": 0
-      },
-      "1contrast": {
-        "contrast": {"negative": 0, "nonpositive": 11, "at_black": 0, "minimum": 0.0},
-        "highlights": {"negative": 0, "nonpositive": 0, "at_black": 0, "minimum": 0.000340496888384223}
-      },
-      "1shadows": {
-        "contrast": {"negative": 75230, "nonpositive": 6733, "at_black": 0, "minimum": -0.046283990144729614},
-        "brightness": {"negative": 0, "nonpositive": 6733, "at_black": 0, "minimum": 0.0},
-        "highlights": {"negative": 0, "nonpositive": 6733, "at_black": 0, "minimum": 0.0}
-      },
-      "1brightness": {
-        "shadows": {"negative": 60917, "nonpositive": 4385, "at_black": 0, "minimum": -0.04589072987437248},
-        "highlights": {"negative": 60917, "nonpositive": 4385, "at_black": 0, "minimum": -0.04443599656224251}
-      },
-      "1power": {
-        "brightness": {"negative": 75230, "nonpositive": 6733, "at_black": 0, "minimum": -0.0593436025083065},
-        "shadows": {"negative": 66645, "nonpositive": 5240, "at_black": 0, "minimum": -0.05898347869515419},
-        "highlights": {"negative": 66645, "nonpositive": 5240, "at_black": 0, "minimum": -0.05734795704483986}
-      },
-      "2baseline": {
-        "input": {"negative": 17, "nonpositive": 4, "at_black": 4, "minimum": -2.9103830456733704e-11},
-        "exposure": {"negative": 17, "nonpositive": 4, "at_black": 4, "minimum": -3.297126113799287e-11},
-        "contrast": {"negative": 449195, "nonpositive": 166872, "at_black": 152234, "minimum": -0.008639991283416748},
-        "brightness": {"negative": 449195, "nonpositive": 166872, "at_black": 152234, "minimum": -0.013517603278160095},
-        "shadows": {"negative": 302021, "nonpositive": 106615, "at_black": 106615, "minimum": -0.013097783550620079},
-        "highlights": {"negative": 302021, "nonpositive": 106615, "at_black": 106615, "minimum": -0.012579712085425854},
-        "peak": 3.5762786865234375e-07,
-        "disagree": 0
-      },
-      "2contrast": {
-        "contrast": {"negative": 17, "nonpositive": 4, "at_black": 4, "minimum": -3.297126113799287e-11},
-        "shadows": {"negative": 0, "nonpositive": 0, "at_black": 0, "minimum": 0.0004209754115436226},
-        "highlights": {"negative": 0, "nonpositive": 0, "at_black": 0, "minimum": 0.000404509250074625}
-      },
-      "2brightness": {
-        "shadows": {"negative": 208411, "nonpositive": 59460, "at_black": 59460, "minimum": -0.008176005445420742},
-        "highlights": {"negative": 208411, "nonpositive": 59460, "at_black": 59460, "minimum": -0.007876068353652954}
-      },
-      "2shadows": {
-        "highlights": {"negative": 449195, "nonpositive": 166872, "at_black": 152234, "minimum": -0.013517603278160095}
-      },
-      "2power": {
-        "brightness": {"negative": 0, "nonpositive": 166872, "at_black": 152234, "minimum": 0.0},
-        "shadows": {"negative": 0, "nonpositive": 0, "at_black": 0, "minimum": 0.0004142186953686178},
-        "highlights": {"negative": 0, "nonpositive": 0, "at_black": 0, "minimum": 0.00039783460670150816}
-      }
+      "use": "probe2-build is the corrected probe; old probe-build/control-build remain for the earlier batch only"
     },
     "attribution": {
-      "pv1_same_parameter_clip": "demosaic/print/grade have zero above_one and zero negative; output matrix creates 1,654,749 above_one with 1,368,163 on final clip; cam16 with lc=false leaves 1,368,003 above_one; final clip is 1,368,181 (178 endpoint rounding beyond cam16 above_one). PV2 same-parameter matrix has 1,641,422 above_one but cam16 lc=true leaves zero above_one and final clip zero. Difference localizes to output matrix plus cam16 lightness compression switch, not compatible16 demosaic or Layer2 grade.",
-      "pv1_same_parameter_black": "11 final-black pixels are already nonpositive at demosaic/print/grade/matrix; cam16 nonpositive is zero but endpoint black stays 11. PV2 same-parameter 4 final-black are nonpositive at demosaic/grade/matrix and zero nonpositive at cam16, consistent with endpoint quantization/rounding and unrelated to the 213,655 version-matched black.",
-      "pv2_version_matched_black": "Layer2 linear contrast triggers the all-black endpoints. Final-black same-coordinate nonpositive rises from 4 at demosaic/exposure to 106,615 at grade, 152,234 in brightness/contrast replay, 213,155 at cam16, and 213,655 final (500 endpoint rounding beyond cam16 nonpositive). Setting contrast 4 to 0 reduces final black to 0; in 2tuneflat contrast/brightness replay negative is 0 and nonpositive is 4, and shadows/highlights nonpositive is 0; in ablate 2contrast the contrast stage is negative 17, nonpositive 4 and at_black 4 versus baseline 449,195, 166,872 and 152,234; matrix negative falls from 2,145,371 to 14,264 and cam16 negative from 224,322 to 0. PV1 version-matched grade nonpositive is 0 and final black is 0 despite matrix negative 2,354,762 and cam16 negative 460, so the encoded PV1 grade clamp/quantize and lc=false path does not produce all-zero endpoints.",
-      "layer2_and_quantisation": "PV2 version-matched grade above_one 1,708,347, matrix 1,745,528, cam16 lc=true above_one 0, final clip 0; PV1 version-matched grade above_one 0, matrix 8,044, cam16 above_one 0, final clip 0. cam16 removes above-one values in tuned cases but leaves 213,155 nonpositive in PV2 version-matched; endpoint quantization adds 500 black in 2tune and 178 clip in 1 same-parameter relative to cam16 above_one.",
-      "replay_ablation": "PV1 baseline replay: contrast creates 75,230 any-negative and 6,733 nonpositive; shadows +1 clears nonpositive to 0; zeroing brightness increases shadows/highlights negative to 60,917; zeroing contrast removes negative; zeroing shadows keeps contrast 75,230 negative and highlights 6,733 nonpositive. PV2 baseline replay: contrast creates 449,195 negative, 166,872 nonpositive and 152,234 at_black; brightness keeps the same scale; shadows +1 lowers to 302,021 negative, 106,615 nonpositive and 106,615 at_black, held by highlights; zeroing contrast clears shadows/highlights nonpositive to 0; zeroing brightness lowers highlights nonpositive to 59,460; zeroing shadows raises highlights nonpositive to 166,872; brightness max-clamp-zero variant leaves brightness negative 0 with same nonpositive and clears shadows/highlights nonpositive to 0. All ablate01 values are float32 offline replay, not final TIFF counts."
+      "pv1_same_parameter_clip": "summary31: demosaic/print/grade have zero above_one and zero negative; output matrix has 1,654,749 above_one with 1,368,163 on final clip; cam16 lc=false leaves 1,368,003 above_one; final clip 1,368,181 (178 endpoint rounding). PV2 same-parameter matrix has 1,641,422 above_one but cam16 lc=true leaves zero above_one and final clip zero. Controlled arms: PV1 1on lc_on clip 0; PV2 RCD/Malvar lc_off 1,363,311/1,368,131 and lc_on 0; matrix_only 1,641,779/1,654,811. Difference associates with output matrix above-one plus cam16 lightness compression switch and kernel/black sets, not with compatible16 demosaic/grade above-one.",
+      "pv1_same_parameter_black": "summary31: raw_below_black 1,345 -> to_black 9; camera_negative 4,293 -> to_black 11; camera_clamped_low 4,293 -> to_black 11; grade_post_all_zero 11 -> final black 11; cohort21 demosaic/print/grade black_nonpositive 11 and black_negative 0; cam16 nonpositive 0 but final black 11. These are same-coordinate intersections, not causal proof.",
+      "pv2_version_matched_black": "cohort21 F04 corrected: 2tune black_nonpositive 4 at demosaic/exposure, 106,615 at grade/shadows/highlights, 91,387 at matrix, 213,155 at cam16; black_negative 213,655 from contrast onward; summary31 2tune final black 213,655, prepack negative_to_black 213,498; 2tuneflat contrast/brightness negative 17, nonpositive 4, shadows 0, final black 0. PV1 1tune final black 0 despite matrix negative 2,354,762 and cam16 negative 460. Associations localize PV2 version-matched all-black to Layer2 linear contrast negative/nonpositive surviving cam16 lc=true and clamping at pack, not to crossing above one; intersections are not causal.",
+      "layer2_and_quantisation": "summary31: 2tune grade negative 302,020 / above_one 1,708,347, matrix 2,145,371 / 1,745,528, cam16 224,322 / 0, final 0 / 213,655; 2tuneflat grade 0 / 48,727, matrix 14,264 / 237,780, cam16 0 / 0, final 0 / 0; 1tune grade 0 / 1 (clamped_high 1), matrix 2,354,762 / 8,044, cam16 460 / 0, final 0 / 0. pack_model max_abs_code_diff 1 (close true, exact false) in all five runs; probe pack equals TIFF and instrumented/control outputs are value-equal.",
+      "intersection_caution": "raw_saturated_to_clip 1,119,572, camera_negative_to_black 11, prepack_negative_to_black 213,498 and other same-coordinate values are descriptive intersections only, not causal proof."
     },
     "pending": [
-      "corrected probe2-build rerun measurements from C after old RCD GPU flags were withdrawn",
-      "C F04 recomputation and backfill of cohort01 2tuneflat (17/17/17/0) with a single replay logic",
-      "preview probe measurements (ar01_pv1_preview/ar01_pv2_preview) are not in released summaries and removed from required_cases",
-      "full same-coordinate cohort statistics and remaining per-stage/tool statistics",
-      "S01 active area versus legal border and tool-statistics handoff from C",
-      "final report completion after C hands off remaining desensitised summaries"
+      "preview probes ar01_pv1_preview/ar01_pv2_preview are not measured",
+      "full-frame synthetic f25/f23/f24 (15+12+9 arms) has resource/control coverage but per-stage summaries are not in summary31/summary32",
+      "no product-side override control for the 6 controlled arms",
+      "no bracketed ground truth; intersections are not causal"
     ],
     "required_cases": [
       "ar01_pv1_export",
@@ -655,10 +584,10 @@
       "controlled mapping matrix: malvar/rcd x lc_off/lc_on/matrix_only x compatible16/headroom"
     ],
     "preview_cases_not_measured": {
-      "ar01_pv1_preview": "no preview probe in released paths03/cohort01; removed from required_cases",
-      "ar01_pv2_preview": "no preview probe in released paths03/cohort01; removed from required_cases"
+      "ar01_pv1_preview": "no preview probe in released summaries; removed from required_cases",
+      "ar01_pv2_preview": "no preview probe in released summaries; removed from required_cases"
     },
-    "controlled_arms_evidence_boundary": "The 6 controlled arms (1on, 2mal, 2malmatrix, 2maloff, 2matrix, 2off) have has_control false; probe arithmetic equivalence relies on the 8 default-path arms with has_control true (1, 1head, 1tune, 2, 2head, 2tune, 2tuneflat, 2tunehead), not on per-arm controls.",
+    "controlled_arms_evidence_boundary": "Controlled 6 arms (1on, 2mal, 2malmatrix, 2maloff, 2matrix, 2off) have has_control false and no product-side override control; probe arithmetic equivalence relies on the 8 has_control true arms (5 compatible16 default-path + 3 headroom) and repeat21 stage-byte identity.",
     "required_controls": [
       "unmodified build versus probe build output byte equality",
       "probe packed bytes versus unmodified host output; boolean match only, no hash echoed",
@@ -680,27 +609,2425 @@
       "path",
       "equivalence",
       "comparisons"
-    ]
+    ],
+    "superseded_sources": [
+      "paths01.json",
+      "cohort01.json",
+      "ablate01.json",
+      "paths03.json",
+      "reverse03.json"
+    ],
+    "probe2_rerun": {
+      "host_commit": "1e3771f",
+      "tool_commit": "6b048bd",
+      "two_hosts_and_all_resources_file_verified_by_C": true,
+      "old_shader_misconfig_attempts_invalidated": true,
+      "real_processes": {
+        "a21": 10,
+        "a22": 6,
+        "a24": 6,
+        "total": 22
+      },
+      "synthetic_processes": {
+        "s21_small": 36,
+        "m21_medium": 4,
+        "f25_full": 15,
+        "f23_full": 12,
+        "f24_full": 9
+      },
+      "full_frame_synthetic_arms_covered": 14,
+      "repeat21": {
+        "arms": 14,
+        "all_output_identical": true,
+        "all_upstream_buffers_identical": true,
+        "all_remaining_flags_identical": true,
+        "all_disabled_bits_zero": true
+      },
+      "eight_control_groups_no_diff": true,
+      "note": "repeat21 confirms all stage image bytes match the first batch except the two deprecated bits cleared to zero; paths21/reverse21 values equal paths03/reverse03"
+    },
+    "summary31_core5": {
+      "checks": {
+        "all_ok": true,
+        "errors_empty": true,
+        "warnings_empty": true,
+        "path_ok_all": true,
+        "actual_output_match_all": true,
+        "pack_model_close_all": true,
+        "pack_model_max_abs_code_diff": 1,
+        "pack_model_exact_all": false,
+        "has_control_all": true
+      },
+      "raw": {
+        "sensor_saturated_pixels": 1238207,
+        "sensor_saturated_ratio": 0.03758148172789097,
+        "below_black_pixels": 1345,
+        "active_zero_pixels": 0,
+        "wb_signal_gt1_pixels": 1511521,
+        "channels": {
+          "R": {
+            "at_white": 175856,
+            "below_black": 1231,
+            "zero": 0,
+            "signal_gt1": 337356,
+            "signal_zero": 1426
+          },
+          "G": {
+            "at_white": 802804,
+            "below_black": 33,
+            "zero": 0,
+            "signal_gt1": 765994,
+            "signal_zero": 42
+          },
+          "B": {
+            "at_white": 259547,
+            "below_black": 81,
+            "zero": 0,
+            "signal_gt1": 408171,
+            "signal_zero": 89
+          }
+        }
+      },
+      "highlight_rcd_shared": {
+        "applied": true,
+        "guided": true,
+        "can_recover": true,
+        "rows_written": 4688,
+        "clipped_samples": 1238207,
+        "recovered_changed_up": 8839,
+        "recovered_changed_down": 435403,
+        "recovered_still_base": 793965,
+        "recovered_at_one": 1204329,
+        "recovered_to_one_from_below": 2932,
+        "recovered_above_one": 0,
+        "recovered_below_zero": 0,
+        "recovered_min": 0.0,
+        "recovered_max": 1.0,
+        "recovered_changed_ratio_of_clipped": 0.007138547916463079,
+        "recovered_used_pixels": 8839
+      },
+      "demosaic": {
+        "pv1_malvar": {
+          "pre_clamp": {
+            "camera_negative_pixels": 4293,
+            "camera_above_one_pixels": 160395,
+            "camera_clamped_low_pixels": 4293,
+            "camera_clamped_high_pixels": 160395,
+            "matrix_negative_pixels": 1845,
+            "matrix_above_one_pixels": 1404812,
+            "matrix_clamped_low_pixels": 1845,
+            "matrix_clamped_high_pixels": 1404812
+          },
+          "post": {
+            "pixels": 32947264,
+            "channels": 98841792,
+            "channels_per_pixel": 3,
+            "nonfinite": 0,
+            "negative_channels": [
+              0,
+              0,
+              0
+            ],
+            "negative_pixels": 0,
+            "above_one_channels": [
+              0,
+              0,
+              0
+            ],
+            "above_one_pixels": 0,
+            "zero_channels": [
+              546,
+              1074,
+              793
+            ],
+            "zero_pixels": 1856,
+            "all_zero_pixels": 11,
+            "one_channels": [
+              17040,
+              1324730,
+              80084
+            ],
+            "one_pixels": 1404814,
+            "min": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "max": [
+              1.0,
+              1.0,
+              1.0
+            ]
+          }
+        },
+        "pv2_rcd": {
+          "pre_clamp": {
+            "camera_negative_pixels": 734,
+            "camera_above_one_pixels": 187966,
+            "camera_clamped_low_pixels": 734,
+            "camera_clamped_high_pixels": 187966,
+            "matrix_negative_pixels": 287,
+            "matrix_above_one_pixels": 1403830,
+            "matrix_clamped_low_pixels": 287,
+            "matrix_clamped_high_pixels": 1403830
+          },
+          "post": {
+            "pixels": 32947264,
+            "channels": 98841792,
+            "channels_per_pixel": 3,
+            "nonfinite": 0,
+            "negative_channels": [
+              17,
+              0,
+              0
+            ],
+            "negative_pixels": 17,
+            "above_one_channels": [
+              0,
+              0,
+              0
+            ],
+            "above_one_pixels": 0,
+            "zero_channels": [
+              149,
+              85,
+              23
+            ],
+            "zero_pixels": 209,
+            "all_zero_pixels": 4,
+            "one_channels": [
+              32361,
+              1281901,
+              99277
+            ],
+            "one_pixels": 1385188,
+            "min": [
+              -2.9103830456733704e-11,
+              0.0,
+              0.0
+            ],
+            "max": [
+              1.0,
+              1.0,
+              1.0
+            ]
+          }
+        },
+        "flags_scope": {
+          "rcd": "pre_chroma_filter",
+          "demosaic": "post_chroma_filter"
+        }
+      },
+      "runs": {
+        "1": {
+          "adjustments": {
+            "enabled": true,
+            "exposure": 0,
+            "contrast": 0,
+            "brightness": 0,
+            "highlights": 0,
+            "shadows": 0,
+            "blackPoint": 0,
+            "whitePoint": 0,
+            "saturation": 0,
+            "temperature": 0,
+            "tint": 0
+          },
+          "print": {
+            "present": true,
+            "oetf_close": true,
+            "oetf_max_abs_diff": 1.1920928955078125e-07
+          },
+          "grade_post": {
+            "negative_pixels": 0,
+            "above_one_pixels": 0,
+            "all_zero_pixels": 11,
+            "zero_pixels": 1860,
+            "one_pixels": 1408064,
+            "min": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "max": [
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "grade_pre_clamp": {
+            "negative_pixels": 0,
+            "above_one_pixels": 0,
+            "clamped_low_pixels": 0,
+            "clamped_high_pixels": 0,
+            "quantized_pixels": 32947264
+          },
+          "grade_input_vs_output": {
+            "changed_pixels": 32947179,
+            "changed_ratio": 0.999997420119619,
+            "max_abs_diff": 7.659196853637695e-06,
+            "input_negative_pixels": 0,
+            "output_negative_pixels": 0,
+            "input_above_one_pixels": 0,
+            "output_above_one_pixels": 0,
+            "input_all_zero_pixels": 11,
+            "output_all_zero_pixels": 11
+          },
+          "matrix_post": {
+            "negative_pixels": 319996,
+            "above_one_pixels": 1654749,
+            "zero_pixels": 11,
+            "all_zero_pixels": 11,
+            "min": [
+              -0.10589959472417831,
+              -0.02734915167093277,
+              -0.04109995812177658
+            ],
+            "max": [
+              1.2928805351257324,
+              1.0438481569290161,
+              1.0638052225112915
+            ]
+          },
+          "cam16_post": {
+            "negative_pixels": 679,
+            "above_one_pixels": 1368003,
+            "min": [
+              -4.562623507808894e-05,
+              -9.22863637242699e-06,
+              -4.7050457396835554e-06
+            ],
+            "max": [
+              1.0155853033065796,
+              1.0020322799682617,
+              0.9999923706054688
+            ]
+          },
+          "pack": {
+            "clip": 1368181,
+            "black": 11,
+            "channels_at_max": [
+              20392,
+              1361076,
+              27
+            ],
+            "channels_zero": [
+              699,
+              15,
+              16
+            ],
+            "pack_model": {
+              "mismatch_channels": 125487,
+              "max_abs_code_diff": 1,
+              "exact": false,
+              "close": true
+            },
+            "prepack_loss": {
+              "negative_channels": 683,
+              "negative_pixels": 679,
+              "negative_to_zero_channels": 683,
+              "negative_to_black_pixels": 0,
+              "above_one_channels": 1381226,
+              "above_one_pixels": 1368003,
+              "above_one_to_max_channels": 1381226,
+              "above_one_to_clip_pixels": 1368003,
+              "nonfinite_channels": 0,
+              "rounding_to_zero_channels": 47,
+              "rounding_to_max_channels": 269
+            }
+          },
+          "same_coordinate": {
+            "raw_saturated_pixels": 1238207,
+            "raw_saturated_to_clip": 1119572,
+            "raw_saturated_to_black": 0,
+            "raw_saturated_to_zero_any": 0,
+            "raw_below_black_pixels": 1345,
+            "raw_below_black_to_black": 9,
+            "recovered_used_pixels": 0,
+            "recovered_used_to_clip": 0,
+            "recovered_used_to_black": 0,
+            "recovered_used_source": "cpu_raw_bayer_and_highlight",
+            "camera_negative_pixels": 4293,
+            "camera_negative_to_black": 11,
+            "camera_above_one_pixels": 160395,
+            "camera_above_one_to_clip": 68003,
+            "camera_clamped_low_pixels": 4293,
+            "camera_clamped_low_to_black": 11,
+            "camera_clamped_high_pixels": 160395,
+            "camera_clamped_high_to_clip": 68003,
+            "matrix_negative_pixels": 1845,
+            "matrix_negative_to_black": 0,
+            "matrix_above_one_pixels": 1404812,
+            "matrix_above_one_to_clip": 1317584,
+            "matrix_clamped_low_pixels": 1845,
+            "matrix_clamped_low_to_black": 0,
+            "matrix_clamped_high_pixels": 1404812,
+            "matrix_clamped_high_to_clip": 1317584,
+            "prepack_negative_pixels": 679,
+            "prepack_negative_to_black": 0,
+            "prepack_above_one_pixels": 1368003,
+            "prepack_above_one_to_clip": 1368003,
+            "final_clip_pixels": 1368181,
+            "final_black_pixels": 11,
+            "final_zero_any_pixels": 702,
+            "grade_pre_negative_pixels": 0,
+            "grade_pre_negative_to_black": 0,
+            "grade_pre_above_one_pixels": 0,
+            "grade_pre_above_one_to_clip": 0,
+            "grade_clamped_low_pixels": 0,
+            "grade_clamped_low_to_black": 0,
+            "grade_clamped_high_pixels": 0,
+            "grade_clamped_high_to_clip": 0,
+            "grade_post_all_zero_pixels": 11,
+            "grade_post_all_zero_to_final_black": 11
+          },
+          "first_loss": {
+            "sensor_saturated_pixels": 1238207,
+            "stage_event_counts": {
+              "raw_below_black_clamp": 1345,
+              "highlight_recovered_at_one_compat": 0,
+              "demosaic_camera_clamp": 164688,
+              "demosaic_matrix_clamp": 1406657,
+              "grade_clamp": 0,
+              "grade_quantize16": 32947264,
+              "pack_clamp": 1381909,
+              "pack_rounding_boundary": 316
+            },
+            "first_pipeline_clamp_stage": "raw_below_black_clamp",
+            "first_pipeline_loss_stage": "raw_below_black_clamp",
+            "first_stage_reaching_final_clip": "demosaic_camera_clamp",
+            "first_stage_reaching_final_black": "raw_below_black_clamp",
+            "stage_counts": {
+              "raw_saturated": 1238207,
+              "raw_below_black": 1345,
+              "demosaic_camera_clamp": 164688,
+              "demosaic_matrix_clamp": 1406657,
+              "grade_clamp": 0,
+              "pack_clamp": 1381909
+            }
+          }
+        },
+        "1tune": {
+          "adjustments": {
+            "enabled": true,
+            "exposure": 0.17,
+            "contrast": 10,
+            "brightness": 11,
+            "highlights": -56,
+            "shadows": 1,
+            "blackPoint": 0,
+            "whitePoint": 0,
+            "saturation": 0,
+            "temperature": 0,
+            "tint": 0
+          },
+          "print": {
+            "present": true,
+            "oetf_close": true,
+            "oetf_max_abs_diff": 1.1920928955078125e-07
+          },
+          "grade_post": {
+            "negative_pixels": 0,
+            "above_one_pixels": 0,
+            "all_zero_pixels": 0,
+            "zero_pixels": 0,
+            "one_pixels": 1,
+            "min": [
+              0.0020599679555743933,
+              0.0019531548023223877,
+              0.00032043945975601673
+            ],
+            "max": [
+              0.9513084888458252,
+              0.9415426850318909,
+              1.0
+            ]
+          },
+          "grade_pre_clamp": {
+            "negative_pixels": 0,
+            "above_one_pixels": 1,
+            "clamped_low_pixels": 0,
+            "clamped_high_pixels": 1,
+            "quantized_pixels": 32947264
+          },
+          "grade_input_vs_output": {
+            "changed_pixels": 32947264,
+            "changed_ratio": 1.0,
+            "max_abs_diff": 0.06928962469100952,
+            "input_negative_pixels": 0,
+            "output_negative_pixels": 0,
+            "input_above_one_pixels": 0,
+            "output_above_one_pixels": 0,
+            "input_all_zero_pixels": 11,
+            "output_all_zero_pixels": 0
+          },
+          "matrix_post": {
+            "negative_pixels": 2354762,
+            "above_one_pixels": 8044,
+            "zero_pixels": 0,
+            "all_zero_pixels": 0,
+            "min": [
+              -0.13662242889404297,
+              -0.03415793925523758,
+              -0.047131434082984924
+            ],
+            "max": [
+              1.2979027032852173,
+              0.9354367256164551,
+              1.0616494417190552
+            ]
+          },
+          "cam16_post": {
+            "negative_pixels": 460,
+            "above_one_pixels": 0,
+            "min": [
+              -2.3774182409397326e-05,
+              2.4416254746029153e-05,
+              5.609576328424737e-05
+            ],
+            "max": [
+              0.9976476430892944,
+              0.9323490858078003,
+              0.9546579718589783
+            ]
+          },
+          "pack": {
+            "clip": 0,
+            "black": 0,
+            "channels_at_max": [
+              0,
+              0,
+              0
+            ],
+            "channels_zero": [
+              548,
+              0,
+              0
+            ],
+            "pack_model": {
+              "mismatch_channels": 126564,
+              "max_abs_code_diff": 1,
+              "exact": false,
+              "close": true
+            },
+            "prepack_loss": {
+              "negative_channels": 460,
+              "negative_pixels": 460,
+              "negative_to_zero_channels": 460,
+              "negative_to_black_pixels": 0,
+              "above_one_channels": 0,
+              "above_one_pixels": 0,
+              "above_one_to_max_channels": 0,
+              "above_one_to_clip_pixels": 0,
+              "nonfinite_channels": 0,
+              "rounding_to_zero_channels": 88,
+              "rounding_to_max_channels": 0
+            }
+          },
+          "same_coordinate": {
+            "raw_saturated_pixels": 1238207,
+            "raw_saturated_to_clip": 0,
+            "raw_saturated_to_black": 0,
+            "raw_saturated_to_zero_any": 0,
+            "raw_below_black_pixels": 1345,
+            "raw_below_black_to_black": 0,
+            "recovered_used_pixels": 0,
+            "recovered_used_to_clip": 0,
+            "recovered_used_to_black": 0,
+            "recovered_used_source": "cpu_raw_bayer_and_highlight",
+            "camera_negative_pixels": 4293,
+            "camera_negative_to_black": 0,
+            "camera_above_one_pixels": 160395,
+            "camera_above_one_to_clip": 0,
+            "camera_clamped_low_pixels": 4293,
+            "camera_clamped_low_to_black": 0,
+            "camera_clamped_high_pixels": 160395,
+            "camera_clamped_high_to_clip": 0,
+            "matrix_negative_pixels": 1845,
+            "matrix_negative_to_black": 0,
+            "matrix_above_one_pixels": 1404812,
+            "matrix_above_one_to_clip": 0,
+            "matrix_clamped_low_pixels": 1845,
+            "matrix_clamped_low_to_black": 0,
+            "matrix_clamped_high_pixels": 1404812,
+            "matrix_clamped_high_to_clip": 0,
+            "prepack_negative_pixels": 460,
+            "prepack_negative_to_black": 0,
+            "prepack_above_one_pixels": 0,
+            "prepack_above_one_to_clip": 0,
+            "final_clip_pixels": 0,
+            "final_black_pixels": 0,
+            "final_zero_any_pixels": 548,
+            "grade_pre_negative_pixels": 0,
+            "grade_pre_negative_to_black": 0,
+            "grade_pre_above_one_pixels": 1,
+            "grade_pre_above_one_to_clip": 0,
+            "grade_clamped_low_pixels": 0,
+            "grade_clamped_low_to_black": 0,
+            "grade_clamped_high_pixels": 1,
+            "grade_clamped_high_to_clip": 0,
+            "grade_post_all_zero_pixels": 0,
+            "grade_post_all_zero_to_final_black": 0
+          },
+          "first_loss": {
+            "sensor_saturated_pixels": 1238207,
+            "stage_event_counts": {
+              "raw_below_black_clamp": 1345,
+              "highlight_recovered_at_one_compat": 0,
+              "demosaic_camera_clamp": 164688,
+              "demosaic_matrix_clamp": 1406657,
+              "grade_clamp": 1,
+              "grade_quantize16": 32947264,
+              "pack_clamp": 460,
+              "pack_rounding_boundary": 88
+            },
+            "first_pipeline_clamp_stage": "raw_below_black_clamp",
+            "first_pipeline_loss_stage": "raw_below_black_clamp",
+            "first_stage_reaching_final_clip": null,
+            "first_stage_reaching_final_black": null,
+            "stage_counts": {
+              "raw_saturated": 1238207,
+              "raw_below_black": 1345,
+              "demosaic_camera_clamp": 164688,
+              "demosaic_matrix_clamp": 1406657,
+              "grade_clamp": 1,
+              "pack_clamp": 460
+            }
+          }
+        },
+        "2": {
+          "adjustments": {
+            "enabled": true,
+            "exposure": 0,
+            "contrast": 0,
+            "brightness": 0,
+            "highlights": 0,
+            "shadows": 0,
+            "blackPoint": 0,
+            "whitePoint": 0,
+            "saturation": 0,
+            "temperature": 0,
+            "tint": 0
+          },
+          "print": {
+            "present": false,
+            "oetf_close": null,
+            "oetf_max_abs_diff": null
+          },
+          "grade_post": {
+            "negative_pixels": 17,
+            "above_one_pixels": 0,
+            "all_zero_pixels": 4,
+            "zero_pixels": 209,
+            "one_pixels": 1385188,
+            "min": [
+              -2.9103830456733704e-11,
+              0.0,
+              0.0
+            ],
+            "max": [
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "grade_pre_clamp": null,
+          "grade_input_vs_output": {
+            "changed_pixels": 0,
+            "changed_ratio": 0.0,
+            "max_abs_diff": 0.0,
+            "input_negative_pixels": 17,
+            "output_negative_pixels": 17,
+            "input_above_one_pixels": 0,
+            "output_above_one_pixels": 0,
+            "input_all_zero_pixels": 4,
+            "output_all_zero_pixels": 4
+          },
+          "matrix_post": {
+            "negative_pixels": 128274,
+            "above_one_pixels": 1641422,
+            "zero_pixels": 4,
+            "all_zero_pixels": 4,
+            "min": [
+              -0.08799781650304794,
+              -0.0004954430041834712,
+              -0.03643045574426651
+            ],
+            "max": [
+              1.3463222980499268,
+              1.0349984169006348,
+              1.0742709636688232
+            ]
+          },
+          "cam16_post": {
+            "negative_pixels": 86,
+            "above_one_pixels": 0,
+            "min": [
+              -4.852232086705044e-05,
+              -1.6262467852357076e-06,
+              1.905997125363247e-23
+            ],
+            "max": [
+              0.9935400485992432,
+              0.8582309484481812,
+              0.9323392510414124
+            ]
+          },
+          "pack": {
+            "clip": 0,
+            "black": 4,
+            "channels_at_max": [
+              0,
+              0,
+              0
+            ],
+            "channels_zero": [
+              98,
+              6,
+              4
+            ],
+            "pack_model": {
+              "mismatch_channels": 124321,
+              "max_abs_code_diff": 1,
+              "exact": false,
+              "close": true
+            },
+            "prepack_loss": {
+              "negative_channels": 86,
+              "negative_pixels": 86,
+              "negative_to_zero_channels": 86,
+              "negative_to_black_pixels": 0,
+              "above_one_channels": 0,
+              "above_one_pixels": 0,
+              "above_one_to_max_channels": 0,
+              "above_one_to_clip_pixels": 0,
+              "nonfinite_channels": 0,
+              "rounding_to_zero_channels": 22,
+              "rounding_to_max_channels": 0
+            }
+          },
+          "same_coordinate": {
+            "raw_saturated_pixels": 1238207,
+            "raw_saturated_to_clip": 0,
+            "raw_saturated_to_black": 0,
+            "raw_saturated_to_zero_any": 0,
+            "raw_below_black_pixels": 1345,
+            "raw_below_black_to_black": 4,
+            "recovered_used_pixels": 8839,
+            "recovered_used_to_clip": 0,
+            "recovered_used_to_black": 0,
+            "recovered_used_source": "cpu_raw_bayer_and_highlight",
+            "camera_negative_pixels": 734,
+            "camera_negative_to_black": 4,
+            "camera_above_one_pixels": 187966,
+            "camera_above_one_to_clip": 0,
+            "camera_clamped_low_pixels": 734,
+            "camera_clamped_low_to_black": 4,
+            "camera_clamped_high_pixels": 187966,
+            "camera_clamped_high_to_clip": 0,
+            "matrix_negative_pixels": 287,
+            "matrix_negative_to_black": 0,
+            "matrix_above_one_pixels": 1403830,
+            "matrix_above_one_to_clip": 0,
+            "matrix_clamped_low_pixels": 287,
+            "matrix_clamped_low_to_black": 0,
+            "matrix_clamped_high_pixels": 1403830,
+            "matrix_clamped_high_to_clip": 0,
+            "prepack_negative_pixels": 86,
+            "prepack_negative_to_black": 0,
+            "prepack_above_one_pixels": 0,
+            "prepack_above_one_to_clip": 0,
+            "final_clip_pixels": 0,
+            "final_black_pixels": 4,
+            "final_zero_any_pixels": 99
+          },
+          "first_loss": {
+            "sensor_saturated_pixels": 1238207,
+            "stage_event_counts": {
+              "raw_below_black_clamp": 1345,
+              "highlight_recovered_at_one_compat": 1204329,
+              "demosaic_camera_clamp": 188700,
+              "demosaic_matrix_clamp": 1404117,
+              "grade_clamp": 0,
+              "grade_quantize16": 0,
+              "pack_clamp": 86,
+              "pack_rounding_boundary": 22
+            },
+            "first_pipeline_clamp_stage": "raw_below_black_clamp",
+            "first_pipeline_loss_stage": "raw_below_black_clamp",
+            "first_stage_reaching_final_clip": null,
+            "first_stage_reaching_final_black": "raw_below_black_clamp",
+            "stage_counts": {
+              "raw_saturated": 1238207,
+              "raw_below_black": 1345,
+              "demosaic_camera_clamp": 188700,
+              "demosaic_matrix_clamp": 1404117,
+              "grade_clamp": 0,
+              "pack_clamp": 86
+            }
+          }
+        },
+        "2tune": {
+          "adjustments": {
+            "enabled": true,
+            "exposure": 0.18,
+            "contrast": 4,
+            "brightness": 13,
+            "highlights": -45,
+            "shadows": 1,
+            "blackPoint": 0,
+            "whitePoint": 0,
+            "saturation": 0,
+            "temperature": 0,
+            "tint": 0
+          },
+          "print": {
+            "present": false,
+            "oetf_close": null,
+            "oetf_max_abs_diff": null
+          },
+          "grade_post": {
+            "negative_pixels": 302020,
+            "above_one_pixels": 1708347,
+            "all_zero_pixels": 0,
+            "zero_pixels": 0,
+            "one_pixels": 0,
+            "min": [
+              -0.010983817279338837,
+              -0.010983817279338837,
+              -0.012579720467329025
+            ],
+            "max": [
+              1.02995765209198,
+              1.02995765209198,
+              1.0858365297317505
+            ]
+          },
+          "grade_pre_clamp": null,
+          "grade_input_vs_output": {
+            "changed_pixels": 32947264,
+            "changed_ratio": 1.0,
+            "max_abs_diff": 0.11002027988433838,
+            "input_negative_pixels": 17,
+            "output_negative_pixels": 302020,
+            "input_above_one_pixels": 0,
+            "output_above_one_pixels": 1708347,
+            "input_all_zero_pixels": 4,
+            "output_all_zero_pixels": 0
+          },
+          "matrix_post": {
+            "negative_pixels": 2145371,
+            "above_one_pixels": 1745528,
+            "zero_pixels": 0,
+            "all_zero_pixels": 0,
+            "min": [
+              -0.11885397881269455,
+              -0.011834044940769672,
+              -0.05978517606854439
+            ],
+            "max": [
+              1.4237228631973267,
+              1.0631896257400513,
+              1.161658763885498
+            ]
+          },
+          "cam16_post": {
+            "negative_pixels": 224322,
+            "above_one_pixels": 0,
+            "min": [
+              -0.021668586879968643,
+              -0.010927213355898857,
+              -0.010880917310714722
+            ],
+            "max": [
+              0.9965149760246277,
+              0.8640813231468201,
+              0.9558988809585571
+            ]
+          },
+          "pack": {
+            "clip": 0,
+            "black": 213655,
+            "channels_at_max": [
+              0,
+              0,
+              0
+            ],
+            "channels_zero": [
+              222429,
+              215709,
+              216362
+            ],
+            "pack_model": {
+              "mismatch_channels": 131702,
+              "max_abs_code_diff": 1,
+              "exact": false,
+              "close": true
+            },
+            "prepack_loss": {
+              "negative_channels": 651332,
+              "negative_pixels": 224322,
+              "negative_to_zero_channels": 651332,
+              "negative_to_black_pixels": 213498,
+              "above_one_channels": 0,
+              "above_one_pixels": 0,
+              "above_one_to_max_channels": 0,
+              "above_one_to_clip_pixels": 0,
+              "nonfinite_channels": 0,
+              "rounding_to_zero_channels": 3168,
+              "rounding_to_max_channels": 0
+            }
+          },
+          "same_coordinate": {
+            "raw_saturated_pixels": 1238207,
+            "raw_saturated_to_clip": 0,
+            "raw_saturated_to_black": 0,
+            "raw_saturated_to_zero_any": 0,
+            "raw_below_black_pixels": 1345,
+            "raw_below_black_to_black": 907,
+            "recovered_used_pixels": 8839,
+            "recovered_used_to_clip": 0,
+            "recovered_used_to_black": 0,
+            "recovered_used_source": "cpu_raw_bayer_and_highlight",
+            "camera_negative_pixels": 734,
+            "camera_negative_to_black": 731,
+            "camera_above_one_pixels": 187966,
+            "camera_above_one_to_clip": 0,
+            "camera_clamped_low_pixels": 734,
+            "camera_clamped_low_to_black": 731,
+            "camera_clamped_high_pixels": 187966,
+            "camera_clamped_high_to_clip": 0,
+            "matrix_negative_pixels": 287,
+            "matrix_negative_to_black": 227,
+            "matrix_above_one_pixels": 1403830,
+            "matrix_above_one_to_clip": 0,
+            "matrix_clamped_low_pixels": 287,
+            "matrix_clamped_low_to_black": 227,
+            "matrix_clamped_high_pixels": 1403830,
+            "matrix_clamped_high_to_clip": 0,
+            "prepack_negative_pixels": 224322,
+            "prepack_negative_to_black": 213498,
+            "prepack_above_one_pixels": 0,
+            "prepack_above_one_to_clip": 0,
+            "final_clip_pixels": 0,
+            "final_black_pixels": 213655,
+            "final_zero_any_pixels": 226148
+          },
+          "first_loss": {
+            "sensor_saturated_pixels": 1238207,
+            "stage_event_counts": {
+              "raw_below_black_clamp": 1345,
+              "highlight_recovered_at_one_compat": 1204329,
+              "demosaic_camera_clamp": 188700,
+              "demosaic_matrix_clamp": 1404117,
+              "grade_clamp": 0,
+              "grade_quantize16": 0,
+              "pack_clamp": 651332,
+              "pack_rounding_boundary": 3168
+            },
+            "first_pipeline_clamp_stage": "raw_below_black_clamp",
+            "first_pipeline_loss_stage": "raw_below_black_clamp",
+            "first_stage_reaching_final_clip": null,
+            "first_stage_reaching_final_black": "raw_below_black_clamp",
+            "stage_counts": {
+              "raw_saturated": 1238207,
+              "raw_below_black": 1345,
+              "demosaic_camera_clamp": 188700,
+              "demosaic_matrix_clamp": 1404117,
+              "grade_clamp": 0,
+              "pack_clamp": 651332
+            }
+          }
+        },
+        "2tuneflat": {
+          "adjustments": {
+            "enabled": true,
+            "exposure": 0.18,
+            "contrast": 0,
+            "brightness": 13,
+            "highlights": -45,
+            "shadows": 1,
+            "blackPoint": 0,
+            "whitePoint": 0,
+            "saturation": 0,
+            "temperature": 0,
+            "tint": 0
+          },
+          "print": {
+            "present": false,
+            "oetf_close": null,
+            "oetf_max_abs_diff": null
+          },
+          "grade_post": {
+            "negative_pixels": 0,
+            "above_one_pixels": 48727,
+            "all_zero_pixels": 0,
+            "zero_pixels": 0,
+            "one_pixels": 1,
+            "min": [
+              0.002459891140460968,
+              0.002486859681084752,
+              0.0004045091336593032
+            ],
+            "max": [
+              0.9936864376068115,
+              0.9936864376068115,
+              1.049567699432373
+            ]
+          },
+          "grade_pre_clamp": null,
+          "grade_input_vs_output": {
+            "changed_pixels": 32947264,
+            "changed_ratio": 1.0,
+            "max_abs_diff": 0.09081339836120605,
+            "input_negative_pixels": 17,
+            "output_negative_pixels": 0,
+            "input_above_one_pixels": 0,
+            "output_above_one_pixels": 48727,
+            "input_all_zero_pixels": 4,
+            "output_all_zero_pixels": 0
+          },
+          "matrix_post": {
+            "negative_pixels": 14264,
+            "above_one_pixels": 237780,
+            "zero_pixels": 0,
+            "all_zero_pixels": 0,
+            "min": [
+              -0.10070178657770157,
+              0.0015815244987607002,
+              -0.044227875769138336
+            ],
+            "max": [
+              1.3748300075531006,
+              1.0255138874053955,
+              1.122300624847412
+            ]
+          },
+          "cam16_post": {
+            "negative_pixels": 0,
+            "above_one_pixels": 0,
+            "min": [
+              5.729994518333115e-05,
+              0.0018546479986980557,
+              0.0011945259757339954
+            ],
+            "max": [
+              0.995134711265564,
+              0.8494582176208496,
+              0.9456164240837097
+            ]
+          },
+          "pack": {
+            "clip": 0,
+            "black": 0,
+            "channels_at_max": [
+              0,
+              0,
+              0
+            ],
+            "channels_zero": [
+              0,
+              0,
+              0
+            ],
+            "pack_model": {
+              "mismatch_channels": 137353,
+              "max_abs_code_diff": 1,
+              "exact": false,
+              "close": true
+            },
+            "prepack_loss": {
+              "negative_channels": 0,
+              "negative_pixels": 0,
+              "negative_to_zero_channels": 0,
+              "negative_to_black_pixels": 0,
+              "above_one_channels": 0,
+              "above_one_pixels": 0,
+              "above_one_to_max_channels": 0,
+              "above_one_to_clip_pixels": 0,
+              "nonfinite_channels": 0,
+              "rounding_to_zero_channels": 0,
+              "rounding_to_max_channels": 0
+            }
+          },
+          "same_coordinate": {
+            "raw_saturated_pixels": 1238207,
+            "raw_saturated_to_clip": 0,
+            "raw_saturated_to_black": 0,
+            "raw_saturated_to_zero_any": 0,
+            "raw_below_black_pixels": 1345,
+            "raw_below_black_to_black": 0,
+            "recovered_used_pixels": 8839,
+            "recovered_used_to_clip": 0,
+            "recovered_used_to_black": 0,
+            "recovered_used_source": "cpu_raw_bayer_and_highlight",
+            "camera_negative_pixels": 734,
+            "camera_negative_to_black": 0,
+            "camera_above_one_pixels": 187966,
+            "camera_above_one_to_clip": 0,
+            "camera_clamped_low_pixels": 734,
+            "camera_clamped_low_to_black": 0,
+            "camera_clamped_high_pixels": 187966,
+            "camera_clamped_high_to_clip": 0,
+            "matrix_negative_pixels": 287,
+            "matrix_negative_to_black": 0,
+            "matrix_above_one_pixels": 1403830,
+            "matrix_above_one_to_clip": 0,
+            "matrix_clamped_low_pixels": 287,
+            "matrix_clamped_low_to_black": 0,
+            "matrix_clamped_high_pixels": 1403830,
+            "matrix_clamped_high_to_clip": 0,
+            "prepack_negative_pixels": 0,
+            "prepack_negative_to_black": 0,
+            "prepack_above_one_pixels": 0,
+            "prepack_above_one_to_clip": 0,
+            "final_clip_pixels": 0,
+            "final_black_pixels": 0,
+            "final_zero_any_pixels": 0
+          },
+          "first_loss": {
+            "sensor_saturated_pixels": 1238207,
+            "stage_event_counts": {
+              "raw_below_black_clamp": 1345,
+              "highlight_recovered_at_one_compat": 1204329,
+              "demosaic_camera_clamp": 188700,
+              "demosaic_matrix_clamp": 1404117,
+              "grade_clamp": 0,
+              "grade_quantize16": 0,
+              "pack_clamp": 0,
+              "pack_rounding_boundary": 0
+            },
+            "first_pipeline_clamp_stage": "raw_below_black_clamp",
+            "first_pipeline_loss_stage": "raw_below_black_clamp",
+            "first_stage_reaching_final_clip": null,
+            "first_stage_reaching_final_black": null,
+            "stage_counts": {
+              "raw_saturated": 1238207,
+              "raw_below_black": 1345,
+              "demosaic_camera_clamp": 188700,
+              "demosaic_matrix_clamp": 1404117,
+              "grade_clamp": 0,
+              "pack_clamp": 0
+            }
+          }
+        }
+      },
+      "first_loss": {
+        "1": {
+          "first_pipeline_clamp_stage": "raw_below_black_clamp",
+          "first_pipeline_loss_stage": "raw_below_black_clamp",
+          "first_stage_reaching_final_clip": "demosaic_camera_clamp",
+          "first_stage_reaching_final_black": "raw_below_black_clamp",
+          "stage_event_counts": {
+            "raw_below_black_clamp": 1345,
+            "highlight_recovered_at_one_compat": 0,
+            "demosaic_camera_clamp": 164688,
+            "demosaic_matrix_clamp": 1406657,
+            "grade_clamp": 0,
+            "grade_quantize16": 32947264,
+            "pack_clamp": 1381909,
+            "pack_rounding_boundary": 316
+          }
+        },
+        "1tune": {
+          "first_pipeline_clamp_stage": "raw_below_black_clamp",
+          "first_pipeline_loss_stage": "raw_below_black_clamp",
+          "first_stage_reaching_final_clip": null,
+          "first_stage_reaching_final_black": null,
+          "stage_event_counts": {
+            "raw_below_black_clamp": 1345,
+            "highlight_recovered_at_one_compat": 0,
+            "demosaic_camera_clamp": 164688,
+            "demosaic_matrix_clamp": 1406657,
+            "grade_clamp": 1,
+            "grade_quantize16": 32947264,
+            "pack_clamp": 460,
+            "pack_rounding_boundary": 88
+          }
+        },
+        "2": {
+          "first_pipeline_clamp_stage": "raw_below_black_clamp",
+          "first_pipeline_loss_stage": "raw_below_black_clamp",
+          "first_stage_reaching_final_clip": null,
+          "first_stage_reaching_final_black": "raw_below_black_clamp",
+          "stage_event_counts": {
+            "raw_below_black_clamp": 1345,
+            "highlight_recovered_at_one_compat": 1204329,
+            "demosaic_camera_clamp": 188700,
+            "demosaic_matrix_clamp": 1404117,
+            "grade_clamp": 0,
+            "grade_quantize16": 0,
+            "pack_clamp": 86,
+            "pack_rounding_boundary": 22
+          }
+        },
+        "2tune": {
+          "first_pipeline_clamp_stage": "raw_below_black_clamp",
+          "first_pipeline_loss_stage": "raw_below_black_clamp",
+          "first_stage_reaching_final_clip": null,
+          "first_stage_reaching_final_black": "raw_below_black_clamp",
+          "stage_event_counts": {
+            "raw_below_black_clamp": 1345,
+            "highlight_recovered_at_one_compat": 1204329,
+            "demosaic_camera_clamp": 188700,
+            "demosaic_matrix_clamp": 1404117,
+            "grade_clamp": 0,
+            "grade_quantize16": 0,
+            "pack_clamp": 651332,
+            "pack_rounding_boundary": 3168
+          }
+        },
+        "2tuneflat": {
+          "first_pipeline_clamp_stage": "raw_below_black_clamp",
+          "first_pipeline_loss_stage": "raw_below_black_clamp",
+          "first_stage_reaching_final_clip": null,
+          "first_stage_reaching_final_black": null,
+          "stage_event_counts": {
+            "raw_below_black_clamp": 1345,
+            "highlight_recovered_at_one_compat": 1204329,
+            "demosaic_camera_clamp": 188700,
+            "demosaic_matrix_clamp": 1404117,
+            "grade_clamp": 0,
+            "grade_quantize16": 0,
+            "pack_clamp": 0,
+            "pack_rounding_boundary": 0
+          }
+        }
+      }
+    },
+    "cohort21": {
+      "fields": [
+        "negative",
+        "above_one",
+        "nonpositive",
+        "black_negative",
+        "black_nonpositive",
+        "clip_above_one"
+      ],
+      "1": {
+        "demosaic": [
+          0,
+          0,
+          11,
+          0,
+          11,
+          0
+        ],
+        "print": [
+          0,
+          0,
+          11,
+          0,
+          11,
+          0
+        ],
+        "grade": [
+          0,
+          0,
+          11,
+          0,
+          11,
+          0
+        ],
+        "matrix": [
+          319996,
+          1654749,
+          11,
+          0,
+          11,
+          1368163
+        ],
+        "cam16": [
+          679,
+          1368003,
+          0,
+          0,
+          0,
+          1368003
+        ]
+      },
+      "1tune": {
+        "demosaic": [
+          0,
+          0,
+          11,
+          0,
+          0,
+          0
+        ],
+        "print": [
+          0,
+          0,
+          11,
+          0,
+          0,
+          0
+        ],
+        "grade": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "matrix": [
+          2354762,
+          8044,
+          0,
+          0,
+          0,
+          0
+        ],
+        "cam16": [
+          460,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "2": {
+        "demosaic": [
+          17,
+          0,
+          4,
+          0,
+          4,
+          0
+        ],
+        "grade": [
+          17,
+          0,
+          4,
+          0,
+          4,
+          0
+        ],
+        "matrix": [
+          128274,
+          1641422,
+          4,
+          0,
+          4,
+          0
+        ],
+        "cam16": [
+          86,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "2tune": {
+        "demosaic": [
+          17,
+          0,
+          4,
+          17,
+          4,
+          0
+        ],
+        "exposure": [
+          17,
+          1823009,
+          4,
+          17,
+          4,
+          0
+        ],
+        "contrast": [
+          449195,
+          1877773,
+          166872,
+          213655,
+          152234,
+          0
+        ],
+        "brightness": [
+          449195,
+          1877773,
+          166872,
+          213655,
+          152234,
+          0
+        ],
+        "shadows": [
+          302021,
+          1877773,
+          106615,
+          213655,
+          106615,
+          0
+        ],
+        "highlights": [
+          302021,
+          1708346,
+          106615,
+          213655,
+          106615,
+          0
+        ],
+        "grade": [
+          302020,
+          1708347,
+          106615,
+          213655,
+          106615,
+          0
+        ],
+        "matrix": [
+          2145371,
+          1745528,
+          91387,
+          213655,
+          91387,
+          0
+        ],
+        "cam16": [
+          224322,
+          0,
+          213155,
+          213498,
+          213155,
+          0
+        ],
+        "replay_peak": 3.5762786865234375e-07,
+        "replay_nonpositive_disagree": 0
+      },
+      "2tuneflat": {
+        "demosaic": [
+          17,
+          0,
+          4,
+          0,
+          0,
+          0
+        ],
+        "exposure": [
+          17,
+          1823009,
+          4,
+          0,
+          0,
+          0
+        ],
+        "contrast": [
+          17,
+          1823009,
+          4,
+          0,
+          0,
+          0
+        ],
+        "brightness": [
+          17,
+          1823009,
+          4,
+          0,
+          0,
+          0
+        ],
+        "shadows": [
+          0,
+          1823009,
+          0,
+          0,
+          0,
+          0
+        ],
+        "highlights": [
+          0,
+          48727,
+          0,
+          0,
+          0,
+          0
+        ],
+        "grade": [
+          0,
+          48727,
+          0,
+          0,
+          0,
+          0
+        ],
+        "matrix": [
+          14264,
+          237780,
+          0,
+          0,
+          0,
+          0
+        ],
+        "cam16": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "replay_peak": 2.384185791015625e-07,
+        "replay_nonpositive_disagree": 0
+      }
+    },
+    "f04_resolved": "cohort21 replaces cohort01; 2tuneflat is 17/17/17/0 (contrast==0 is a no-op; shadows clears to 0).",
+    "ablate01_historical": "historical numpy float32 offline replay only, not final TIFF; superseded as endpoint authority by cohort21/summary31; 2contrast 17/17/17/0 consistent with cohort21.",
+    "paths21_14arms": {
+      "note": "values equal paths03; all arms share the same upstream Bayer; fixed-demosaic output interventions byte-verified unchanged at demosaic/grade/matrix by C; paths21/reverse21 authoritative for this release",
+      "arms": {
+        "1": {
+          "clip": 1368181,
+          "black": 11,
+          "headroom": false,
+          "working_linear": false,
+          "kernel": "malvar",
+          "gamut": true,
+          "lc": false,
+          "same_input": true,
+          "has_control": true,
+          "reference": "1",
+          "clip_both": 1368181,
+          "black_both": 11
+        },
+        "1tune": {
+          "clip": 0,
+          "black": 0,
+          "headroom": false,
+          "working_linear": false,
+          "kernel": "malvar",
+          "gamut": true,
+          "lc": false,
+          "same_input": true,
+          "has_control": true,
+          "reference": "1tune",
+          "clip_both": 0,
+          "black_both": 0
+        },
+        "2": {
+          "clip": 0,
+          "black": 4,
+          "headroom": false,
+          "working_linear": true,
+          "kernel": "rcd",
+          "gamut": true,
+          "lc": true,
+          "same_input": true,
+          "has_control": true,
+          "reference": "2",
+          "clip_both": 0,
+          "black_both": 4
+        },
+        "2tune": {
+          "clip": 0,
+          "black": 213655,
+          "headroom": false,
+          "working_linear": true,
+          "kernel": "rcd",
+          "gamut": true,
+          "lc": true,
+          "same_input": true,
+          "has_control": true,
+          "reference": "2tune",
+          "clip_both": 0,
+          "black_both": 213655
+        },
+        "2tuneflat": {
+          "clip": 0,
+          "black": 0,
+          "headroom": false,
+          "working_linear": true,
+          "kernel": "rcd",
+          "gamut": true,
+          "lc": true,
+          "same_input": true,
+          "has_control": true,
+          "reference": "2tune",
+          "clip_both": 0,
+          "black_both": 0
+        },
+        "1on": {
+          "clip": 0,
+          "black": 11,
+          "headroom": false,
+          "working_linear": false,
+          "kernel": "malvar",
+          "gamut": true,
+          "lc": true,
+          "same_input": true,
+          "has_control": false,
+          "reference": "1",
+          "clip_both": 0,
+          "black_both": 11
+        },
+        "2mal": {
+          "clip": 0,
+          "black": 11,
+          "headroom": false,
+          "working_linear": true,
+          "kernel": "malvar",
+          "gamut": true,
+          "lc": true,
+          "same_input": true,
+          "has_control": false,
+          "reference": "2mal",
+          "clip_both": 0,
+          "black_both": 11
+        },
+        "2malmatrix": {
+          "clip": 1654811,
+          "black": 11,
+          "headroom": false,
+          "working_linear": true,
+          "kernel": "malvar",
+          "gamut": false,
+          "lc": null,
+          "same_input": true,
+          "has_control": false,
+          "reference": "2mal",
+          "clip_both": 0,
+          "black_both": 11,
+          "lc_raw_unused": true,
+          "lc_applicable": false
+        },
+        "2maloff": {
+          "clip": 1368131,
+          "black": 11,
+          "headroom": false,
+          "working_linear": true,
+          "kernel": "malvar",
+          "gamut": true,
+          "lc": false,
+          "same_input": true,
+          "has_control": false,
+          "reference": "2mal",
+          "clip_both": 0,
+          "black_both": 11
+        },
+        "2matrix": {
+          "clip": 1641779,
+          "black": 4,
+          "headroom": false,
+          "working_linear": true,
+          "kernel": "rcd",
+          "gamut": false,
+          "lc": null,
+          "same_input": true,
+          "has_control": false,
+          "reference": "2",
+          "clip_both": 0,
+          "black_both": 4,
+          "lc_raw_unused": true,
+          "lc_applicable": false
+        },
+        "2off": {
+          "clip": 1363311,
+          "black": 4,
+          "headroom": false,
+          "working_linear": true,
+          "kernel": "rcd",
+          "gamut": true,
+          "lc": false,
+          "same_input": true,
+          "has_control": false,
+          "reference": "2",
+          "clip_both": 0,
+          "black_both": 4
+        },
+        "1head": {
+          "clip": 82476,
+          "black": 11,
+          "headroom": true,
+          "working_linear": false,
+          "kernel": "malvar",
+          "gamut": true,
+          "lc": false,
+          "same_input": true,
+          "has_control": true,
+          "reference": "1",
+          "clip_both": 76361,
+          "black_both": 11
+        },
+        "2head": {
+          "clip": 113,
+          "black": 77,
+          "headroom": true,
+          "working_linear": true,
+          "kernel": "rcd",
+          "gamut": true,
+          "lc": true,
+          "same_input": true,
+          "has_control": true,
+          "reference": "2",
+          "clip_both": 0,
+          "black_both": 3
+        },
+        "2tunehead": {
+          "clip": 243,
+          "black": 213658,
+          "headroom": true,
+          "working_linear": true,
+          "kernel": "rcd",
+          "gamut": true,
+          "lc": true,
+          "same_input": true,
+          "has_control": true,
+          "reference": "2tune",
+          "clip_both": 0,
+          "black_both": 213648
+        }
+      }
+    },
+    "reverse21": {
+      "order": [
+        "left_only",
+        "both",
+        "right_only"
+      ],
+      "pairs": {
+        "1-1on": {
+          "clip": [
+            1368181,
+            0,
+            0
+          ],
+          "black": [
+            0,
+            11,
+            0
+          ]
+        },
+        "2off-2": {
+          "clip": [
+            1363311,
+            0,
+            0
+          ],
+          "black": [
+            0,
+            4,
+            0
+          ]
+        },
+        "2maloff-2mal": {
+          "clip": [
+            1368131,
+            0,
+            0
+          ],
+          "black": [
+            0,
+            11,
+            0
+          ]
+        },
+        "2matrix-2off": {
+          "clip": [
+            278599,
+            1363180,
+            131
+          ],
+          "black": [
+            0,
+            4,
+            0
+          ]
+        },
+        "2malmatrix-2maloff": {
+          "clip": [
+            286702,
+            1368109,
+            22
+          ],
+          "black": [
+            0,
+            11,
+            0
+          ]
+        },
+        "2maloff-2off": {
+          "clip": [
+            14513,
+            1353618,
+            9693
+          ],
+          "black": [
+            11,
+            0,
+            4
+          ]
+        },
+        "2mal-2": {
+          "clip": [
+            0,
+            0,
+            0
+          ],
+          "black": [
+            11,
+            0,
+            4
+          ]
+        },
+        "1-2maloff": {
+          "clip": [
+            59,
+            1368122,
+            9
+          ],
+          "black": [
+            0,
+            11,
+            0
+          ]
+        },
+        "1-1head": {
+          "clip": [
+            1291820,
+            76361,
+            6115
+          ],
+          "black": [
+            0,
+            11,
+            0
+          ]
+        },
+        "2-2head": {
+          "clip": [
+            0,
+            0,
+            113
+          ],
+          "black": [
+            1,
+            3,
+            74
+          ]
+        },
+        "2tune-2tunehead": {
+          "clip": [
+            0,
+            0,
+            243
+          ],
+          "black": [
+            7,
+            213648,
+            10
+          ]
+        },
+        "2tune-2tuneflat": {
+          "clip": [
+            0,
+            0,
+            0
+          ],
+          "black": [
+            213655,
+            0,
+            0
+          ]
+        },
+        "2tune-1tune": {
+          "clip": [
+            0,
+            0,
+            0
+          ],
+          "black": [
+            213655,
+            0,
+            0
+          ]
+        },
+        "1-2off": {
+          "clip": [
+            14539,
+            1353642,
+            9669
+          ],
+          "black": [
+            11,
+            0,
+            4
+          ]
+        },
+        "1-2malmatrix": {
+          "clip": [
+            18,
+            1368163,
+            286648
+          ],
+          "black": [
+            0,
+            11,
+            0
+          ]
+        }
+      },
+      "note": "values equal reverse03"
+    },
+    "repeat21": {
+      "arms": 14,
+      "all_output_identical": true,
+      "all_upstream_buffers_identical": true,
+      "all_remaining_flags_identical": true,
+      "all_disabled_bits_zero": true
+    },
+    "resources21": {
+      "groups": {
+        "s21": {
+          "arms": 36,
+          "points": 791,
+          "peak_max": 2871.0,
+          "temp_max": 56.09,
+          "gap_max": 0.2297,
+          "physical_min": 39128,
+          "commit_min": 38598,
+          "idle_gpu_max": 15.0,
+          "cpu_max": 74.31,
+          "loaded_arms": 14,
+          "loaded_export_peak_all_zero": true,
+          "matched_control_probe_pairs": 8,
+          "matched_pairs_endpoint_equal": true
+        },
+        "m21": {
+          "arms": 4,
+          "points": 115,
+          "peak_max": 3062.0,
+          "temp_max": 55.91,
+          "gap_max": 0.3542,
+          "physical_min": 38610,
+          "commit_min": 38172,
+          "idle_gpu_max": 17.0,
+          "cpu_max": 42.62,
+          "loaded_arms": 0,
+          "loaded_export_peak_all_zero": true,
+          "matched_control_probe_pairs": 2,
+          "matched_pairs_endpoint_equal": true
+        },
+        "f25": {
+          "arms": 15,
+          "points": 2223,
+          "peak_max": 3554.0,
+          "temp_max": 58.42,
+          "gap_max": 0.3107,
+          "physical_min": 37857,
+          "commit_min": 36770,
+          "idle_gpu_max": 3.0,
+          "cpu_max": 73.91,
+          "loaded_arms": 5,
+          "loaded_export_peak_all_zero": true,
+          "matched_control_probe_pairs": 5,
+          "matched_pairs_endpoint_equal": true
+        },
+        "f23": {
+          "arms": 12,
+          "points": 1757,
+          "peak_max": 3189.0,
+          "temp_max": 55.36,
+          "gap_max": 0.2952,
+          "physical_min": 37756,
+          "commit_min": 37130,
+          "idle_gpu_max": 1.0,
+          "cpu_max": 62.16,
+          "loaded_arms": 6,
+          "loaded_export_peak_all_zero": true,
+          "matched_control_probe_pairs": 0,
+          "matched_pairs_endpoint_equal": true
+        },
+        "f24": {
+          "arms": 9,
+          "points": 990,
+          "peak_max": 3205.0,
+          "temp_max": 54.54,
+          "gap_max": 0.3109,
+          "physical_min": 37816,
+          "commit_min": 37158,
+          "idle_gpu_max": 1.0,
+          "cpu_max": 54.17,
+          "loaded_arms": 3,
+          "loaded_export_peak_all_zero": true,
+          "matched_control_probe_pairs": 3,
+          "matched_pairs_endpoint_equal": true
+        },
+        "a21": {
+          "arms": 10,
+          "points": 1039,
+          "peak_max": 3199.0,
+          "temp_max": 55.86,
+          "gap_max": 0.3784,
+          "physical_min": 37463,
+          "commit_min": 37190,
+          "idle_gpu_max": 2.0,
+          "cpu_max": 42.86,
+          "loaded_arms": 0,
+          "loaded_export_peak_all_zero": true,
+          "matched_control_probe_pairs": 5,
+          "matched_pairs_endpoint_equal": true
+        },
+        "a22": {
+          "arms": 6,
+          "points": 1161,
+          "peak_max": 3146.0,
+          "temp_max": 55.01,
+          "gap_max": 0.5449,
+          "physical_min": 37964,
+          "commit_min": 37288,
+          "idle_gpu_max": 2.0,
+          "cpu_max": 43.1,
+          "loaded_arms": 0,
+          "loaded_export_peak_all_zero": true,
+          "matched_control_probe_pairs": 0,
+          "matched_pairs_endpoint_equal": true
+        },
+        "a24": {
+          "arms": 6,
+          "points": 832,
+          "peak_max": 3671.0,
+          "temp_max": 58.48,
+          "gap_max": 0.3595,
+          "physical_min": 36097,
+          "commit_min": 34685,
+          "idle_gpu_max": 9.0,
+          "cpu_max": 80.43,
+          "loaded_arms": 0,
+          "loaded_export_peak_all_zero": true,
+          "matched_control_probe_pairs": 3,
+          "matched_pairs_endpoint_equal": true
+        }
+      },
+      "total_arms": 98,
+      "matched_control_probe_pairs": 26,
+      "matched_pairs_endpoint_equal": true,
+      "loaded_export_peak_all_zero": true,
+      "real_processes": {
+        "a21": 10,
+        "a22": 6,
+        "a24": 6
+      }
+    },
+    "same_coordinate_caution": "same-coordinate intersections are descriptive co-occurrence, not causal proof; causal attribution is limited to controlled-arm and ablation differences under stated assumptions. raw_saturated_to_clip 1,119,572, camera_negative_to_black 11, prepack_negative_to_black 213,498, etc. are intersections only.",
+    "missing": [
+      "preview probes ar01_pv1_preview/ar01_pv2_preview are not measured",
+      "full-frame synthetic f25/f23/f24 (15+12+9 arms) has resource/control coverage but per-stage summaries are not in summary31/summary32",
+      "no product-side override control for the 6 controlled arms",
+      "no bracketed ground truth; intersections are not causal"
+    ],
+    "headroom_and_14arm_attribution": {
+      "headroom": "PV1 same-parameter 82,476 clip/11 black (1-1head left-only 1,291,820, both 76,361, right-only 6,115); PV2 same-parameter 113/77 (black left-only 1, both 3, right-only 74); PV2 version-matched 243/213,658 (black left-only 7, both 213,648, right-only 10). Headroom does not remove PV2 version-matched all-black.",
+      "pv1_lc_on": "1on clip 0 / black 11; 1-1on clip left-only 1,368,181, black both 11.",
+      "pv2_rcd": "lc_off 1,363,311/4 -> lc_on 0/4 (2off-2 clip left-only 1,363,311, black both 4); matrix_only 1,641,779/4 vs lc_off shares 1,363,180 with 278,599 matrix-only and 131 lc_off-only.",
+      "pv2_malvar": "lc_off 1,368,131/11 -> lc_on 0/11 (2maloff-2mal clip left-only 1,368,131, black both 11); matrix_only 1,654,811/11 vs lc_off shares 1,368,109 with 286,702 matrix-only and 22 lc_off-only.",
+      "kernel": "2mal-2 clip zero difference, black disjoint (11 vs 4); 2maloff-2off shares 1,353,618 clip with 14,513 Malvar-only and 9,693 RCD-only, black disjoint (11 vs 4).",
+      "pv1_vs_pv2": "1-2maloff shares 1,368,122 clip (59/9) black 11 shared; 1-2malmatrix shares 1,368,163 (18/286,648) black 11 shared; 1-2off shares 1,353,642 (14,539/9,669) black disjoint.",
+      "tuned": "2tune-1tune and 2tune-2tuneflat both black left-only 213,655, clip zero difference."
+    },
+    "definitions": {
+      "negative": "any channel negative",
+      "nonpositive": "all three channels nonpositive",
+      "above_one": "any channel strictly greater than 1",
+      "black_negative": "same-coordinate intersection of any-channel negative with final black pixels",
+      "black_nonpositive": "same-coordinate intersection of three-channel nonpositive with final black pixels",
+      "clip_above_one": "same-coordinate intersection of any-channel above one with final clip pixels",
+      "gpu_measured_stages": "all stages in cohort21 except exposure/contrast/brightness/shadows/highlights for 2tune/2tuneflat",
+      "replay_stages": "exposure, contrast, brightness, shadows, highlights in cohort21 for 2tune/2tuneflat and all ablate01 historical stages are C numpy float32 offline replay, not new GPU runs and not final TIFF counts"
+    },
+    "control_check": "C reported probe2 at 1e3771f/tool 6b048bd fully rerun; repeat21 all 14 arms output/upstream/remaining flags identical and disabled bits zero; 8 control groups no diff; resources21 matched control/probe endpoint counts equal; summary31 core 5 and summary32 remaining 9 checks ok with no warnings.",
+    "reproduction_check": {
+      "enabled_explicit": true,
+      "probe2_host_commit": "1e3771f",
+      "tool_commit": "6b048bd",
+      "two_hosts_and_resources_verified_by_C": true,
+      "repeat21_all_14_arms_identical_except_disabled_bits": true,
+      "eight_control_groups_no_diff": true,
+      "summary31_core5_checks_ok_no_warnings": true,
+      "summary32_remaining9_checks_ok_no_warnings": true,
+      "summary32_pack_model_max_abs_code_diff": 1,
+      "summary32_matrix_only_lc_null": true
+    },
+    "analysis_status": {
+      "summary31_core5": {
+        "runs": 5,
+        "errors": 0,
+        "warnings": 0,
+        "checks_ok": true,
+        "path_ok": true,
+        "actual_output_match": true
+      },
+      "pack_model_vs_gpu": "max_abs_code_diff 1; close true, exact false",
+      "instrumented_vs_control": "value-equal",
+      "probe_pack_vs_tiff": "value-equal",
+      "repeat21": "14 arms stage image bytes identical except two deprecated bits zeroed",
+      "resources21": "98 arms in 8 groups; 26 matched control/probe pairs endpoint-equal; loaded export_peak all zero",
+      "summary32_remaining9": {
+        "runs": 9,
+        "errors": 0,
+        "warnings": 0,
+        "checks_ok": true,
+        "path_ok": true,
+        "actual_output_match": true,
+        "pack_model_max_abs_code_diff": 1,
+        "matrix_only_lc_null": true
+      }
+    },
+    "f05_order_and_label_fix": "cohort21 2tune/2tuneflat stages are ordered exposure -> contrast -> brightness -> shadows -> highlights -> grade(GPU) -> matrix -> cam16; 2power is the PV2 brightness max(c,0) truncation variant while 1power is the PV1 sign-preserving variant.",
+    "first_loss_vs_first_above_one": "first_loss counts per-pixel pipeline clamp/quantize events and same-coordinate final endpoint intersections; above_one counts any channel strictly greater than 1 at a stage. In summary31, 1 has zero above_one in demosaic/print/grade, matrix first has 1,654,749 above_one, cam16 lc=false leaves 1,368,003 above_one, and final clip 1,368,181 (178 endpoint rounding). 2tune cam16 has zero above_one and zero clip but final black 213,655 from Layer2 linear contrast negative/nonpositive, not crossing above one. first_pipeline_clamp_stage is raw_below_black_clamp in all five runs and does not by itself explain final endpoints.",
+    "summary32_remaining9": {
+      "checks": {
+        "all_ok": true,
+        "errors_empty": true,
+        "warnings_empty": true,
+        "path_ok_all": true,
+        "actual_output_match_all": true,
+        "pack_model_close_all": true,
+        "pack_model_max_abs_code_diff": 1,
+        "pack_model_exact_all": false
+      },
+      "common_geometry": {
+        "w": 7028,
+        "h": 4688,
+        "raw_w": 7168,
+        "raw_h": 5120,
+        "legal_border_pixels": 3752896,
+        "active_pixels": 32947264,
+        "sensor_saturated_pixels": 1238207,
+        "below_black_pixels": 1345
+      },
+      "raw_mode": {
+        "compatible16": {
+          "runs": [
+            "1on",
+            "2mal",
+            "2malmatrix",
+            "2maloff",
+            "2matrix",
+            "2off"
+          ],
+          "exposure_restore": 1.0,
+          "wb_signal_gt1_pixels": 1511521
+        },
+        "headroom": {
+          "runs": [
+            "1head",
+            "2head",
+            "2tunehead"
+          ],
+          "exposure_restore": 2.27734375,
+          "wb_signal_gt1_pixels": 165983
+        }
+      },
+      "fields": [
+        "kernel",
+        "output_arm",
+        "demosaic_arm",
+        "gamut",
+        "lc",
+        "lc_status",
+        "prepack",
+        "clip",
+        "black",
+        "pack_mismatch",
+        "matrix_neg",
+        "matrix_gt1",
+        "cam16_present",
+        "cam16_neg",
+        "cam16_gt1",
+        "demosaic_post_neg",
+        "demosaic_post_all0",
+        "has_control"
+      ],
+      "runs": {
+        "1on": [
+          "malvar",
+          "lc_on",
+          "default",
+          true,
+          true,
+          "on",
+          "cam16",
+          0,
+          11,
+          124414,
+          319996,
+          1654749,
+          true,
+          679,
+          0,
+          0,
+          11,
+          false
+        ],
+        "2mal": [
+          "malvar",
+          "default",
+          "malvar",
+          true,
+          true,
+          "on",
+          "cam16",
+          0,
+          11,
+          124058,
+          319973,
+          1654744,
+          true,
+          679,
+          0,
+          0,
+          11,
+          false
+        ],
+        "2malmatrix": [
+          "malvar",
+          "matrix_only",
+          "malvar",
+          false,
+          null,
+          "not_applicable",
+          "matrix",
+          1654811,
+          11,
+          124006,
+          319973,
+          1654744,
+          false,
+          null,
+          null,
+          0,
+          11,
+          false
+        ],
+        "2maloff": [
+          "malvar",
+          "lc_off",
+          "malvar",
+          true,
+          false,
+          "off",
+          "cam16",
+          1368131,
+          11,
+          125162,
+          319973,
+          1654744,
+          true,
+          679,
+          1367990,
+          0,
+          11,
+          false
+        ],
+        "2matrix": [
+          "rcd",
+          "matrix_only",
+          "default",
+          false,
+          null,
+          "not_applicable",
+          "matrix",
+          1641779,
+          4,
+          128367,
+          128274,
+          1641422,
+          false,
+          null,
+          null,
+          17,
+          4,
+          false
+        ],
+        "2off": [
+          "rcd",
+          "lc_off",
+          "default",
+          true,
+          false,
+          "off",
+          "cam16",
+          1363311,
+          4,
+          125858,
+          128274,
+          1641422,
+          true,
+          86,
+          1362977,
+          17,
+          4,
+          false
+        ],
+        "1head": [
+          "malvar",
+          "default",
+          "default",
+          true,
+          false,
+          "off",
+          "cam16",
+          82476,
+          11,
+          131464,
+          320118,
+          1695996,
+          true,
+          688,
+          81832,
+          1860,
+          11,
+          true
+        ],
+        "2head": [
+          "rcd",
+          "default",
+          "default",
+          true,
+          true,
+          "on",
+          "cam16",
+          113,
+          77,
+          134243,
+          128270,
+          1696839,
+          true,
+          127,
+          0,
+          282,
+          0,
+          true
+        ],
+        "2tunehead": [
+          "rcd",
+          "default",
+          "default",
+          true,
+          true,
+          "on",
+          "cam16",
+          243,
+          213658,
+          140512,
+          2145357,
+          1755384,
+          true,
+          224336,
+          0,
+          282,
+          0,
+          true
+        ]
+      },
+      "highlight_rcd": {
+        "2matrix": {
+          "clipped_samples": 1238207,
+          "recovered_changed_up": 8839,
+          "recovered_changed_down": 435403,
+          "recovered_still_base": 793965,
+          "recovered_at_one": 1204329,
+          "recovered_to_one_from_below": 2932,
+          "recovered_above_one": 0,
+          "recovered_below_zero": 0
+        },
+        "2off": {
+          "clipped_samples": 1238207,
+          "recovered_changed_up": 8839,
+          "recovered_changed_down": 435403,
+          "recovered_still_base": 793965,
+          "recovered_at_one": 1204329,
+          "recovered_to_one_from_below": 2932,
+          "recovered_above_one": 0,
+          "recovered_below_zero": 0
+        },
+        "2head": {
+          "clipped_samples": 1238207,
+          "recovered_changed_up": 933576,
+          "recovered_changed_down": 0,
+          "recovered_still_base": 304631,
+          "recovered_at_one": 159498,
+          "recovered_to_one_from_below": 0,
+          "recovered_above_one": 59898,
+          "recovered_below_zero": 0
+        },
+        "2tunehead": {
+          "clipped_samples": 1238207,
+          "recovered_changed_up": 933576,
+          "recovered_changed_down": 0,
+          "recovered_still_base": 304631,
+          "recovered_at_one": 159498,
+          "recovered_to_one_from_below": 0,
+          "recovered_above_one": 59898,
+          "recovered_below_zero": 0
+        }
+      },
+      "headroom_demosaic": {
+        "1head": {
+          "pre_clamp_camera_negative": 4321,
+          "pre_clamp_camera_above_one": 1149,
+          "pre_clamp_camera_clamped_high": 0,
+          "post_negative": 1860,
+          "post_above_one": 1662818,
+          "post_all_zero": 11,
+          "grade_pre_clamp": {
+            "negative": 1860,
+            "above_one": 1662818,
+            "clamped_low": 1860,
+            "clamped_high": 1662818,
+            "quantized": 32947264
+          }
+        },
+        "2head": {
+          "pre_clamp_camera_negative": 735,
+          "pre_clamp_camera_above_one": 305579,
+          "pre_clamp_camera_clamped_high": 0,
+          "post_negative": 282,
+          "post_above_one": 1664193,
+          "post_all_zero": 0
+        },
+        "2tunehead": {
+          "pre_clamp_camera_negative": 735,
+          "pre_clamp_camera_above_one": 305579,
+          "pre_clamp_camera_clamped_high": 0,
+          "post_negative": 282,
+          "post_above_one": 1664193,
+          "post_all_zero": 0,
+          "grade_post_negative": 302024,
+          "grade_post_above_one": 1722186
+        }
+      },
+      "matrix_only_lc": {
+        "2malmatrix": null,
+        "2matrix": null,
+        "note": "gamut false reports lightness_compression_active null, applicable false, status not_applicable"
+      },
+      "headroom_highlight": {
+        "clipped": 1238207,
+        "changed_up": 933576,
+        "changed_down": 0,
+        "still_base": 304631,
+        "at_one": 159498,
+        "to_one_from_below": 0,
+        "above_one": 59898,
+        "below_zero": 0
+      }
+    }
   },
   "residuals": [
-    "probe build, GLSL compilation, host run and S01 attribution with controlled arms are complete; worker-side tests remain CPU/synthetic only",
-    "C reported same-parameter 1/2 analysis with zero errors and zero path_errors; offline pack model is not value-equal to GPU (PV1 max 1 code, close true, exact false), while instrumented/control outputs and probe pack/TIFF are value-equal",
-    "proofing, non-empty geometry, local adjustments, 3D LUT, half-size and Cineon/DI are outside the analyzer model",
-    "stage files need about 2.6 to 2.8 GiB per case and must stay in private local storage and be cleaned after summary",
-    "synthetic DNG crop and legal-border parsing by LibRaw is still a synthetic fixture check; S01 active area versus legal border counts are pending in the next desensitised summary batch",
-    "D-F07 fixed at 1e3771f: GPU raw_at_white/recovered_used flag bits are disabled and unavailable; analyzer computes them on CPU from raw_bayer.u16 and highlight.f32; probe2-build is built from 1e3771f and old probe-build/control-build are preserved; C reruns corrected probe2 with control-build",
-    "F03 synced: RAW03A.md/json now record paths03/reverse03, headroom full-frame and S01 active area 7168x5120 -> 7028x4688 with non-active 3752896; no longer at first-batch status",
-    "F04 is owned by C: cohort01 2tuneflat contrast/brightness negative 0 conflicts with contrast==0 no-op and ablate01 2contrast 17/17/17/0; original values retained only with explicit conflict note until C backfills",
-    "F05 fixed in report: 2tune/2tuneflat stages ordered exposure -> contrast -> brightness -> shadows -> highlights -> grade -> matrix -> cam16; 2power relabeled as PV2 brightness max(c,0) truncation variant",
-    "F06 fixed in analyzer: validate_summary uses checks.ok, path checks reject any drive letter and .tif/.tiff/.png/.nef/.cr3, and rounding_to_zero/max use actual 8-bit/16-bit codes; tests added",
-    "F07 documented and marked in analyzer: RCD demosaic_flags are pre_chroma_filter (rgb_strip before chroma_denoise/defringe), demosaic.f32 is post_chroma_filter; old raw/recovered reread removed at 1e3771f",
-    "F08 fixed in analyzer only: PV1 preview forced lc_off/lc_on is rejected with output_arm_preview_lc_not_applicable; gamut_applied false reports lightness_compression_active null and applicable false; measured export pixels and probe2-build unchanged",
-    "F09 tightened: preview cases removed from required_cases and listed as not measured; controlled 6 arms have has_control false and rely on 8 default-path has_control true arms for probe arithmetic equivalence evidence",
-    "guided highlight reconstruction is recorded as a flag and recovered-value/direction statistics only; guided kernel contribution is not separated",
-    "first S01 batch has headroom false; headroom full-frame TIFF counts and 14-arm paths03/reverse03 same-coordinate results are now recorded; corrected probe2-build per-stage measurements and full same-coordinate cohort remain pending",
-    "old probe-build RCD GPU raw_at_white/recovered_used flags are withdrawn as misread; corrected probe2-build measurements are pending from C",
-    "controlled arms have no product-side corresponding override control and must not be read as product defaults or UI behavior",
-    "ablate01 is numpy float32 offline replay and not final TIFF counts; cohort01 replay stages are offline replay and not new GPU runs",
-    "no bracketed ground truth: output observations are encoding-end phenomena and do not establish real detail recovery"
+    "probe2 full rerun at 1e3771f/tool 6b048bd: repeat21 confirms 14 arms byte-identical except two deprecated flag bits zeroed; 8 control groups no diff; summary31 core 5 and summary32 remaining 9 real runs all checks ok with no warnings",
+    "paths21/reverse21 equal paths03/reverse03; cohort21 replaces cohort01 and fixes F04 2tuneflat to 17/17/17/0; ablate01 is historical offline replay only",
+    "summary31/summary32 pack_model max_abs_code_diff 1 (close true, exact false) while instrumented/control and probe pack/TIFF are value-equal; actual_output match true",
+    "summary32 remaining 9 runs released: controlled 6 arms and headroom 3 arms; matrix_only reports lightness_compression_active null / not applicable; headroom highlight shows changed_up 933,576, changed_down 0, still_base 304,631, above_one 59,898",
+    "preview probes ar01_pv1_preview/ar01_pv2_preview are not measured and remain outside required_cases",
+    "full-frame synthetic f25/f23/f24 has resource coverage (15+12+9 arms) but per-stage summaries are not in summary31/summary32",
+    "controlled 6 arms have no product-side override control and rely on 8 has_control arms (5 compatible16 default-path + 3 headroom) plus repeat21 for probe arithmetic equivalence",
+    "same-coordinate intersections are descriptive co-occurrence, not causal; ablate01 is historical float32 offline replay, not final TIFF counts",
+    "no bracketed ground truth: output observations are encoding-end phenomena and do not establish real detail recovery",
+    "F06/F07/F08 analyzer fixes remain at 6b048bd; no export pixels changed; probe2-build is the corrected host at 1e3771f"
   ]
 }
