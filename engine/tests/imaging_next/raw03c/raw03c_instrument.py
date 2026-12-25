@@ -255,48 +255,78 @@ float3 raw03c_D(float3 rgb, float g)
 
 float raw03c_D2_tone(float y, float k)
 {
-    if (y <= 1e-12)
-        return y;
-    const float g = max(k, 0.05);
-    const float ylo = 0.06;
-    const float yhi = 0.12;
-    if (y <= ylo)
-        return raw03c_tone(y, g);
-    if (y >= yhi)
-        return midGrey + (y - midGrey) * k;
-    const float v0 = raw03c_tone(ylo, g);
-    const float v1 = midGrey + (yhi - midGrey) * k;
-    const float m0 = max(raw03c_tone_prime(ylo, g), 0.0);
-    const float m1 = max(k, 0.0);
-    const float sec = (v1 - v0) / (yhi - ylo);
-    if (!(sec > 0.0))
-        return v1;
-    float a0 = m0 / sec;
-    float a1 = m1 / sec;
-    float c0 = m0;
-    float c1 = m1;
-    if (a0 * a0 + a1 * a1 > 9.0)
+    if (k <= 1.0)
     {
-        const float tau = 3.0 / sqrt(a0 * a0 + a1 * a1);
-        c0 = tau * a0 * sec;
-        c1 = tau * a1 * sec;
+        if (y <= 1e-12)
+            return y;
+        const float g = max(k, 0.05);
+        const float ylo = 0.06;
+        const float yhi = 0.12;
+        if (y <= ylo)
+            return raw03c_tone(y, g);
+        if (y >= yhi)
+            return midGrey + (y - midGrey) * k;
+        const float v0 = raw03c_tone(ylo, g);
+        const float v1 = midGrey + (yhi - midGrey) * k;
+        const float m0 = max(raw03c_tone_prime(ylo, g), 0.0);
+        const float m1 = max(k, 0.0);
+        const float sec = (v1 - v0) / (yhi - ylo);
+        if (!(sec > 0.0))
+            return v1;
+        float a0 = m0 / sec;
+        float a1 = m1 / sec;
+        float c0 = m0;
+        float c1 = m1;
+        if (a0 * a0 + a1 * a1 > 9.0)
+        {
+            const float tau = 3.0 / sqrt(a0 * a0 + a1 * a1);
+            c0 = tau * a0 * sec;
+            c1 = tau * a1 * sec;
+        }
+        const float h = yhi - ylo;
+        const float t = (y - ylo) / h;
+        const float t2 = t * t;
+        const float t3 = t2 * t;
+        return (2.0 * t3 - 3.0 * t2 + 1.0) * v0
+             + (t3 - 2.0 * t2 + t) * h * c0
+             + (-2.0 * t3 + 3.0 * t2) * v1
+             + (t3 - t2) * h * c1;
     }
-    const float h = yhi - ylo;
-    const float t = (y - ylo) / h;
-    const float t2 = t * t;
-    const float t3 = t2 * t;
-    return (2.0 * t3 - 3.0 * t2 + 1.0) * v0
-         + (t3 - 2.0 * t2 + t) * h * c0
-         + (-2.0 * t3 + 3.0 * t2) * v1
-         + (t3 - t2) * h * c1;
+    if (y <= 0.0)
+        return y;
+    const float t = midGrey * (k - 1.0) / k;
+    const float j = 1.5 * t;
+    if (!(j > 0.0))
+        return y;
+    if (y < j)
+    {
+        const float r = y / j;
+        return (k / 3.0) * y * r * r;
+    }
+    return midGrey + (y - midGrey) * k;
 }
 
 float3 raw03c_D2(float3 rgb, float k)
 {
     const float y = luminance(rgb);
-    if (!(y > 1e-12))
+    if (k <= 1.0)
+    {
+        if (!(y > 1e-12))
+            return rgb;
+        return rgb * (raw03c_D2_tone(y, k) / y);
+    }
+    if (!(y > 0.0))
         return rgb;
-    return rgb * (raw03c_D2_tone(y, k) / y);
+    const float t = midGrey * (k - 1.0) / k;
+    const float j = 1.5 * t;
+    if (!(j > 0.0))
+        return rgb;
+    if (y < j)
+    {
+        const float r = y / j;
+        return rgb * ((k / 3.0) * r * r);
+    }
+    return rgb * ((midGrey + (y - midGrey) * k) / y);
 }
 """
 
@@ -419,57 +449,96 @@ vec3 raw03c_D_0(vec3 rgb_0, float g_0)
 }
 float raw03c_D2_tone_0(float y_0, float k_0)
 {
-    if(y_0 <= 1e-12)
+    if(k_0 <= 1.0)
+    {
+        if(y_0 <= 1e-12)
+        {
+            return y_0;
+        }
+        float g_0 = max(k_0, 0.05000000074505806);
+        float ylo_0 = 0.05999999865889549;
+        float yhi_0 = 0.11999999731779099;
+        if(y_0 <= ylo_0)
+        {
+            return raw03c_tone_0(y_0, g_0);
+        }
+        if(y_0 >= yhi_0)
+        {
+            return 0.18000000715255737 + (y_0 - 0.18000000715255737) * k_0;
+        }
+        float v0_0 = raw03c_tone_0(ylo_0, g_0);
+        float v1_0 = 0.18000000715255737 + (yhi_0 - 0.18000000715255737) * k_0;
+        float m0_0 = max(raw03c_tone_prime_0(ylo_0, g_0), 0.0);
+        float m1_0 = max(k_0, 0.0);
+        float sec_0 = (v1_0 - v0_0) / (yhi_0 - ylo_0);
+        if(!(sec_0 > 0.0))
+        {
+            return v1_0;
+        }
+        float a0_0 = m0_0 / sec_0;
+        float a1_0 = m1_0 / sec_0;
+        float c0_0 = m0_0;
+        float c1_0 = m1_0;
+        if(a0_0 * a0_0 + a1_0 * a1_0 > 9.0)
+        {
+            float tau_0 = 3.0 / sqrt(a0_0 * a0_0 + a1_0 * a1_0);
+            c0_0 = tau_0 * a0_0 * sec_0;
+            c1_0 = tau_0 * a1_0 * sec_0;
+        }
+        float h_0 = yhi_0 - ylo_0;
+        float t_0 = (y_0 - ylo_0) / h_0;
+        float t2_0 = t_0 * t_0;
+        float t3_0 = t2_0 * t_0;
+        return (2.0 * t3_0 - 3.0 * t2_0 + 1.0) * v0_0
+             + (t3_0 - 2.0 * t2_0 + t_0) * h_0 * c0_0
+             + (-2.0 * t3_0 + 3.0 * t2_0) * v1_0
+             + (t3_0 - t2_0) * h_0 * c1_0;
+    }
+    if(y_0 <= 0.0)
     {
         return y_0;
     }
-    float g_0 = max(k_0, 0.05000000074505806);
-    float ylo_0 = 0.05999999865889549;
-    float yhi_0 = 0.11999999731779099;
-    if(y_0 <= ylo_0)
+    float t_0 = 0.18000000715255737 * (k_0 - 1.0) / k_0;
+    float j_0 = 1.5 * t_0;
+    if(!(j_0 > 0.0))
     {
-        return raw03c_tone_0(y_0, g_0);
+        return y_0;
     }
-    if(y_0 >= yhi_0)
+    if(y_0 < j_0)
     {
-        return 0.18000000715255737 + (y_0 - 0.18000000715255737) * k_0;
+        float r_0 = y_0 / j_0;
+        return (k_0 / 3.0) * y_0 * r_0 * r_0;
     }
-    float v0_0 = raw03c_tone_0(ylo_0, g_0);
-    float v1_0 = 0.18000000715255737 + (yhi_0 - 0.18000000715255737) * k_0;
-    float m0_0 = max(raw03c_tone_prime_0(ylo_0, g_0), 0.0);
-    float m1_0 = max(k_0, 0.0);
-    float sec_0 = (v1_0 - v0_0) / (yhi_0 - ylo_0);
-    if(!(sec_0 > 0.0))
-    {
-        return v1_0;
-    }
-    float a0_0 = m0_0 / sec_0;
-    float a1_0 = m1_0 / sec_0;
-    float c0_0 = m0_0;
-    float c1_0 = m1_0;
-    if(a0_0 * a0_0 + a1_0 * a1_0 > 9.0)
-    {
-        float tau_0 = 3.0 / sqrt(a0_0 * a0_0 + a1_0 * a1_0);
-        c0_0 = tau_0 * a0_0 * sec_0;
-        c1_0 = tau_0 * a1_0 * sec_0;
-    }
-    float h_0 = yhi_0 - ylo_0;
-    float t_0 = (y_0 - ylo_0) / h_0;
-    float t2_0 = t_0 * t_0;
-    float t3_0 = t2_0 * t_0;
-    return (2.0 * t3_0 - 3.0 * t2_0 + 1.0) * v0_0
-         + (t3_0 - 2.0 * t2_0 + t_0) * h_0 * c0_0
-         + (-2.0 * t3_0 + 3.0 * t2_0) * v1_0
-         + (t3_0 - t2_0) * h_0 * c1_0;
+    return 0.18000000715255737 + (y_0 - 0.18000000715255737) * k_0;
 }
+
 vec3 raw03c_D2_0(vec3 rgb_0, float k_0)
 {
     float y_0 = luminance_0(rgb_0);
-    if(!(y_0 > 1e-12))
+    if(k_0 <= 1.0)
+    {
+        if(!(y_0 > 1e-12))
+        {
+            return rgb_0;
+        }
+        return rgb_0 * (raw03c_D2_tone_0(y_0, k_0) / y_0);
+    }
+    if(!(y_0 > 0.0))
     {
         return rgb_0;
     }
-    return rgb_0 * (raw03c_D2_tone_0(y_0, k_0) / y_0);
+    float t_0 = 0.18000000715255737 * (k_0 - 1.0) / k_0;
+    float j_0 = 1.5 * t_0;
+    if(!(j_0 > 0.0))
+    {
+        return rgb_0;
+    }
+    if(y_0 < j_0)
+    {
+        float r_0 = y_0 / j_0;
+        return rgb_0 * ((k_0 / 3.0) * r_0 * r_0);
+    }
+    return rgb_0 * ((0.18000000715255737 + (y_0 - 0.18000000715255737) * k_0) / y_0);
 }
 """
 
@@ -707,4 +776,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-

@@ -208,37 +208,91 @@ class CalibrationTest(unittest.TestCase):
             ratio = np.abs(out[pos, 2]) / blue[pos, 2]
             self.assertLessEqual(float(ratio.max()), ops.GAIN_CAP + 1e-6)
 
-    def test_d2_fixed_band_boundaries_and_conflicts(self):
+    def test_d2_dynamic_positive_and_negative_branches(self):
+        # Negative branch keeps the original fixed band and feasible range.
         self.assertLess(ops.D2_Y_HI, ops.MID_GREY / ops.SQRT2)
         self.assertLess(ops.MID_GREY * (2.2 - 1.0) / 2.2, ops.D2_Y_HI)
-        # Mid-grey, +/-0.05 EV and +/-0.5 EV band are exact A luminance for D2.
-        for s in (-75, -50, -25, 4, 15, 50, 100):
+        for s in (-75, -50, -25):
             k = ops.slope_a(s)
+            g = max(k, ops.SLOPE_FLOOR)
             for y in (ops.MID_GREY, ops.MID_GREY * 2 ** 0.05, ops.MID_GREY * 2 ** -0.05,
                       ops.MID_GREY * ops.SQRT2, ops.MID_GREY / ops.SQRT2):
                 expected = ops.MID_GREY + (y - ops.MID_GREY) * k
                 self.assertAlmostEqual(float(ops.f_d2_scalar(np.array([y]), k)[0]),
                                        expected, delta=1e-12)
-        # Dark band uses D tone; Y <= 1e-12 is identity.
-        for s in (-50, 4, 50, 100):
-            k = ops.slope_a(s)
-            g = max(k, ops.SLOPE_FLOOR)
             for y in (1e-9, 0.001, 0.02, 0.059):
                 self.assertAlmostEqual(float(ops.f_d2_scalar(np.array([y]), k)[0]),
                                        float(ops.f_b_scalar(np.array([y]), g)[0]),
                                        delta=1e-12)
+            self.assertEqual(float(ops.f_d2_scalar(np.array([1e-13]), k)[0]), 1e-13)
+            self.assertEqual(float(ops.f_d2_scalar(np.array([-0.01]), k)[0]), -0.01)
+        # Positive branch: dynamic t=p(k-1)/k, j=1.5t; Y<=0 identity,
+        # 0<Y<j cubic (k/3)Y(Y/j)^2, Y>=j A luminance.
+        for s in (4, 15, 50, 100):
+            k = ops.slope_a(s)
+            t = ops.MID_GREY * (k - 1.0) / k
+            j = 1.5 * t
+            self.assertAlmostEqual(j, ops.d2_positive_params(k)["j"], delta=1e-15)
             self.assertEqual(float(ops.f_d2_scalar(np.array([0.0]), k)[0]), 0.0)
             self.assertEqual(float(ops.f_d2_scalar(np.array([-0.01]), k)[0]), -0.01)
-        # Smoothness clamp at +100 and explicit conflict report.
-        prm = ops.d2_hermite_params(ops.slope_a(100.0))
-        self.assertTrue(prm["clamped"])
+            low_ys = [1e-12, 1e-9, 1e-6, t * 0.5, t, j * 0.9]
+            if 0.12 < j:
+                low_ys.append(0.12)
+            for y in low_ys:
+                expected = (k / 3.0) * y * (y / j) ** 2
+                self.assertAlmostEqual(float(ops.f_d2_scalar(np.array([y]), k)[0]),
+                                       expected, delta=1e-12)
+            high_ys = [j, j * 1.1, ops.MID_GREY, 1.0]
+            if 0.12 >= j:
+                high_ys.append(0.12)
+            for y in high_ys:
+                expected = ops.MID_GREY + (y - ops.MID_GREY) * k
+                self.assertAlmostEqual(float(ops.f_d2_scalar(np.array([y]), k)[0]),
+                                       expected, delta=1e-12)
+            # C1 at j: derivative matches A slope k from both sides.
+            eps = 1e-6
+            slope_lo = (float(ops.f_d2_scalar(np.array([j]), k)[0])
+                        - float(ops.f_d2_scalar(np.array([j - eps]), k)[0])) / eps
+            slope_hi = (float(ops.f_d2_scalar(np.array([j + eps]), k)[0])
+                        - float(ops.f_d2_scalar(np.array([j]), k)[0])) / eps
+            self.assertAlmostEqual(slope_lo, k, delta=2e-3)
+            self.assertAlmostEqual(slope_hi, k, delta=2e-3)
+            # New dynamic D2 differs from D at the clip point; the rejected
+            # fixed band would have equaled D there.
+            d_val = float(ops.f_b_scalar(np.array([t]), k)[0])
+            new_val = float(ops.f_d2_scalar(np.array([t]), k)[0])
+            self.assertGreater(abs(d_val - new_val), 1e-4)
+            # Mid-grey and +/-0.05 EV stay exact A for all c.
+            for y in (ops.MID_GREY, ops.MID_GREY * 2 ** 0.05,
+                      ops.MID_GREY * 2 ** -0.05):
+                expected = ops.MID_GREY + (y - ops.MID_GREY) * k
+                self.assertAlmostEqual(float(ops.f_d2_scalar(np.array([y]), k)[0]),
+                                       expected, delta=1e-12)
+            if s <= 50:
+                for y in (ops.MID_GREY * ops.SQRT2, ops.MID_GREY / ops.SQRT2):
+                    expected = ops.MID_GREY + (y - ops.MID_GREY) * k
+                    self.assertAlmostEqual(float(ops.f_d2_scalar(np.array([y]), k)[0]),
+                                           expected, delta=1e-12)
+        # Positive branch removes the Y<=1e-12 identity cutoff: scalar
+        # neutral is continuous and monotone through zero, no 1e-12 drop.
+        for s in (4, 15, 50, 100):
+            k = ops.slope_a(s)
+            ys = np.array([0.0, 1e-15, 1e-12, 1e-9, 1e-6, 1e-4, 0.001])
+            vals = ops.f_d2_scalar(ys, k)
+            self.assertTrue(np.all(np.diff(vals) >= 0.0), f"D2 s={s} near zero")
+            self.assertLess(float(vals[2]), 1e-12)
+            self.assertLess(float(vals[2]), float(vals[3]))
         report = ops.d2_conflict_report()
         self.assertEqual(report["feasible_slider"], [ops.D2_MIN_S, ops.D2_MAX_S])
         self.assertGreater(report["colored_outside_band"]["max_abs_diff"], 1e-3)
         self.assertGreater(report["negative_contrast_true_black"]["A_zero"][0], 0.0)
         self.assertEqual(report["negative_contrast_true_black"]["D2_zero"], [0.0, 0.0, 0.0])
         self.assertTrue(report["outside_feasible_monotonicity"]["decreasing"])
-        self.assertTrue(report["smoothness_clamp_at_100"]["clamped"])
+        self.assertTrue(report["positive_region"]["fixed_band_rejected"][0]["old_equals_D"])
+        self.assertFalse(report["positive_region"]["fixed_band_rejected"][0]["new_equals_D"])
+        self.assertTrue(report["smoothness_positive"]["c1_at_j"])
+        self.assertIn("no Y<=1e-12 cutoff", report["identity_1e12_handling"]["positive_branch"])
+        self.assertIn("Y<=1e-12 identity", report["identity_1e12_handling"]["negative_branch"])
         self.assertGreater(report["mixed_negative_channel"]["Y_mixed"], 1e-12)
         self.assertLess(report["mixed_negative_channel"]["Y_negative"], 0.0)
 
@@ -255,6 +309,9 @@ class CalibrationTest(unittest.TestCase):
             pos = blue[:, 2] > 0.0
             ratio = np.abs(out[pos, 2]) / blue[pos, 2]
             self.assertLessEqual(float(ratio.max()), ops.GAIN_CAP + 1e-6)
+            if s > 0.0:
+                # Positive cubic near zero is strongly protective, not blown up.
+                self.assertLess(float(ratio.max()), 0.1)
         mixed = np.array([[-0.02, 0.05, 0.50]], dtype=np.float32)
         neg = np.array([[-0.02, 0.008, 0.50]], dtype=np.float32)
         self.assertGreater(float((mixed @ ops.LUMA)[0]), 1e-12)
@@ -263,6 +320,10 @@ class CalibrationTest(unittest.TestCase):
         out = ops.apply_operator(mixed, "D2", 50.0)
         self.assertLess(float(out[0, 0]), 0.0)
         self.assertNotAlmostEqual(float(out[0, 0]), float(mixed[0, 0]), places=4)
+        # Negative branch keeps Y<=1e-12 identity and scales Y>1e-12.
+        out_neg = ops.apply_operator(mixed, "D2", -50.0)
+        self.assertLess(float(out_neg[0, 0]), 0.0)
+        self.assertNotAlmostEqual(float(out_neg[0, 0]), float(mixed[0, 0]), places=4)
 
     def test_property_report_passes(self):
         report = ops.property_report()
@@ -295,9 +356,13 @@ class CalibrationTest(unittest.TestCase):
                     if s != 0:
                         self.assertTrue(row["rgb_ratio_bounded"])
                         self.assertLessEqual(row["max_rgb_ratio"], ops.GAIN_CAP + 1e-3)
-                        if arm in ("D", "D2"):
+                        if arm == "D":
                             self.assertAlmostEqual(row["low_end_true_derivative"], 1.0,
                                                    delta=1e-9)
+                        elif arm == "D2":
+                            expected = 0.0 if s > 0 else 1.0
+                            self.assertAlmostEqual(row["low_end_true_derivative"],
+                                                   expected, delta=1e-9)
                         else:
                             expected = ops.GAIN_CAP if s < 0 else 0.0
                             self.assertAlmostEqual(row["low_end_true_derivative"],

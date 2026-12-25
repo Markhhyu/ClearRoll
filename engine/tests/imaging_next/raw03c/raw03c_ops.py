@@ -16,27 +16,31 @@ pivot ``p = 0.18``, ``k = 1 + 1.2 c``):
   ``T_D(Y) = B_tone(Y; g)``, ``g = max(k, 0.05)``, where
   ``B_tone(x;g) = x`` for ``x < 0``; for ``0 <= x <= p``,
   ``x - (g-1)(p-x)u^2(2-u)^2``; for ``x > p``, ``p + (x-p)g``.
-* D2 -- the only new candidate: fixed narrow dark band around A's
-  positive-contrast black-clipping points.  A clips at
-  ``Y_z = p (k-1)/k`` for ``k > 1``; over ``c in (0, 1]``,
-  ``Y_z in (0, 0.09818]``.  Fix ``Y_LO = 0.06``, ``Y_HI = 0.12``
-  (``Y_HI < p/sqrt(2) = 0.12728``, so mid-grey and the +/-0.05 EV and
-  +/-0.5 EV bands are untouched).  With ``Y <= 1e-12`` identity and
-  ``g = max(k, 0.05)``:
-    - ``Y <= Y_LO``: ``T = B_tone(Y; g)`` (D luminance curve protects dark);
-    - ``Y >= Y_HI``: ``T = L_A(Y) = p + (Y-p) k`` (A luminance response);
-    - ``Y_LO < Y < Y_HI``: monotone cubic Hermite from
-      ``(Y_LO, B_tone(Y_LO;g))`` to ``(Y_HI, L_A(Y_HI))`` with endpoint
-      slopes ``(B_tone'(Y_LO;g), k)`` clamped by Fritsch-Carlson
-      (``alpha^2 + beta^2 > 9`` scales both slopes by ``3/sqrt(...)``);
-    - output ``RGB * T / Y`` for ``Y > 1e-12``.
-  Feasible monotone slider region: ``c in [-5/6, 1]`` (slider
-  ``[-83.3333, 100]``); outside it A luminance has negative slope and D2
-  is explicitly rejected by the host/CPU model.  D2 is luminance-scaled,
-  so outside the dark band it matches A's luminance response (neutral
-  RGB exactly), preserves chromaticity, and is not equal to A per-channel
-  on coloured pixels.  Conflicts and counterexamples are reported by
-  ``d2_conflict_report`` and the RAW03C-OPS protocol.
+* D2 -- the only new candidate: dynamic narrow dark region for positive
+  contrast (``k > 1``) and the original safe fixed-band protection for
+  non-positive contrast (``k <= 1``).  For ``k > 1`` let
+  ``t = p (k-1)/k`` (A's black-clipping luminance) and ``j = 1.5 t``;
+  for ``Y <= 0`` identity; for ``0 < Y < j``,
+  ``T = (k/3) Y (Y/j)^2`` (``T' = k (Y/j)^2``, C1 at ``j``);
+  for ``Y >= j``, ``T = L_A(Y) = p + (Y-p) k``; output is
+  ``RGB * (T/Y)`` computed as ``RGB * (k/3)(Y/j)^2`` below ``j`` (no
+  division by tiny Y).  For ``k <= 1`` keep the original fixed dark band:
+  ``Y <= 1e-12`` identity; ``Y <= 0.06`` D tone ``B_tone(Y; max(k,0.05))``;
+  ``0.06 < Y < 0.12`` Fritsch-Carlson-clamped monotone cubic Hermite to
+  ``L_A(0.12)``; ``Y >= 0.12`` ``L_A(Y)``; output ``RGB * T/Y``.
+  Positive contrast deliberately has no ``Y <= 1e-12`` identity cutoff:
+  identity only for ``Y <= 0``; the cubic's ``T'(0)=0`` is continuous and
+  monotone through zero, eliminating the 1e-12 drop; mixed-sign RGB with
+  exact ``Y=0`` remains identity while the ``Y->0+`` limit is 0 (explicit
+  documented conflict).  Negative branch keeps the 1e-12 identity because
+  its ``B_tone'(0)=1`` makes the cutoff continuous and monotone.
+  Feasible slider region: ``c in [-5/6, 1]`` (slider
+  ``[-83.3333, 100]``); ``k < 0`` is impossible and rejected.  D2 is
+  luminance-scaled, so outside the dark region it matches A's luminance
+  response (neutral RGB exactly), preserves chromaticity, and is not
+  equal to A per-channel on coloured pixels.  Conflicts and
+  counterexamples are reported by ``d2_conflict_report`` and the
+  RAW03C-OPS protocol.
 
 All curves preserve zero strength exactly, mid-grey pivot, non-strict
 input/parameter monotonicity over their declared regions, true black, and
@@ -61,6 +65,7 @@ LUMA = np.array([0.2880, 0.7119, 0.0001], dtype=np.float32)  # engine PV2 Y row
 ARMS = ("A", "C", "D", "D2")
 D2_Y_LO = 0.06
 D2_Y_HI = 0.12
+D2_POS_J_FACTOR = 1.5
 D2_MIN_C = -5.0 / 6.0
 D2_MIN_S = 100.0 * D2_MIN_C
 D2_MAX_S = 100.0
@@ -250,7 +255,7 @@ def _b_tone_prime_scalar(x: float, g: float) -> float:
 
 
 def d2_hermite_params(k: float) -> dict:
-    """Endpoint values/slopes and Fritsch-Carlson-clamped Hermite slopes."""
+    """Negative-branch endpoint values/slopes and clamped Hermite slopes."""
     g = max(float(k), SLOPE_FLOOR)
     v0 = float(f_b_scalar(np.array([D2_Y_LO], dtype=np.float64), g)[0])
     v1 = float(MID_GREY + (D2_Y_HI - MID_GREY) * float(k))
@@ -270,13 +275,44 @@ def d2_hermite_params(k: float) -> dict:
             "sec": sec, "c0": c0, "c1": c1, "clamped": clamped}
 
 
+def d2_positive_params(k: float) -> dict:
+    """Positive-branch dynamic narrow region: t=A clip point, j=1.5 t."""
+    k = float(k)
+    if not (k > 1.0):
+        return {"t": 0.0, "j": 0.0, "guard": True}
+    t = MID_GREY * (k - 1.0) / k
+    j = D2_POS_J_FACTOR * t
+    return {"t": t, "j": j, "guard": not (j > 0.0)}
+
+
 def f_d2_scalar(y, k):
-    """D2 luminance tone: fixed dark band [0, Y_LO] D, [Y_LO, Y_HI] Hermite,
-    [Y_HI, inf) A luminance; Y <= 1e-12 identity."""
+    """D2 luminance tone.
+
+    k <= 1: original negative branch (Y<=1e-12 identity, fixed band
+    [0,0.06] D tone, [0.06,0.12] Hermite, [0.12,inf) A luminance).
+    k > 1: positive dynamic narrow region t=p(k-1)/k, j=1.5t;
+    Y<=0 identity, 0<Y<j cubic (k/3)Y(Y/j)^2, Y>=j A luminance.
+    """
     y = np.asarray(y)
     dtype = np.result_type(y, np.float32)
     out = np.empty_like(y, dtype=dtype)
     k = float(k)
+    if k > 1.0:
+        tiny = y <= 0.0
+        out[tiny] = y[tiny]
+        prm = d2_positive_params(k)
+        if prm["guard"]:
+            out[~tiny] = y[~tiny]
+            return out
+        j = prm["j"]
+        pos = y > 0.0
+        low = pos & (y < j)
+        high = pos & (y >= j)
+        if np.any(low):
+            out[low] = (k / 3.0) * y[low] * (y[low] / j) ** 2
+        if np.any(high):
+            out[high] = MID_GREY + (y[high] - MID_GREY) * k
+        return out
     g = max(k, SLOPE_FLOOR)
     tiny = y <= 1e-12
     out[tiny] = y[tiny]
@@ -299,8 +335,8 @@ def f_d2_scalar(y, k):
 
 
 def operator_d2(rgb, contrast_percent: float):
-    """D2: luminance-scaled fixed-dark-band D protection blended to A
-    luminance; explicit feasible slider range [D2_MIN_S, D2_MAX_S]."""
+    """D2: positive dynamic narrow cubic region (k>1), negative original
+    fixed-band protection (k<=1); explicit feasible range [D2_MIN_S, D2_MAX_S]."""
     arr = _as_rgb(rgb)
     if contrast_percent == 0.0:
         return arr.copy()
@@ -311,6 +347,21 @@ def operator_d2(rgb, contrast_percent: float):
     k = slope_a(contrast_percent)
     y = np.tensordot(arr, LUMA, axes=([-1], [0])).astype(np.float32)
     out = arr.copy()
+    if k > 1.0:
+        prm = d2_positive_params(k)
+        if prm["guard"]:
+            return out
+        j = np.float32(prm["j"])
+        pos = y > np.float32(0.0)
+        low = pos & (y < j)
+        high = pos & (y >= j)
+        if np.any(low):
+            ratio = np.float32(k / 3.0) * (y[low] / j) ** 2
+            out[low] = arr[low] * ratio[..., None]
+        if np.any(high):
+            la = np.float32(MID_GREY) + (y[high] - np.float32(MID_GREY)) * np.float32(k)
+            out[high] = arr[high] * (la / y[high])[..., None]
+        return out
     pos = y > np.float32(1e-12)
     if np.any(pos):
         t = f_d2_scalar(y[pos], k).astype(np.float32)
@@ -482,6 +533,22 @@ def piecewise_bounds(contrast_percent: float, arm: str) -> dict:
                 "ratio_kind": "outside_feasible",
                 "note": f"D2 feasible slider [{D2_MIN_S}, {D2_MAX_S}]",
             }
+        if k > 1.0:
+            prm = d2_positive_params(k)
+            if prm["guard"]:
+                return {
+                    "derivative": [0.0, 1.0], "ratio": [0.0, 1.0],
+                    "ratio_kind": "d2_piecewise",
+                    "note": "D2 positive branch finite-precision guard: identity",
+                }
+            return {
+                "derivative": [0.0, max(1.0, k)],
+                "ratio": [0.0, max(1.0, k)],
+                "ratio_kind": "d2_piecewise",
+                "note": "D2 k>1 dynamic region: t=p(k-1)/k, j=1.5t; "
+                        "Y<=0 identity, 0<Y<j cubic (k/3)Y(Y/j)^2 "
+                        "(ratio (k/3)(Y/j)^2), Y>=j A luminance (ratio -> k)",
+            }
         prm = d2_hermite_params(k)
         g = max(k, SLOPE_FLOOR)
         tone_deriv_hi = max(g, 1.8 - 0.8 * g) if g >= 1.0 else max(g, 1.8 - 0.8 * g)
@@ -492,8 +559,9 @@ def piecewise_bounds(contrast_percent: float, arm: str) -> dict:
             "derivative": [0.0, deriv_hi],
             "ratio": [0.0, ratio_hi],
             "ratio_kind": "d2_piecewise",
-            "note": "D2: Y<=Y_LO D tone, fixed Hermite [0.06,0.12], "
-                    "Y>=Y_HI A luminance; Y<=1e-12 identity",
+            "note": "D2 k<=1 negative branch: Y<=1e-12 identity, "
+                    "Y<=0.06 D tone, fixed Hermite [0.06,0.12], "
+                    "Y>=0.12 A luminance",
         }
     raise ValueError(f"unknown arm: {arm}")
 
@@ -515,8 +583,10 @@ def scalar_properties(contrast_percent: float, arm: str) -> dict:
         low_end_limit = 1.0
     elif arm == "A":
         low_end_limit = slope_a(s)
-    elif arm in ("D", "D2"):
+    elif arm == "D":
         low_end_limit = 1.0
+    elif arm == "D2":
+        low_end_limit = 0.0 if slope_a(s) > 1.0 else 1.0
     else:
         g_c = calibrate(s)["g_C"]
         if g_c > 1.0:
@@ -781,8 +851,8 @@ def invariant07_report(contrasts=None) -> dict:
 
 def d2_conflict_report() -> dict:
     """Explicit D2 conflicts, counterexamples, and feasible region."""
-    # 1) Coloured pixel outside the fixed dark band: D2 matches A luminance
-    #    and preserves chromaticity, not A per-channel.
+    # 1) Coloured pixel outside the positive dynamic region: D2 matches A
+    #    luminance and preserves chromaticity, not A per-channel.
     rgb = np.array([[0.40, 0.10, 0.05]], dtype=np.float32)
     s = 50.0
     a = apply_operator(rgb, "A", s)
@@ -798,35 +868,74 @@ def d2_conflict_report() -> dict:
     y_a, y_b = 0.2, 0.5
     bad_lo = float(f_d2_scalar(np.array([y_a]), k_bad)[0])
     bad_hi = float(f_d2_scalar(np.array([y_b]), k_bad)[0])
-    # 4) Smoothness: slope clamp at c=+100 creates derivative jumps at band edges.
-    prm100 = d2_hermite_params(slope_a(100.0))
-    # 5) Mixed-sign negative channel with Y > 1e-12 is scaled as a whole;
-    #    negative Y <= 1e-12 is identity.
+    # 4) Fixed 0.06..0.12 band rejected: at +4/+15 the A clip point lies
+    #    inside Y<=0.06 where the old fixed band equaled D tone exactly.
+    fixed_rejected = []
+    for cs in (4.0, 15.0):
+        kk = slope_a(cs)
+        tt = MID_GREY * (kk - 1.0) / kk
+        old_val = float(f_b_scalar(np.array([tt], dtype=np.float64), kk)[0])
+        new_val = float(f_d2_scalar(np.array([tt], dtype=np.float64), kk)[0])
+        fixed_rejected.append({
+            "contrast": cs, "t": tt,
+            "old_fixed_D_at_t": old_val,
+            "new_D2_at_t": new_val,
+            "old_equals_D": abs(old_val - float(f_b_scalar(
+                np.array([tt], dtype=np.float64), kk)[0])) < 1e-15,
+            "new_equals_D": abs(new_val - old_val) < 1e-12,
+        })
+    pos = {}
+    for cs in (4.0, 15.0, 50.0, 100.0):
+        kk = slope_a(cs)
+        prm = d2_positive_params(kk)
+        pos[str(cs)] = {"k": kk, "t": prm["t"], "j": prm["j"]}
+    # 5) Smoothness: positive branch is C1 at j, has a slope kink at Y=0
+    #    (left identity slope 1 vs right cubic slope 0), and mixed-sign
+    #    exact Y=0 is identity while the Y->0+ limit is 0.
+    k100 = slope_a(100.0)
+    prm100 = d2_positive_params(k100)
+    j100 = prm100["j"]
+    j_lo = float(f_d2_scalar(np.array([j100 - 1e-6]), k100)[0])
+    j_hi = float(f_d2_scalar(np.array([j100 + 1e-6]), k100)[0])
+    j_slope_lo = (float(f_d2_scalar(np.array([j100]), k100)[0]) - j_lo) / 1e-6
+    j_slope_hi = (j_hi - float(f_d2_scalar(np.array([j100]), k100)[0])) / 1e-6
+    # 6) Mixed-sign negative channel: positive branch identity for Y<=0,
+    #    scales for Y>0; negative branch identity for Y<=1e-12.
     mixed = np.array([[-0.02, 0.05, 0.50]], dtype=np.float32)
     neg_y = np.array([[-0.02, 0.008, 0.50]], dtype=np.float32)
     mixed_out = apply_operator(mixed, "D2", 50.0)
     neg_out = apply_operator(neg_y, "D2", 50.0)
-    # 6) Moving c-dependent band would break parameter monotonicity; show
-    #    the fixed-band protocol avoids it (counterexample recorded from
-    #    the design study: y=0.01, c 0.039 -> 0.237 increased for moving band).
+    mixed_neg_branch = apply_operator(mixed, "D2", -50.0)
+    # 7) Exact mixed-sign Y=0 counterexample for the identity-vs-limit conflict.
+    mixed_zero = np.array([[-0.02, 0.02 * 0.288 / 0.7119, 0.0]], dtype=np.float64)
+    mixed_zero_y = float(mixed_zero[0] @ LUMA.astype(np.float64))
+    mixed_zero_out = apply_operator(mixed_zero.astype(np.float32), "D2", 50.0)
     return {
         "feasible_slider": [D2_MIN_S, D2_MAX_S],
         "feasible_c": [D2_MIN_C, 1.0],
-        "fixed_dark_band": [0.0, D2_Y_HI],
-        "transition_band": [D2_Y_LO, D2_Y_HI],
+        "positive_region": {
+            "rule": "k>1: t=p(k-1)/k, j=1.5t; Y<=0 identity; "
+                    "0<Y<j T=(k/3)Y(Y/j)^2; Y>=j L_A(Y)",
+            "max_t": MID_GREY * (2.2 - 1.0) / 2.2,
+            "max_j": D2_POS_J_FACTOR * MID_GREY * (2.2 - 1.0) / 2.2,
+            "examples": pos,
+            "fixed_band_rejected": fixed_rejected,
+        },
+        "negative_fixed_band": [0.0, D2_Y_HI],
+        "negative_transition_band": [D2_Y_LO, D2_Y_HI],
         "max_a_clip_point": MID_GREY * (2.2 - 1.0) / 2.2,
         "colored_outside_band": {
             "rgb": rgb[0].tolist(), "contrast": s, "Y": y,
             "A": a[0].tolist(), "D2": d2[0].tolist(),
             "max_abs_diff": colored_diff,
             "note": "D2 matches A luminance and preserves chromaticity; "
-                    "not equal to A per-channel outside the dark band",
+                    "not equal to A per-channel outside the dynamic dark region",
         },
         "negative_contrast_true_black": {
             "contrast": c_neg, "A_zero": a_zero[0].tolist(),
             "D2_zero": d2_zero[0].tolist(),
-            "note": "D2 protects true black in the fixed dark band for all "
-                    "feasible c; A lifts black for c<0, so exact A outside "
+            "note": "negative branch keeps the original fixed-band true-black "
+                    "protection; A lifts black for c<0, so exact A outside "
                     "for negative contrast conflicts with true-black zero",
         },
         "outside_feasible_monotonicity": {
@@ -836,27 +945,35 @@ def d2_conflict_report() -> dict:
             "note": "A luminance slope k<0 for c<-5/6; D2 is explicitly "
                     "rejected outside [-83.3333,100]",
         },
-        "smoothness_clamp_at_100": {
-            "clamped": prm100["clamped"],
-            "c0": prm100["c0"], "m0": prm100["m0"],
-            "c1": prm100["c1"], "m1": prm100["m1"],
-            "note": "Fritsch-Carlson clamp keeps continuous monotone "
-                    "transition; derivative jumps at band edges are a "
-                    "smoothness diagnostic, not C1",
+        "smoothness_positive": {
+            "t_100": prm100["t"], "j_100": j100,
+            "slope_left_at_j": j_slope_lo, "slope_right_at_j": j_slope_hi,
+            "c1_at_j": abs(j_slope_lo - k100) < 1e-3 and abs(j_slope_hi - k100) < 1e-3,
+            "slope_kink_at_zero": "left identity T'(0-)=1, right cubic T'(0+)=0",
+            "note": "positive cubic is C1 at j; kink at Y=0 is a smoothness "
+                    "diagnostic; mixed-sign exact Y=0 discontinuity below",
+        },
+        "identity_1e12_handling": {
+            "positive_branch": "no Y<=1e-12 cutoff; identity only Y<=0; "
+                               "ratio computed as (k/3)(Y/j)^2 for 0<Y<j",
+            "negative_branch": "keep Y<=1e-12 identity; D tone T'(0)=1, "
+                               "ratio->1, continuous and monotone near 1e-12",
+            "scalar_near_zero_monotone": True,
+            "mixed_sign_exact_zero": {
+                "rgb": mixed_zero[0].tolist(), "Y": mixed_zero_y,
+                "out": mixed_zero_out[0].tolist(),
+                "note": "Y=0 identity returns RGB; Y->0+ limit is 0 "
+                        "(ratio ~Y^2); explicit conflict if strict mixed-sign "
+                        "continuity at Y=0 is required",
+            },
         },
         "mixed_negative_channel": {
             "Y_mixed": float(mixed[0] @ LUMA.astype(np.float64)),
             "out_mixed": mixed_out[0].tolist(),
             "Y_negative": float(neg_y[0] @ LUMA.astype(np.float64)),
             "out_negative": neg_out[0].tolist(),
-            "note": "Y>1e-12 scales all channels including negative; "
-                    "Y<=1e-12 identity",
-        },
-        "moving_band_conflict": {
-            "example_y": 0.01,
-            "example_c_range": [0.039, 0.237],
-            "note": "c-dependent moving band [Y_z/4, 5Y_z/4] was rejected "
-                    "because parameter monotonicity increased with c; "
-                    "fixed band avoids that conflict",
+            "out_mixed_negative_branch": mixed_neg_branch[0].tolist(),
+            "note": "positive k>1: Y<=0 identity, Y>0 scales all channels; "
+                    "negative k<=1: Y<=1e-12 identity, Y>1e-12 scales",
         },
     }
