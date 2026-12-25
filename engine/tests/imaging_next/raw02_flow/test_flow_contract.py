@@ -72,6 +72,44 @@ class FlowContractTest(unittest.TestCase):
         disk = workspace.save(KEY, content("next"), disk, token_of(restored))
         self.assertEqual(disk, content("next"))
 
+    def test_independent_old_b_is_rejected_across_aba_after_an_intervening_save(self):
+        disk = content("a")
+        workspace = WorkspaceModel()
+        a = workspace.load(KEY, disk)
+        disk = workspace.save(KEY, content("b"), disk, token_of(a))
+        b = workspace.load(KEY, disk)
+        disk = workspace.save(KEY, content("a"), disk, token_of(b))
+        fresh = workspace.load(KEY, disk)
+        disk = workspace.save(KEY, content("c"), disk, token_of(fresh))
+        with self.assertRaises(ConflictError):
+            workspace.save(KEY, content("stale-b"), disk, token_of(b))
+        self.assertEqual(disk, content("c"))
+        self.assertEqual(workspace.load(KEY, disk)["content"], content("c"))
+
+    def test_thumbnail_style_read_does_not_retire_the_current_writer(self):
+        disk = content("a")
+        workspace = WorkspaceModel()
+        owner = workspace.load(KEY, disk)
+        disk = workspace.save(KEY, content("b"), disk, token_of(owner))
+        background = workspace.load(KEY, disk)
+        self.assertGreater(background["token"]["reader"], owner["token"]["reader"])
+        disk = workspace.save(KEY, content("c"), disk, token_of(owner))
+        self.assertEqual(disk, content("c"))
+        with self.assertRaises(ConflictError):
+            workspace.save(KEY, content("stale"), disk, token_of(background))
+
+    def test_same_live_writer_token_can_recommit_old_content_limitation(self):
+        """Documented limitation: this data-safety case is not covered by the fix."""
+        disk = content("a")
+        workspace = WorkspaceModel()
+        a = workspace.load(KEY, disk)
+        disk = workspace.save(KEY, content("b"), disk, token_of(a))
+        b = workspace.load(KEY, disk)
+        disk = workspace.save(KEY, content("a"), disk, token_of(b))
+        # B is the last successful writer; its old-content token can overwrite A.
+        committed = workspace.save(KEY, content("old-b-edited"), disk, token_of(b))
+        self.assertEqual(committed, content("old-b-edited"))
+
     def test_reopen_requires_a_fresh_read_and_rejects_old_process_tokens(self):
         disk = content("a")
         first = WorkspaceModel()
