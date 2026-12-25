@@ -17,7 +17,7 @@ import raw03a_synth as synth
 def _write_pv1_counterexample(directory):
     w, h = 8, 6
     raw = np.full((h, w), 1000, dtype=np.uint16)
-    raw[0, 2] = 65535      # saturated CFA sample, recovered_used flag below
+    raw[0, 2] = 65535      # saturated CFA sample
     raw[0, 3] = 0          # active zero
     meta = synth.default_meta(raw, headroom=False, black=[0] * 4, white=[65535] * 4)
     demosaic = np.full((h, w, 3), 0.5, dtype=np.float32)
@@ -26,7 +26,6 @@ def _write_pv1_counterexample(directory):
     flags = np.zeros((h, w), dtype=np.uint32)
     flags[0, 0] |= np.uint32((1 << 8) | (1 << 14))          # matrix negative, clamped low
     flags[0, 1] |= np.uint32((1 << 3) | (1 << 4) | (1 << 5) | (1 << 7))
-    flags[0, 2] |= np.uint32(1 << 16)                        # recovered used
     print_rgb = model.prophoto_oetf(demosaic)
     grade_rgb = (np.round(np.clip(print_rgb, 0.0, 1.0) * 65535.0) / 65535.0).astype(np.float32)
     grade_flags = np.zeros((h, w), dtype=np.uint32)
@@ -143,7 +142,7 @@ class MetricsTest(unittest.TestCase):
             self.assertEqual(same["raw_saturated_pixels"], 1)
             self.assertEqual(same["raw_saturated_to_clip"], 0)
             self.assertEqual(same["raw_below_black_pixels"], 0)
-            self.assertEqual(same["recovered_used_pixels"], 1)
+            self.assertEqual(same["recovered_used_pixels"], 0)
             self.assertEqual(same["camera_above_one_to_clip"], 1)
             self.assertEqual(same["matrix_negative_to_black"], 0)
             self.assertEqual(same["grade_pre_negative_to_black"], 1)
@@ -325,9 +324,61 @@ class MetricsTest(unittest.TestCase):
             self.assertTrue(hl["applied"])
             self.assertEqual(hl["clipped_samples"], 2)
             self.assertEqual(hl["recovered_changed_samples"], 1)
+            self.assertEqual(hl["recovered_changed_up"], 1)
+            self.assertEqual(hl["recovered_changed_down"], 0)
+            self.assertEqual(hl["recovered_to_one_from_below"], 0)
             self.assertEqual(hl["recovered_above_one"], 1)
             self.assertEqual(hl["recovered_still_base"], 1)
             self.assertTrue(summary["path"]["path_ok"], summary["path"]["path_errors"])
+
+    def test_rcd_highlight_cpu_flags_and_direction(self):
+        with tempfile.TemporaryDirectory(prefix="raw03a-") as tmp:
+            tmp = Path(tmp)
+            w, h = 8, 6
+            raw = np.full((h, w), 1000, dtype=np.uint16)
+            for y, x in ((0, 1), (0, 2), (0, 3), (0, 4), (1, 1), (1, 2)):
+                raw[y, x] = 65535
+            meta = synth.default_meta(raw, headroom=True, wb=(2.0, 1.0, 1.0, 1.0))
+            highlight = raw.astype(np.float32) / 65535.0
+            highlight[0, 1] = 0.8      # base 0.5: changed up
+            highlight[0, 2] = 0.2      # base 1.0: changed down
+            highlight[0, 3] = 0.5      # base 0.5: still base
+            highlight[0, 4] = 1.0      # base 1.0: at one, not from below
+            highlight[1, 1] = 1.0      # base 0.5: at one from below
+            highlight[1, 2] = 1.2      # base 0.5: above one
+            demosaic = np.full((h, w, 3), 0.3, dtype=np.float32)
+            packed = model.pack_codes(demosaic, 0, 16)
+            synth.write_stage_dir(tmp, raw=raw, meta=meta, headroom=True, rcd=True,
+                                  highlight=highlight, demosaic=demosaic,
+                                  grade_rgb=demosaic, matrix_rgb=demosaic,
+                                  cam16_rgb=demosaic, pack_mode=0, packed=packed)
+            summary, _ = metrics.analyze_dir(tmp, run="hl_cpu")
+            hl = summary["highlight"]
+            self.assertEqual(hl["clipped_samples"], 6)
+            self.assertEqual(hl["recovered_changed_up"], 3)
+            self.assertEqual(hl["recovered_changed_down"], 1)
+            self.assertEqual(hl["recovered_still_base"], 2)
+            self.assertEqual(hl["recovered_at_one"], 2)
+            self.assertEqual(hl["recovered_to_one_from_below"], 1)
+            self.assertEqual(hl["recovered_above_one"], 1)
+            self.assertEqual(hl["recovered_below_zero"], 0)
+            self.assertEqual(summary["demosaic"]["recovered_used_pixels"], 3)
+            self.assertEqual(summary["same_coordinate"]["recovered_used_pixels"], 3)
+            self.assertEqual(summary["demosaic"]["raw_at_white_pixels"], 6)
+            self.assertEqual(summary["demosaic"]["gpu_flag_bits_unavailable"],
+                             ["recovered_used", "raw_at_white"])
+            self.assertEqual(summary["demosaic"]["recovered_used_source"],
+                             "cpu_raw_bayer_and_highlight")
+            self.assertNotIn("raw_at_white_flag_mismatch", summary["checks"]["warnings"])
+            self.assertNotIn("gpu_raw_highlight_flag_bits_ignored", summary["checks"]["warnings"])
+            # Stale GPU bits must be ignored with an explicit warning.
+            flags = np.zeros((h, w), dtype=np.uint32)
+            flags[0, 0] = np.uint32((1 << 16) | (1 << 17))
+            np.asarray(flags, dtype=np.uint32).tofile(tmp / "demosaic_flags.u32")
+            summary2, _ = metrics.analyze_dir(tmp, run="hl_cpu_stale")
+            self.assertIn("gpu_raw_highlight_flag_bits_ignored", summary2["checks"]["warnings"])
+            self.assertEqual(summary2["same_coordinate"]["recovered_used_pixels"], 3)
+            self.assertEqual(summary2["demosaic"]["raw_at_white_pixels"], 6)
 
     def test_path_and_model_failures_are_reported(self):
         with tempfile.TemporaryDirectory(prefix="raw03a-") as tmp:
@@ -379,6 +430,22 @@ class MetricsTest(unittest.TestCase):
             digest_key["equivalence"]["packed_sha256"] = True
             with self.assertRaises(ValueError):
                 metrics.validate_summary(digest_key)
+            signed = json.loads(json.dumps(summary))
+            signed["path"]["adjustments"] = {
+                "enabled": True, "exposure": -2, "contrast": -10, "brightness": -5,
+                "highlights": -56, "shadows": -4, "blackPoint": -3, "whitePoint": -2,
+                "saturation": -8, "temperature": -12, "tint": -6,
+            }
+            signed["grade"]["adjustments"] = dict(signed["path"]["adjustments"])
+            metrics.validate_summary(signed)
+            bad_adjustment = json.loads(json.dumps(signed))
+            bad_adjustment["path"]["adjustments"]["unknown"] = -1
+            with self.assertRaises(ValueError):
+                metrics.validate_summary(bad_adjustment)
+            bad_grade = json.loads(json.dumps(signed))
+            bad_grade["grade"]["adjustments"]["unknown"] = -1
+            with self.assertRaises(ValueError):
+                metrics.validate_summary(bad_grade)
 
     def test_conditionally_absent_files_and_old_names(self):
         with tempfile.TemporaryDirectory(prefix="raw03a-") as tmp:

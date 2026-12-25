@@ -48,7 +48,7 @@ class AnalyzeCliTest(unittest.TestCase):
             out = tmp / "summary.json"
             subprocess.run([sys.executable, "-B", str(HERE / "raw03a_analyze.py"),
                             "--manifest", str(manifest_path), "--out", str(out)],
-                           check=True)
+                           check=True, timeout=60)
             result = json.loads(out.read_text(encoding="utf-8"))
             self.assertEqual(set(result["runs"]), {"pv1_left", "pv1_right"})
             self.assertIn("pv1_left__vs__pv1_right", result["comparisons"])
@@ -74,7 +74,8 @@ class AnalyzeCliTest(unittest.TestCase):
             proc = subprocess.run(
                 [sys.executable, "-B", str(HERE / "raw03a_analyze.py"),
                  "--run", f"a={tmp / 'a'}", "--actual-bytes", f"a={actual}"],
-                check=True, capture_output=True, text=True)
+                check=True, capture_output=True, text=True, encoding="utf-8",
+                errors="replace", timeout=60)
             result = json.loads(proc.stdout)
             self.assertTrue(result["runs"]["a"]["equivalence"]["actual_output"]["match"])
             bad = tmp / "bad.u16"
@@ -82,14 +83,15 @@ class AnalyzeCliTest(unittest.TestCase):
             proc = subprocess.run(
                 [sys.executable, "-B", str(HERE / "raw03a_analyze.py"),
                  "--run", f"a={tmp / 'a'}", "--actual-bytes", f"a={bad}"],
-                check=True, capture_output=True, text=True)
+                check=True, capture_output=True, text=True, encoding="utf-8",
+                errors="replace", timeout=60)
             result = json.loads(proc.stdout)
             self.assertFalse(result["runs"]["a"]["equivalence"]["actual_output"]["match"])
 
     def test_rejects_bad_labels(self):
         proc = subprocess.run(
             [sys.executable, "-B", str(HERE / "raw03a_analyze.py"), "--run", "bad label=x"],
-            capture_output=True, text=True)
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
         self.assertNotEqual(proc.returncode, 0)
 
 

@@ -39,6 +39,15 @@ FLAG_NAMES = (
     "recovered_used", "raw_at_white", "nonfinite",
 )
 
+# GPU RCD shader no longer fills these two bits: raw_at_white and
+# recovered_used are computed on the CPU from raw_bayer.u16 and highlight.f32.
+GPU_DISABLED_DEMOSAIC_FLAG_BITS = ("recovered_used", "raw_at_white")
+
+SIGNED_ADJUSTMENT_KEYS = frozenset({
+    "exposure", "contrast", "brightness", "highlights", "shadows",
+    "blackPoint", "whitePoint", "saturation", "temperature", "tint",
+})
+
 GRADE_FLAG_NAMES = (
     "pre_R_neg", "pre_G_neg", "pre_B_neg",
     "pre_R_gt1", "pre_G_gt1", "pre_B_gt1",
@@ -251,6 +260,7 @@ def analyze_dir(directory, *, run="run", verify_model=True, actual_sha256=None,
     # ---- highlight reconstruction ----------------------------------------
     hl_block = {"applied": False, "present": (directory / "highlight.json").is_file()}
     highlight_cfa = None
+    rec_used_sensor = None
     if hl_block["present"]:
         hl_meta = _json(directory / "highlight.json")
         hl_block.update({
@@ -276,17 +286,33 @@ def analyze_dir(directory, *, run="run", verify_model=True, actual_sha256=None,
                 scale_arr = np.asarray(scale, dtype=np.float32)[slot]
                 base = np.maximum(raw.astype(np.float32) - black_arr, np.float32(0.0)) * scale_arr
                 clipped = raw.astype(np.float32) >= white_arr
-                changed = clipped & (highlight_cfa > base + np.float32(1e-7))
+                eps = np.float32(1e-7)
+                hf = highlight_cfa.astype(np.float32, copy=False)
+                changed_up = clipped & (hf > base + eps)
+                changed_down = clipped & (hf < base - eps)
+                still_base = clipped & (np.abs(hf - base) <= eps)
+                at_one = clipped & (hf == np.float32(1.0))
+                to_one_from_below = at_one & (base < np.float32(1.0) - eps)
+                above_one = hf > np.float32(1.0) + eps
+                below_zero = hf < -eps
+                rec_used_sensor = changed_up
                 hl_block.update({
                     "clipped_samples": int(clipped.sum()),
-                    "recovered_changed_samples": int(changed.sum()),
-                    "recovered_still_base": int((clipped & (np.abs(highlight_cfa - base) <= 1e-7)).sum()),
-                    "recovered_at_one": int((clipped & (highlight_cfa == 1.0)).sum()),
-                    "recovered_above_one": int((highlight_cfa > 1.0 + 1e-7).sum()),
+                    "recovered_changed_samples": int(changed_up.sum()),
+                    "recovered_changed_up": int(changed_up.sum()),
+                    "recovered_changed_down": int(changed_down.sum()),
+                    "recovered_still_base": int(still_base.sum()),
+                    "recovered_at_one": int(at_one.sum()),
+                    "recovered_to_one_from_below": int(to_one_from_below.sum()),
+                    "recovered_above_one": int(above_one.sum()),
+                    "recovered_below_zero": int(below_zero.sum()),
                     "recovered_min": float(highlight_cfa.min()),
                     "recovered_max": float(highlight_cfa.max()),
-                    "recovered_changed_ratio_of_clipped": _ratio(int(changed.sum()), int(clipped.sum())),
+                    "recovered_changed_ratio_of_clipped": _ratio(int(changed_up.sum()), int(clipped.sum())),
+                    "recovered_used_source": "cpu_raw_bayer_and_highlight",
                 })
+                del hf, clipped, changed_up, changed_down, still_base, at_one
+                del to_one_from_below, above_one, below_zero
 
     # ---- demosaic / matrix stage -----------------------------------------
     demosaic_meta = _json(directory / "demosaic.json")
@@ -304,6 +330,8 @@ def analyze_dir(directory, *, run="run", verify_model=True, actual_sha256=None,
     black_slot = np.asarray(black, dtype=np.float32)[own_slot]
     raw_at_white = own_raw.astype(np.float32) >= white_slot
     raw_below_black = own_raw.astype(np.float32) < black_slot
+    rec_used = (model.orient(rec_used_sensor, flip) if rec_used_sensor is not None
+                else np.zeros((out_h, out_w), dtype=bool))
     demosaic_block = {
         "kernel": demosaic_meta.get("kernel", "unknown"),
         "rcd": bool(demosaic_meta.get("rcd", False)),
@@ -321,12 +349,15 @@ def analyze_dir(directory, *, run="run", verify_model=True, actual_sha256=None,
             "matrix_clamped_high_pixels": flag_counts["mat_clamped_high"],
         },
         "post": demosaic_post,
+        "gpu_flag_bits_unavailable": list(GPU_DISABLED_DEMOSAIC_FLAG_BITS),
+        "raw_at_white_source": "cpu_raw_bayer",
+        "recovered_used_source": "cpu_raw_bayer_and_highlight",
         "raw_at_white_pixels": int(raw_at_white.sum()),
         "raw_below_black_pixels": int(raw_below_black.sum()),
-        "recovered_used_pixels": flag_counts["recovered_used"],
+        "recovered_used_pixels": int(rec_used.sum()),
     }
-    if demosaic_block["rcd"] and flag_counts["raw_at_white"] != int(raw_at_white.sum()):
-        warnings.append("raw_at_white_flag_mismatch")
+    if flag_counts["raw_at_white"] or flag_counts["recovered_used"]:
+        warnings.append("gpu_raw_highlight_flag_bits_ignored")
 
     # ---- print stage (PV1 no-film ProPhoto OETF) --------------------------
     print_rgb = None
@@ -520,7 +551,6 @@ def analyze_dir(directory, *, run="run", verify_model=True, actual_sha256=None,
     mat_gt1 = (flags & np.uint32(0b111 << 11)) != 0
     mat_cl_lo = (flags & np.uint32(1 << 14)) != 0
     mat_cl_hi = (flags & np.uint32(1 << 15)) != 0
-    rec_used = (flags & np.uint32(1 << 16)) != 0
     same = {
         "raw_saturated_pixels": int(raw_at_white.sum()),
         "raw_saturated_to_clip": int((raw_at_white & clip_mask).sum()),
@@ -531,6 +561,7 @@ def analyze_dir(directory, *, run="run", verify_model=True, actual_sha256=None,
         "recovered_used_pixels": int(rec_used.sum()),
         "recovered_used_to_clip": int((rec_used & clip_mask).sum()),
         "recovered_used_to_black": int((rec_used & black_mask).sum()),
+        "recovered_used_source": "cpu_raw_bayer_and_highlight",
         "camera_negative_pixels": int(cam_neg.sum()),
         "camera_negative_to_black": int((cam_neg & black_mask).sum()),
         "camera_above_one_pixels": int(cam_gt1.sum()),
@@ -894,7 +925,7 @@ def validate_summary(summary) -> None:
             raise ValueError(f"summary leaks local path or source name: {token}")
     if re.search(r"(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])", lowered):
         raise ValueError("summary contains a hash-like digest")
-    def walk(node, key=None):
+    def walk(node, key=None, path=()):
         if isinstance(node, dict):
             if len(node) > 512:
                 raise ValueError("summary object too large")
@@ -904,17 +935,21 @@ def validate_summary(summary) -> None:
                 lowered_key = child_key.lower()
                 if "sha256" in lowered_key or "digest" in lowered_key:
                     raise ValueError("summary contains a digest field")
-                walk(value, child_key)
+                walk(value, child_key, (*path, child_key))
         elif isinstance(node, list):
             if len(node) > MAX_LIST:
                 raise ValueError("summary list too long")
             for value in node:
-                walk(value, key)
+                walk(value, key, path)
         elif isinstance(node, float):
             if not math.isfinite(node):
                 raise ValueError("non-finite summary number")
         elif isinstance(node, int) and not isinstance(node, bool):
-            if node < 0 and not (isinstance(key, str) and key.endswith("_delta_right_minus_left")):
+            signed_adjustment = (
+                len(path) >= 2 and path[-2] == "adjustments"
+                and path[-1] in SIGNED_ADJUSTMENT_KEYS)
+            delta = isinstance(key, str) and key.endswith("_delta_right_minus_left")
+            if node < 0 and not (delta or signed_adjustment):
                 raise ValueError("negative summary count")
     walk(summary)
     if "pack" in summary and summary["pack"].get("pixels"):

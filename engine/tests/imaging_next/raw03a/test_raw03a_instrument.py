@@ -17,6 +17,23 @@ REPO = Path(__file__).resolve().parents[4]
 SOURCES = {rel: (REPO / rel).read_text(encoding="utf-8") for rel in instrument.SOURCES}
 
 
+def _make_directory_link(real: Path, link: Path) -> None:
+    """Create a directory symlink on Unix or a junction/symlink on Windows."""
+    if os.name != "nt":
+        os.symlink(real, link, target_is_directory=True)
+        return
+    try:
+        os.symlink(real, link, target_is_directory=True)
+        return
+    except OSError:
+        pass
+    made = subprocess.run(
+        ["cmd.exe", "/d", "/c", "mklink", "/J", str(link), str(real)],
+        capture_output=True, timeout=30)
+    if made.returncode != 0:
+        raise RuntimeError(f"mklink /J failed with exit {made.returncode}")
+
+
 class InstrumentTest(unittest.TestCase):
     def test_repository_sources_are_uninstrumented(self):
         for rel, text in SOURCES.items():
@@ -79,6 +96,10 @@ class InstrumentTest(unittest.TestCase):
         self.assertIn("binding = 7, std430) buffer Flags", rcd)
         self.assertIn("raw03a_flags.values[r03_pixel.y * meta.output_width", rcd)
         self.assertEqual(rcd.count("raw03a_flags"), 2)
+        self.assertNotIn("bayer.values[r03_index", rcd)
+        self.assertNotIn("uint r03_slot = channel(p)", rcd)
+        self.assertNotIn("r03_f |= 1u << 16", rcd)
+        self.assertNotIn("r03_f |= 1u << 17", rcd)
         grade = out["engine/src/shaders/vulkan/spk_view_grade_body.glsl"]
         self.assertIn("binding=5,std430) buffer Flags", grade)
         self.assertIn("#ifndef SPK_DI_VIEW", grade)
@@ -129,6 +150,12 @@ class InstrumentTest(unittest.TestCase):
         self.assertEqual(metrics.GRADE_FLAGS_FILE, "grade_flags.u32")
         self.assertIn('"demosaic_flags"', gpu)
         self.assertIn('"grade_flags"', inst)
+        for guard in ("raw03a: empty highlight dimensions",
+                      "raw03a: highlight rows out of range",
+                      "raw03a: highlight read out of bounds",
+                      "raw03a: highlight rows overlap",
+                      "raw03a: highlight rows incomplete"):
+            self.assertIn(guard, gpu)
 
     def _copy_sources(self, root: Path):
         for rel in instrument.SOURCES:
@@ -173,20 +200,13 @@ class InstrumentTest(unittest.TestCase):
             # Reparse-point ancestor (junction, or directory symlink fallback).
             real = self._copy_sources(tmp / "real")
             junction = tmp / "junction"
-            made = subprocess.run(
-                ["cmd", "/c", "mklink", "/J", str(junction), str(real)],
-                capture_output=True, text=True)
-            if made.returncode != 0:
-                try:
-                    os.symlink(real, junction, target_is_directory=True)
-                except OSError as exc:
-                    self.skipTest(f"cannot create reparse point: {exc}")
+            _make_directory_link(real, junction)
             try:
                 with self.assertRaises(ValueError):
                     instrument.apply_to_tree(junction)
                 self.assertFalse((real / "engine/src/io/raw03a_tap.hpp").exists())
             finally:
-                if os.path.isjunction(junction):
+                if hasattr(os.path, "isjunction") and os.path.isjunction(junction):
                     os.rmdir(junction)
                 elif junction.is_symlink():
                     junction.unlink()
