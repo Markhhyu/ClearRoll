@@ -1,6 +1,6 @@
 {
   "product_eligible": false,
-  "verdict": "blocked",
+  "verdict": "NOT_SUBSTITUTABLE",
   "engineering_parity": "synthetic_host_only",
   "resource_feasibility": {
     "stock_full_film": "not_admitted",
@@ -46,7 +46,6 @@
     {
       "width": 512,
       "height": 384,
-      "mode": "no_film",
       "scope": "full_frame",
       "stock_compared": true,
       "pv1": {
@@ -65,12 +64,12 @@
         "idle": 3061,
         "peak": 3338,
         "end": 3065
-      }
+      },
+      "outlet": "no_film"
     },
     {
       "width": 3584,
       "height": 2560,
-      "mode": "no_film",
       "scope": "full_frame",
       "stock_compared": true,
       "pv1": {
@@ -89,12 +88,16 @@
         "idle": 3097,
         "peak": 3763,
         "end": 3180
+      },
+      "outlet": "no_film",
+      "vma_nonlocal_peak_bytes": {
+        "pv1": 383254528,
+        "pv2": 383254528
       }
     },
     {
       "width": 7040,
       "height": 4704,
-      "mode": "no_film",
       "scope": "full_frame",
       "stock_compared": false,
       "pv1": {
@@ -113,12 +116,12 @@
         "idle": 3157,
         "peak": 3828,
         "end": 3241
-      }
+      },
+      "outlet": "no_film"
     },
     {
       "width": 512,
       "height": 384,
-      "mode": "50D+2383",
       "scope": "full_frame",
       "stock_compared": true,
       "pv1": {
@@ -137,7 +140,19 @@
         "idle": 3356,
         "peak": 3511,
         "end": 3290
-      }
+      },
+      "outlet": "50D+2383"
     }
+  ],
+  "baselines": {
+    "research": "ef9a98e",
+    "main": "824f5f5"
+  },
+  "per_process_drain_verified": false,
+  "missing_synthetic_stages": [
+    "3584x2560_50D+2383",
+    "7040x4704_50D+2383",
+    "default",
+    "recovery"
   ]
 }

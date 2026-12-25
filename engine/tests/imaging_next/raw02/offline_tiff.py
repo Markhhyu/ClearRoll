@@ -38,6 +38,34 @@ class OfflineTiff(unittest.TestCase):
             with self.assertRaises(ValueError):
                 tiff_pair(tiff(self.a), bad, (24, 16), b"icc")
 
+    def test_tiff_boundaries(self):
+        tiny = self.a[:1, :1]
+        for size, profile in (
+            ((True, True), b"icc"),
+            ((1, 1), bytearray(b"icc")),
+            ((1, 1), b""),
+        ):
+            with self.assertRaises(ValueError):
+                tiff_pair(tiff(tiny), tiff(tiny), size, profile)
+        pyramid = io.BytesIO()
+        with tifffile.TiffWriter(pyramid) as writer:
+            writer.write(
+                self.a,
+                subifds=1,
+                iccprofile=b"icc",
+                extratags=[(274, "H", 1, 1, False)],
+            )
+            writer.write(self.a[::2, ::2], subfiletype=1)
+        pyramid.seek(0)
+        for stream in (
+            pyramid,
+            io.BytesIO(b"bad"),
+            io.BytesIO(b"II*\x00\x00\x00\x00\x00"),
+            "filename",
+        ):
+            with self.assertRaises(ValueError):
+                tiff_pair(stream, tiff(self.b), (24, 16), b"icc")
+
 
 if __name__ == "__main__":
     unittest.main()

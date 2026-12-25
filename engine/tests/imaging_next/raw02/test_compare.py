@@ -73,6 +73,38 @@ class Comparison(unittest.TestCase):
         np.testing.assert_array_equal(pair[:, :8], self.a[4:12, 3:11])
         np.testing.assert_array_equal(pair[:, 8:], self.b[4:12, 3:11])
 
+    def test_plain_arrays_and_integer_size(self):
+        class SubArray(np.ndarray):
+            pass
+
+        for v in (self.a.view(SubArray), np.ma.array(self.a, mask=True)):
+            with self.assertRaises(ValueError):
+                surfaces(v, self.a.astype("u1"), self.a, (24, 16))
+            with self.assertRaises(ValueError):
+                panel(v, self.a, (0, 0, 4))
+            with self.assertRaises(ValueError):
+                regions(v, 8)
+        a = self.a[:1, :1]
+        for size in ((True, True), (1.0, 1.0), [1], None):
+            with self.assertRaises(ValueError):
+                surfaces(a, a.astype("u1"), a, size)
+
+    def test_panel8(self):
+        a, b = self.a.astype("u1"), self.b.astype("u1")
+        data = panel(a, b, (2, 3, 5))
+        self.assertEqual(data[24], 8)
+        n = struct.unpack_from(">I", data, 33)[0]
+        scan = zlib.decompress(data[41 : 41 + n])
+        self.assertEqual(
+            scan,
+            b"".join(
+                b"\0" + x.tobytes() + y.tobytes()
+                for x, y in zip(a[3:8, 2:7], b[3:8, 2:7])
+            ),
+        )
+        with self.assertRaises(ValueError):
+            panel(a, self.b, (0, 0, 5))
+
 
 if __name__ == "__main__":
     unittest.main()

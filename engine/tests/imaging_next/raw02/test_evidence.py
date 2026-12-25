@@ -1,6 +1,9 @@
+import json
 import unittest
+from copy import deepcopy
+from pathlib import Path
 
-from evidence import check_capture
+from evidence import check_capture, check_summary
 
 
 class Declarations(unittest.TestCase):
@@ -86,9 +89,8 @@ class Declarations(unittest.TestCase):
         self.assertEqual(check_capture(self.row, **dict(self.expected, pv=1)), [])
 
     def test_recipe(self):
-        self.expected.update(mode="film")
+        self.expected.update(outlet="film")
         self.row.update(
-            mode="film",
             stock="kodak_vision3_50d",
             paper="kodak_2383",
             seed=211,
@@ -130,3 +132,93 @@ class Declarations(unittest.TestCase):
             )
         self.row.update(target=[0.2, 0.4, 0.8], luminance=[0.2, 0.4, 0.8])
         self.assertIn("recovery", check_capture(self.row, **self.expected))
+
+    def test_default_boundaries(self):
+        self.expected.update(mode="default", outlet="default")
+        self.row.pop("white_gray_matched")
+        self.row.update(mode="default", no_film=False)
+        self.assertIn("default", check_capture(self.row, **self.expected))
+        self.row.update(
+            stock="kodak_portra_400",
+            paper="kodak_portra_endura",
+            seed=211,
+            grain=True,
+            halation=True,
+            glare=True,
+            auto_exposure=True,
+        )
+        self.assertEqual(check_capture(self.row, **self.expected), [])
+        for k, v in {
+            "product_eligible": True,
+            "superiority_claimed": True,
+            "other": False,
+            "no_film": 0,
+            "auto_exposure": False,
+            "grain": "on",
+            "seed": 211.0,
+        }.items():
+            self.assertTrue(check_capture(dict(self.row, **{k: v}), **self.expected))
+
+    def test_recovery_on_film(self):
+        self.expected.update(
+            size=(32, 24),
+            mode="recovery",
+            outlet="film",
+            raw_mode="headroom",
+            target=(0.1, 0.5, 0.9),
+            tolerance=0.02,
+        )
+        self.row.update(
+            origin=(0, 0),
+            mode="recovery",
+            raw_mode="headroom",
+            headroom=True,
+            target=[0.1, 0.5, 0.9],
+            luminance=[0.11, 0.5, 0.9],
+            no_film=False,
+            stock="kodak_vision3_50d",
+            paper="kodak_2383",
+            seed=211,
+            grain=False,
+            halation=False,
+            glare=False,
+            auto_exposure=False,
+        )
+        self.assertEqual(check_capture(self.row, **self.expected), [])
+        for k, v in (
+            ("target", [True, 0.5, 0.9]),
+            ("paper", "kodak_2393"),
+            ("no_film", True),
+            ("headroom", False),
+        ):
+            self.assertTrue(check_capture(dict(self.row, **{k: v}), **self.expected))
+
+    def test_stopped_summary(self):
+        file = Path(__file__).resolve().parents[4] / "docs/imaging-next/RAW02.json"
+        report = json.loads(file.read_text(encoding="utf8"))
+        self.assertEqual(check_summary(report), [])
+        for path, bad in [
+            (["product_eligible"], True),
+            (["verdict"], "SUBSTITUTABLE_CANDIDATE_FOR_REVIEW"),
+            (["external_benchmark", "DxO PhotoLab"], "pass"),
+            (["prohibited_claims"], []),
+            (["per_process_drain_verified"], True),
+            (["missing_synthetic_stages"], []),
+            (["resource_feasibility", "real_photo_runs"], 1),
+            (["resource_feasibility", "stops", 0, "tail"], 3270),
+            (["resource_feasibility", "stops", 2, "cpu_pct"], 39),
+            (["synthetic_host", 0, "vram_mib", "end"], 3200),
+            (["synthetic_host", 1, "vma_nonlocal_peak_bytes", "pv2"], False),
+            (["synthetic_host", 2, "pv2", "l1"], 1),
+            (["synthetic_host", 2, "pv1", "over"], 0),
+            (["synthetic_host", 3, "scope"], "window"),
+            (["synthetic_host"], report["synthetic_host"][:3]),
+            (["unknown"], "extra"),
+        ]:
+            copy = deepcopy(report)
+            row = copy
+            for key in path[:-1]:
+                row = row[key]
+            row[path[-1]] = bad
+            with self.subTest(path=path):
+                self.assertTrue(check_summary(copy))
