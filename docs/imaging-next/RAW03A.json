@@ -478,7 +478,7 @@
   },
   "real_run": {
     "owner": "coordinator_C",
-    "status": "probe2_rerun_core5_released_summary32_pending",
+    "status": "probe2_rerun_core5_and_remaining9_released",
     "baseline": "71e3088",
     "hosts_built_from_commit": {
       "probe2": "1e3771f (tool 6b048bd)",
@@ -524,6 +524,7 @@
     },
     "sources_read": [
       "summary31.json",
+      "summary32.json",
       "cohort21.json",
       "paths21.json",
       "reverse21.json",
@@ -532,7 +533,7 @@
     ],
     "real_capture_directory_accessed_by_worker": false,
     "headroom_tiff": {
-      "source": "uninstrumented TIFF counts reported by C; paths21 1head/2head/2tunehead and resources21 a24 controls agree",
+      "source": "uninstrumented TIFF counts reported by C; paths21 1head/2head/2tunehead, summary32 headroom runs and resources21 a24 controls agree",
       "pv1_same_parameter": {
         "clip": 82476,
         "black": 11
@@ -568,9 +569,8 @@
       "intersection_caution": "raw_saturated_to_clip 1,119,572, camera_negative_to_black 11, prepack_negative_to_black 213,498 and other same-coordinate values are descriptive intersections only, not causal proof."
     },
     "pending": [
-      "summary32 (remaining 9 groups: controlled 6 arms and headroom 3 arms) is still being computed in the gate and has not been released/read",
       "preview probes ar01_pv1_preview/ar01_pv2_preview are not measured",
-      "full-frame synthetic f25/f23/f24 (15+12+9 arms) has resource/control coverage but per-stage summaries are not in summary31",
+      "full-frame synthetic f25/f23/f24 (15+12+9 arms) has resource/control coverage but per-stage summaries are not in summary31/summary32",
       "no product-side override control for the 6 controlled arms",
       "no bracketed ground truth; intersections are not causal"
     ],
@@ -587,7 +587,7 @@
       "ar01_pv1_preview": "no preview probe in released summaries; removed from required_cases",
       "ar01_pv2_preview": "no preview probe in released summaries; removed from required_cases"
     },
-    "controlled_arms_evidence_boundary": "Controlled 6 arms (1on, 2mal, 2malmatrix, 2maloff, 2matrix, 2off) have has_control false and no product-side override control; probe arithmetic equivalence relies on the 8 default-path arms with has_control true and repeat21 stage-byte identity.",
+    "controlled_arms_evidence_boundary": "Controlled 6 arms (1on, 2mal, 2malmatrix, 2maloff, 2matrix, 2off) have has_control false and no product-side override control; probe arithmetic equivalence relies on the 8 has_control true arms (5 compatible16 default-path + 3 headroom) and repeat21 stage-byte identity.",
     "required_controls": [
       "unmodified build versus probe build output byte equality",
       "probe packed bytes versus unmodified host output; boolean match only, no hash echoed",
@@ -2614,9 +2614,8 @@
     },
     "same_coordinate_caution": "same-coordinate intersections are descriptive co-occurrence, not causal proof; causal attribution is limited to controlled-arm and ablation differences under stated assumptions. raw_saturated_to_clip 1,119,572, camera_negative_to_black 11, prepack_negative_to_black 213,498, etc. are intersections only.",
     "missing": [
-      "summary32 (remaining 9 groups: controlled 6 arms and headroom 3 arms) is still being computed in the gate and has not been released/read",
       "preview probes ar01_pv1_preview/ar01_pv2_preview are not measured",
-      "full-frame synthetic f25/f23/f24 (15+12+9 arms) has resource/control coverage but per-stage summaries are not in summary31",
+      "full-frame synthetic f25/f23/f24 (15+12+9 arms) has resource/control coverage but per-stage summaries are not in summary31/summary32",
       "no product-side override control for the 6 controlled arms",
       "no bracketed ground truth; intersections are not causal"
     ],
@@ -2639,7 +2638,7 @@
       "gpu_measured_stages": "all stages in cohort21 except exposure/contrast/brightness/shadows/highlights for 2tune/2tuneflat",
       "replay_stages": "exposure, contrast, brightness, shadows, highlights in cohort21 for 2tune/2tuneflat and all ablate01 historical stages are C numpy float32 offline replay, not new GPU runs and not final TIFF counts"
     },
-    "control_check": "C reported probe2 at 1e3771f/tool 6b048bd fully rerun; repeat21 all 14 arms output/upstream/remaining flags identical and disabled bits zero; 8 control groups no diff; resources21 matched control/probe endpoint counts equal.",
+    "control_check": "C reported probe2 at 1e3771f/tool 6b048bd fully rerun; repeat21 all 14 arms output/upstream/remaining flags identical and disabled bits zero; 8 control groups no diff; resources21 matched control/probe endpoint counts equal; summary31 core 5 and summary32 remaining 9 checks ok with no warnings.",
     "reproduction_check": {
       "enabled_explicit": true,
       "probe2_host_commit": "1e3771f",
@@ -2647,7 +2646,10 @@
       "two_hosts_and_resources_verified_by_C": true,
       "repeat21_all_14_arms_identical_except_disabled_bits": true,
       "eight_control_groups_no_diff": true,
-      "summary31_core5_checks_ok_no_warnings": true
+      "summary31_core5_checks_ok_no_warnings": true,
+      "summary32_remaining9_checks_ok_no_warnings": true,
+      "summary32_pack_model_max_abs_code_diff": 1,
+      "summary32_matrix_only_lc_null": true
     },
     "analysis_status": {
       "summary31_core5": {
@@ -2662,18 +2664,368 @@
       "instrumented_vs_control": "value-equal",
       "probe_pack_vs_tiff": "value-equal",
       "repeat21": "14 arms stage image bytes identical except two deprecated bits zeroed",
-      "resources21": "98 arms in 8 groups; 26 matched control/probe pairs endpoint-equal; loaded export_peak all zero"
+      "resources21": "98 arms in 8 groups; 26 matched control/probe pairs endpoint-equal; loaded export_peak all zero",
+      "summary32_remaining9": {
+        "runs": 9,
+        "errors": 0,
+        "warnings": 0,
+        "checks_ok": true,
+        "path_ok": true,
+        "actual_output_match": true,
+        "pack_model_max_abs_code_diff": 1,
+        "matrix_only_lc_null": true
+      }
     },
     "f05_order_and_label_fix": "cohort21 2tune/2tuneflat stages are ordered exposure -> contrast -> brightness -> shadows -> highlights -> grade(GPU) -> matrix -> cam16; 2power is the PV2 brightness max(c,0) truncation variant while 1power is the PV1 sign-preserving variant.",
-    "first_loss_vs_first_above_one": "first_loss counts per-pixel pipeline clamp/quantize events and same-coordinate final endpoint intersections; above_one counts any channel strictly greater than 1 at a stage. In summary31, 1 has zero above_one in demosaic/print/grade, matrix first has 1,654,749 above_one, cam16 lc=false leaves 1,368,003 above_one, and final clip 1,368,181 (178 endpoint rounding). 2tune cam16 has zero above_one and zero clip but final black 213,655 from Layer2 linear contrast negative/nonpositive, not crossing above one. first_pipeline_clamp_stage is raw_below_black_clamp in all five runs and does not by itself explain final endpoints."
+    "first_loss_vs_first_above_one": "first_loss counts per-pixel pipeline clamp/quantize events and same-coordinate final endpoint intersections; above_one counts any channel strictly greater than 1 at a stage. In summary31, 1 has zero above_one in demosaic/print/grade, matrix first has 1,654,749 above_one, cam16 lc=false leaves 1,368,003 above_one, and final clip 1,368,181 (178 endpoint rounding). 2tune cam16 has zero above_one and zero clip but final black 213,655 from Layer2 linear contrast negative/nonpositive, not crossing above one. first_pipeline_clamp_stage is raw_below_black_clamp in all five runs and does not by itself explain final endpoints.",
+    "summary32_remaining9": {
+      "checks": {
+        "all_ok": true,
+        "errors_empty": true,
+        "warnings_empty": true,
+        "path_ok_all": true,
+        "actual_output_match_all": true,
+        "pack_model_close_all": true,
+        "pack_model_max_abs_code_diff": 1,
+        "pack_model_exact_all": false
+      },
+      "common_geometry": {
+        "w": 7028,
+        "h": 4688,
+        "raw_w": 7168,
+        "raw_h": 5120,
+        "legal_border_pixels": 3752896,
+        "active_pixels": 32947264,
+        "sensor_saturated_pixels": 1238207,
+        "below_black_pixels": 1345
+      },
+      "raw_mode": {
+        "compatible16": {
+          "runs": [
+            "1on",
+            "2mal",
+            "2malmatrix",
+            "2maloff",
+            "2matrix",
+            "2off"
+          ],
+          "exposure_restore": 1.0,
+          "wb_signal_gt1_pixels": 1511521
+        },
+        "headroom": {
+          "runs": [
+            "1head",
+            "2head",
+            "2tunehead"
+          ],
+          "exposure_restore": 2.27734375,
+          "wb_signal_gt1_pixels": 165983
+        }
+      },
+      "fields": [
+        "kernel",
+        "output_arm",
+        "demosaic_arm",
+        "gamut",
+        "lc",
+        "lc_status",
+        "prepack",
+        "clip",
+        "black",
+        "pack_mismatch",
+        "matrix_neg",
+        "matrix_gt1",
+        "cam16_present",
+        "cam16_neg",
+        "cam16_gt1",
+        "demosaic_post_neg",
+        "demosaic_post_all0",
+        "has_control"
+      ],
+      "runs": {
+        "1on": [
+          "malvar",
+          "lc_on",
+          "default",
+          true,
+          true,
+          "on",
+          "cam16",
+          0,
+          11,
+          124414,
+          319996,
+          1654749,
+          true,
+          679,
+          0,
+          0,
+          11,
+          false
+        ],
+        "2mal": [
+          "malvar",
+          "default",
+          "malvar",
+          true,
+          true,
+          "on",
+          "cam16",
+          0,
+          11,
+          124058,
+          319973,
+          1654744,
+          true,
+          679,
+          0,
+          0,
+          11,
+          false
+        ],
+        "2malmatrix": [
+          "malvar",
+          "matrix_only",
+          "malvar",
+          false,
+          null,
+          "not_applicable",
+          "matrix",
+          1654811,
+          11,
+          124006,
+          319973,
+          1654744,
+          false,
+          null,
+          null,
+          0,
+          11,
+          false
+        ],
+        "2maloff": [
+          "malvar",
+          "lc_off",
+          "malvar",
+          true,
+          false,
+          "off",
+          "cam16",
+          1368131,
+          11,
+          125162,
+          319973,
+          1654744,
+          true,
+          679,
+          1367990,
+          0,
+          11,
+          false
+        ],
+        "2matrix": [
+          "rcd",
+          "matrix_only",
+          "default",
+          false,
+          null,
+          "not_applicable",
+          "matrix",
+          1641779,
+          4,
+          128367,
+          128274,
+          1641422,
+          false,
+          null,
+          null,
+          17,
+          4,
+          false
+        ],
+        "2off": [
+          "rcd",
+          "lc_off",
+          "default",
+          true,
+          false,
+          "off",
+          "cam16",
+          1363311,
+          4,
+          125858,
+          128274,
+          1641422,
+          true,
+          86,
+          1362977,
+          17,
+          4,
+          false
+        ],
+        "1head": [
+          "malvar",
+          "default",
+          "default",
+          true,
+          false,
+          "off",
+          "cam16",
+          82476,
+          11,
+          131464,
+          320118,
+          1695996,
+          true,
+          688,
+          81832,
+          1860,
+          11,
+          true
+        ],
+        "2head": [
+          "rcd",
+          "default",
+          "default",
+          true,
+          true,
+          "on",
+          "cam16",
+          113,
+          77,
+          134243,
+          128270,
+          1696839,
+          true,
+          127,
+          0,
+          282,
+          0,
+          true
+        ],
+        "2tunehead": [
+          "rcd",
+          "default",
+          "default",
+          true,
+          true,
+          "on",
+          "cam16",
+          243,
+          213658,
+          140512,
+          2145357,
+          1755384,
+          true,
+          224336,
+          0,
+          282,
+          0,
+          true
+        ]
+      },
+      "highlight_rcd": {
+        "2matrix": {
+          "clipped_samples": 1238207,
+          "recovered_changed_up": 8839,
+          "recovered_changed_down": 435403,
+          "recovered_still_base": 793965,
+          "recovered_at_one": 1204329,
+          "recovered_to_one_from_below": 2932,
+          "recovered_above_one": 0,
+          "recovered_below_zero": 0
+        },
+        "2off": {
+          "clipped_samples": 1238207,
+          "recovered_changed_up": 8839,
+          "recovered_changed_down": 435403,
+          "recovered_still_base": 793965,
+          "recovered_at_one": 1204329,
+          "recovered_to_one_from_below": 2932,
+          "recovered_above_one": 0,
+          "recovered_below_zero": 0
+        },
+        "2head": {
+          "clipped_samples": 1238207,
+          "recovered_changed_up": 933576,
+          "recovered_changed_down": 0,
+          "recovered_still_base": 304631,
+          "recovered_at_one": 159498,
+          "recovered_to_one_from_below": 0,
+          "recovered_above_one": 59898,
+          "recovered_below_zero": 0
+        },
+        "2tunehead": {
+          "clipped_samples": 1238207,
+          "recovered_changed_up": 933576,
+          "recovered_changed_down": 0,
+          "recovered_still_base": 304631,
+          "recovered_at_one": 159498,
+          "recovered_to_one_from_below": 0,
+          "recovered_above_one": 59898,
+          "recovered_below_zero": 0
+        }
+      },
+      "headroom_demosaic": {
+        "1head": {
+          "pre_clamp_camera_negative": 4321,
+          "pre_clamp_camera_above_one": 1149,
+          "pre_clamp_camera_clamped_high": 0,
+          "post_negative": 1860,
+          "post_above_one": 1662818,
+          "post_all_zero": 11,
+          "grade_pre_clamp": {
+            "negative": 1860,
+            "above_one": 1662818,
+            "clamped_low": 1860,
+            "clamped_high": 1662818,
+            "quantized": 32947264
+          }
+        },
+        "2head": {
+          "pre_clamp_camera_negative": 735,
+          "pre_clamp_camera_above_one": 305579,
+          "pre_clamp_camera_clamped_high": 0,
+          "post_negative": 282,
+          "post_above_one": 1664193,
+          "post_all_zero": 0
+        },
+        "2tunehead": {
+          "pre_clamp_camera_negative": 735,
+          "pre_clamp_camera_above_one": 305579,
+          "pre_clamp_camera_clamped_high": 0,
+          "post_negative": 282,
+          "post_above_one": 1664193,
+          "post_all_zero": 0,
+          "grade_post_negative": 302024,
+          "grade_post_above_one": 1722186
+        }
+      },
+      "matrix_only_lc": {
+        "2malmatrix": null,
+        "2matrix": null,
+        "note": "gamut false reports lightness_compression_active null, applicable false, status not_applicable"
+      },
+      "headroom_highlight": {
+        "clipped": 1238207,
+        "changed_up": 933576,
+        "changed_down": 0,
+        "still_base": 304631,
+        "at_one": 159498,
+        "to_one_from_below": 0,
+        "above_one": 59898,
+        "below_zero": 0
+      }
+    }
   },
   "residuals": [
-    "probe2 full rerun at 1e3771f/tool 6b048bd: repeat21 confirms 14 arms byte-identical except two deprecated flag bits zeroed; 8 control groups no diff; summary31 core 5 real runs checks ok with no warnings",
+    "probe2 full rerun at 1e3771f/tool 6b048bd: repeat21 confirms 14 arms byte-identical except two deprecated flag bits zeroed; 8 control groups no diff; summary31 core 5 and summary32 remaining 9 real runs all checks ok with no warnings",
     "paths21/reverse21 equal paths03/reverse03; cohort21 replaces cohort01 and fixes F04 2tuneflat to 17/17/17/0; ablate01 is historical offline replay only",
-    "summary31 pack_model max_abs_code_diff 1 (close true, exact false) while instrumented/control and probe pack/TIFF are value-equal; actual_output match true",
-    "summary32 remaining 9 groups (controlled 6 + headroom 3) is still in the gate and not released/read; preview probes are not measured",
-    "full-frame synthetic f25/f23/f24 has resource coverage (15+12+9 arms) but per-stage summaries are not in summary31",
-    "controlled 6 arms have no product-side override control and rely on 8 default-path has_control arms plus repeat21 for probe arithmetic equivalence",
+    "summary31/summary32 pack_model max_abs_code_diff 1 (close true, exact false) while instrumented/control and probe pack/TIFF are value-equal; actual_output match true",
+    "summary32 remaining 9 runs released: controlled 6 arms and headroom 3 arms; matrix_only reports lightness_compression_active null / not applicable; headroom highlight shows changed_up 933,576, changed_down 0, still_base 304,631, above_one 59,898",
+    "preview probes ar01_pv1_preview/ar01_pv2_preview are not measured and remain outside required_cases",
+    "full-frame synthetic f25/f23/f24 has resource coverage (15+12+9 arms) but per-stage summaries are not in summary31/summary32",
+    "controlled 6 arms have no product-side override control and rely on 8 has_control arms (5 compatible16 default-path + 3 headroom) plus repeat21 for probe arithmetic equivalence",
     "same-coordinate intersections are descriptive co-occurrence, not causal; ablate01 is historical float32 offline replay, not final TIFF counts",
     "no bracketed ground truth: output observations are encoding-end phenomena and do not establish real detail recovery",
     "F06/F07/F08 analyzer fixes remain at 6b048bd; no export pixels changed; probe2-build is the corrected host at 1e3771f"

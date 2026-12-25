@@ -2,7 +2,7 @@
 
 [第三版验收](RAW-QUALITY-V3.md) · [RAW-02B 观测](RAW02B.md) · [RAW-02B 数字](RAW02B.json) · [数字摘要](RAW03A.json)
 
-**仅研究，`product_eligible: false`。** 基线研究线 `71e3088`。本阶段只新增 `engine/tests/imaging_next/raw03a/` 下的研究工具、离树探针、测试和本文件及同名 JSON；没有读取任何实拍、指针、原日志、商业软件或主控私有目录，没有改产品默认、迁移旧作或删除 PV1，也没有推送或开 PR。全部动态运行由协调者 C 在实验门禁和 RAW02B 画质准入下执行；修正 `probe2` 宿主为 `1e3771f`、工具为 `6b048bd`，C 已完整重跑并逐文件核查两宿主与全部资源，旧着色器误配尝试作废。本工作者只构建过离树探针并复算/汇总 C 放行的脱敏结果（本次仅 `summary31.json`、`cohort21.json`、`paths21.json`、`reverse21.json`、`repeat21.json`、`resources21.json`，未访问任何实拍目录；旧 `paths01/cohort01/ablate01/paths03/reverse03` 已由新数据取代或仅留历史）。本文第四节数字来自合成数组或合成阶段目录，第六节来自 S01 修正探针汇总；受控臂没有产品端对应 override 对照。没有包围曝光真值，不声称恢复了真实高光细节，也不做画质优劣排名。
+**仅研究，`product_eligible: false`。** 基线研究线 `71e3088`。本阶段只新增 `engine/tests/imaging_next/raw03a/` 下的研究工具、离树探针、测试和本文件及同名 JSON；没有读取任何实拍、指针、原日志、商业软件或主控私有目录，没有改产品默认、迁移旧作或删除 PV1，也没有推送或开 PR。全部动态运行由协调者 C 在实验门禁和 RAW02B 画质准入下执行；修正 `probe2` 宿主为 `1e3771f`、工具为 `6b048bd`，C 已完整重跑并逐文件核查两宿主与全部资源，旧着色器误配尝试作废。本工作者只构建过离树探针并复算/汇总 C 放行的脱敏结果（本次仅 `summary31.json`、`summary32.json`、`cohort21.json`、`paths21.json`、`reverse21.json`、`repeat21.json`、`resources21.json`，未访问任何实拍目录；旧 `paths01/cohort01/ablate01/paths03/reverse03` 已由新数据取代或仅留历史）。本文第四节数字来自合成数组或合成阶段目录，第六节来自 S01 修正探针汇总；受控臂没有产品端对应 override 对照。没有包围曝光真值，不声称恢复了真实高光细节，也不做画质优劣排名。
 
 ## 一、给 C 的最小接口与真实运行法
 
@@ -158,11 +158,11 @@ python -B -m unittest discover -s engine/tests/imaging_next/raw03a
 6. RCD 高光重建按条带回读；D-F07 已修复（1e3771f）：移除着色器中错误的 `channel(p)`/恢复条带 u16 二次读取，GPU 位 16/17 禁用，改为 CPU 用 `raw_bayer.u16` 与 `highlight.f32` 同坐标计算；修正宿主 `probe2-build` 已由 C 完整重跑并逐文件核查。带 guided 的高光路径只记录 `guided` 标志与重建值统计，未单独拆引导核贡献。
 7. 无包围曝光真值，任何输出都只是编码端现象；不得据此声称恢复真实高光纹理或肤色正确。
 8. 受控映射开关与 R-HEAP 仅用于仓外研究构建；受控臂没有产品端对应 override 对照，不改变产品默认、旧作或 PV1 保留策略。
-9. 仍缺：`summary32` 剩余 9 组（受控 6 臂与 headroom 3 臂）仍在门禁内统计、尚未放行；`ar01_pv1_preview`/`ar01_pv2_preview` 预览探针未测；`f25`/`f23`/`f24` 全幅合成只有资源/对照覆盖，逐阶段统计未在 `summary31`。
+9. 仍缺：`ar01_pv1_preview`/`ar01_pv2_preview` 预览探针未测；`f25`/`f23`/`f24` 全幅合成只有资源/对照覆盖，逐阶段统计未在 `summary31`/`summary32`。剩余 9 组实拍已由 `summary32` 放行。
 
 ## 六、S01 修正探针复跑与核心实拍统计（C 放行脱敏汇总）
 
-本节只复述 C 在修正 `probe2`（宿主 `1e3771f`、工具 `6b048bd`）完整重跑后放行的六份脱敏文件：`summary31.json`、`cohort21.json`、`paths21.json`、`reverse21.json`、`repeat21.json`、`resources21.json`；不访问实拍目录、不复制哈希。C 逐文件核查了两宿主和各自全部资源，旧着色器误配尝试已作废。`paths21`/`reverse21` 与旧 `paths03`/`reverse03` 数值相同；`cohort21` 取代旧 `cohort01`（F04，`2tuneflat` 对比度/亮度 `negative=17`，`17/17/17/0`）；旧 `ablate01` 只保留为历史离线重放，不再是端点权威数据。
+本节只复述 C 在修正 `probe2`（宿主 `1e3771f`、工具 `6b048bd`）完整重跑后放行的七份脱敏文件：`summary31.json`、`summary32.json`、`cohort21.json`、`paths21.json`、`reverse21.json`、`repeat21.json`、`resources21.json`；不访问实拍目录、不复制哈希。C 逐文件核查了两宿主和各自全部资源，旧着色器误配尝试已作废。`paths21`/`reverse21` 与旧 `paths03`/`reverse03` 数值相同；`cohort21` 取代旧 `cohort01`（F04，`2tuneflat` 对比度/亮度 `negative=17`，`17/17/17/0`）；旧 `ablate01` 只保留为历史离线重放，不再是端点权威数据。
 
 ### 6.1 复跑、资源与重复性
 
@@ -186,6 +186,7 @@ python -B -m unittest discover -s engine/tests/imaging_next/raw03a
 | a24 | 6 | 832 | 3671.0 | 58.48 | 0.3595 | 36097 | 34685 | 9.0 | 80.43 | 0 | 3 / True |
 
 - `summary31` 的 5 组核心实拍（`1`、`1tune`、`2`、`2tune`、`2tuneflat`）全部 `checks.ok=true`、`errors=[]`、`warnings=[]`、`path_ok=true`、`actual_output.match=true`、`has_control=true`；`pack_model.close=true` 且 `max_abs_code_diff=1`（`exact=false`，离线打包模型与 GPU 不是逐值等价，插桩/对照与探针 pack/TIFF 逐值等价）。
+- `summary32` 的剩余 9 组实拍（受控 6 臂 `1on/2mal/2malmatrix/2maloff/2matrix/2off` 与 headroom 3 臂 `1head/2head/2tunehead`）全部 `checks.ok=true`、`errors=[]`、`warnings=[]`、`path_ok=true`、`actual_output.match=true`；`pack_model.close=true` 且 `max_abs_code_diff=1`、`exact=false`（mismatch 124,006–140,512）；`2matrix`/`2malmatrix` 的 `lightness_compression_active=null`、`applicable=false`、`status=not_applicable`。compatible16 六组 `exposure_restore=1.0`、`wb_signal_gt1=1,511,521`；headroom 三组 `exposure_restore=2.27734375`、`wb_signal_gt1=165,983`。
 
 ### 6.2 端点与 14 臂（`paths21.json`、`reverse21.json`）
 
@@ -344,20 +345,34 @@ F04 已由 `cohort21` 解决：`2tuneflat` 为 `exposure=17 / contrast=17 / brig
 
 ### 6.6 受控臂、首个损失与严格局限
 
-C 在 `probe2` 重跑中核实路径和探针 pack 等于 TIFF，但受控臂仍**没有产品端对应 override 对照**；受控臂是研究臂，不代表产品默认或产品 UI 行为。受控 6 臂（`1on`、`2mal`、`2malmatrix`、`2maloff`、`2matrix`、`2off`）均 `has_control=false`；探针算术等价性依赖 8 个默认路径臂（`1`、`1head`、`1tune`、`2`、`2head`、`2tune`、`2tuneflat`、`2tunehead`）的 `has_control=true` 对照，以及 `repeat21` 的逐阶段字节一致性，不能声称每个受控臂都有独立未插桩对照。
+C 在 `probe2` 重跑中核实路径和探针 pack 等于 TIFF，但受控臂仍**没有产品端对应 override 对照**；受控臂是研究臂，不代表产品默认或产品 UI 行为。受控 6 臂（`1on`、`2mal`、`2malmatrix`、`2maloff`、`2matrix`、`2off`）均 `has_control=false`；探针算术等价性依赖 8 个 `has_control=true` 臂（默认路径 5 臂 `1`/`1tune`/`2`/`2tune`/`2tuneflat` 与 headroom 3 臂 `1head`/`2head`/`2tunehead`）以及 `repeat21` 的逐阶段字节一致性，不能声称每个受控臂都有独立未插桩对照。
 
 **首个损失与首次跨上界不同。** `first_loss` 是逐像素流水线钳位/量化事件及最终端点同坐标交集；`above_one` 是某阶段任一通道严格大于 1 的计数。`summary31` 中 `1` 的 demosaic/print/grade 无 `above_one`，matrix 才首次 `above_one=1,654,749`，cam16（lc=false）后仍有 1,368,003 个 `above_one`，最终 1,368,181 个由 pack 限幅/量化落顶（比 cam16 above_one 多 178 个端点舍入）；`2tune` cam16 `above_one=0`、最终 clip=0，但最终全黑 213,655 来自 Layer2 线性对比度产生的负/非正，不是跨上界。`first_loss.first_pipeline_clamp_stage` 在五组均为 `raw_below_black_clamp`（来自 `raw_below_black=1,345` 的传感器低于黑电平），不代表最终 clip/black 的因果来源；`first_stage_reaching_final_clip` 在 `1` 为 `demosaic_camera_clamp`，`first_stage_reaching_final_black` 在 `2`/`2tune` 为 `raw_below_black_clamp`，都是同坐标事件的描述性排序。
 
 **等价性口径。** `summary31` 五组 `pack_model` 均 `max_abs_code_diff=1`、`close=true`、`exact=false`（离线打包模型与 GPU 非逐值等价）；插桩/对照输出逐值等价、探针 pack 与 TIFF 逐值等价；`actual_output.match=true`。
 
-**严格局限。** 本工作者只复算/汇总 C 放行的六份脱敏文件，不访问任何实拍目录、不新增 GPU 运行；`cohort21` 的 `exposure/contrast/brightness/shadows/highlights` 为离线重放，`summary31` 的 `pack_model` 与 GPU 最大差 1 码；无包围曝光真值，不据此判定画质优劣或真实细节恢复；无产品端 override 对照；仅 S01 与给定配方。
+**严格局限。** 本工作者只复算/汇总 C 放行的七份脱敏文件，不访问任何实拍目录、不新增 GPU 运行；`cohort21` 的 `exposure/contrast/brightness/shadows/highlights` 为离线重放，`summary31`/`summary32` 的 `pack_model` 与 GPU 最大差 1 码；无包围曝光真值，不据此判定画质优劣或真实细节恢复；无产品端 override 对照；仅 S01 与给定配方。
 
-### 6.7 仍缺测与待放行
+### 6.7 剩余 9 组放行关键统计（`summary32.json`）
 
-- **`summary32` 尚未放行**：剩余 9 组（受控 6 臂 `1on/2mal/2malmatrix/2maloff/2matrix/2off` 与 headroom 3 组 `1head/2head/2tunehead` 的修正主机逐阶段统计）仍在门禁内统计；本工作者未读取，待 C 放行后补入。
+9 组均 `checks.ok=true`、无 errors/warnings、`path_ok=true`、`actual_output.match=true`、`pack_model.close=true`、`max_abs_code_diff=1`（`exact=false`）；活跃几何与传感器饱和/低于黑电平同 `summary31`（7028×4688、原始 7168×5120、合法边界 3,752,896、saturated 1,238,207、below_black 1,345）。compatible16 六组 `exposure_restore=1.0`、`wb_signal_gt1=1,511,521`；headroom 三组 `exposure_restore=2.27734375`、`wb_signal_gt1=165,983`。
+
+| 组 | 核 / 臂 | clip / black | matrix neg / gt1 | cam16 neg / gt1 | demosaic post neg / all0 | pack mismatch | LC |
+| --- | --- | --- | --- | --- | --- | ---: | --- |
+| 1on | malvar / lc_on | 0 / 11 | 319,996 / 1,654,749 | 679 / 0 | 0 / 11 | 124,414 | on |
+| 2mal | malvar / lc_on | 0 / 11 | 319,973 / 1,654,744 | 679 / 0 | 0 / 11 | 124,058 | on |
+| 2malmatrix | malvar / matrix_only | 1,654,811 / 11 | 319,973 / 1,654,744 | 无 cam16 | 0 / 11 | 124,006 | null / not_applicable |
+| 2maloff | malvar / lc_off | 1,368,131 / 11 | 319,973 / 1,654,744 | 679 / 1,367,990 | 0 / 11 | 125,162 | off |
+| 2matrix | rcd / matrix_only | 1,641,779 / 4 | 128,274 / 1,641,422 | 无 cam16 | 17 / 4 | 128,367 | null / not_applicable |
+| 2off | rcd / lc_off | 1,363,311 / 4 | 128,274 / 1,641,422 | 86 / 1,362,977 | 17 / 4 | 125,858 | off |
+| 1head | malvar / default | 82,476 / 11 | 320,118 / 1,695,996 | 688 / 81,832 | 1,860 / 11 | 131,464 | off |
+| 2head | rcd / default | 113 / 77 | 128,270 / 1,696,839 | 127 / 0 | 282 / 0 | 134,243 | on |
+| 2tunehead | rcd / default | 243 / 213,658 | 2,145,357 / 1,755,384 | 224,336 / 0 | 282 / 0 | 140,512 | on |
+
+**Headroom 高光与去马赛克边界（`summary32`）**：`2head`/`2tunehead` 的 RCD 高光重建与 `summary31` 的 `2` 组参数不同：`clipped_samples=1,238,207`，`changed_up=933,576`、`changed_down=0`、`still_base=304,631`（合计 1,238,207），`at_one=159,498`、`to_one_from_below=0`、`above_one=59,898`、`below_zero=0`（headroom 保留超 1 重建值）。`2head`/`2tunehead` 的 demosaic pre_clamp `camera_negative=735`、`camera_above_one=305,579`、`camera_clamped_high=0`；post `negative=282`、`above_one=1,664,193`、`all_zero=0`。`1head` 无高光重建阶段（Malvar）；pre_clamp `camera_negative=4,321`、`camera_above_one=1,149`、`camera_clamped_high=0`，post `negative=1,860`、`above_one=1,662,818`、`all_zero=11`；grade pre_clamp `negative=1,860`、`above_one=1,662,818`、`clamped_low=1,860`、`clamped_high=1,662,818`、`quantized=32,947,264`，grade post `negative=0`、`above_one=0`、`all_zero=11`；`2tunehead` grade post `negative=302,024`、`above_one=1,722,186`、`all_zero=0`。
+
+### 6.8 仍缺测与边界
 
 - **预览探针未测**：`ar01_pv1_preview`/`ar01_pv2_preview` 不在已放行汇总中，已从 `required_cases` 移出并在 JSON 中列为 `preview_cases_not_measured`。
-
-- **全幅合成仅资源覆盖**：`f25`/`f23`/`f24` 15+12+9 臂覆盖 14 臂并提供资源与对照数据，但本批 `summary31` 只含 5 组实拍核心逐阶段统计；全幅合成逐阶段统计未在放行文件中。
-
+- **全幅合成仅资源覆盖**：`f25`/`f23`/`f24` 15+12+9 臂覆盖 14 臂并提供资源与对照数据，但本批 `summary31`/`summary32` 只含 14 组实拍逐阶段统计；全幅合成逐阶段统计未在放行文件中。
 - **因果边界**：同坐标相交（如 `raw_saturated_to_clip=1,119,572`、`camera_negative_to_black=11`、`prepack_negative_to_black=213,498` 等）只是描述性共现，不能当作因果；`ablate01` 仅历史离线重放；无包围真值；受控臂无产品端 override 对照。
