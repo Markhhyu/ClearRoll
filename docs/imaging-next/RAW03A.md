@@ -2,7 +2,7 @@
 
 [第三版验收](RAW-QUALITY-V3.md) · [RAW-02B 观测](RAW02B.md) · [RAW-02B 数字](RAW02B.json) · [数字摘要](RAW03A.json)
 
-**仅研究，第一阶段工具与合成自测，`product_eligible: false`。** 基线研究线 `71e3088`。本阶段只新增 `engine/tests/imaging_next/raw03a/` 下的研究工具、离树探针、测试和本文件及同名 JSON；没有读取任何实拍、指针、原日志、商业软件或主控私有目录，没有改产品默认、迁移旧作或删除 PV1，也没有推送或开 PR。真实数据运行由协调者 C 在实验门禁和 RAW02B 画质准入下执行；本文中的数字全部来自合成数组或合成阶段目录，不能说明 S01 的画质、噪声或真实细节恢复情况。没有包围曝光真值，不声称恢复了真实高光细节。
+**仅研究，`product_eligible: false`。** 基线研究线 `71e3088`。本阶段只新增 `engine/tests/imaging_next/raw03a/` 下的研究工具、离树探针、测试和本文件及同名 JSON；没有读取任何实拍、指针、原日志、商业软件或主控私有目录，没有改产品默认、迁移旧作或删除 PV1，也没有推送或开 PR。真实数据运行由协调者 C 在实验门禁和 RAW02B 画质准入下执行；本文第四节数字来自合成数组或合成阶段目录，第六节数字来自 C 放行的 S01 脱敏汇总（仅 `paths01.json`、`cohort01.json`、`ablate01.json`，未访问任何实拍目录）。没有包围曝光真值，不声称恢复了真实高光细节，也不做画质优劣排名。
 
 ## 一、给 C 的最小接口与真实运行法
 
@@ -136,7 +136,7 @@ python -B -m unittest discover -s engine/tests/imaging_next/raw03a
 - 受控开关与 R-HEAP：生成源包含 `RAW03A_DEMOSAIC`、`RAW03A_OUTPUT`、非法值拒绝、`RAW03A_RECEIPT`、`prepack_stage` 与 `RAW01D_HEAPS`/`RAW01D_STAGES`/`audit_faults`/`pending_bytes` 锚点；`--bounded-only` 只改 `vulkan_gpu.cpp` 且不含探针或 ledger 标记；分析器核对 `malvar`+`matrix_only`、PV2 `lc_off` 路径并拒绝 `matrix_only` 仍带 cam16/压缩的错配；合成目录记录 `grade.input_vs_output` 前后变化、负值与全零变化。
 - 写出契约与离树保护：探针实际写出 `raw_bayer.u16`、`highlight.f32`、`demosaic.f32`、`demosaic_flags.u32/json`、`print.f32`、`grade.f32`、`grade_flags.u32/json`、`matrix.f32`、`cam16.f32`、`packed.*`、`*.json`；分析器与合成夹具使用同一文件名，旧 `*_rgb.f32` 名会被拒绝；可选阶段元数据存在但负载缺失时报告 `*_file_missing` 而非误读；`.git` 目录/文件、重解析点祖先（联接或符号链接）、多硬链接源文件、已存在探针头均被拒绝且不改文件；`adjustments.enabled` 缺省回归与 `view_process` 默认 true 一致。
 
-## 五、第一阶段结论与残留
+## 五、工具阶段结论与残留（第一阶段）
 
 **目前能说的。** 工具链已就绪：可在仓外新树生成只读回读的探针，按阶段记录原始归一化、高光重建、白平衡/去马赛克、矩阵、调色、色调/色域映射、输出限幅与量化前后的负值、超 1、触顶、三通道全零、同坐标变化与首次损失；合成反例证明分析器能区分这些事件并核对打包模型与阶段路径。基线源码里已定位兼容模式相机域/矩阵后/重建钳位、PV1 调色末尾钳位量化、PV1 预览与导出变换差异、PV2 线性调色不截断以及打包钳位等候选夹点。
 
@@ -152,3 +152,105 @@ python -B -m unittest discover -s engine/tests/imaging_next/raw03a
 6. RCD 高光重建按条带回读；带 guided 的高光路径只记录 `guided` 标志与重建值统计，未单独拆引导核贡献。
 7. 无包围曝光真值，任何输出都只是编码端现象；不得据此声称恢复真实高光纹理或肤色正确。
 8. 受控映射开关与 R-HEAP 仅用于仓外研究构建；未在真实数据上运行，不改变产品默认、旧作或 PV1 保留策略。
+
+## 六、S01 实拍归因（C 放行脱敏汇总）
+
+本节只复述 C 在 `d75a2ae` 对应两宿主上跑出、并放行的三份脱敏汇总（`paths01.json`、`cohort01.json`、`ablate01.json`），不访问实拍目录、不新增 GPU 运行、不复制任何哈希。结论只适用于 S01 与所给参数；无包围真值，不判断哪一版更接近真实细节或画质更好。
+
+### 6.1 端点与路径（`paths01.json`）
+
+全部例均 `headroom=false`（compatible16）、`gamut=true`、`same_input=true`、`has_control=true`；对照输出与探针逐值一致。
+
+| 例 | 配方 | 核 | working_linear / lc | 最终任一通道 65535（clip） | 最终三通道全零（black） |
+| --- | --- | --- | --- | ---: | ---: |
+| 1 | PV1 同参 | malvar | false / false | 1,368,181 | 11 |
+| 2 | PV2 同参 | rcd | true / true | 0 | 4 |
+| 1tune | PV1 分版 | malvar | false / false | 0 | 0 |
+| 2tune | PV2 分版 | rcd | true / true | 0 | 213,655 |
+| 2tuneflat | PV2 分版、对比度 4→0 | rcd | true / true | 0 | 0 |
+
+### 6.2 逐阶段同坐标统计（`cohort01.json`）
+
+C 定义：`negative` 为任一通道为负；`nonpositive` 为三通道均非正；`above_one` 为任一通道严格大于 1；`black_nonpositive` 与 `clip_above_one` 分别是该阶段三通道非正 / 任一通道大于 1 与最终 black / clip 端点的同坐标交集。除特别注明外为 GPU 实测；`exposure`、`contrast`、`brightness`、`shadows`、`highlights` 为 C 的 numpy float32 离线重放（重放峰值与分类不一致数见各例）。
+
+| 例 | 阶段 | negative | above_one | nonpositive | black_nonpositive | clip_above_one |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | demosaic | 0 | 0 | 11 | 11 | 0 |
+| 1 | print | 0 | 0 | 11 | 11 | 0 |
+| 1 | grade | 0 | 0 | 11 | 11 | 0 |
+| 1 | matrix | 319,996 | 1,654,749 | 11 | 11 | 1,368,163 |
+| 1 | cam16 | 679 | 1,368,003 | 0 | 0 | 1,368,003 |
+| 2 | demosaic | 17 | 0 | 4 | 4 | 0 |
+| 2 | grade | 17 | 0 | 4 | 4 | 0 |
+| 2 | matrix | 128,274 | 1,641,422 | 4 | 4 | 0 |
+| 2 | cam16 | 86 | 0 | 0 | 0 | 0 |
+| 1tune | demosaic | 0 | 0 | 11 | 0 | 0 |
+| 1tune | print | 0 | 0 | 11 | 0 | 0 |
+| 1tune | grade | 0 | 0 | 0 | 0 | 0 |
+| 1tune | matrix | 2,354,762 | 8,044 | 0 | 0 | 0 |
+| 1tune | cam16 | 460 | 0 | 0 | 0 | 0 |
+| 2tune | demosaic | 17 | 0 | 4 | 4 | 0 |
+| 2tune | exposure（重放） | 17 | 1,823,009 | 4 | 4 | 0 |
+| 2tune | grade（GPU） | 302,020 | 1,708,347 | 106,615 | 106,615 | 0 |
+| 2tune | shadows（重放） | 302,021 | 1,877,773 | 106,615 | 106,615 | 0 |
+| 2tune | brightness（重放） | 449,195 | 1,877,773 | 166,872 | 152,234 | 0 |
+| 2tune | contrast（重放） | 449,195 | 1,877,773 | 166,872 | 152,234 | 0 |
+| 2tune | highlights（重放） | 302,021 | 1,708,346 | 106,615 | 106,615 | 0 |
+| 2tune | matrix（GPU） | 2,145,371 | 1,745,528 | 91,387 | 91,387 | 0 |
+| 2tune | cam16（GPU） | 224,322 | 0 | 213,155 | 213,155 | 0 |
+| 2tuneflat | demosaic | 17 | 0 | 4 | 0 | 0 |
+| 2tuneflat | exposure（重放） | 17 | 1,823,009 | 4 | 0 | 0 |
+| 2tuneflat | grade（GPU） | 0 | 48,727 | 0 | 0 | 0 |
+| 2tuneflat | contrast / brightness（重放） | 0 | 1,823,009 | 4 | 0 | 0 |
+| 2tuneflat | shadows（重放） | 0 | 1,823,009 | 0 | 0 | 0 |
+| 2tuneflat | highlights（重放） | 0 | 48,727 | 0 | 0 | 0 |
+| 2tuneflat | matrix | 14,264 | 237,780 | 0 | 0 | 0 |
+| 2tuneflat | cam16 | 0 | 0 | 0 | 0 | 0 |
+
+`2tune` 重放 `replay_peak=3.5762786865234375e-07`、`replay_nonpositive_disagree=0`；`2tuneflat` 为 `2.384185791015625e-07`、`0`。`1` 与 `2` 的最终 clip/black 同坐标交集分别等于各自计数（`clip_both` 1,368,181 / 0，`black_both` 11 / 4），`2tuneflat` 对 `2tune` 的 `black_both=0`。
+
+### 6.3 离线分步消融（`ablate01.json`）
+
+全部为 C 的 numpy float32 参考重放，不是最终 TIFF 计数；`input` 为 GPU 的 PV1 print / PV2 demosaic，`highlights` 为末步浮点（PV1 随后量化），`at_black` 指基线最终黑位置中三通道非正数，`peak` 为重放末端含 PV1 量化与 GPU grade 的最大浮点差，`disagree` 为三通道非正分类不一致数。各步只改标注项，其余保持分版配方。
+
+| 例 | 阶段 | negative | nonpositive | at_black | minimum |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1baseline | input / exposure | 0 | 11 | 0 | 0 |
+| 1baseline | contrast | 75,230 | 6,733 | 0 | −0.04628399 |
+| 1baseline | brightness | 0 | 6,733 | 0 | 0 |
+| 1baseline | shadows | 0 | 0 | 0 | +0.00033355 |
+| 1baseline | highlights | 0 | 0 | 0 | +0.00031474 |
+| 1contrast（对比度归零） | contrast | 0 | 11 | 0 | 0 |
+| 1contrast | highlights | 0 | 0 | 0 | +0.00034050 |
+| 1shadows（暗部归零） | contrast | 75,230 | 6,733 | 0 | −0.04628399 |
+| 1shadows | brightness / highlights | 0 | 6,733 | 0 | 0 |
+| 1brightness（亮度归零） | shadows / highlights | 60,917 | 4,385 | 0 | −0.04589073 / −0.04443600 |
+| 1power（亮度符号保负变体） | brightness | 75,230 | 6,733 | 0 | −0.05934360 |
+| 1power | shadows / highlights | 66,645 | 5,240 | 0 | −0.05898348 / −0.05734796 |
+| 2baseline | input / exposure | 17 | 4 | 4 | −2.91e−11 / −3.30e−11 |
+| 2baseline | contrast | 449,195 | 166,872 | 152,234 | −0.00863999 |
+| 2baseline | brightness | 449,195 | 166,872 | 152,234 | −0.01351760 |
+| 2baseline | shadows | 302,021 | 106,615 | 106,615 | −0.01309778 |
+| 2baseline | highlights | 302,021 | 106,615 | 106,615 | −0.01257971 |
+| 2contrast（对比度归零） | contrast | 17 | 4 | 4 | −3.30e−11 |
+| 2contrast | shadows / highlights | 0 | 0 | 0 | +0.00042098 / +0.00040451 |
+| 2brightness（亮度归零） | shadows / highlights | 208,411 | 59,460 | 59,460 | −0.00817601 / −0.00787607 |
+| 2shadows（暗部归零） | highlights | 449,195 | 166,872 | 152,234 | −0.01351760 |
+| 2power（亮度符号保负变体） | brightness | 0 | 166,872 | 152,234 | 0 |
+| 2power | shadows / highlights | 0 | 0 | 0 | +0.00041422 / +0.00039783 |
+
+`1baseline` `peak=1.531839370727539e-05`、`disagree=0`；`2baseline` `peak=3.5762786865234375e-07`、`disagree=0`；各消融步的 `at_black` 在 PV1 全为 0，在 PV2 除 `2contrast` 后段与 `2power` 后段为 0 外与基线同坐标定义一致。
+
+### 6.4 首批归因
+
+1. **PV1 同参 1,368,181 个触顶像素首次出现在输出矩阵之后，而不是去马赛克、打印编码或调色。** `1` 的 demosaic/print/grade 三阶段 `above_one=0`、`negative=0`，已全部在 [0,1]；matrix 阶段 `above_one=1,654,749`，其中 1,368,163 个与最终 clip 同坐标；cam16（lc=false）后仍有 `above_one=1,368,003` 且 `clip_above_one=1,368,003`，最终 1,368,181 个由输出限幅/量化落顶（比 cam16 的 above_one 多 178，属端点舍入/临界）。对照 PV2 同参（RCD，lc=true）：matrix 也有 `above_one=1,641,422`，但 cam16 后 `above_one=0`、最终 clip=0。因此该触顶差异定位在**输出矩阵产生的超 1 与 cam16 亮度压缩开关（PV1 lc=false 对 PV2 lc=true）**，不是 compatible16 下去马赛克或 Layer2 调色先产生超 1。
+2. **PV1 同参 11 个全黑像素在去马赛克阶段已三通道非正并一路保持**（demosaic/print/grade/matrix 的 `black_nonpositive=11`，cam16 后为 0 但端点仍为 11）；不是输出映射新造。PV2 同参 4 个全黑在 demosaic/grade/matrix 均为 `black_nonpositive=4`，cam16 后 `nonpositive=0`，最终 4 个只能来自端点量化/舍入，量级与分版的 213,655 无关。
+3. **PV2 分版 213,655 个三通道全零由 Layer2 线性调色的对比度触发。** `2tune` 中 final-black 同坐标的三通道非正数从 demosaic/exposure 的 4 增到 grade 的 106,615、brightness/contrast 重放的 152,234、cam16 的 213,155，最终 213,655（比 cam16 非正多 500，属最终量化/舍入）。对比度 4→0（`2tuneflat`）后最终 black 从 213,655 降到 0，其 contrast/brightness 重放 `negative=0`、`nonpositive=4`、`shadows/highlights nonpositive=0`；消融 `2contrast` 的 contrast 重放为 `negative=17`、`nonpositive=4`、`at_black=4`（对比基线 449,195 / 166,872 / 152,234），matrix `negative` 从 2,145,371 降到 14,264，cam16 `negative` 从 224,322 降到 0。PV1 分版（1tune）grade `nonpositive=0`、最终 black=0，虽然 matrix `negative=2,354,762`、cam16 `negative=460`，但编码域调色的钳位/16 位量化与 lc=false 路径没有产生三通道全零端点。故分版压黑差异定位在 **PV2 线性 Layer2 对比度产生负值/非正像素，cam16（lc=true）后仍有 213,155 个三通道非正，最终输出限幅为 0；PV1 编码域调色路径不产生该全黑**。
+4. **Layer2 对比度前后与亮度/暗部消融。** PV1 分版重放中 contrast 制造任一通道负值（75,230）和三通道非正（6,733），brightness 不新增负值但保留 6,733 非正，shadows +1 将其清到 0；去掉 contrast 后负值归零，去掉 brightness 后 shadows/highlights 反而保留 60,917 个负值，去掉 shadows 后 contrast 保留 75,230 个负值、highlights 保留 6,733 个非正。PV2 分版重放中 contrast 制造 449,195 个负值、166,872 个非正、152,234 个最终黑同坐标非正；brightness 保持同量级；shadows +1 将其降到 302,021 个负值、106,615 个非正、106,615 个最终黑同坐标非正，highlights 保持该水平；去掉 contrast 后 shadows/highlights 非正归零；去掉 brightness 后 highlights 非正降到 59,460；去掉 shadows 后 highlights 非正升到 166,872；`2power` 仅把亮度符号改为 max 截零后，brightness 阶段 `negative=0` 而 `nonpositive` 不变，随后 shadows/highlights 的非正与 `at_black` 都清到 0。由此在重放层面说明：基线亮度运算保留负值是 PV2 分版非正残留到 shadows/highlights 的条件之一，而对比度是主要触发项。
+5. **Layer2 后与最终量化。** PV2 分版 grade（GPU）`above_one=1,708,347`，matrix 为 1,745,528，cam16（lc=true）后 `above_one=0`，最终 clip=0；PV1 分版 grade `above_one=0`，matrix 8,044，cam16 后 0，最终 clip=0。说明 cam16 能消除分版中的超 1，但不消除 PV2 线性调色产生的三通道非正（cam16 后 213,155）；最终端点量化在 2tune 再贡献 500 个全黑、在 1 同参再贡献 178 个触顶（相对 cam16 的 above_one）。
+
+### 6.5 边界与待补
+
+- 以上全部是 S01 在给定配方下的编码端计数与 float32 参考重放；`ablate01.json` 不是新增 GPU 运行，也不是最终 TIFF 计数；`cohort01` 的 exposure/contrast/brightness/shadows/highlights 为离线重放，其余阶段为 GPU 实测。
+- 首批所有例 `headroom=false`；单变量 compatible16/headroom、Malvar/RCD × lc=false/true × matrix_only 的完整受控矩阵与更多输出映射统计尚未在首批汇总中给出，待 C 后续交接后补写。
+- 无包围曝光真值，不声称恢复真实高光纹理或暗部细节；不据此判定 PV1/PV2 画质优劣，也不改产品默认或旧作。

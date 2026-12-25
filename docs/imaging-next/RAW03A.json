@@ -372,9 +372,152 @@
   },
   "real_run": {
     "owner": "coordinator_C",
-    "status": "pending",
+    "status": "s01_first_batch_received",
     "baseline": "71e3088",
-    "not_run_reason": "only synthetic data and desensitised summaries may be handled by DeepSeek Harness; real data and build dependencies are reserved for C under experiment gate and RAW02B quality admission",
+    "hosts_built_from_commit": "d75a2ae",
+    "sources_read": ["paths01.json", "cohort01.json", "ablate01.json"],
+    "real_capture_directory_accessed_by_worker": false,
+    "control_check": "C reported both hosts passed synthetic small/medium/full and S01 same-parameter and version-matched reruns with value-by-value agreement",
+    "definitions": {
+      "negative": "any channel negative",
+      "nonpositive": "all three channels nonpositive",
+      "above_one": "any channel strictly greater than 1",
+      "black_nonpositive": "same-coordinate intersection of three-channel nonpositive with final black pixels",
+      "clip_above_one": "same-coordinate intersection of any-channel above one with final clip pixels",
+      "gpu_measured_stages": "all stages in cohort01 except exposure/contrast/brightness/shadows/highlights for 2tune and 2tuneflat",
+      "replay_stages": "exposure, contrast, brightness, shadows, highlights in cohort01 for 2tune/2tuneflat and all ablate01 stages are C numpy float32 offline replay, not new GPU runs and not final TIFF counts"
+    },
+    "paths01": {
+      "all_headroom": false,
+      "all_gamut": true,
+      "all_same_input": true,
+      "all_has_control": true,
+      "cases": {
+        "1": {"recipe": "PV1 same-parameter", "kernel": "malvar", "working_linear": false, "lc": false, "clip": 1368181, "black": 11, "clip_both": 1368181, "black_both": 11},
+        "2": {"recipe": "PV2 same-parameter", "kernel": "rcd", "working_linear": true, "lc": true, "clip": 0, "black": 4, "clip_both": 0, "black_both": 4},
+        "1tune": {"recipe": "PV1 version-matched", "kernel": "malvar", "working_linear": false, "lc": false, "clip": 0, "black": 0, "clip_both": 0, "black_both": 0},
+        "2tune": {"recipe": "PV2 version-matched", "kernel": "rcd", "working_linear": true, "lc": true, "clip": 0, "black": 213655, "clip_both": 0, "black_both": 213655},
+        "2tuneflat": {"recipe": "PV2 version-matched contrast 4 to 0", "kernel": "rcd", "working_linear": true, "lc": true, "clip": 0, "black": 0, "clip_both": 0, "black_both": 0, "reference": "2tune"}
+      }
+    },
+    "cohort01": {
+      "fields": ["negative", "above_one", "nonpositive", "black_nonpositive", "clip_above_one"],
+      "1": {
+        "demosaic": [0, 0, 11, 11, 0],
+        "print": [0, 0, 11, 11, 0],
+        "grade": [0, 0, 11, 11, 0],
+        "matrix": [319996, 1654749, 11, 11, 1368163],
+        "cam16": [679, 1368003, 0, 0, 1368003]
+      },
+      "2": {
+        "demosaic": [17, 0, 4, 4, 0],
+        "grade": [17, 0, 4, 4, 0],
+        "matrix": [128274, 1641422, 4, 4, 0],
+        "cam16": [86, 0, 0, 0, 0]
+      },
+      "1tune": {
+        "demosaic": [0, 0, 11, 0, 0],
+        "print": [0, 0, 11, 0, 0],
+        "grade": [0, 0, 0, 0, 0],
+        "matrix": [2354762, 8044, 0, 0, 0],
+        "cam16": [460, 0, 0, 0, 0]
+      },
+      "2tune": {
+        "demosaic": [17, 0, 4, 4, 0],
+        "exposure": [17, 1823009, 4, 4, 0],
+        "grade": [302020, 1708347, 106615, 106615, 0],
+        "shadows": [302021, 1877773, 106615, 106615, 0],
+        "brightness": [449195, 1877773, 166872, 152234, 0],
+        "contrast": [449195, 1877773, 166872, 152234, 0],
+        "highlights": [302021, 1708346, 106615, 106615, 0],
+        "matrix": [2145371, 1745528, 91387, 91387, 0],
+        "cam16": [224322, 0, 213155, 213155, 0],
+        "replay_peak": 3.5762786865234375e-07,
+        "replay_nonpositive_disagree": 0
+      },
+      "2tuneflat": {
+        "demosaic": [17, 0, 4, 0, 0],
+        "exposure": [17, 1823009, 4, 0, 0],
+        "grade": [0, 48727, 0, 0, 0],
+        "shadows": [0, 1823009, 0, 0, 0],
+        "brightness": [0, 1823009, 4, 0, 0],
+        "contrast": [0, 1823009, 4, 0, 0],
+        "highlights": [0, 48727, 0, 0, 0],
+        "matrix": [14264, 237780, 0, 0, 0],
+        "cam16": [0, 0, 0, 0, 0],
+        "replay_peak": 2.384185791015625e-07,
+        "replay_nonpositive_disagree": 0
+      }
+    },
+    "ablate01": {
+      "note": "numpy float32 replay only; at_black is baseline final-black positions with three channels nonpositive; input is GPU PV1 print or PV2 demosaic; highlights is last float and PV1 is quantized afterwards; peak is max float difference including PV1 quantization and GPU grade",
+      "1baseline": {
+        "input": {"negative": 0, "nonpositive": 11, "at_black": 0, "minimum": 0.0},
+        "contrast": {"negative": 75230, "nonpositive": 6733, "at_black": 0, "minimum": -0.046283990144729614},
+        "brightness": {"negative": 0, "nonpositive": 6733, "at_black": 0, "minimum": 0.0},
+        "shadows": {"negative": 0, "nonpositive": 0, "at_black": 0, "minimum": 0.00033354965853504837},
+        "highlights": {"negative": 0, "nonpositive": 0, "at_black": 0, "minimum": 0.00031473609851673245},
+        "peak": 1.531839370727539e-05,
+        "disagree": 0
+      },
+      "1contrast": {
+        "contrast": {"negative": 0, "nonpositive": 11, "at_black": 0, "minimum": 0.0},
+        "highlights": {"negative": 0, "nonpositive": 0, "at_black": 0, "minimum": 0.000340496888384223}
+      },
+      "1shadows": {
+        "contrast": {"negative": 75230, "nonpositive": 6733, "at_black": 0, "minimum": -0.046283990144729614},
+        "brightness": {"negative": 0, "nonpositive": 6733, "at_black": 0, "minimum": 0.0},
+        "highlights": {"negative": 0, "nonpositive": 6733, "at_black": 0, "minimum": 0.0}
+      },
+      "1brightness": {
+        "shadows": {"negative": 60917, "nonpositive": 4385, "at_black": 0, "minimum": -0.04589072987437248},
+        "highlights": {"negative": 60917, "nonpositive": 4385, "at_black": 0, "minimum": -0.04443599656224251}
+      },
+      "1power": {
+        "brightness": {"negative": 75230, "nonpositive": 6733, "at_black": 0, "minimum": -0.0593436025083065},
+        "shadows": {"negative": 66645, "nonpositive": 5240, "at_black": 0, "minimum": -0.05898347869515419},
+        "highlights": {"negative": 66645, "nonpositive": 5240, "at_black": 0, "minimum": -0.05734795704483986}
+      },
+      "2baseline": {
+        "input": {"negative": 17, "nonpositive": 4, "at_black": 4, "minimum": -2.9103830456733704e-11},
+        "exposure": {"negative": 17, "nonpositive": 4, "at_black": 4, "minimum": -3.297126113799287e-11},
+        "contrast": {"negative": 449195, "nonpositive": 166872, "at_black": 152234, "minimum": -0.008639991283416748},
+        "brightness": {"negative": 449195, "nonpositive": 166872, "at_black": 152234, "minimum": -0.013517603278160095},
+        "shadows": {"negative": 302021, "nonpositive": 106615, "at_black": 106615, "minimum": -0.013097783550620079},
+        "highlights": {"negative": 302021, "nonpositive": 106615, "at_black": 106615, "minimum": -0.012579712085425854},
+        "peak": 3.5762786865234375e-07,
+        "disagree": 0
+      },
+      "2contrast": {
+        "contrast": {"negative": 17, "nonpositive": 4, "at_black": 4, "minimum": -3.297126113799287e-11},
+        "shadows": {"negative": 0, "nonpositive": 0, "at_black": 0, "minimum": 0.0004209754115436226},
+        "highlights": {"negative": 0, "nonpositive": 0, "at_black": 0, "minimum": 0.000404509250074625}
+      },
+      "2brightness": {
+        "shadows": {"negative": 208411, "nonpositive": 59460, "at_black": 59460, "minimum": -0.008176005445420742},
+        "highlights": {"negative": 208411, "nonpositive": 59460, "at_black": 59460, "minimum": -0.007876068353652954}
+      },
+      "2shadows": {
+        "highlights": {"negative": 449195, "nonpositive": 166872, "at_black": 152234, "minimum": -0.013517603278160095}
+      },
+      "2power": {
+        "brightness": {"negative": 0, "nonpositive": 166872, "at_black": 152234, "minimum": 0.0},
+        "shadows": {"negative": 0, "nonpositive": 0, "at_black": 0, "minimum": 0.0004142186953686178},
+        "highlights": {"negative": 0, "nonpositive": 0, "at_black": 0, "minimum": 0.00039783460670150816}
+      }
+    },
+    "attribution": {
+      "pv1_same_parameter_clip": "demosaic/print/grade have zero above_one and zero negative; output matrix creates 1,654,749 above_one with 1,368,163 on final clip; cam16 with lc=false leaves 1,368,003 above_one; final clip is 1,368,181 (178 endpoint rounding beyond cam16 above_one). PV2 same-parameter matrix has 1,641,422 above_one but cam16 lc=true leaves zero above_one and final clip zero. Difference localizes to output matrix plus cam16 lightness compression switch, not compatible16 demosaic or Layer2 grade.",
+      "pv1_same_parameter_black": "11 final-black pixels are already nonpositive at demosaic/print/grade/matrix; cam16 nonpositive is zero but endpoint black stays 11. PV2 same-parameter 4 final-black are nonpositive at demosaic/grade/matrix and zero nonpositive at cam16, consistent with endpoint quantization/rounding and unrelated to the 213,655 version-matched black.",
+      "pv2_version_matched_black": "Layer2 linear contrast triggers the all-black endpoints. Final-black same-coordinate nonpositive rises from 4 at demosaic/exposure to 106,615 at grade, 152,234 in brightness/contrast replay, 213,155 at cam16, and 213,655 final (500 endpoint rounding beyond cam16 nonpositive). Setting contrast 4 to 0 reduces final black to 0; in 2tuneflat contrast/brightness replay negative is 0 and nonpositive is 4, and shadows/highlights nonpositive is 0; in ablate 2contrast the contrast stage is negative 17, nonpositive 4 and at_black 4 versus baseline 449,195, 166,872 and 152,234; matrix negative falls from 2,145,371 to 14,264 and cam16 negative from 224,322 to 0. PV1 version-matched grade nonpositive is 0 and final black is 0 despite matrix negative 2,354,762 and cam16 negative 460, so the encoded PV1 grade clamp/quantize and lc=false path does not produce all-zero endpoints.",
+      "layer2_and_quantisation": "PV2 version-matched grade above_one 1,708,347, matrix 1,745,528, cam16 lc=true above_one 0, final clip 0; PV1 version-matched grade above_one 0, matrix 8,044, cam16 above_one 0, final clip 0. cam16 removes above-one values in tuned cases but leaves 213,155 nonpositive in PV2 version-matched; endpoint quantization adds 500 black in 2tune and 178 clip in 1 same-parameter relative to cam16 above_one.",
+      "replay_ablation": "PV1 baseline replay: contrast creates 75,230 any-negative and 6,733 nonpositive; shadows +1 clears nonpositive to 0; zeroing brightness increases shadows/highlights negative to 60,917; zeroing contrast removes negative; zeroing shadows keeps contrast 75,230 negative and highlights 6,733 nonpositive. PV2 baseline replay: contrast creates 449,195 negative, 166,872 nonpositive and 152,234 at_black; brightness keeps the same scale; shadows +1 lowers to 302,021 negative, 106,615 nonpositive and 106,615 at_black, held by highlights; zeroing contrast clears shadows/highlights nonpositive to 0; zeroing brightness lowers highlights nonpositive to 59,460; zeroing shadows raises highlights nonpositive to 166,872; brightness max-clamp-zero variant leaves brightness negative 0 with same nonpositive and clears shadows/highlights nonpositive to 0. All ablate01 values are float32 offline replay, not final TIFF counts."
+    },
+    "pending": [
+      "single-variable compatible16 versus headroom runs for S01",
+      "controlled malvar/rcd x lc_off/lc_on x matrix_only mapping matrix and remaining output-mapping desensitised statistics",
+      "final report completion after C hands off remaining desensitised summaries"
+    ],
     "required_cases": [
       "ar01_pv1_export",
       "ar01_pv2_export",
@@ -410,12 +553,14 @@
     ]
   },
   "residuals": [
-    "out-of-tree probe build, GLSL compilation and host run not executed on this machine; only anchor, binding-count, header syntax and synthetic analyzer tests were run",
-    "instrumented versus unmodified build pixel equivalence must be verified by C",
+    "probe build, GLSL compilation, host run and S01 first-batch attribution are complete; worker-side tests remain CPU/synthetic only",
+    "instrumented versus unmodified build pixel equivalence was reported by C for synthetic small/medium/full and S01 same-parameter/version-matched reruns",
     "proofing, non-empty geometry, local adjustments, 3D LUT, half-size and Cineon/DI are outside the analyzer model",
     "stage files need about 2.6 to 2.8 GiB per case and must stay in private local storage and be cleaned after summary",
-    "synthetic DNG crop and legal-border parsing by LibRaw must be confirmed by C smoke run before real capture",
+    "synthetic DNG crop and legal-border parsing by LibRaw is still a synthetic fixture check; S01 active area versus legal border counts are pending in the next desensitised summary batch",
     "guided highlight reconstruction is recorded as a flag and recovered-value statistics only",
+    "first S01 batch has headroom false in all cases; compatible16 versus headroom and full mapping matrix remain pending",
+    "ablate01 is numpy float32 offline replay and not final TIFF counts; cohort01 replay stages are offline replay and not new GPU runs",
     "no bracketed ground truth: output observations are encoding-end phenomena and do not establish real detail recovery"
   ]
 }
