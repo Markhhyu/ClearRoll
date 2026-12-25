@@ -1,0 +1,321 @@
+"""CPU tests for RAW-03B operator definitions and frozen INV-03..08 checks."""
+
+from __future__ import annotations
+
+import math
+import unittest
+
+import numpy as np
+
+import raw03b_ops as ops
+
+
+class CalibrationTest(unittest.TestCase):
+    def test_calibration_full_slider_and_pivot(self):
+        for s in (-100, -75, -50, -30, -25, -10, 4, 15, 25, 50, 100):
+            cal = ops.calibrate(s)
+            self.assertEqual(cal["domain"], "calibrated")
+            self.assertAlmostEqual(cal["g_A"], 1.0 + 1.2 * s / 100.0, places=12)
+            target = max(cal["g_A"], ops.SLOPE_FLOOR)
+            self.assertAlmostEqual(cal["g_B"], target, places=12)
+            self.assertAlmostEqual(cal["g_C"], target, places=12)
+            self.assertAlmostEqual(cal["g_D"], target, places=12)
+            self.assertGreaterEqual(cal["g_C"], ops.SLOPE_FLOOR)
+            if cal["g_C"] > 1.0:
+                self.assertGreater(cal["x_cap_C"], ops.MID_GREY * 2.0 ** 0.05)
+                if -30 <= s <= 50:
+                    self.assertGreater(cal["x_cap_C"], ops.MID_GREY * ops.SQRT2)
+            else:
+                self.assertLess(cal["x_cap_C"], ops.MID_GREY)
+            for arm in ops.ARMS:
+                if arm in ("C", "D"):
+                    rgb = np.array([[0.18, 0.18, 0.18]], dtype=np.float32)
+                    pivot = float(ops.apply_operator(rgb, arm, s)[0, 0])
+                else:
+                    pivot = float(ops.apply_operator(
+                        np.array([0.18], dtype=np.float32), arm, s)[0])
+                self.assertAlmostEqual(pivot, 0.18, delta=1e-6)
+                expected_slope = (1.0 if s == 0 else (
+                    ops.slope_a(s) if arm == "A"
+                    else max(ops.slope_a(s), ops.SLOPE_FLOOR)))
+                self.assertAlmostEqual(ops.local_slope(arm, s) if s != 0 else 1.0,
+                                       expected_slope,
+                                       delta=0.02 * abs(expected_slope) if s != 0 else 1e-9)
+
+    def test_inv04_frozen_points(self):
+        report = ops.invariant04_report()
+        self.assertTrue(report["ok"], report["failures"])
+        for row in report["local"]:
+            self.assertLessEqual(row["rel_local"], 0.02, row)
+            self.assertLessEqual(row["rel_log"], 0.02, row)
+            self.assertTrue(row["anti_cheat_ok"], row)
+        for row in report["band"]:
+            self.assertLessEqual(row["rel"], 0.05, row)
+
+    def test_usable_range_and_zero_boundary(self):
+        for arm in ops.ARMS:
+            x = np.array([-0.1, -0.001, 0.0, 0.001, 0.18, 0.5, 1.0], dtype=np.float32)
+            rgb = np.repeat(x[:, None], 3, axis=1)
+            out = ops.apply_operator(rgb, arm, 0.0)[:, 0]
+            np.testing.assert_array_equal(out, x)
+        for s in (-101.0, 101.0):
+            with self.assertRaises(ValueError):
+                ops.calibrate(s)
+        # No silent fallback to A for negative contrast.
+        x = np.array([0.0, 0.01, 0.18, 0.5, 1.0], dtype=np.float32)
+        a = ops.operator_a(x, -40.0)
+        rgb = np.repeat(x[:, None], 3, axis=1)
+        for arm in ("B", "C", "D"):
+            self.assertFalse(np.array_equal(ops.apply_operator(rgb, arm, -40.0)[:, 0], a))
+        # Full slider -100 is defined, monotonic and preserves true black.
+        for arm in ("B", "C", "D"):
+            rgb = np.array([[0.0, 0.0, 0.0], [1e-4, 1e-4, 1e-4],
+                            [0.01, 0.01, 0.01], [0.18, 0.18, 0.18],
+                            [0.5, 0.5, 0.5]], dtype=np.float32)
+            out = ops.apply_operator(rgb, arm, -100.0)
+            self.assertTrue(np.all(np.isfinite(out)))
+            self.assertEqual(float(out[0, 0]), 0.0)
+            self.assertGreater(float(out[1, 0]), 0.0)
+            self.assertTrue(np.all(np.diff(out[:, 0]) >= 0.0))
+
+    def test_zero_negative_and_true_black(self):
+        for arm in ops.ARMS:
+            x = np.array([-0.1, -0.001, 0.0, 0.001, 0.18, 0.5, 1.0], dtype=np.float32)
+            rgb = np.repeat(x[:, None], 3, axis=1)
+            if arm == "A":
+                g = ops.slope_a(40.0)
+                out = ops.apply_operator(rgb, arm, 40.0)[:, 0]
+                for i, v in enumerate(x):
+                    expected = ops.MID_GREY + (float(v) - ops.MID_GREY) * g
+                    self.assertAlmostEqual(float(out[i]), expected, delta=1e-6)
+                continue
+            for s in (-100.0, -50.0, -25.0, 4.0, 15.0, 50.0, 100.0):
+                out = ops.apply_operator(rgb, arm, s)
+                self.assertTrue(np.all(np.isfinite(out)))
+                self.assertEqual(float(out[2, 0]), 0.0, f"{arm} s={s}")
+                self.assertGreaterEqual(float(out[3, 0]), 0.0)
+                for i, v in enumerate(x):
+                    if v < 0:
+                        self.assertAlmostEqual(float(out[i, 0]), float(v), delta=1e-6,
+                                               msg=f"{arm} s={s} negative {v}")
+        # INV-05 negative-channel and low-Y counterexamples stay finite.
+        cases = np.array([
+            [-2.91e-11, 0.0, 0.0], [-0.05, 0.02, 0.30],
+            [-0.02, 0.008, 0.50], [-0.02, -0.02, -0.02],
+            [0.0, 0.0, 0.5], [0.0, 0.0, 1.0], [0.001, 0.001, 0.5],
+        ], dtype=np.float32)
+        for arm in ("B", "C", "D"):
+            for s in (-50.0, 50.0):
+                out = ops.apply_operator(cases, arm, s)
+                self.assertTrue(np.all(np.isfinite(out)), f"{arm} s={s}")
+                self.assertLessEqual(float(np.max(np.abs(out[0]))), 1e-7)
+                # significant channels gain <= 8
+                sig = np.abs(cases) >= 0.05
+                if np.any(sig):
+                    gains = np.abs(out[sig]) / np.abs(cases[sig])
+                    self.assertLessEqual(float(np.max(gains)), 8.0, f"{arm} s={s}")
+        # Arm A is the known negative-intercept baseline.
+        x = np.array([0.0, 0.001, 0.005], dtype=np.float32)
+        self.assertLess(float(ops.operator_a(x, 40.0)[0]), 0.0)
+
+    def test_inv06_monotonic_and_parameter_monotonic(self):
+        x = np.concatenate([
+            np.array([0.0, 1e-6, 1e-5, 1e-4, 1e-3, 0.01], dtype=np.float64),
+            np.geomspace(0.01, 4.0, 2000),
+        ])
+        for arm in ("B", "C", "D"):
+            for s in (-100, -83.34, -50, -10, 4, 50, 100):
+                f = ops._arm_scalar(x, arm, s)
+                self.assertTrue(np.all(np.isfinite(f)))
+                self.assertTrue(np.all(np.diff(f) >= -1e-12), f"{arm} s={s} input")
+            # Parameter monotonicity is non-strict: x>0.18 non-decreasing,
+            # x<0.18 non-increasing (tolerances below are one-sided).
+            xs_hi = np.array([0.181, 0.25, 0.5, 1.0, 2.0])
+            xs_lo = np.array([1e-4, 0.001, 0.01, 0.05, 0.1, 0.179])
+            cs = np.linspace(-1.0, 1.0, 41)
+            hi = np.array([ops._arm_scalar(xs_hi, arm, c * 100) for c in cs])
+            lo = np.array([ops._arm_scalar(xs_lo, arm, c * 100) for c in cs])
+            self.assertTrue(np.all(np.diff(hi, axis=0) >= -1e-12), f"{arm} hi param")
+            self.assertTrue(np.all(np.diff(lo, axis=0) <= 1e-12), f"{arm} lo param")
+
+    def test_gain_cap_for_c(self):
+        for s in (-100, -75, -50, -25, 4, 25, 50, 100):
+            g = ops.calibrate(s)["g_C"]
+            x = np.linspace(0.0, 16.0, 40001, dtype=np.float64)
+            y = ops.f_c_scalar(x, g)
+            slopes = np.diff(y) / np.diff(x)
+            self.assertLessEqual(float(slopes.max()), ops.GAIN_CAP + 1e-9)
+            self.assertGreaterEqual(float(slopes.min()), -1e-12)
+            self.assertTrue(np.all(np.isfinite(y)))
+            self.assertAlmostEqual(float(ops.f_c_scalar(np.array([0.18]), g)[0]),
+                                   0.18, delta=1e-9)
+            if g < 1.0:
+                low = float(ops.f_c_scalar(np.array([1e-6]), g)[0] / 1e-6)
+                self.assertAlmostEqual(low, ops.GAIN_CAP, delta=1e-3)
+
+    def test_inv07_hue_and_chroma(self):
+        report = ops.invariant07_report()
+        self.assertTrue(report["ok"], report["failures"])
+        for row in report["rows"]:
+            self.assertLessEqual(row["max_abs_hue_shift_deg"], 12.0, row)
+            self.assertLessEqual(row["max_hue_degradation_vs_A_deg"], 3.0, row)
+            self.assertTrue(math.isfinite(row["max_chroma_ratio"]))
+
+    def test_d_preserves_chromaticity(self):
+        rgb = np.array([[0.4, 0.1, 0.05], [0.05, 0.3, 0.2], [0.02, 0.01, 0.005],
+                        [0.18, 0.18, 0.18]], dtype=np.float32)
+        for arm in ("D",):
+            for s in (-50, 4, 40, 100):
+                out = ops.apply_operator(rgb, arm, s)
+                yin = rgb @ ops.LUMA
+                yout = out @ ops.LUMA
+                cin = rgb / yin[:, None]
+                cout = out / yout[:, None]
+                self.assertLess(float(np.max(np.abs(cin - cout))), 1e-5)
+                self.assertTrue(np.all(np.isfinite(out)))
+
+    def test_c_is_per_channel_and_negative_contrast_bounded(self):
+        blue = np.array([[0.0, 0.0, 1.0], [0.0, 0.0, 0.5],
+                         [0.001, 0.001, 0.5]], dtype=np.float32)
+        for s in (-100.0, -50.0, -25.0, -10.0, 4.0, 15.0, 50.0, 100.0):
+            g = ops.calibrate(s)["g_C"]
+            out = ops.apply_operator(blue, "C", s)
+            self.assertTrue(np.all(np.isfinite(out)))
+            expected_b = ops.f_c_scalar(blue[:, 2], g).astype(np.float32)
+            np.testing.assert_allclose(out[:, 2], expected_b, atol=1e-6)
+            for ch in range(3):
+                expected_ch = ops.f_c_scalar(blue[:, ch], g).astype(np.float32)
+                np.testing.assert_allclose(out[:, ch], expected_ch, atol=1e-6)
+            self.assertGreaterEqual(float(out[:, 2].min()), 0.0)
+            # INV-08 bright-channel negative-contrast ceiling max(in, 1.5).
+            if s < 0.0:
+                for row, in_b in zip(out, blue[:, 2]):
+                    self.assertLessEqual(abs(float(row[2])), max(float(in_b), 1.5))
+            # RGB ratio bound is 4 across the full slider.
+            pos = blue[:, 2] > 0.0
+            ratio = np.abs(out[pos, 2]) / blue[pos, 2]
+            self.assertLessEqual(float(ratio.max()), ops.GAIN_CAP + 1e-6)
+
+    def test_property_report_passes(self):
+        report = ops.property_report()
+        for arm in ops.ARMS:
+            rows = {r["contrast_percent"]: r for r in report["arms"][arm]}
+            self.assertEqual(rows[0]["identity_at_zero"], 0.0)
+            for s in (-100, -50, -25, 0, 4, 25, 50, 100):
+                row = rows[s]
+                self.assertLess(row["pivot_error"], 1e-9)
+                self.assertTrue(row["finite"])
+                if s != 0:
+                    self.assertLess(row["max_true_derivative"], ops.GAIN_CAP + 1e-4)
+                    self.assertLess(row["chromaticity"]["neutral_channel_spread"], 1e-6)
+                if arm == "A":
+                    if s != 0:
+                        g = ops.slope_a(s)
+                        self.assertAlmostEqual(row["zero_value"],
+                                               ops.MID_GREY * (1.0 - g), delta=1e-9)
+                        self.assertAlmostEqual(row["low_end_true_derivative"], g, delta=1e-9)
+                        self.assertFalse(row["rgb_ratio_bounded"])
+                    if s > -83.3333:
+                        self.assertGreater(row["min_secant"], -1e-9)
+                else:
+                    self.assertEqual(row["zero_value"], 0.0)
+                    self.assertLess(row["negative_identity_error"], 1e-9)
+                    self.assertGreater(row["min_secant"], -1e-9)
+                    if s != 0:
+                        self.assertTrue(row["rgb_ratio_bounded"])
+                        self.assertLessEqual(row["max_rgb_ratio"], ops.GAIN_CAP + 1e-3)
+                        if arm in ("B", "D"):
+                            self.assertAlmostEqual(row["low_end_true_derivative"], 1.0,
+                                                   delta=1e-9)
+                        else:
+                            expected = ops.GAIN_CAP if s < 0 else 0.0
+                            self.assertAlmostEqual(row["low_end_true_derivative"],
+                                                   expected, delta=1e-9)
+
+    def test_piecewise_bounds_and_d_mixed_sign_identity(self):
+        # B/D dark-end amplification under negative contrast: sampled max
+        # derivative/ratio exceed g and match the derived piecewise bounds.
+        for s in (-100.0, -50.0, 25.0, 50.0, 100.0):
+            g = ops.calibrate(s)["g_B"]
+            for arm in ("B", "D"):
+                row = ops.scalar_properties(s, arm)
+                db = row["math_derivative_bounds"]
+                rb = row["math_ratio_bounds"]
+                if g >= 1.0:
+                    self.assertAlmostEqual(db[0], 1.8 - 0.8 * g, delta=1e-12)
+                    self.assertAlmostEqual(db[1], g, delta=1e-12)
+                    self.assertAlmostEqual(rb[0], 1.0 - ops.B_RATIO_FACTOR_MAX * (g - 1.0),
+                                           delta=1e-12)
+                    self.assertAlmostEqual(rb[1], g, delta=1e-12)
+                else:
+                    self.assertAlmostEqual(db[0], g, delta=1e-12)
+                    self.assertAlmostEqual(db[1], 1.8 - 0.8 * g, delta=1e-12)
+                    self.assertAlmostEqual(rb[0], g, delta=1e-12)
+                    self.assertAlmostEqual(rb[1], 1.0 + ops.B_RATIO_FACTOR_MAX * (1.0 - g),
+                                           delta=1e-12)
+                    self.assertGreater(row["sampled_max_true_derivative"], g)
+                    self.assertGreater(row["sampled_max_rgb_ratio"], g)
+                self.assertLessEqual(row["sampled_max_true_derivative"], db[1] + 1e-6)
+                self.assertGreaterEqual(row["sampled_max_true_derivative"], db[0] - 1e-6)
+                self.assertLessEqual(row["sampled_max_rgb_ratio"], rb[1] + 1e-6)
+                self.assertGreaterEqual(row["sampled_max_rgb_ratio"], rb[0] - 1e-6)
+            a_row = ops.scalar_properties(s, "A")
+            self.assertIsNone(a_row["math_ratio_bounds"])
+            self.assertAlmostEqual(a_row["math_derivative_bounds"][0], ops.slope_a(s), delta=1e-12)
+            self.assertAlmostEqual(a_row["math_derivative_bounds"][1], ops.slope_a(s), delta=1e-12)
+            c_row = ops.scalar_properties(s, "C")
+            self.assertEqual(c_row["math_derivative_bounds"], [0.0, ops.GAIN_CAP])
+            self.assertEqual(c_row["math_ratio_bounds"], [0.0, ops.GAIN_CAP])
+        # Sample-vs-math distinction: B at c=+1 samples ratio 2.092 on x<=2
+        # while the mathematical supremum is g=2.2 as x->infinity.
+        row = ops.scalar_properties(100.0, "B")
+        self.assertLess(row["sampled_max_rgb_ratio"], row["math_ratio_bounds"][1])
+        # D identity at Y <= 1e-12 (including mixed-sign low-Y blue).
+        low = np.array([[-0.02, 0.008, 0.50], [0.0, 0.0, 0.0]], dtype=np.float32)
+        y = low @ ops.LUMA
+        self.assertTrue(np.all(y <= 1e-12))
+        for s in (-100.0, 50.0, 100.0):
+            np.testing.assert_array_equal(ops.apply_operator(low, "D", s), low)
+        # Mixed negative channel with Y > 1e-12 is scaled as a whole by D.
+        mixed = np.array([[-0.02, 0.05, 0.50]], dtype=np.float32)
+        self.assertGreater(float((mixed @ ops.LUMA)[0]), 1e-12)
+        for s in (-50.0, 50.0):
+            g = ops.calibrate(s)["g_D"]
+            t = ops.f_b_scalar(mixed @ ops.LUMA, g)
+            expected = mixed * (t / (mixed @ ops.LUMA))[:, None]
+            np.testing.assert_allclose(ops.apply_operator(mixed, "D", s), expected,
+                                       rtol=0, atol=1e-7)
+            out = ops.apply_operator(mixed, "D", s)
+            self.assertLess(float(out[0, 0]), 0.0)
+            self.assertNotAlmostEqual(float(out[0, 0]), float(mixed[0, 0]), places=4)
+        # C is per-channel identity for negative channels.
+        c_out = ops.apply_operator(mixed, "C", 50.0)
+        self.assertEqual(float(c_out[0, 0]), float(mixed[0, 0]))
+
+    def test_grade_model_zero_recipe_identity(self):
+        rng = np.random.default_rng(7)
+        rgb = rng.uniform(0.0, 0.5, size=(17, 13, 3)).astype(np.float32)
+        for arm in ops.ARMS:
+            out = ops.grade_model(rgb, ops.DEFAULT_ADJUSTMENTS, arm)
+            np.testing.assert_allclose(out, rgb, atol=1e-7)
+            disabled = ops.grade_model(rgb, {"enabled": False, "contrast": 50}, arm)
+            np.testing.assert_array_equal(disabled, rgb)
+        recipe = {"exposure": 0.18, "contrast": 4.0, "brightness": 13.0,
+                  "highlights": -45.0, "shadows": 1.0}
+        a = ops.grade_model(rgb, recipe, "A")
+        b = ops.grade_model(rgb, recipe, "B")
+        self.assertFalse(np.array_equal(a, b))
+        self.assertTrue(np.all(np.isfinite(b)))
+        for arm in ("B", "C", "D"):
+            out = ops.grade_model(rgb, recipe, arm)
+            self.assertTrue(np.all(out >= -1e-7), arm)
+        neg_recipe = {"contrast": -40.0}
+        na = ops.grade_model(rgb, neg_recipe, "A")
+        for arm in ("B", "C", "D"):
+            nb = ops.grade_model(rgb, neg_recipe, arm)
+            self.assertFalse(np.array_equal(na, nb), arm)
+            self.assertTrue(np.all(np.isfinite(nb)), arm)
+
+
+if __name__ == "__main__":
+    unittest.main()
