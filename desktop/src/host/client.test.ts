@@ -182,3 +182,43 @@ it('sends explicit process_version for picker and source requests and rejects mi
   await expect(host.renderSource('s1', { long_edge: 2560, display: 'srgb', generation: 10, process_version: 2 }))
     .rejects.toThrow(/process version/i);
 });
+
+it('rejects a missing process_version echo except for PV1 on a legacy host', async () => {
+  const missingEcho = (processVersions?: number[]) => {
+    const requestSpy = vi.fn(async (method: string, params: Record<string, unknown>): Promise<{ result: Record<string, unknown>; payload: Uint8Array }> => {
+      if (method === 'pick_neutral') return { result: { temperature_k: 6000, tint: 2 }, payload: new Uint8Array() };
+      if (method === 'sample_linear_print')
+        return { result: { rgb: [0.5, 0.6, 0.7], width: 2, height: 2, radius: 2 }, payload: new Uint8Array() };
+      return {
+        result: { image: { width: 1, height: 1, row_bytes: 4, format: 'rgba8', color_space: 'sRGB' },
+          generation: params.generation },
+        payload: new Uint8Array(4),
+      };
+    });
+    const stateHello = processVersions === undefined ? hello : { ...hello, process_versions: processVersions };
+    const transport: Transport = {
+      kind: 'tauri',
+      request: requestSpy,
+      state: async () => ({ phase: 'ready', hello: stateHello }),
+      onState: () => () => {},
+      onEvent: () => () => {},
+      restart: async () => {},
+      diagnostics: async () => ({}),
+    };
+    return new Host(transport);
+  };
+  const multi = missingEcho([1, 2]);
+  for (const version of [1, 2]) {
+    await expect(multi.pickNeutral('s1', 0.5, 0.5, version)).rejects.toThrow(/process version/i);
+    await expect(multi.sampleLinearPrint('s1', 0.5, 0.5, version)).rejects.toThrow(/process version/i);
+    await expect(multi.renderSource('s1', { long_edge: 2560, display: 'srgb', generation: 1, process_version: version }))
+      .rejects.toThrow(/process version/i);
+  }
+  const legacy = missingEcho([1]);
+  expect(await legacy.pickNeutral('s1', 0.5, 0.5, 1)).toEqual({ temperature_k: 6000, tint: 2 });
+  expect(await legacy.sampleLinearPrint('s1', 0.5, 0.5, 1)).toEqual({ rgb: [0.5, 0.6, 0.7], width: 2, height: 2, radius: 2 });
+  expect((await legacy.renderSource('s1', { long_edge: 2560, display: 'srgb', generation: 1, process_version: 1 })).width).toBe(1);
+  await expect(legacy.pickNeutral('s1', 0.5, 0.5, 2)).rejects.toThrow(/process version/i);
+  const undeclared = missingEcho();
+  expect((await undeclared.renderSource('s1', { long_edge: 2560, display: 'srgb', generation: 1, process_version: 1 })).width).toBe(1);
+});

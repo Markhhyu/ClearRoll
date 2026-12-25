@@ -137,4 +137,14 @@ describe('RAW-02 original cache process-version isolation', () => {
     await settle();
     expect(frames.frameImages.original?.colorSpace).not.toBe('cached-old-original');
   });
+
+  it('returns null display descriptors for an unsupported process version', async () => {
+    const { cachedDisplayDescriptor } = await import('../../../../desktop/src/state/displayRecipe');
+    const unknown = {
+      ...state(), selection: '/owned/a.ARW', view: { ...state().view, fit: true },
+      sidecar: { ...newSidecar(), processVersion: 99 },
+    };
+    expect(cachedDisplayDescriptor('original', unknown)).toBeNull();
+    expect(cachedDisplayDescriptor('print', unknown)).toBeNull();
+  });
 });

@@ -30,6 +30,14 @@ def exercise(host, root):
     opened, _ = good(host, 'open_pair', {'path': str(path), 'pair': pair, 'params': params})
     sid = opened['session']; assert (opened['width'], opened['height']) == (99, 64)
     assert opened['pair_info']['left']['available'] and opened['pair_info']['right']['available']
+    # A half-frame pair is PV1-only: explicit PV2 must be refused, not echoed.
+    for method, request in (
+        ('render_source', {'session': sid, 'display': 'srgb', 'long_edge': 64, 'generation': 1, 'process_version': 2}),
+        ('pick_neutral', {'session': sid, 'x': .2, 'y': .5, 'side': 'left', 'process_version': 2}),
+    ):
+        reply, payload = host.call(method, request)
+        assert not reply.get('ok') and not payload and reply['error']['code'] == 'unsupported', (method, reply)
+        assert 'half-frame pair' in reply['error']['message'] and 'process_version 2' in reply['error']['message'], (method, reply)
     view = {'session': sid, 'tier': 'full', 'display': 'srgb', 'generation': 1}
     first, original = good(host, 'render_view', view)
     assert len(first['pair_info']['gates']) == 2

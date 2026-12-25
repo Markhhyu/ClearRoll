@@ -203,6 +203,34 @@ describe('RAW-02 neutral picker request version and late response', () => {
       .rejects.toThrow(/process version/i);
   });
 
+  it('rejects a missing process_version echo on multi-version hosts and allows a legacy PV1 host', async () => {
+    const { Host } = await import('../../../../desktop/src/host/client');
+    const make = (processVersions: number[]) => new Host({
+      kind: 'tauri' as never,
+      request: async (method: string, params: Record<string, unknown>) => {
+        if (method === 'render_source') {
+          return { result: { image: { width: 1, height: 1, row_bytes: 4, format: 'rgba8', color_space: 'sRGB' },
+            generation: params.generation }, payload: new Uint8Array(4) };
+        }
+        return { result: { temperature_k: 6000, tint: 0 }, payload: new Uint8Array() };
+      },
+      state: async () => ({ phase: 'ready', hello: { ...hello, process_versions: processVersions } as HelloResult }),
+      onState: () => () => {}, onEvent: () => () => {},
+      restart: async () => {}, diagnostics: async () => ({}),
+    });
+    const multi = make([1, 2]);
+    for (const version of [1, 2]) {
+      await expect(multi.pickNeutral('s1', 0.5, 0.5, version)).rejects.toThrow(/process version/i);
+      await expect(multi.renderSource('s1', { long_edge: 2560, display: 'srgb', generation: 1, process_version: version }))
+        .rejects.toThrow(/process version/i);
+    }
+    const legacy = make([1]);
+    expect(await legacy.pickNeutral('s1', 0.5, 0.5, 1)).toEqual({ temperature_k: 6000, tint: 0 });
+    expect((await legacy.renderSource('s1', { long_edge: 2560, display: 'srgb', generation: 1, process_version: 1 })).width).toBe(1);
+    await expect(legacy.renderSource('s1', { long_edge: 2560, display: 'srgb', generation: 1, process_version: 2 }))
+      .rejects.toThrow(/process version/i);
+  });
+
   it('ignores a late neutral response after a process-version switch and disarms the tool', async () => {
     let finish!: (value: { temperature_k: number; tint: number }) => void;
     fake.pick.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
@@ -275,6 +303,59 @@ describe('RAW-02 neutral picker request version and late response', () => {
     await stale;
     expect(state().sidecar.decode).toEqual(newSidecar().decode);
   });
+
+  it('invalidates an in-flight RAW pick when the session or full-resolution redecode generation changes', async () => {
+    let first!: (value: { temperature_k: number; tint: number }) => void;
+    fake.pick.mockImplementationOnce(() => new Promise((resolve) => { first = resolve; }));
+    session.startNeutralPick();
+    const p1 = session.pickNeutralAt(0.5, 0.5);
+    await settle();
+    session.sessionStore.setState({ engineSession: 's2' });
+    session.sessionStore.setState({ engineSession: 's1' });
+    session.startNeutralPick();
+    let second!: (value: { temperature_k: number; tint: number }) => void;
+    fake.pick.mockImplementationOnce(() => new Promise((resolve) => { second = resolve; }));
+    const p2 = session.pickNeutralAt(0.4, 0.4);
+    await settle();
+    session.sessionStore.setState({ redecoding: true });
+    session.sessionStore.setState({ redecoding: false, nativeSize: { width: 7028, height: 4688 } });
+    second({ temperature_k: 7400, tint: 15 });
+    await p2;
+    expect(state().sidecar.decode).toEqual(newSidecar().decode);
+    first({ temperature_k: 6000, tint: 0 });
+    await p1;
+    expect(state().sidecar.decode).toEqual(newSidecar().decode);
+  });
+
+  it('a rejected out-of-bounds second RAW click still supersedes the in-flight first click', async () => {
+    let first!: (value: { temperature_k: number; tint: number }) => void;
+    fake.pick.mockImplementationOnce(() => new Promise((resolve) => { first = resolve; }));
+    session.startNeutralPick();
+    const p1 = session.pickNeutralAt(0.5, 0.5);
+    await settle();
+    await session.pickNeutralAt(1.5, 0.5);
+    first({ temperature_k: 6700, tint: 9 });
+    await p1;
+    expect(state().sidecar.decode).toEqual(newSidecar().decode);
+  });
+
+  it('keeps an in-flight pick across unrelated updates without deep-serializing state', async () => {
+    let finish!: (value: { temperature_k: number; tint: number }) => void;
+    fake.pick.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    session.startNeutralPick();
+    const pending = session.pickNeutralAt(0.5, 0.5);
+    await settle();
+    const stringify = vi.spyOn(JSON, 'stringify');
+    try {
+      session.sessionStore.setState({ status: 'unrelated' });
+      expect(stringify).not.toHaveBeenCalled();
+    } finally {
+      stringify.mockRestore();
+    }
+    finish({ temperature_k: 6300, tint: 12 });
+    await pending;
+    expect(state().sidecar.decode).toMatchObject({ whiteBalance: 'Custom', temperature: 6300, tint: 12 });
+  });
 });
 
 describe('RAW-02 original image cache across a process-version switch', () => {
@@ -322,6 +403,46 @@ describe('RAW-02 original image cache across a process-version switch', () => {
     expect((pv1!.configuration as { processVersion?: number }).processVersion).toBe(1);
     expect((pv2!.configuration as { processVersion?: number }).processVersion).toBe(2);
     expect(JSON.stringify(pv1)).not.toBe(JSON.stringify(pv2));
+  });
+
+  it('refreshes the visible original when undo/redo switches the process version', async () => {
+    session.sessionStore.setState({
+      sidecar: { ...newSidecar(), processVersion: 1 },
+      undo: [], redo: [], view: { ...state().view, fit: true },
+    });
+    session.setProcessVersion(2);
+    await settle();
+    session.setOriginal(true);
+    await settle();
+    expect(frames.frameImages.original).not.toBeNull();
+    const callsBeforeUndo = fake.source.mock.calls.length;
+    const versionBeforeUndo = state().imageVersion;
+    session.undo();
+    await settle();
+    expect(sidecarProcessVersion(state().sidecar)).toBe(1);
+    expect(state().showingOriginal).toBe(true);
+    expect(frames.frameImages.original).not.toBeNull();
+    expect(fake.source.mock.calls.length).toBeGreaterThan(callsBeforeUndo);
+    expect(state().imageVersion).toBeGreaterThan(versionBeforeUndo);
+    const callsBeforeRedo = fake.source.mock.calls.length;
+    session.redo();
+    await settle();
+    expect(sidecarProcessVersion(state().sidecar)).toBe(2);
+    expect(frames.frameImages.original).not.toBeNull();
+    expect(fake.source.mock.calls.length).toBeGreaterThan(callsBeforeRedo);
+  });
+
+  it('discards a decoded source started before a full-resolution redecode', async () => {
+    let finish!: (im: RgbaImage) => void;
+    fake.source.mockImplementationOnce(() => new Promise<RgbaImage>((resolve) => { finish = resolve; }));
+    const pending = session.refreshOriginal();
+    await settle();
+    session.sessionStore.setState({ redecoding: true });
+    session.sessionStore.setState({ redecoding: false, nativeSize: { width: 7028, height: 4688 } });
+    finish(image('stale'));
+    await pending;
+    await settle();
+    expect(frames.frameImages.original?.colorSpace).not.toBe('stale');
   });
 });
 

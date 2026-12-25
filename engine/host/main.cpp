@@ -677,6 +677,8 @@ Json m_render_source(const Request& q, std::vector<uint8_t>& payload) {
     auto s = g.find_session(q.params);
     const ProcessVersion current = s->bayer_process_version.value_or(s->process_version);
     const auto req = view_request(g, q.params, false, current);
+    if (s->pair_source && req.process_version != ProcessVersion::Encoded)
+        throw HostError{"unsupported", "render_source is unavailable for a half-frame pair in process_version 2"};
     // An explicit version selects the decoded source just like render_view:
     // render_source must never answer with another version's decode.
     ensure_bayer_process_version(g, s, req.process_version);
@@ -702,6 +704,8 @@ Json m_pick_neutral(const Request& q) {
     const ProcessVersion source_version = q.params.has("process_version")
         ? g.request_process_version(q.params)
         : s->bayer_process_version.value_or(s->process_version);
+    if (s->pair_source && source_version != ProcessVersion::Encoded)
+        throw HostError{"unsupported", "neutral picking is unavailable for a half-frame pair in process_version 2"};
     std::string side;
     if (s->pair_source) {
         side=optional_string(q.params,"side");

@@ -339,7 +339,8 @@ Bayer source re-decodes when needed); `render_source` and `pick_neutral`
 report the effective version, and `sample_linear_print` echoes it when the
 request supplies one. `process_version` is an envelope field rather than a
 film parameter: it has no `params_schema` row and is rejected when nested in
-`params`.
+`params`. A half-frame pair is PV1-only: `render_source` and `pick_neutral`
+reject explicit PV2 as `unsupported`, matching `sample_linear_print`.
 The live viewport can acquire an RGB32F PV2 print with `render_linear_print`
 before post-develop grading. `prepare_linear_view` supplies the matching
 geometry, local masks and display transform. For an active drag the viewport

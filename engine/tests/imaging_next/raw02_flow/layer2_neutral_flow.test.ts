@@ -103,6 +103,18 @@ describe('RAW-02 Layer 2 neutral eyedropper', () => {
     await expect(host.sampleLinearPrint('s1', 0.5, 0.5, 2)).rejects.toThrow(/process version/i);
   });
 
+  it('rejects a missing process_version echo on a multi-version host', async () => {
+    const { Host } = await import('../../../../desktop/src/host/client');
+    const host = new Host({
+      kind: 'tauri' as never,
+      request: async () => ({ result: sample([0.5, 0.6, 0.7]), payload: new Uint8Array() }),
+      state: async () => ({ phase: 'ready', hello }),
+      onState: () => () => {}, onEvent: () => () => {},
+      restart: async () => {}, diagnostics: async () => ({}),
+    });
+    await expect(host.sampleLinearPrint('s1', 0.5, 0.5, 2)).rejects.toThrow(/process version/i);
+  });
+
   it('disarms and drops a late PV2 sample after switching to PV1 and back', async () => {
     let resolveSample!: (value: ReturnType<typeof sample>) => void;
     fake.sampleLinearPrint.mockImplementationOnce(() => new Promise((resolve) => { resolveSample = resolve; }));
@@ -118,6 +130,28 @@ describe('RAW-02 Layer 2 neutral eyedropper', () => {
     expect(state().tool).toBe('select');
     resolveSample(sample([0.25, 0.2, 0.15]));
     await pending;
+    expect(state().sidecar.adjustments.temperature).toBe(0);
+    expect(state().sidecar.adjustments.tint).toBe(0);
+  });
+
+  it('discards an in-flight sample across full-resolution redecode or a rejected out-of-bounds second click', async () => {
+    let resolveSample!: (value: ReturnType<typeof sample>) => void;
+    fake.sampleLinearPrint.mockImplementationOnce(() => new Promise((resolve) => { resolveSample = resolve; }));
+    session.startLayer2NeutralPick();
+    const pending = session.pickLayer2NeutralAt(0.5, 0.5);
+    session.sessionStore.setState({ redecoding: true });
+    session.sessionStore.setState({ redecoding: false, nativeSize: { width: 7028, height: 4688 } });
+    resolveSample(sample([0.25, 0.2, 0.15]));
+    await pending;
+    expect(state().sidecar.adjustments.temperature).toBe(0);
+
+    session.startLayer2NeutralPick();
+    let resolveFirst!: (value: ReturnType<typeof sample>) => void;
+    fake.sampleLinearPrint.mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve; }));
+    const first = session.pickLayer2NeutralAt(0.4, 0.4);
+    await session.pickLayer2NeutralAt(1.5, 0.5);
+    resolveFirst(sample([0.25, 0.2, 0.15]));
+    await first;
     expect(state().sidecar.adjustments.temperature).toBe(0);
     expect(state().sidecar.adjustments.tint).toBe(0);
   });
