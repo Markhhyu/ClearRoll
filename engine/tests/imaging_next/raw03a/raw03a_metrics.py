@@ -337,6 +337,15 @@ def analyze_dir(directory, *, run="run", verify_model=True, actual_sha256=None,
         "rcd": bool(demosaic_meta.get("rcd", False)),
         "headroom": bool(demosaic_meta.get("headroom", headroom)),
         "half_size": bool(demosaic_meta.get("half_size", False)),
+        "flags_scope": ("pre_chroma_filter" if bool(demosaic_meta.get("rcd", False))
+                        else "demosaic_output"),
+        "demosaic_scope": ("post_chroma_filter" if bool(demosaic_meta.get("rcd", False))
+                           else "demosaic_output"),
+        "flags_note": ("RCD demosaic_flags are written by spk_bayer_rcd_rgb_strip before "
+                       "spk_bayer_chroma_denoise/defringe writes demosaic.f32; flag counts are "
+                       "pre-chroma boundary, post counts are post-chroma output"
+                       if bool(demosaic_meta.get("rcd", False)) else
+                       "Malvar demosaic_flags and demosaic.f32 come from the same stage"),
         "flags": flag_counts,
         "pre_clamp": {
             "camera_negative_pixels": int(((flags & np.uint32(0b111)) != 0).sum()),
@@ -522,9 +531,19 @@ def analyze_dir(directory, *, run="run", verify_model=True, actual_sha256=None,
     gt_ch = np.isfinite(prepack_f) & (prepack_f > 1.0)
     nan_ch = ~np.isfinite(prepack_f)
     enc = model.cctf_encode(prepack, int(pack_meta.get("encode_mode", 4))).astype(np.float64)
-    round_zero = np.isfinite(enc) & (enc > 0.0) & (np.floor(np.clip(enc, 0.0, 1.0) * 65535.0 + 0.5) < 0.5)
-    round_max = np.isfinite(enc) & (enc < 1.0) & (enc > 0.0) & (
-        np.floor(np.clip(enc, 0.0, 1.0) * 65535.0 + 0.5) >= 65534.5)
+    value16 = np.floor(np.clip(enc, 0.0, 1.0) * 65535.0 + 0.5)
+    if max_code is None:
+        codes = np.zeros_like(value16)
+        round_zero = np.zeros_like(value16, dtype=bool)
+        round_max = np.zeros_like(value16, dtype=bool)
+    else:
+        if bits == 8:
+            codes = ((value16.astype(np.int64) * 255 + 32767) // 65535).astype(np.float64)
+        else:
+            codes = value16
+        round_zero = np.isfinite(enc) & (enc > 0.0) & (codes < 0.5)
+        round_max = np.isfinite(enc) & (enc < 1.0) & (enc > 0.0) & (
+            codes >= float(max_code) - 0.5)
     prepack_neg_px = neg_ch.any(axis=2)
     prepack_gt1_px = gt_ch.any(axis=2)
     pack_block["prepack_loss"] = {
@@ -540,7 +559,7 @@ def analyze_dir(directory, *, run="run", verify_model=True, actual_sha256=None,
         "rounding_to_zero_channels": int(round_zero.sum()),
         "rounding_to_max_channels": int(round_max.sum()),
     }
-    del neg_ch, gt_ch, nan_ch, enc, round_zero, round_max
+    del neg_ch, gt_ch, nan_ch, enc, round_zero, round_max, value16, codes
 
     # ---- same-coordinate stage attribution -------------------------------
     cam_neg = (flags & np.uint32(0b111)) != 0
@@ -680,6 +699,8 @@ def analyze_dir(directory, *, run="run", verify_model=True, actual_sha256=None,
             path_errors.append("invalid_demosaic_arm")
         if output_arm not in ("default", "lc_off", "lc_on", "matrix_only"):
             path_errors.append("invalid_output_arm")
+        if output_arm in ("lc_off", "lc_on") and not wl and not bool(path_meta.get("export_intent", False)):
+            path_errors.append("output_arm_preview_lc_not_applicable")
         if demosaic_meta.get("kernel") != expected_kernel:
             path_errors.append("demosaic_kernel_arm_mismatch")
         if (pv == 2) != wl:
@@ -745,6 +766,16 @@ def analyze_dir(directory, *, run="run", verify_model=True, actual_sha256=None,
         if demosaic_block["rcd"] and not hl_block["present"]:
             warnings.append("highlight_stage_missing_for_rcd")
     path_block = dict(path_meta)
+    if bool(path_meta.get("gamut_applied", False)):
+        path_block["lightness_compression_active"] = bool(
+            path_meta.get("lightness_compression_active", False))
+        path_block["lightness_compression_applicable"] = True
+        path_block["lightness_compression_status"] = (
+            "on" if path_block["lightness_compression_active"] else "off")
+    else:
+        path_block["lightness_compression_active"] = None
+        path_block["lightness_compression_applicable"] = False
+        path_block["lightness_compression_status"] = "not_applicable"
     path_block["path_errors"] = path_errors
     path_block["path_ok"] = len(path_errors) == 0
     grade_block["adjustments"] = path_meta.get("adjustments")
@@ -920,9 +951,12 @@ def validate_summary(summary) -> None:
     if len(text.encode("utf-8")) > MAX_SUMMARY_BYTES:
         raise ValueError("summary too large")
     lowered = text.lower()
-    for token in ("c:\\\\", "c:/", "/users/", "/home/", "\\\\users\\\\", ".arw", ".dng"):
+    for token in ("/users/", "/home/", "\\\\users\\\\",
+                  ".arw", ".dng", ".tif", ".tiff", ".png", ".nef", ".cr3"):
         if token in lowered:
             raise ValueError(f"summary leaks local path or source name: {token}")
+    if re.search(r"(?<![a-z0-9])[a-z]:[\\/]", lowered):
+        raise ValueError("summary leaks a drive-qualified local path")
     if re.search(r"(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])", lowered):
         raise ValueError("summary contains a hash-like digest")
     def walk(node, key=None, path=()):
@@ -964,5 +998,6 @@ def validate_summary(summary) -> None:
             if abs(summary["pack"]["clip_ratio"] - clip / total) > 1e-9:
                 raise ValueError("clip ratio mismatch")
     if "checks" in summary and "path" in summary:
-        if summary["path"].get("path_ok") and summary["checks"].get("errors"):
+        if summary["checks"].get("ok") and (
+                summary["checks"].get("errors") or summary["path"].get("path_errors")):
             raise ValueError("ok summary carries errors")

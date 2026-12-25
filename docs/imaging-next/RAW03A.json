@@ -134,7 +134,8 @@
       "RAW03A_OUTPUT": {
         "values": ["lc_off", "lc_on", "matrix_only", "default"],
         "scope": "no_film, sRGB, proof_long_edge zero, non-linear output, non-Cineon; invalid value fails",
-        "default": "native PV1 preview display transform, PV1 export cam16 with lightness compression off, PV2 cam16 with lightness compression on"
+        "default": "native PV1 preview display transform, PV1 export cam16 with lightness compression off, PV2 cam16 with lightness compression on",
+        "preview_rule": "analyzer rejects lc_off/lc_on for PV1 preview (export_intent false, working_linear false) with output_arm_preview_lc_not_applicable; matrix_only/gamut false reports lightness_compression_active null and applicable false; measured export pixels unchanged"
       },
       "headroom": {
         "wire": "decode.raw_mode compatible16|headroom",
@@ -255,7 +256,7 @@
   },
   "synthetic_self_test": {
     "command": "python -B -m unittest discover -s engine/tests/imaging_next/raw03a",
-    "tests": 37,
+    "tests": 39,
     "failures": 0,
     "errors": 0,
     "skipped": 0,
@@ -356,12 +357,16 @@
     },
     "desensitisation": {
       "rejects_local_path": true,
+      "rejects_any_drive_qualified_path": true,
+      "rejects_extensions": ["ARW", "DNG", "TIF", "TIFF", "PNG", "NEF", "CR3"],
       "rejects_negative_count": true,
       "allows_signed_adjustment_fields": true,
       "signed_adjustment_fields": ["exposure", "contrast", "brightness", "highlights", "shadows", "blackPoint", "whitePoint", "saturation", "temperature", "tint"],
       "rejects_ratio_mismatch": true,
       "rejects_long_list": true,
-      "rejects_oversized_summary": true
+      "rejects_oversized_summary": true,
+      "checks_ok_validation": "validate_summary checks checks.ok and path_errors, not path_ok+errors",
+      "rounding_stats_use_actual_bit_codes": true
     },
     "writer_analyzer_contract": {
       "raw": "raw.json + raw_bayer.u16",
@@ -376,7 +381,9 @@
       "old_rgb_suffix_names_rejected": true,
       "missing_optional_payload_reported": true,
       "adjustments_enabled_default": true,
-      "highlight_guard_checks": ["empty dimensions", "row range", "read bounds", "row overlap", "incomplete rows"]
+      "highlight_guard_checks": ["empty dimensions", "row range", "read bounds", "row overlap", "incomplete rows"],
+      "demosaic_flags_scope": "RCD demosaic_flags are pre_chroma_filter (written by spk_bayer_rcd_rgb_strip before chroma_denoise/defringe writes demosaic.f32); demosaic.f32 is post_chroma_filter; Malvar both demosaic_output",
+      "path_lc_normalisation": "gamut_applied false sets lightness_compression_active null, applicable false, status not_applicable"
     },
     "controlled_arm_checks": {
       "malvar_plus_matrix_only_pv2": "path_ok true; prepack_stage matrix; cam16 absent",
@@ -392,6 +399,14 @@
     "hosts_built_from_commit": "d75a2ae",
     "worker_role": "recompute_and_summarize_released_desensitised_summaries_only",
     "real_capture_run_by": "coordinator_C",
+    "s01_active_area": {
+      "raw_w": 7168,
+      "raw_h": 5120,
+      "out_w": 7028,
+      "out_h": 4688,
+      "non_active_pixels": 3752896,
+      "source": "C/review report geometry; no real capture directory accessed"
+    },
     "sources_read": ["paths01.json", "cohort01.json", "ablate01.json", "paths03.json", "reverse03.json"],
     "real_capture_directory_accessed_by_worker": false,
     "control_check": "C reported both hosts passed synthetic small/medium/full and S01 same-parameter and version-matched reruns with value-by-value agreement",
@@ -429,9 +444,9 @@
         "2": {"kernel": "rcd", "lc": true, "gamut": true, "headroom": false, "clip": 0, "black": 4, "has_control": true, "reference": "2", "clip_both": 0, "black_both": 4},
         "2head": {"kernel": "rcd", "lc": true, "gamut": true, "headroom": true, "clip": 113, "black": 77, "has_control": true, "reference": "2", "clip_both": 0, "black_both": 3},
         "2mal": {"kernel": "malvar", "lc": true, "gamut": true, "headroom": false, "clip": 0, "black": 11, "has_control": false, "reference": "2mal", "clip_both": 0, "black_both": 11},
-        "2malmatrix": {"kernel": "malvar", "lc": true, "gamut": false, "headroom": false, "clip": 1654811, "black": 11, "has_control": false, "reference": "2mal", "clip_both": 0, "black_both": 11},
+        "2malmatrix": {"kernel": "malvar", "lc": null, "lc_raw_unused": true, "lc_applicable": false, "gamut": false, "headroom": false, "clip": 1654811, "black": 11, "has_control": false, "reference": "2mal", "clip_both": 0, "black_both": 11},
         "2maloff": {"kernel": "malvar", "lc": false, "gamut": true, "headroom": false, "clip": 1368131, "black": 11, "has_control": false, "reference": "2mal", "clip_both": 0, "black_both": 11},
-        "2matrix": {"kernel": "rcd", "lc": true, "gamut": false, "headroom": false, "clip": 1641779, "black": 4, "has_control": false, "reference": "2", "clip_both": 0, "black_both": 4},
+        "2matrix": {"kernel": "rcd", "lc": null, "lc_raw_unused": true, "lc_applicable": false, "gamut": false, "headroom": false, "clip": 1641779, "black": 4, "has_control": false, "reference": "2", "clip_both": 0, "black_both": 4},
         "2off": {"kernel": "rcd", "lc": false, "gamut": true, "headroom": false, "clip": 1363311, "black": 4, "has_control": false, "reference": "2", "clip_both": 0, "black_both": 4},
         "2tune": {"kernel": "rcd", "lc": true, "gamut": true, "headroom": false, "clip": 0, "black": 213655, "has_control": true, "reference": "2tune", "clip_both": 0, "black_both": 213655},
         "2tuneflat": {"kernel": "rcd", "lc": true, "gamut": true, "headroom": false, "clip": 0, "black": 0, "has_control": true, "reference": "2tune", "clip_both": 0, "black_both": 0},
@@ -467,6 +482,8 @@
       "tuned": "2tune-1tune and 2tune-2tuneflat both have black left-only 213,655 and zero clip difference, confirming contrast-triggered PV2 all-black.",
       "withdrawn_old_flags": "Old probe-build RCD GPU raw_at_white/recovered_used flags are withdrawn; corrected probe2-build measurements are pending from C."
     },
+    "f04_replay_conflict_note": "cohort01 2tuneflat reports exposure.negative 17 but contrast/brightness negative 0, contradicting contrast==0 no-op and ablate01 2contrast (contrast 17, brightness 17, shadows 0). C is fixing cohort01 replay under F04; the contradictory 0 values are kept only as original data and are not used for conclusions.",
+    "f05_order_and_label_fix": "cohort01 2tune/2tuneflat stages are ordered exposure -> contrast -> brightness -> shadows -> highlights -> grade(GPU) -> matrix -> cam16; 2power is the PV2 brightness max(c,0) truncation variant while 1power is the PV1 sign-preserving variant.",
     "analysis_status": {
       "same_parameter_1_and_2": {"errors": 0, "path_errors": 0, "checks_ok": true},
       "offline_pack_model_vs_gpu": "not value-equal; PV1 max abs code diff 1; pack_model close true, exact false",
@@ -532,11 +549,11 @@
       "2tune": {
         "demosaic": [17, 0, 4, 4, 0],
         "exposure": [17, 1823009, 4, 4, 0],
-        "grade": [302020, 1708347, 106615, 106615, 0],
-        "shadows": [302021, 1877773, 106615, 106615, 0],
-        "brightness": [449195, 1877773, 166872, 152234, 0],
         "contrast": [449195, 1877773, 166872, 152234, 0],
+        "brightness": [449195, 1877773, 166872, 152234, 0],
+        "shadows": [302021, 1877773, 106615, 106615, 0],
         "highlights": [302021, 1708346, 106615, 106615, 0],
+        "grade": [302020, 1708347, 106615, 106615, 0],
         "matrix": [2145371, 1745528, 91387, 91387, 0],
         "cam16": [224322, 0, 213155, 213155, 0],
         "replay_peak": 3.5762786865234375e-07,
@@ -545,11 +562,11 @@
       "2tuneflat": {
         "demosaic": [17, 0, 4, 0, 0],
         "exposure": [17, 1823009, 4, 0, 0],
-        "grade": [0, 48727, 0, 0, 0],
-        "shadows": [0, 1823009, 0, 0, 0],
-        "brightness": [0, 1823009, 4, 0, 0],
         "contrast": [0, 1823009, 4, 0, 0],
+        "brightness": [0, 1823009, 4, 0, 0],
+        "shadows": [0, 1823009, 0, 0, 0],
         "highlights": [0, 48727, 0, 0, 0],
+        "grade": [0, 48727, 0, 0, 0],
         "matrix": [14264, 237780, 0, 0, 0],
         "cam16": [0, 0, 0, 0, 0],
         "replay_peak": 2.384185791015625e-07,
@@ -622,6 +639,8 @@
     },
     "pending": [
       "corrected probe2-build rerun measurements from C after old RCD GPU flags were withdrawn",
+      "C F04 recomputation and backfill of cohort01 2tuneflat (17/17/17/0) with a single replay logic",
+      "preview probe measurements (ar01_pv1_preview/ar01_pv2_preview) are not in released summaries and removed from required_cases",
       "full same-coordinate cohort statistics and remaining per-stage/tool statistics",
       "S01 active area versus legal border and tool-statistics handoff from C",
       "final report completion after C hands off remaining desensitised summaries"
@@ -630,13 +649,16 @@
       "ar01_pv1_export",
       "ar01_pv2_export",
       "ar01_pv2_headroom_export",
-      "ar01_pv1_preview",
-      "ar01_pv2_preview",
       "at01_pv1_export",
       "at01_pv2_export",
       "at01_pv2_headroom_export",
       "controlled mapping matrix: malvar/rcd x lc_off/lc_on/matrix_only x compatible16/headroom"
     ],
+    "preview_cases_not_measured": {
+      "ar01_pv1_preview": "no preview probe in released paths03/cohort01; removed from required_cases",
+      "ar01_pv2_preview": "no preview probe in released paths03/cohort01; removed from required_cases"
+    },
+    "controlled_arms_evidence_boundary": "The 6 controlled arms (1on, 2mal, 2malmatrix, 2maloff, 2matrix, 2off) have has_control false; probe arithmetic equivalence relies on the 8 default-path arms with has_control true (1, 1head, 1tune, 2, 2head, 2tune, 2tuneflat, 2tunehead), not on per-arm controls.",
     "required_controls": [
       "unmodified build versus probe build output byte equality",
       "probe packed bytes versus unmodified host output; boolean match only, no hash echoed",
@@ -667,6 +689,13 @@
     "stage files need about 2.6 to 2.8 GiB per case and must stay in private local storage and be cleaned after summary",
     "synthetic DNG crop and legal-border parsing by LibRaw is still a synthetic fixture check; S01 active area versus legal border counts are pending in the next desensitised summary batch",
     "D-F07 fixed at 1e3771f: GPU raw_at_white/recovered_used flag bits are disabled and unavailable; analyzer computes them on CPU from raw_bayer.u16 and highlight.f32; probe2-build is built from 1e3771f and old probe-build/control-build are preserved; C reruns corrected probe2 with control-build",
+    "F03 synced: RAW03A.md/json now record paths03/reverse03, headroom full-frame and S01 active area 7168x5120 -> 7028x4688 with non-active 3752896; no longer at first-batch status",
+    "F04 is owned by C: cohort01 2tuneflat contrast/brightness negative 0 conflicts with contrast==0 no-op and ablate01 2contrast 17/17/17/0; original values retained only with explicit conflict note until C backfills",
+    "F05 fixed in report: 2tune/2tuneflat stages ordered exposure -> contrast -> brightness -> shadows -> highlights -> grade -> matrix -> cam16; 2power relabeled as PV2 brightness max(c,0) truncation variant",
+    "F06 fixed in analyzer: validate_summary uses checks.ok, path checks reject any drive letter and .tif/.tiff/.png/.nef/.cr3, and rounding_to_zero/max use actual 8-bit/16-bit codes; tests added",
+    "F07 documented and marked in analyzer: RCD demosaic_flags are pre_chroma_filter (rgb_strip before chroma_denoise/defringe), demosaic.f32 is post_chroma_filter; old raw/recovered reread removed at 1e3771f",
+    "F08 fixed in analyzer only: PV1 preview forced lc_off/lc_on is rejected with output_arm_preview_lc_not_applicable; gamut_applied false reports lightness_compression_active null and applicable false; measured export pixels and probe2-build unchanged",
+    "F09 tightened: preview cases removed from required_cases and listed as not measured; controlled 6 arms have has_control false and rely on 8 default-path has_control true arms for probe arithmetic equivalence evidence",
     "guided highlight reconstruction is recorded as a flag and recovered-value/direction statistics only; guided kernel contribution is not separated",
     "first S01 batch has headroom false; headroom full-frame TIFF counts and 14-arm paths03/reverse03 same-coordinate results are now recorded; corrected probe2-build per-stage measurements and full same-coordinate cohort remain pending",
     "old probe-build RCD GPU raw_at_white/recovered_used flags are withdrawn as misread; corrected probe2-build measurements are pending from C",
