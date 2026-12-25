@@ -14,7 +14,8 @@
 - **版本状态**：固定暗带 `[0.06, 0.12]` 版与 253ed23 正向去截断版均不采纳。当前唯一版按 `msg_6832e621ed8c` 与 A R2 条件 3C-P01/3C-P02 修复：保持 `Y<=eps=1e-12` 恒等；`Y>eps` 取 `max(eps,T_orig)`，正向内段比值 `max(eps/Y,(k/3)(Y/j)^2)`，`j` 及以上用稳定 `k*(Y-t)` 防抵消；float32 `j<=1e-12` 防护退化为恒等；负向固定 `g_D=max(0.05,k)`，`k<0` 在宿主与 CPU 显式拒绝；其他数学不变。旧开发构建/绑定/计划（`build-control`/`build-probe`、`binding-control.json`/`binding-probe.json`、`plan-synth-01.json`）**仅作开发暂存并作废、隔离保留**，不用于正式 GPU；旧 RAW03B 目录未动。
 - **当前版本（唯一一版，A 已批准 R2 构建；GPU 待 A 终版放行）**：静态实现、CPU 测试、离树新构建与绑定、完整合成计划均已冻结；**未跑 GPU**。
 - 静态验证：CPU 测试 **27/27 通过**（门禁 test `run_4c3bf7b875aa-raw03c-22`）；带内等价/可行性复核 `run_4c3bf7b875aa-raw03c-20`；INV-04、INV-07、`operator_checks`、Linux 无 `ctypes.WinDLL` 导入模拟通过；D2 动态正向/负向分支、`eps` 平台、3C-P01 `j<=1e-12` 防护、3C-P02 `k<0` 拒绝、混合负值连续性、参数单调、有限精度、冲突反例与可行域均有 CPU 测试覆盖。
-- 正式构建/绑定/计划：新隔离目录 `src-control-r2`/`src-probe-r2`、`build-control-r2`/`build-probe-r2`、`binding-control-r2.json`/`binding-probe-r2.json`、`plan-synth-r2.json`（90 项，输出 `out-synth-r2`）；旧开发目录/绑定/计划隔离保留且作废。GPU 等待 A 终版放行后执行。
+- 正式构建/绑定/计划：新隔离目录 `src-control-r2`/`src-probe-r2`、`build-control-r2`/`build-probe-r2`、`binding-control-r2.json`/`binding-probe-r2.json`、`plan-synth-r2.json`（90 项，输出 `out-synth-r2`）；旧开发目录/绑定/计划隔离保留且作废。
+- **R3 正式结果（已完成）**：A R3 条件通过后，门禁 test `run_4c3bf7b875aa-raw03c-26`/`-27` 重核 clean `bf752a2` 的 raw03c/raw03b explicit/env/PATH 重插桩 6 探针源字节/哈希一致、C04 无固定盘 fallback、`ba66cc4` clean 与 r2 绑定全 `true`；随后门禁 measure `run_4c3bf7b875aa-raw03c-measure-01` 跑完 r2 合成 90 项（81 ok + 9 expected_error，aborted false，watch_ok 90/90，绑定首尾完全一致，failures 0，warnings 仅 3 条已知 C 色相负证据），分析门禁 test `-28`/`-29`/`-30` 通过（31/31 对照逐字节一致、15/15 grade_in 一致、operator/INV-04/INV-07 全过、D2 无告警）。C 另负责小/中/全三尺寸与回退，未在本批重复。
 
 ## 2. 最小接口、收据与 PV1
 
@@ -102,6 +103,19 @@ D 亮度曲线 `T_D(Y) = B_tone(Y; g)`：`x < 0` 恒等；`0 <= x <= p` 时 `x -
 
 ## 7. 待办与预审请求
 
-- 已完成：ACK/最小接口、动态正向/负向 D2 数学、`eps` 恒等平台与混合负值连续修复、3C-P01/3C-P02、沿零接缝反例、静态实现、27 项 CPU 测试、带内等价/可行性复核、R2 新隔离 control/probe 构建、新绑定与 90 项完整合成计划；未跑 GPU。
-- 待 A 终版放行：请复核 R2 新绑定与 `docs/imaging-next/RAW03C-OPS.md` §3/§4；放行后按 §6 执行正式 GPU 并回传脱敏合成汇总。
-- 当前不跑 GPU、不降显存限制；正式 GPU 仅在 A 终版放行后执行。
+- 已完成：ACK/最小接口、动态正向/负向 D2 数学、`eps` 恒等平台与混合负值连续修复、3C-P01/3C-P02、沿零接缝反例、静态实现、27 项 CPU 测试、带内等价/可行性复核、R2 新隔离 control/probe 构建、新绑定、90 项完整合成计划与 R3 正式合成/分析（见 §8）；报告已更新并独立提交，未推送。
+- 待办：A 最终验收/复核；C 另负责小/中/全三尺寸与回退（不在本批重复）。无本批阻塞。
+
+## 8. R3 正式合成 GPU 结果（脱敏汇总）
+
+门禁 measure `run_4c3bf7b875aa-raw03c-measure-01` 使用冻结 r2 绑定（`binding-probe-r2.json`/`binding-control-r2.json`，338 资源）与 `plan-synth-r2.json` 运行；仅合成 `patches`/`ramp`，未触碰实拍/私人图像/原始日志；C 另负责小/中/全三尺寸与回退。
+
+| 项 | 结果 |
+| --- | --- |
+| 运行数/状态 | 90 项：81 `ok` + 9 `expected_error`（PV1 拒绝 C/D/D2 3 项、非法/空/小写臂名 5 项、D2 `k<0` 越界 1 项）；`aborted: false` |
+| 绑定首尾 | `bindings == bindings_after` 为 `true`；`binding_ok: true`；`exe`/`shader`/`resources_manifest`/`resources_files` 全部 `true`；338 资源文件 |
+| QualityWatch/准入 | 90/90 `watch_ok`，无 flags；`max_batch_idle_points=69`，最小 idle 5；最大温度 59.24 °C，最大显存 2684 MiB，最小物理余量 43349 MiB，最小提交余量 40273 MiB |
+| 分析检查 | 门禁 test `-28`：`ok: true`，`failures: []`，`warnings` 3 条（均为 C 已知色相负证据：c50/neg25/pos15 保护线 abs=12.98/13.62/14.18°、deg=3.65/4.87/1.38°）；`operator_checks`、INV-04、INV-07 全过 |
+| 原版对照/PV1 | 31/31 `baseline_comparisons` 全部 `exact_bytes: true`（含 A 对 control、zero/disabled/film_c0 各臂及 PV1 A/control；view/proof/export 多表面）；PV1 仅 A/default，C/D/D2 显式拒绝；15/15 `grade_input_identity` 全一致 |
+| D2 色相 | D2 全部 5 条色相审计 `ok: true`、无保护线告警；最大绝对色相偏移 0.14°（保护线 c50/neg25/pos15 为 0.086/0.055/0.075°），相对 A 最大退化 0.05°；D 最大 0.21°；C 3 条保护线告警保留为已知负证据 |
+| 摘要/隐私 | 脱敏 summary 无摘要/哈希键、无 64 位十六进制摘要；报告无本地路径；未读取私人数据或原始日志；未推送 |
