@@ -1,10 +1,13 @@
 // RAW-02 flow evidence: desktop session paths against synthetic state only.
 // This file never opens a real photograph, host or GPU.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { decodeSidecar, encodeSidecar, newSidecar, sidecarProcessVersion } from '@shared/sidecar';
+import {
+  canSaveSidecar, decodeSidecar, encodeSidecar, hasUnsupportedProcessVersion,
+  newSidecar, renderProcessVersion, sidecarProcessVersion,
+} from '@shared/sidecar';
 import { NEW_PHOTO_DEFAULTS, newPhotoSidecar } from '@shared/newPhotoDefaults';
 import { StockCatalog } from '@shared/stocks';
-import { newPair } from '@shared/pair';
+import { newHole, newPair } from '@shared/pair';
 import type { HelloResult } from '@shared/protocol';
 import type { RgbaImage } from '../../../../desktop/src/host/client';
 import type * as SessionModule from '../../../../desktop/src/state/session';
@@ -139,6 +142,23 @@ describe('RAW-02 PV2 new photo and version boundaries', () => {
     expect(state().sidecar.processVersion).toBeUndefined();
     expect(state().undo).toHaveLength(0);
   });
+
+  it('rejects PV2 on a PV1-only host and unknown process version 99', () => {
+    const pv1Only = { ...hello, process_versions: [1] } as HelloResult;
+    session.sessionStore.setState({ hello: pv1Only, hostState: { phase: 'ready', hello: pv1Only }, sidecar: newSidecar() });
+    expect(session.canChooseProcessVersion(state())).toBe(false);
+    session.setProcessVersion(2);
+    expect(state().sidecar.processVersion).toBeUndefined();
+
+    const unknown = { ...newSidecar(), processVersion: 99 };
+    session.sessionStore.setState({ hello, hostState: { phase: 'ready', hello }, sidecar: unknown });
+    expect(hasUnsupportedProcessVersion(unknown, [1, 2])).toBe(true);
+    expect(canSaveSidecar(unknown, [1, 2])).toBe(false);
+    expect(session.canChooseProcessVersion(state())).toBe(false);
+    session.setProcessVersion(1);
+    expect(state().sidecar.processVersion).toBe(99);
+    expect(() => renderProcessVersion(unknown, [1, 2])).toThrow(/Unsupported photograph process version/);
+  });
 });
 
 describe('RAW-02 neutral picker request version and late response', () => {
@@ -253,5 +273,181 @@ describe('RAW-02 save revision token and conflict recovery', () => {
     await settle();
     expect(state().externalEditConflict).toBe(false);
     expect(state().sidecar.adjustments.exposure).toBe(0);
+  });
+
+  it('binds the native creation token returned by sidecar_save and reuses it', async () => {
+    const token = { key: '/owned/a.json', base: 'b'.repeat(64), reader: 1, instance: 'a'.repeat(32) };
+    fake.save.mockResolvedValueOnce({ path: '/owned/a.json', token });
+    session.setAdjustments((adjustments) => ({ ...adjustments, exposure: 0.5 }));
+    expect(await session.flushSave()).toBe(true);
+    expect((state().sidecar.raw as Record<string, unknown>)._spkRevision).toEqual(token);
+    expect(fake.save.mock.calls.at(-1)?.[1]).not.toHaveProperty('_spkRevision');
+
+    fake.save.mockResolvedValueOnce({ path: '/owned/a.json', token: null });
+    session.setAdjustments((adjustments) => ({ ...adjustments, exposure: 0.75 }));
+    expect(await session.flushSave()).toBe(true);
+    expect(fake.save.mock.calls.at(-1)?.[1]).toMatchObject({ _spkRevision: token });
+    expect((state().sidecar.raw as Record<string, unknown>)._spkRevision).toEqual(token);
+  });
+
+  it('keeps path-string sidecar_save results compatible with legacy callers', async () => {
+    fake.save.mockResolvedValueOnce('/owned/a.json');
+    session.setAdjustments((adjustments) => ({ ...adjustments, exposure: 0.5 }));
+    expect(await session.flushSave()).toBe(true);
+    expect((state().sidecar.raw as Record<string, unknown>)._spkRevision).toBeUndefined();
+  });
+
+  it('keeps the creation token through undo before first save, redo and continuous saves', async () => {
+    const token = { key: '/owned/a.json', base: 'c'.repeat(64), reader: 1, instance: 'a'.repeat(32) };
+    fake.save.mockResolvedValueOnce({ path: '/owned/a.json', token });
+    session.beginGesture();
+    session.setAdjustments((adjustments) => ({ ...adjustments, exposure: 0.5 }));
+    expect(state().undo.length).toBeGreaterThan(0);
+    expect(await session.flushSave()).toBe(true);
+    expect((state().sidecar.raw as Record<string, unknown>)._spkRevision).toEqual(token);
+
+    session.undo();
+    expect(state().sidecar.adjustments.exposure).toBe(0);
+    expect((state().sidecar.raw as Record<string, unknown>)._spkRevision).toEqual(token);
+    fake.save.mockResolvedValueOnce({ path: '/owned/a.json', token: null });
+    expect(await session.flushSave()).toBe(true);
+    expect(fake.save.mock.calls.at(-1)?.[1]).toMatchObject({ _spkRevision: token });
+
+    session.redo();
+    expect(state().sidecar.adjustments.exposure).toBe(0.5);
+    expect((state().sidecar.raw as Record<string, unknown>)._spkRevision).toEqual(token);
+    fake.save.mockResolvedValueOnce({ path: '/owned/a.json', token: null });
+    expect(await session.flushSave()).toBe(true);
+    expect(fake.save.mock.calls.at(-1)?.[1]).toMatchObject({ _spkRevision: token });
+
+    session.setAdjustments((adjustments) => ({ ...adjustments, exposure: 0.75 }));
+    fake.save.mockResolvedValueOnce({ path: '/owned/a.json', token: null });
+    expect(await session.flushSave()).toBe(true);
+    expect(fake.save.mock.calls.at(-1)?.[1]).toMatchObject({ _spkRevision: token });
+    expect((state().sidecar.raw as Record<string, unknown>)._spkRevision).toEqual(token);
+  });
+
+  it('attaches a minted token to an undo frame restored while the first save is in flight', async () => {
+    const token = { key: '/owned/a.json', base: 'd'.repeat(64), reader: 1, instance: 'a'.repeat(32) };
+    let resolveFirst!: (value: unknown) => void;
+    fake.save.mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve; }));
+    session.beginGesture();
+    session.setAdjustments((adjustments) => ({ ...adjustments, exposure: 0.5 }));
+    const saving = session.flushSave();
+    await settle();
+    expect(fake.save).toHaveBeenCalledTimes(1);
+    session.undo();
+    expect(state().sidecar.adjustments.exposure).toBe(0);
+    expect((state().sidecar.raw as Record<string, unknown>)._spkRevision).toBeUndefined();
+    fake.save.mockResolvedValueOnce({ path: '/owned/a.json', token: null });
+    resolveFirst({ path: '/owned/a.json', token });
+    expect(await saving).toBe(true);
+    expect((state().sidecar.raw as Record<string, unknown>)._spkRevision).toEqual(token);
+    expect(fake.save).toHaveBeenCalledTimes(2);
+    expect(fake.save.mock.calls[1]?.[1]).toMatchObject({ _spkRevision: token });
+  });
+
+  it('keeps pair sidecar and hole tokens through first save, undo/redo and repeated writes', async () => {
+    const pairToken = { key: '/owned/pair.json', base: 'e'.repeat(64), reader: 1, instance: 'f'.repeat(32) };
+    const holeToken = { key: '/owned/a.json', base: '1'.repeat(64), reader: 2, instance: 'f'.repeat(32) };
+    fake.save.mockImplementation(async (path: string, sidecar: Record<string, unknown>) => {
+      if (path === '/owned/a.ARW') return { path: '/owned/a.json', token: sidecar._spkRevision ? null : holeToken };
+      if (path === '/owned/pair.spektrapair') return { path: '/owned/pair.json', token: sidecar._spkRevision ? null : pairToken };
+      return { path: '/owned/a.json', token: null };
+    });
+    const pair = { ...newPair('/owned'), left: newHole('/owned/a.ARW') };
+    session.sessionStore.setState({
+      selection: '/owned/pair.spektrapair', picked: ['/owned/pair.spektrapair'],
+      sidecar: newSidecar(), pair, pairLayer: 'film', pairInfo: null, undo: [], redo: [],
+    });
+    session.undoBoundary();
+    session.setDecode((decode) => ({ ...decode, tint: decode.tint + 5 }));
+    expect(await session.flushSave()).toBe(true);
+    expect((state().sidecar.raw as Record<string, unknown>)._spkRevision).toEqual(pairToken);
+    expect(fake.save.mock.calls.some(([path, document]) => path === '/owned/a.ARW'
+      && (document as Record<string, unknown>)._spkRevision === undefined)).toBe(true);
+    expect(fake.pairSave).toHaveBeenCalledTimes(1);
+
+    session.undoBoundary();
+    session.setDecode((decode) => ({ ...decode, tint: decode.tint + 5 }));
+    expect(await session.flushSave()).toBe(true);
+    expect(fake.save.mock.calls.some(([path, document]) => path === '/owned/a.ARW'
+      && (document as Record<string, unknown>)._spkRevision === holeToken)).toBe(true);
+    expect(fake.save.mock.calls.at(-1)?.[1]).toMatchObject({ _spkRevision: pairToken });
+    expect(fake.pairSave.mock.calls.length).toBeGreaterThanOrEqual(2);
+
+    session.undo();
+    expect((state().sidecar.raw as Record<string, unknown>)._spkRevision).toEqual(pairToken);
+    expect(await session.flushSave()).toBe(true);
+    expect(fake.save.mock.calls.at(-1)?.[1]).toMatchObject({ _spkRevision: pairToken });
+    session.redo();
+    expect((state().sidecar.raw as Record<string, unknown>)._spkRevision).toEqual(pairToken);
+    expect(await session.flushSave()).toBe(true);
+    expect(fake.save.mock.calls.at(-1)?.[1]).toMatchObject({ _spkRevision: pairToken });
+  });
+
+  it('does not let an in-flight save pollute a switched or reopened document or pair', async () => {
+    const { createSidecarPersistence, sidecarContent } = await import('../../../../desktop/src/state/sidecarPersistence');
+    const tokenA = { key: '/owned/a.json', base: '2'.repeat(64), reader: 1, instance: '3'.repeat(32) };
+    const tokenB = { key: '/owned/b.json', base: '4'.repeat(64), reader: 2, instance: '3'.repeat(32) };
+    const tokenA2 = { key: '/owned/a.json', base: '5'.repeat(64), reader: 3, instance: '3'.repeat(32) };
+    const makePersistence = (initial: Record<string, unknown>) => {
+      const state = {
+        hello, savedGeometry: {}, lastSavedAt: null, savingEdits: false, externalEditConflict: false,
+        status: '', lastError: null, ...initial,
+      };
+      const persistence = createSidecarPersistence({
+        get: () => state as never,
+        set: (patch) => { Object.assign(state, patch); },
+        canSave: () => true,
+        pendingPairDecodes: new Map(),
+        writePairDecode: async () => {},
+        noteError: vi.fn(),
+      });
+      return { state, persistence };
+    };
+
+    let resolveSwitch!: (value: unknown) => void;
+    fake.save.mockImplementationOnce(() => new Promise((resolve) => { resolveSwitch = resolve; }));
+    fake.pairSave.mockClear();
+    const first = makePersistence({ selection: '/owned/a.ARW', sidecar: newSidecar(), pair: newPair('/owned') });
+    first.persistence.scheduleSave();
+    const savingSwitch = first.persistence.flushSave();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(fake.save).toHaveBeenCalledTimes(1);
+    const rawB = { ...encodeSidecar(newSidecar()), _spkRevision: tokenB };
+    first.persistence.adoptSavedSelection('/owned/b.ARW', rawB, null);
+    Object.assign(first.state, { selection: '/owned/b.ARW', sidecar: decodeSidecar(rawB), pair: null, savedGeometry: {} });
+    resolveSwitch({ path: '/owned/a.json', token: tokenA });
+    expect(await savingSwitch).toBe(true);
+    expect((first.state.sidecar.raw as Record<string, unknown>)._spkRevision).toEqual(tokenB);
+    expect(first.persistence.documentContent('/owned/a.ARW')).toBeNull();
+    expect(first.persistence.documentContent('/owned/b.ARW')).not.toBeNull();
+    expect(first.persistence.pairContent('/owned/a.ARW')).toBeNull();
+    expect(first.state.savedGeometry).toEqual({});
+    expect(fake.pairSave).not.toHaveBeenCalled();
+
+    fake.save.mockReset();
+    fake.pairSave.mockClear();
+    let resolveReopen!: (value: unknown) => void;
+    fake.save.mockImplementationOnce(() => new Promise((resolve) => { resolveReopen = resolve; }));
+    const second = makePersistence({ selection: '/owned/a.ARW', sidecar: newSidecar(), pair: newPair('/owned') });
+    second.persistence.scheduleSave();
+    const savingReopen = second.persistence.flushSave();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(fake.save).toHaveBeenCalledTimes(1);
+    const rawA2 = { ...encodeSidecar(newSidecar()), _spkRevision: tokenA2 };
+    const pairDocA2 = '{"reopened":true}';
+    second.persistence.adoptSavedSelection('/owned/a.ARW', rawA2, pairDocA2);
+    Object.assign(second.state, { sidecar: decodeSidecar(rawA2), pair: { ...newPair('/owned'), spacingMM: 2 }, savedGeometry: {} });
+    resolveReopen({ path: '/owned/a.json', token: tokenA });
+    expect(await savingReopen).toBe(true);
+    expect((second.state.sidecar.raw as Record<string, unknown>)._spkRevision).toEqual(tokenA2);
+    expect(second.persistence.documentContent('/owned/a.ARW')).toBe(sidecarContent(rawA2));
+    expect(second.persistence.pairContent('/owned/a.ARW')).toBe(pairDocA2);
+    expect(second.state.savedGeometry).toEqual({});
+    expect(fake.pairSave).not.toHaveBeenCalled();
   });
 });

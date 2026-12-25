@@ -36,6 +36,12 @@ export interface TestBridgeLogs {
   lines: string[];
 }
 
+/** Opt-in native sidecar write result carrying the non-disk writer token. */
+export interface SidecarSaveResult {
+  path: string;
+  token: unknown;
+}
+
 export interface DisplayProfile {
   monitor: string | null;
   profile: { status: 'compositor' | 'missing' | 'invalid' } | { status: 'icc'; sha256: string };
@@ -48,7 +54,8 @@ export interface Platform {
   /** Rename a photograph on disk. The caller migrates the catalog and thumbs. */
   renameImage(from: string, to: string): Promise<void>;
   sidecarLoad(image: string): Promise<unknown | null>;
-  sidecarSave(image: string, sidecar: unknown): Promise<string>;
+  /** Native writes opt into SidecarSaveResult; legacy/browser paths may return the path string. */
+  sidecarSave(image: string, sidecar: unknown): Promise<string | SidecarSaveResult>;
   portraitSwap?(image: string, expected: string, next: unknown): Promise<string>;
   sidecarPath(image: string): Promise<string>;
   workspaceBegin(): Promise<number>;

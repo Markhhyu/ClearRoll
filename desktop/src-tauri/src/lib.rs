@@ -191,12 +191,21 @@ async fn sidecar_load(app: AppHandle, image: String) -> Result<Option<Value>,Str
 }
 
 #[tauri::command]
-async fn sidecar_save(app: AppHandle, image: String, sidecar: Value) -> Result<String, String> {
+async fn sidecar_save(app: AppHandle, image: String, sidecar: Value, with_token: Option<bool>) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let _lease = state.workspace.enter()?;
         state.workspace.save(&state.sidecars, std::path::Path::new(&image), &sidecar)
-            .map(|p| p.display().to_string())
+            .map(|saved| {
+                let path = saved.path.display().to_string();
+                // Old callers keep receiving the path string; only the save
+                // chain that can bind the minted token opts into the object.
+                if with_token.unwrap_or(false) {
+                    json!({"path": path, "token": saved.token})
+                } else {
+                    json!(path)
+                }
+            })
             .inspect_err(|e| log::error!(target: "sidecar", "sidecar_save failed for {image}: {e}"))
     }).await.map_err(|e| e.to_string())?
 }

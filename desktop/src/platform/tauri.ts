@@ -5,7 +5,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { ask, message, open, save } from '@tauri-apps/plugin-dialog';
 import { error as logError, info as logInfo, warn as logWarn } from '@tauri-apps/plugin-log';
 import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener';
-import type { AppPaths, DisplayProfile, FileEntry, Platform, TestBridgeConfig, TestBridgeLogs } from './index';
+import type { AppPaths, DisplayProfile, FileEntry, Platform, SidecarSaveResult, TestBridgeConfig, TestBridgeLogs } from './index';
 import { matchesImportFormat, PHOTO_PICKER_EXTENSIONS } from '@shared/fileTypes';
 
 /** Tauri's IPC carries JSON; base64 keeps a multi-megabyte PNG reasonable. */
@@ -33,7 +33,7 @@ export function tauriPlatform(): Platform {
     expandPaths: (paths) => invoke<FileEntry[]>('expand_paths', { paths }),
     renameImage: (from, to) => invoke<void>('rename_image', { from, to }),
     sidecarLoad: (image) => invoke<unknown | null>('sidecar_load', { image }),
-    sidecarSave: (image, sidecar) => invoke<string>('sidecar_save', { image, sidecar }),
+    sidecarSave: (image, sidecar) => invoke<string | SidecarSaveResult>('sidecar_save', { image, sidecar, withToken: true }),
     portraitSwap: (image, expected, next) => invoke<string>('portrait_swap', { image, expected, next }),
     sidecarPath: (image) => invoke<string>('sidecar_path', { image }),
     workspaceBegin: () => invoke<number>('workspace_begin'),
