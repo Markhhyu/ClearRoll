@@ -78,7 +78,9 @@ class AnalyzeTest(unittest.TestCase):
             runs = []
             base_meta = {"host": "baseline", "op": "orig", "case": "patches",
                          "recipe": "recipe", "status": "ok",
-                         "view": {"width": w, "height": h}, "adjustments": recipe,
+                         "view": {"width": w, "height": h,
+                                  "payload_sha256": "a" * 64},
+                         "adjustments": recipe,
                          "process_version": 2, "no_film": True,
                          "admission": {"exclusive": True, "clear": True,
                                        "idle_points": 65, "idle_peak_mib": 1.0,
@@ -94,7 +96,11 @@ class AnalyzeTest(unittest.TestCase):
                         "view": {"width": w, "height": h}, "adjustments": recipe,
                         "receipt_ok": True, "receipt": {"raw03b_op": op},
                         "process_version": 2, "no_film": True, "stage": True,
-                        "receipt_lines": 1, "calls": [],
+                        "receipt_lines": 1,
+                        "calls": [{"index": 1, "method": "render_view",
+                                   "payload_sha256": "b" * 64,
+                                   "icc_sha256": "c" * 64,
+                                   "rgb_sha256": "d" * 64}],
                         "memory_report": {"audit_faults": 0, "pending_bytes": 0},
                         "heaps": {"present": True, "nonlocal_peak_mib": 1.0,
                                   "device_peak_mib": 1.0},
@@ -116,6 +122,21 @@ class AnalyzeTest(unittest.TestCase):
                      "bindings_after": {"probe": binding, "baseline": binding}}
             summary = analyze.analyze(out, cases, batch)
             self.assertTrue(summary["checks"]["ok"], summary["checks"]["failures"])
+            def keys(value):
+                if isinstance(value, dict):
+                    for key, item in value.items():
+                        yield str(key)
+                        yield from keys(item)
+                elif isinstance(value, list):
+                    for item in value:
+                        yield from keys(item)
+            digest_keys = [key for key in keys(summary)
+                           if any(token in key.lower()
+                                  for token in ("sha256", "sha1", "md5", "blake", "digest", "hash"))]
+            self.assertEqual(digest_keys, [])
+            encoded = json.dumps(summary)
+            for fake in ("a" * 64, "b" * 64, "c" * 64, "d" * 64):
+                self.assertNotIn(fake, encoded)
             self.assertEqual(len(summary["baseline_comparisons"]), 1)
             self.assertTrue(all(c["exact_bytes"] for c in summary["baseline_comparisons"]))
             # Corrupt A's view: the comparison must fail.

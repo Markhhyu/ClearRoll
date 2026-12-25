@@ -128,7 +128,8 @@ class CalibrationTest(unittest.TestCase):
                 f = ops._arm_scalar(x, arm, s)
                 self.assertTrue(np.all(np.isfinite(f)))
                 self.assertTrue(np.all(np.diff(f) >= -1e-12), f"{arm} s={s} input")
-            # parameter monotonicity: x>0.18 nondecreasing, x<0.18 nonincreasing
+            # Parameter monotonicity is non-strict: x>0.18 non-decreasing,
+            # x<0.18 non-increasing (tolerances below are one-sided).
             xs_hi = np.array([0.181, 0.25, 0.5, 1.0, 2.0])
             xs_lo = np.array([1e-4, 0.001, 0.01, 0.05, 0.1, 0.179])
             cs = np.linspace(-1.0, 1.0, 41)
@@ -230,6 +231,66 @@ class CalibrationTest(unittest.TestCase):
                             expected = ops.GAIN_CAP if s < 0 else 0.0
                             self.assertAlmostEqual(row["low_end_true_derivative"],
                                                    expected, delta=1e-9)
+
+    def test_piecewise_bounds_and_d_mixed_sign_identity(self):
+        # B/D dark-end amplification under negative contrast: sampled max
+        # derivative/ratio exceed g and match the derived piecewise bounds.
+        for s in (-100.0, -50.0, 25.0, 50.0, 100.0):
+            g = ops.calibrate(s)["g_B"]
+            for arm in ("B", "D"):
+                row = ops.scalar_properties(s, arm)
+                db = row["math_derivative_bounds"]
+                rb = row["math_ratio_bounds"]
+                if g >= 1.0:
+                    self.assertAlmostEqual(db[0], 1.8 - 0.8 * g, delta=1e-12)
+                    self.assertAlmostEqual(db[1], g, delta=1e-12)
+                    self.assertAlmostEqual(rb[0], 1.0 - ops.B_RATIO_FACTOR_MAX * (g - 1.0),
+                                           delta=1e-12)
+                    self.assertAlmostEqual(rb[1], g, delta=1e-12)
+                else:
+                    self.assertAlmostEqual(db[0], g, delta=1e-12)
+                    self.assertAlmostEqual(db[1], 1.8 - 0.8 * g, delta=1e-12)
+                    self.assertAlmostEqual(rb[0], g, delta=1e-12)
+                    self.assertAlmostEqual(rb[1], 1.0 + ops.B_RATIO_FACTOR_MAX * (1.0 - g),
+                                           delta=1e-12)
+                    self.assertGreater(row["sampled_max_true_derivative"], g)
+                    self.assertGreater(row["sampled_max_rgb_ratio"], g)
+                self.assertLessEqual(row["sampled_max_true_derivative"], db[1] + 1e-6)
+                self.assertGreaterEqual(row["sampled_max_true_derivative"], db[0] - 1e-6)
+                self.assertLessEqual(row["sampled_max_rgb_ratio"], rb[1] + 1e-6)
+                self.assertGreaterEqual(row["sampled_max_rgb_ratio"], rb[0] - 1e-6)
+            a_row = ops.scalar_properties(s, "A")
+            self.assertIsNone(a_row["math_ratio_bounds"])
+            self.assertAlmostEqual(a_row["math_derivative_bounds"][0], ops.slope_a(s), delta=1e-12)
+            self.assertAlmostEqual(a_row["math_derivative_bounds"][1], ops.slope_a(s), delta=1e-12)
+            c_row = ops.scalar_properties(s, "C")
+            self.assertEqual(c_row["math_derivative_bounds"], [0.0, ops.GAIN_CAP])
+            self.assertEqual(c_row["math_ratio_bounds"], [0.0, ops.GAIN_CAP])
+        # Sample-vs-math distinction: B at c=+1 samples ratio 2.092 on x<=2
+        # while the mathematical supremum is g=2.2 as x->infinity.
+        row = ops.scalar_properties(100.0, "B")
+        self.assertLess(row["sampled_max_rgb_ratio"], row["math_ratio_bounds"][1])
+        # D identity at Y <= 1e-12 (including mixed-sign low-Y blue).
+        low = np.array([[-0.02, 0.008, 0.50], [0.0, 0.0, 0.0]], dtype=np.float32)
+        y = low @ ops.LUMA
+        self.assertTrue(np.all(y <= 1e-12))
+        for s in (-100.0, 50.0, 100.0):
+            np.testing.assert_array_equal(ops.apply_operator(low, "D", s), low)
+        # Mixed negative channel with Y > 1e-12 is scaled as a whole by D.
+        mixed = np.array([[-0.02, 0.05, 0.50]], dtype=np.float32)
+        self.assertGreater(float((mixed @ ops.LUMA)[0]), 1e-12)
+        for s in (-50.0, 50.0):
+            g = ops.calibrate(s)["g_D"]
+            t = ops.f_b_scalar(mixed @ ops.LUMA, g)
+            expected = mixed * (t / (mixed @ ops.LUMA))[:, None]
+            np.testing.assert_allclose(ops.apply_operator(mixed, "D", s), expected,
+                                       rtol=0, atol=1e-7)
+            out = ops.apply_operator(mixed, "D", s)
+            self.assertLess(float(out[0, 0]), 0.0)
+            self.assertNotAlmostEqual(float(out[0, 0]), float(mixed[0, 0]), places=4)
+        # C is per-channel identity for negative channels.
+        c_out = ops.apply_operator(mixed, "C", 50.0)
+        self.assertEqual(float(c_out[0, 0]), float(mixed[0, 0]))
 
     def test_grade_model_zero_recipe_identity(self):
         rng = np.random.default_rng(7)

@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import raw03b_instrument as inst
 
@@ -135,6 +137,29 @@ class InstrumentSourcesTest(unittest.TestCase):
                 self.skipTest("hard links unavailable")
             with self.assertRaises(ValueError):
                 inst.apply_to_tree(other)
+
+    def test_slangc_discovery_no_fixed_fallback(self):
+        with tempfile.TemporaryDirectory(prefix="raw03b-slangc-") as tmp:
+            root = Path(tmp)
+            explicit = root / "explicit.exe"
+            env_bin = root / "env.exe"
+            path_bin = root / "path.exe"
+            for item in (explicit, env_bin, path_bin):
+                item.write_text("x", encoding="utf-8")
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("RAW03B_SLANGC", None)
+                with mock.patch.object(inst.shutil, "which", return_value=None):
+                    self.assertIsNone(inst._find_slangc(None))
+                os.environ["RAW03B_SLANGC"] = str(env_bin)
+                with mock.patch.object(inst.shutil, "which", return_value=None):
+                    self.assertEqual(inst._find_slangc(None), str(env_bin))
+                self.assertEqual(inst._find_slangc(str(explicit)), str(explicit))
+                os.environ.pop("RAW03B_SLANGC", None)
+                with mock.patch.object(inst.shutil, "which", return_value=str(path_bin)):
+                    self.assertEqual(inst._find_slangc(None), str(path_bin))
+        source = (HERE / "raw03b_instrument.py").read_text(encoding="utf-8")
+        forbidden = "E:" + chr(92) + "agent"
+        self.assertNotIn(forbidden, source)
 
 
 if __name__ == "__main__":

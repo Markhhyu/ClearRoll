@@ -3,7 +3,7 @@
 Reads the private batch output directory produced by raw03b_run.py, checks
 operator properties, compares A (and default) against the uninstrumented
 baseline host per pixel, checks GPU stage output against the Python operator
-model, and writes a summary without local paths, photo data or hashes.
+model, and writes a summary without local paths, photo data or digest fields.
 """
 
 from __future__ import annotations
@@ -21,6 +21,20 @@ import raw03b_run as runmod
 
 GAIN_TOL = 1e-4
 MODEL_TOL = 2e-4
+_DIGEST_TOKENS = ("sha256", "sha1", "md5", "blake", "digest", "hash")
+
+
+def strip_digests(value):
+    """Recursively drop digest/hash fields from a summary before writing."""
+    if isinstance(value, dict):
+        return {
+            key: strip_digests(item)
+            for key, item in value.items()
+            if not any(token in str(key).lower() for token in _DIGEST_TOKENS)
+        }
+    if isinstance(value, list):
+        return [strip_digests(item) for item in value]
+    return value
 
 
 def load_f32(path: Path, w: int, h: int) -> np.ndarray:
@@ -215,15 +229,34 @@ def operator_checks() -> dict:
                     failures.append(f"A s={s}: low-end derivative {row['low_end_true_derivative']}")
                 if row["rgb_ratio_bounded"] or row["rgb_ratio_bound_kind"] != "unbounded":
                     failures.append(f"A s={s}: RGB ratio should be unbounded")
+                db = row.get("math_derivative_bounds")
+                if not db or abs(db[0] - ops.slope_a(s)) > 1e-9 or abs(db[1] - ops.slope_a(s)) > 1e-9:
+                    failures.append(f"A s={s}: math derivative bounds {db}")
+                if row.get("math_ratio_bounds") is not None:
+                    failures.append(f"A s={s}: math ratio bounds should be unbounded")
             else:
                 if abs(row["zero_value"]) > 1e-12:
                     failures.append(f"{arm} s={s}: zero maps to {row['zero_value']}")
                 if row["negative_identity_error"] > 1e-9:
                     failures.append(f"{arm} s={s}: negative identity error")
-                if not row["rgb_ratio_bounded"] or row["rgb_ratio_bound_kind"] != "gain_cap":
+                expected_kind = "piecewise_bounded" if arm in ("B", "D") else "gain_cap"
+                if not row["rgb_ratio_bounded"] or row["rgb_ratio_bound_kind"] != expected_kind:
                     failures.append(f"{arm} s={s}: RGB ratio bound missing")
                 if row["max_rgb_ratio"] > ops.GAIN_CAP + GAIN_TOL:
                     failures.append(f"{arm} s={s}: RGB ratio above cap {row['max_rgb_ratio']}")
+                db = row.get("math_derivative_bounds")
+                rb = row.get("math_ratio_bounds")
+                if not db or not rb:
+                    failures.append(f"{arm} s={s}: math bounds missing")
+                else:
+                    if row["sampled_max_true_derivative"] > db[1] + GAIN_TOL:
+                        failures.append(f"{arm} s={s}: sampled derivative above math bound {db}")
+                    if row["sampled_max_true_derivative"] < db[0] - GAIN_TOL:
+                        failures.append(f"{arm} s={s}: sampled derivative below math bound {db}")
+                    if row["sampled_max_rgb_ratio"] > rb[1] + GAIN_TOL:
+                        failures.append(f"{arm} s={s}: sampled ratio above math bound {rb}")
+                    if row["sampled_max_rgb_ratio"] < rb[0] - GAIN_TOL:
+                        failures.append(f"{arm} s={s}: sampled ratio below math bound {rb}")
                 if arm in ("B", "D"):
                     if abs(row["low_end_true_derivative"] - 1.0) > 1e-9:
                         failures.append(f"{arm} s={s}: low-end derivative "
@@ -573,7 +606,7 @@ def analyze(out_dir: Path, cases: dict, batch: dict) -> dict:
     ) and bool(batch.get("bindings")) and batch.get("bindings") == batch.get("bindings_after")
     if not binding_ok:
         failures.append("build binding verification failed")
-    return {
+    summary = {
         "schema": "raw03b-summary-v1",
         "operator_checks": op_checks,
         "runs": runs,
@@ -589,6 +622,7 @@ def analyze(out_dir: Path, cases: dict, batch: dict) -> dict:
         "binding_ok": binding_ok,
         "checks": {"ok": not failures, "failures": failures, "warnings": warnings},
     }
+    return strip_digests(summary)
 
 
 def main():

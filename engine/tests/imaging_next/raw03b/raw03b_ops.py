@@ -21,8 +21,9 @@ Arms (``s`` is the Layer 2 contrast slider in percent, pivot ``p = 0.18``):
   p * 4 ** (1 / (g - 1))``, ``4x`` below it).  Per channel, so negative
   channels stay negative and low-Y blue is never divided by Y.
 * D -- zone luminance: the scalar tone curve of B applied to the linear
-  ProPhoto luminance ``Y``; for ``Y > 0`` the pixel is scaled by
-  ``T(Y) / Y`` so chromaticity is preserved, for ``Y <= 0`` it is identity.
+  ProPhoto luminance ``Y``; for ``Y > 1e-12`` the pixel is scaled by
+  ``T(Y) / Y`` (including any negative channel, so mixed-sign pixels with
+  positive Y are scaled as a whole), for ``Y <= 1e-12`` it is identity.
 
 For every non-zero slider value in the full slider range ``s in [-100, 100]``
 the B/C/D strength is ``g = max(1 + 1.2 * s / 100, 0.05)`` so the mid-grey
@@ -30,7 +31,13 @@ local slope and +/-0.05 EV log slope match A's ``k_A`` for
 ``c in [-0.50, 1.00]`` (and the +/-0.5 EV band stays within 5 % for
 ``c in [-0.30, 0.50]``).  Mid-grey stays fixed, zero strength is exact
 identity, negative inputs and zero are preserved by B/C/D, and the scalar
-curves are continuous, monotonic and slope-bounded by ``GAIN_CAP``.
+curves are continuous and monotonic (input and parameter monotonicity are
+non-strict).  B/D derivatives and RGB ratios are *not* bounded by ``g``:
+under negative contrast the dark end is amplified (see ``piecewise_bounds``
+and ``scalar_properties``); C's positive-channel derivative and RGB ratio
+are bounded by ``GAIN_CAP = 4``.  The negative-contrast bright-channel
+ceiling ``max(in, 1.5)`` is verified on the frozen blue counterexample
+``(0, 0, 1)`` and tested samples, not claimed as a universal domain bound.
 There is no silent fallback to A.
 """
 
@@ -58,6 +65,14 @@ _SMOOTH_HALF = 3.0 * _U * _U - 2.0 * _U * _U * _U
 _C = (1.0 - _U) * _SMOOTH_HALF
 _B = _U + _C
 B_MONOTONIC_LIMIT = 1.0 + 1.0 / 0.6875  # min derivative of B stays > 0 below this
+# Exact piecewise-bound constants for B/D (u = x / p, w = u^2 (2-u)^2):
+#   derivative = 1 + (g-1) * A(u), A(u) = w - (1-u) w' = u(2-u)(-5u^2+10u-4)
+#   min A(u) = -0.8 at u = 1 - sqrt(3/5); max A(u) = 1 at u = 1.
+#   low-end ratio factor R(u) = (1-u) * w/u = u(1-u)(2-u)^2;
+#   max R(u) = 0.6196843494267593 at the root u ~= 0.3596118 of
+#   -4u^3 + 15u^2 - 16u + 4 = 0 (other roots 1.3904, 2 are outside [0,1]).
+B_DERIV_WEIGHT_MIN = -0.8
+B_RATIO_FACTOR_MAX = 0.6196843494267593
 
 
 def slope_a(contrast_percent: float) -> float:
@@ -197,6 +212,7 @@ def operator_a(x, contrast_percent: float):
 
 
 def operator_b(x, contrast_percent: float):
+    """Per-channel B; under g<1 the dark end is amplified (see piecewise_bounds)."""
     arr = np.asarray(x, dtype=np.float32)
     if contrast_percent == 0.0:
         return arr.copy()
@@ -213,6 +229,9 @@ def operator_c(rgb, contrast_percent: float):
 
 
 def operator_d(rgb, contrast_percent: float):
+    """Luminance-scaled D: identity only for Y <= 1e-12; for Y > 1e-12
+    every channel (including a negative channel in a mixed-sign pixel) is
+    scaled by T_D(Y)/Y.  For g<1 that ratio can exceed 1 in the dark end."""
     arr = _as_rgb(rgb)
     if contrast_percent == 0.0:
         return arr.copy()
@@ -323,8 +342,66 @@ def _arm_scalar(x, arm, s):
     return f_c_scalar(x, cal["g_C"])
 
 
+def piecewise_bounds(contrast_percent: float, arm: str) -> dict:
+    """Mathematical derivative/ratio bounds (distinct from grid samples).
+
+    B/D scalar tone (and D's Y>1e-12 RGB ratio):
+      g >= 1: derivative in [1.8 - 0.8 g, g], ratio in [1 - R(g-1), g]
+      g <  1: derivative in [g, 1.8 - 0.8 g], ratio in [g, 1 + R(1-g)]
+      R = 0.6196843494267593.  For g < 1 the dark end is amplified: both
+      derivative and ratio can exceed g (up to 1.8 - 0.8 g and
+      1 + R(1-g)); for g > 1 the derivative can dip below g down to
+      1.8 - 0.8 g and the ratio below 1 down to 1 - R(g-1).  B keeps x < 0
+      identity (ratio 1); D keeps Y <= 1e-12 identity and scales all
+      channels for Y > 1e-12.
+    C (per-channel, x > 0): derivative and ratio in [0, 4] (0 as x -> 0+
+    for g > 1 or x -> infinity for g < 1; 4 at the tangent/low cap); x < 0
+    is identity.
+    A: derivative is the constant g_A (negative for c < -0.8333); ratio is
+    g_A + p(1-g_A)/x, unbounded in absolute value as x -> 0 for g_A != 1.
+    """
+    s = float(contrast_percent)
+    cal = calibrate(s)
+    if s == 0.0:
+        return {
+            "derivative": [1.0, 1.0], "ratio": [1.0, 1.0],
+            "ratio_kind": "identity",
+            "note": "contrast=0 exact identity",
+        }
+    if arm == "A":
+        g_a = cal["g_A"]
+        return {
+            "derivative": [g_a, g_a], "ratio": None,
+            "ratio_kind": "unbounded",
+            "note": "A derivative constant g_A; ratio g_A+p(1-g_A)/x "
+                    "is unbounded as x->0 for g_A != 1 (grid max is sampled only)",
+        }
+    if arm in ("B", "D"):
+        g = cal["g_B"]
+        if g >= 1.0:
+            derivative = [1.8 - 0.8 * g, g]
+            ratio = [1.0 - B_RATIO_FACTOR_MAX * (g - 1.0), g]
+        else:
+            derivative = [g, 1.8 - 0.8 * g]
+            ratio = [g, 1.0 + B_RATIO_FACTOR_MAX * (1.0 - g)]
+        return {
+            "derivative": derivative, "ratio": ratio,
+            "ratio_kind": "piecewise_bounded",
+            "note": "B/D dark end amplified for g<1 (max derivative "
+                    "1.8-0.8g, max ratio 1+R(1-g), both can exceed g); "
+                    "D identity for Y<=1e-12; mixed-sign Y>1e-12 scales all channels",
+        }
+    if arm == "C":
+        return {
+            "derivative": [0.0, GAIN_CAP], "ratio": [0.0, GAIN_CAP],
+            "ratio_kind": "gain_cap",
+            "note": "C per-channel x>0 derivative/ratio in [0,4]; x<=0 identity",
+        }
+    raise ValueError(f"unknown arm: {arm}")
+
+
 def scalar_properties(contrast_percent: float, arm: str) -> dict:
-    """Numerical property checks on a dense scalar grid."""
+    """Numerical grid samples plus mathematical piecewise bounds."""
     s = float(contrast_percent)
     grid = _grid()
     f = _arm_scalar(grid, arm, s)
@@ -354,12 +431,8 @@ def scalar_properties(contrast_percent: float, arm: str) -> dict:
     neg_err = float(np.max(np.abs(f[neg] - grid[neg]))) if np.any(neg) else 0.0
     pos = grid > 0.0
     ratio = float(np.max(np.abs(f[pos]) / grid[pos])) if np.any(pos) else 0.0
-    if arm == "A" and s != 0.0:
-        ratio_bound = "unbounded"
-    elif s == 0.0:
-        ratio_bound = "identity"
-    else:
-        ratio_bound = "gain_cap"
+    bounds = piecewise_bounds(s, arm)
+    ratio_bound = bounds["ratio_kind"]
     lo = p / SQRT2
     hi = p * SQRT2
     flo, fhi = _arm_scalar(np.array([lo, hi]), arm, s)
@@ -377,6 +450,11 @@ def scalar_properties(contrast_percent: float, arm: str) -> dict:
         "low_end_secant_at_1e-6": float(low_end_secant),
         "max_true_derivative": float(np.max(diffs)),
         "max_rgb_ratio": ratio,
+        "sampled_max_true_derivative": float(np.max(diffs)),
+        "sampled_max_rgb_ratio": ratio,
+        "math_derivative_bounds": bounds["derivative"],
+        "math_ratio_bounds": bounds["ratio"],
+        "bounds_note": bounds["note"],
         "rgb_ratio_bound_kind": ratio_bound,
         "rgb_ratio_bounded": bool(ratio_bound != "unbounded"),
         "midtones": metric,

@@ -9,6 +9,10 @@ defined in raw03b_ops.py.  RAW03A_STAGE_DIR / RAW03A_RECEIPT keep the RAW03A
 call interface and additionally dump grade_in.f32, grade.f32 and path.json.
 
     python -B engine/tests/imaging_next/raw03b/raw03b_instrument.py <fresh_tree>
+
+slangc is discovered only from an explicit ``--slangc`` argument, the
+``RAW03B_SLANGC`` environment variable, or ``slangc`` on PATH; there is no
+hard-coded local drive fallback.
 """
 
 from __future__ import annotations
@@ -494,6 +498,7 @@ def _preflight_target(fresh: Path, *, bounded_only: bool = False) -> Path:
 
 
 def _find_slangc(explicit: str | None) -> str | None:
+    """Resolve slangc from explicit argument, RAW03B_SLANGC, or PATH only."""
     candidates = []
     if explicit:
         candidates.append(explicit)
@@ -503,7 +508,6 @@ def _find_slangc(explicit: str | None) -> str | None:
     found = shutil.which("slangc")
     if found:
         candidates.append(found)
-    candidates.append(r"E:\agent\clearroll\tools\slang\bin\slangc.exe")
     for candidate in candidates:
         if candidate and Path(candidate).is_file():
             return str(Path(candidate))
@@ -569,7 +573,9 @@ def main() -> None:
     parser.add_argument("fresh_tree", type=Path)
     parser.add_argument("--bounded-only", action="store_true",
                         help="apply only RAW01D R-HEAP bounded for the no-probe control")
-    parser.add_argument("--slangc", help="slangc 2026.23.1 used to regenerate layer2 GLSL/WGSL")
+    parser.add_argument("--slangc",
+                        help="slangc 2026.23.1 used to regenerate layer2 GLSL/WGSL "
+                             "(else RAW03B_SLANGC or PATH; no fixed path fallback)")
     args = parser.parse_args()
     for rel in apply_to_tree(args.fresh_tree, bounded_only=args.bounded_only,
                              slangc=args.slangc):
