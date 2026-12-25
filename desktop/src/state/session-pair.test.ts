@@ -250,7 +250,7 @@ describe('half-frame pair editing lifecycle', () => {
     session.startNeutralPick(); await session.pickNeutralAt(.2, .5);
     expect(fake.pick).not.toHaveBeenCalled();
     await session.pickNeutralAt(.8, .5); await settle();
-    expect(fake.pick).toHaveBeenCalledWith('pair-session', .8, .5, 'right');
+    expect(fake.pick).toHaveBeenCalledWith('pair-session', .8, .5, 1, 'right');
     expect(state().pair!.right!.decode).toMatchObject({ whiteBalance: 'Custom', temperature: 6200, tint: 5 });
     expect(state().pair!.left!.decode.whiteBalance).toBe('As Shot');
     await vi.advanceTimersByTimeAsync(281);

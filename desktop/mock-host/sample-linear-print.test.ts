@@ -41,4 +41,14 @@ describe('sample_linear_print mock', () => {
     expect((await request(host, 'sample_linear_print', { session: 'no-such-session', x: 0.5, y: 0.5 })).header)
       .toMatchObject({ ok: false });
   });
+
+  it('binds explicit process_version to the sample and refuses PV1 or unknown versions', async () => {
+    const { host, session } = await opened();
+    expect(result(await request(host, 'sample_linear_print', { session, x: 0.5, y: 0.5, process_version: 2 })))
+      .toMatchObject({ rgb: [0.5, 0.6, 0.7], process_version: 2 });
+    expect((await request(host, 'sample_linear_print', { session, x: 0.5, y: 0.5, process_version: 1 })).header)
+      .toMatchObject({ ok: false, error: { code: 'unsupported' } });
+    expect((await request(host, 'sample_linear_print', { session, x: 0.5, y: 0.5, process_version: 99 })).header)
+      .toMatchObject({ ok: false, error: { code: 'bad_request' } });
+  });
 });

@@ -333,6 +333,11 @@ writing outputs. Version 2 uses linear ProPhoto grading and a common target
 colour transform for preview, proof and delivery. Full-resolution Bayer RAWs
 decoded by Vulkan use Ratio Corrected Demosaicing in version 2. Version 1 uses
 Malvar, and the fast half-resolution RAW preview uses the existing 2×2 path.
+`render_source`, `pick_neutral` and `sample_linear_print` also accept the
+top-level `process_version` and bind their reply to that decoded source (a
+Bayer source re-decodes when needed); `render_source` and `pick_neutral`
+report the effective version, and `sample_linear_print` echoes it when the
+request supplies one.
 The live viewport can acquire an RGB32F PV2 print with `render_linear_print`
 before post-develop grading. `prepare_linear_view` supplies the matching
 geometry, local masks and display transform. For an active drag the viewport

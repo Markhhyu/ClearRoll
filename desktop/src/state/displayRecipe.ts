@@ -71,6 +71,7 @@ export function cachedDisplayDescriptor(kind: 'print' | 'original', s: SessionSt
   const processVersion = renderProcessVersion(s.sidecar, s.hello?.process_versions ?? legacyProcessVersions);
   return { kind, sources: [s.selection, ...(s.pair ? PAIR_SIDES.flatMap((side) => s.pair![side] ? [s.pair![side]!.path] : []) : [])],
     configuration: { version: kind === 'print' ? 4 : 3, decode: canonicalDecode(s.sidecar.decode), pair, display: s.displaySpace,
+      ...(kind === 'original' ? { processVersion } : {}),
       ...(subject ? { subject: [1, s.segmentationModelKey, s.hello?.ai_runtime?.ep_preference, s.hello?.ai_runtime?.device_id] } : {}),
       ...(kind === 'print' && s.softProof.enabled ? { softProof: s.softProof.targetColorSpace } : {}),
       format: kind === 'print' ? (s.softProof.enabled ? 'rgba8' : viewFormatFor(s, tier, longEdge, preview)) : 'rgba8', longEdge,

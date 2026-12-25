@@ -248,6 +248,44 @@ const set = (p: Partial<SessionState>) => sessionStore.setState(p);
 const hostProcessVersions = (s: Pick<SessionState, 'hello'> = get()): readonly number[] =>
   s.hello?.process_versions ?? legacyProcessVersions;
 
+/** The photograph's effective process version, or null when unsupported. */
+function processVersionOf(s: Pick<SessionState, 'sidecar' | 'hello'>): number | null {
+  const available = hostProcessVersions(s);
+  return hasUnsupportedProcessVersion(s.sidecar, available) ? null : renderProcessVersion(s.sidecar, available);
+}
+
+/** A decoded-source identity: switching photo, version, decode or pair state
+ * starts a new epoch, so A→B→A cannot let an older A response land. */
+const sourceIdentity = (s: SessionState) => JSON.stringify([
+  s.selection, s.sidecar.processVersion ?? null, s.sidecar.decode,
+  s.pair ?? null, s.hello?.process_versions ?? null,
+]);
+let sourceEpoch = 0;
+let lastSourceIdentity = sourceIdentity(INITIAL);
+let lastOriginalKey: string | null = null;
+sessionStore.subscribe((s, prev) => {
+  const identity = sourceIdentity(s);
+  if (identity !== lastSourceIdentity) {
+    lastSourceIdentity = identity;
+    sourceEpoch++;
+    lastOriginalKey = null;
+    renderScheduler.bumpOriginal();
+    renderScheduler.bumpNeutral();
+  }
+  const versionChanged = !!prev && (
+    (prev.sidecar.processVersion ?? 1) !== (s.sidecar.processVersion ?? 1) ||
+    JSON.stringify(prev.hello?.process_versions ?? null) !== JSON.stringify(s.hello?.process_versions ?? null));
+  const selectionChanged = !!prev && prev.selection !== s.selection;
+  const sessionChanged = !!prev && (selectionChanged || prev.engineSession !== s.engineSession);
+  if (versionChanged || selectionChanged || (!!prev && (prev.pair === null) !== (s.pair === null))) {
+    frameImages.original = null;
+  }
+  // Version switches invalidate both eyedroppers. A layer 2 picker also
+  // disarms whenever its PV2 print precondition no longer holds.
+  if (s.tool === 'layer2-neutral' && (versionChanged || sessionChanged || layer2NeutralBlockedReason() !== null)) setTool('select');
+  else if (s.tool === 'neutral' && (versionChanged || sessionChanged)) setTool('select');
+});
+
 const {
   clearLatitude, refreshLatitude, scheduleLatitudeRefresh, placementReady, currentPlacementWindow,
   resetScenePlacement, placeScene, resolvePendingPlacement, placementPending,
@@ -554,7 +592,6 @@ let agentPollTimer: ReturnType<typeof setInterval> | null = null;
 const pendingExternalPaths = new Set<string>();
 const pairSourceSidecars = new Map<string, Sidecar>();
 let originalInFlight = false;
-let lastOriginalKey: string | null = null;
 let neutralPairSide: PairSide | null = null;
 let neutralPreviousOriginal: boolean | null = null;
 interface OpenTrace {
@@ -650,6 +687,7 @@ function cacheDisplay(key: string | null, image: Parameters<typeof writeDisplayC
 }
 async function warmDisplayFromCache(path: string, generation: number, cameraPending: boolean) {
   const s = get();
+  const epoch = sourceEpoch;
   await Promise.all((['print', 'original'] as const).map(async (kind) => {
     const descriptor = cachedDisplayDescriptor(kind, s); if (!descriptor) return;
     const stamp = JSON.stringify(descriptor);
@@ -662,7 +700,8 @@ async function warmDisplayFromCache(path: string, generation: number, cameraPend
     }
     if (!image && kind === 'original' && !s.pair && !cameraPending)
       image = await readDisplayCache(await displayCacheKey(cameraDescriptor(path)), { retain: false });
-    if (!image || generation !== frameOpen.current || get().selection !== path || JSON.stringify(cachedDisplayDescriptor(kind, get())) !== stamp) return;
+    if (!image || generation !== frameOpen.current || sourceEpoch !== epoch || get().selection !== path
+      || JSON.stringify(cachedDisplayDescriptor(kind, get())) !== stamp) return;
     if (kind === 'print') {
       if (frameImages.print) return;
       frameImages.print = { ...image, tier, reprinted: false, ms: 0 };
@@ -1223,8 +1262,15 @@ export function setProcessVersion(version: number) {
       !hostProcessVersions(s).includes(version) || sidecarProcessVersion(s.sidecar) === version) return;
   resetUndoCoalescing(-Infinity);
   pushUndo();
-  set({ sidecar: { ...s.sidecar, processVersion: version }, showingOriginal: false, comparing: false });
+  if (s.tool === 'neutral' || s.tool === 'layer2-neutral') setTool('select');
+  frameImages.original = null;
+  lastOriginalKey = null;
+  renderScheduler.bumpOriginal();
+  renderScheduler.bumpNeutral();
+  set({ sidecar: { ...s.sidecar, processVersion: version }, showingOriginal: false, comparing: false,
+    imageVersion: get().imageVersion + 1 });
   scheduleSave();
+  if (originalVisible(get())) void refreshOriginal();
   void requestPrint();
 }
 
@@ -2244,8 +2290,10 @@ async function readCameraPreview(path: string, gen: number) {
 
 async function loadOriginal(path: string, gen: number) {
   const started = performance.now();
+  const epoch = sourceEpoch;
   const publish = (img: Parameters<typeof writeDisplayCache>[1]) => {
-    if (gen !== frameOpen.current || lastOriginalKey !== null || frameImages.original) return;
+    if (gen !== frameOpen.current || sourceEpoch !== epoch || get().selection !== path
+      || lastOriginalKey !== null || frameImages.original) return;
     if (openTrace?.generation === gen) openTrace.originalMs = elapsed(started);
     frameImages.original = img;
     if (!frameImages.print) noteVisible('camera-preview');
@@ -2254,11 +2302,12 @@ async function loadOriginal(path: string, gen: number) {
   try {
     const key = await displayCacheKey(cameraDescriptor(path));
     const img = await readDisplayCache(key, { retain: false });
-    if (gen !== frameOpen.current || lastOriginalKey !== null || frameImages.original || frameImages.print) return;
+    if (gen !== frameOpen.current || sourceEpoch !== epoch || get().selection !== path
+      || lastOriginalKey !== null || frameImages.original || frameImages.print) return;
     if (img) publish(img);
     else void hostPort().thumbnail(path, 2048, isRawPath(path) && !!get().hello?.thumbnail_options?.includes('embedded-only'))
       .then((image) => {
-        if (gen !== frameOpen.current) return;
+        if (gen !== frameOpen.current || sourceEpoch !== epoch || get().selection !== path) return;
         void writeDisplayCache(key, image, { retain: false, category: isRawPath(path) ? 'camera' : 'print' });
         publish(image);
       }).catch(() => {});
@@ -2279,18 +2328,31 @@ export async function refreshOriginal(): Promise<void> {
     for (;;) {
       const s = get(), sid = s.engineSession, frame = s.selection;
       if (!sid || !frame || s.batchExporting || s.redecoding || renderScheduler.decodePending() || !s.hello?.methods?.includes('render_source')) return;
-      const gen = renderScheduler.currentOriginal, decode = JSON.stringify(s.sidecar.decode);
+      const version = processVersionOf(s);
+      if (version === null) return;
+      const gen = renderScheduler.currentOriginal, epoch = sourceEpoch;
+      const decode = JSON.stringify(s.sidecar.decode), pair = s.pair ? JSON.stringify(s.pair) : null;
       const edge = viewLongEdge({ ...s, sidecar: { ...s.sidecar, geometry: GEOMETRY_DEFAULT } });
-      const key = JSON.stringify([sid, decode, edge, s.displaySpace]);
+      const key = JSON.stringify([sid, frame, version, decode, pair, edge, s.displaySpace]);
       if (lastOriginalKey === key) return;
-      const current = () => get().engineSession === sid && get().selection === frame
-        && JSON.stringify(get().sidecar.decode) === decode && get().displaySpace === s.displaySpace
-        && !get().redecoding && !renderScheduler.decodePending();
+      const descriptor = cachedDisplayDescriptor('original', s);
+      const descriptorStamp = descriptor ? JSON.stringify(descriptor) : null;
+      const current = () => {
+        const cur = get();
+        if (cur.engineSession !== sid || cur.selection !== frame || sourceEpoch !== epoch
+          || processVersionOf(cur) !== version
+          || JSON.stringify(cur.sidecar.decode) !== decode
+          || (cur.pair ? JSON.stringify(cur.pair) : null) !== pair
+          || cur.displaySpace !== s.displaySpace
+          || viewLongEdge({ ...cur, sidecar: { ...cur.sidecar, geometry: GEOMETRY_DEFAULT } }) !== edge
+          || cur.redecoding || renderScheduler.decodePending()) return false;
+        const now = cachedDisplayDescriptor('original', cur);
+        return (now ? JSON.stringify(now) : null) === descriptorStamp;
+      };
       try {
-        const descriptor = cachedDisplayDescriptor('original', s);
         const cacheKey = descriptor ? await displayCacheKey(descriptor) : null;
         if (gen !== renderScheduler.currentOriginal || !current()) continue;
-        const image = await hostPort().renderSource(sid, { long_edge: edge, display: s.displaySpace, generation: gen });
+        const image = await hostPort().renderSource(sid, { long_edge: edge, display: s.displaySpace, generation: gen, process_version: version });
         if (gen === renderScheduler.currentOriginal && current()) {
           frameImages.original = image;
           lastOriginalKey = key;
@@ -2311,7 +2373,7 @@ export function canPickNeutral(): boolean {
   const side = pairFocus(s), raw = s.pair ? !!side && s.pairInfo?.[side]?.kind === 'raw' && s.pairInfo[side]?.available === true : isRawFrame();
   const sourceReady = s.pair ? !renderScheduler.pairPending() && JSON.stringify(pairSnapshotFor(s.pair, s.sidecar.params)) === renderSync.sentPair
     : !sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, s.sidecar.noFilm);
-  return sourceReady && !!s.engineSession && !!s.selection && raw && !s.batchExporting && !s.developing
+  return sourceReady && processVersionOf(s) !== null && !!s.engineSession && !!s.selection && raw && !s.batchExporting && !s.developing
     && !s.redecoding && !renderScheduler.decodePending() && !!s.hello?.methods?.includes('pick_neutral') && hostRedecodes(s.hello.methods);
 }
 
@@ -2330,6 +2392,8 @@ export async function pickNeutralAt(x: number, y: number): Promise<void> {
   if (get().tool !== 'neutral' || !canPickNeutral() || ![x, y].every(Number.isFinite)
     || x < 0 || x > 1 || y < 0 || y > 1) return;
   const s = get(), sid = s.engineSession!, frame = s.selection, decode = JSON.stringify(s.sidecar.decode);
+  const version = processVersionOf(s);
+  if (version === null) return;
   const side = neutralPairSide, pair = JSON.stringify(s.pair);
   if (s.pair && side) {
     const rect = pairRects(s.pair)[side];
@@ -2338,11 +2402,19 @@ export async function pickNeutralAt(x: number, y: number): Promise<void> {
     }
   }
   const gen = renderScheduler.bumpNeutral();
-  const current = () => gen === renderScheduler.currentNeutral && get().engineSession === sid && get().selection === frame
-    && get().tool === 'neutral' && JSON.stringify(get().sidecar.decode) === decode && JSON.stringify(get().pair) === pair && neutralPairSide === side;
+  const epoch = sourceEpoch;
+  const current = () => {
+    const cur = get();
+    return gen === renderScheduler.currentNeutral && sourceEpoch === epoch
+      && cur.engineSession === sid && cur.selection === frame
+      && cur.tool === 'neutral' && processVersionOf(cur) === version
+      && JSON.stringify(cur.sidecar.decode) === decode
+      && JSON.stringify(cur.pair) === pair && neutralPairSide === side
+      && !cur.redecoding && !renderScheduler.decodePending();
+  };
   set({ status: t('session.measuringNeutralWhiteBalance') });
   try {
-    const wb = side ? await hostPort().pickNeutral(sid, x, y, side) : await hostPort().pickNeutral(sid, x, y);
+    const wb = side ? await hostPort().pickNeutral(sid, x, y, version, side) : await hostPort().pickNeutral(sid, x, y, version);
     if (!current()) return;
     if (!Number.isFinite(wb.temperature_k) || !Number.isFinite(wb.tint)
       || wb.temperature_k < 2000 || wb.temperature_k > 50000 || Math.abs(wb.tint) > 150)
@@ -2408,13 +2480,25 @@ export async function pickLayer2NeutralAt(x: number, y: number): Promise<void> {
   if (get().tool !== 'layer2-neutral' || layer2NeutralBlockedReason() !== null
     || ![x, y].every(Number.isFinite) || x < 0 || x > 1 || y < 0 || y > 1) return;
   const s = get(), sid = s.engineSession!, frame = s.selection, decode = JSON.stringify(s.sidecar.decode);
+  const version = processVersionOf(s);
+  if (version !== LINEAR_PROCESS_VERSION) return;
+  const params = JSON.stringify(s.sidecar.params);
+  const noFilm = s.sidecar.noFilm;
   // A late answer must not land on another frame, another decode or a picker
   // the user already left (the same guard the RAW picker uses).
-  const current = () => get().tool === 'layer2-neutral' && get().engineSession === sid
-    && get().selection === frame && JSON.stringify(get().sidecar.decode) === decode;
+  const gen = renderScheduler.bumpNeutral();
+  const epoch = sourceEpoch;
+  const current = () => {
+    const cur = get();
+    return gen === renderScheduler.currentNeutral && sourceEpoch === epoch
+      && cur.tool === 'layer2-neutral' && cur.engineSession === sid && cur.selection === frame
+      && processVersionOf(cur) === version && JSON.stringify(cur.sidecar.decode) === decode
+      && JSON.stringify(cur.sidecar.params) === params && cur.sidecar.noFilm === noFilm
+      && layer2NeutralBlockedReason() === null && !cur.redecoding && !renderScheduler.decodePending();
+  };
   set({ status: t('gradeTab.layer2NeutralSampling') });
   try {
-    const sample = await hostPort().sampleLinearPrint(sid, x, y);
+    const sample = await hostPort().sampleLinearPrint(sid, x, y, version);
     if (!current()) return;
     const solution = solveLayer2Neutral(sample.rgb);
     if (!solution.ok) {
@@ -2723,11 +2807,13 @@ export function setTool(tool: Tool) {
   const leavingRetouch = get().retouchActive;
   if (tool === 'crop' && previous !== 'crop') set({ cropSnapshot: structuredClone(get().sidecar.geometry) });
   if (previous === 'crop' && tool !== 'crop') set({ cropSnapshot: null });
-  if (previous === 'neutral' && tool !== 'neutral') {
+  if ((previous === 'neutral' || previous === 'layer2-neutral') && tool !== previous) {
     renderScheduler.bumpNeutral();
-    neutralPairSide = null;
-    if (neutralPreviousOriginal !== null) set({ showingOriginal: neutralPreviousOriginal });
-    neutralPreviousOriginal = null;
+    if (previous === 'neutral') {
+      neutralPairSide = null;
+      if (neutralPreviousOriginal !== null) set({ showingOriginal: neutralPreviousOriginal });
+      neutralPreviousOriginal = null;
+    }
   }
   set({ tool, ...(leavingRetouch ? { retouchActive: false } : {}) });
   if (tool === 'crop') void refreshOriginal();

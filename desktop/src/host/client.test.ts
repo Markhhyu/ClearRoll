@@ -146,3 +146,39 @@ describe('Host cached ready state & prefetch', () => {
     );
   });
 });
+
+it('sends explicit process_version for picker and source requests and rejects mismatched replies', async () => {
+  const { transport } = mockTransport();
+  const requestSpy = vi.fn(async (method: string, params: Record<string, unknown>): Promise<{ result: Record<string, unknown>; payload: Uint8Array }> => {
+    if (method === 'pick_neutral')
+      return { result: { temperature_k: 6000, tint: 2, process_version: 2 }, payload: new Uint8Array() };
+    if (method === 'sample_linear_print')
+      return { result: { rgb: [0.5, 0.6, 0.7], width: 2, height: 2, radius: 2, process_version: 2 }, payload: new Uint8Array() };
+    return {
+      result: { image: { width: 1, height: 1, row_bytes: 4, format: 'rgba8', color_space: 'sRGB' },
+        generation: params.generation, process_version: 2 },
+      payload: new Uint8Array(4),
+    };
+  });
+  const host = new Host({ ...transport, request: requestSpy });
+  expect(await host.pickNeutral('s1', 0.5, 0.5, 2, 'left')).toEqual({ temperature_k: 6000, tint: 2 });
+  expect(await host.sampleLinearPrint('s1', 0.5, 0.5, 2)).toEqual({ rgb: [0.5, 0.6, 0.7], width: 2, height: 2, radius: 2 });
+  expect((await host.renderSource('s1', { long_edge: 2560, display: 'srgb', generation: 9, process_version: 2 })).width).toBe(1);
+  expect(requestSpy).toHaveBeenCalledWith('pick_neutral',
+    { session: 's1', x: 0.5, y: 0.5, process_version: 2, side: 'left' }, { timeoutMs: 30000 });
+  expect(requestSpy).toHaveBeenCalledWith('sample_linear_print',
+    { session: 's1', x: 0.5, y: 0.5, process_version: 2 }, { timeoutMs: 30000 });
+  expect(requestSpy).toHaveBeenCalledWith('render_source',
+    { session: 's1', long_edge: 2560, display: 'srgb', generation: 9, process_version: 2 }, { timeoutMs: 180000 });
+
+  requestSpy.mockResolvedValueOnce({ result: { temperature_k: 6000, tint: 2, process_version: 1 }, payload: new Uint8Array() });
+  await expect(host.pickNeutral('s1', 0.5, 0.5, 2)).rejects.toThrow(/process version/i);
+  requestSpy.mockResolvedValueOnce({ result: { rgb: [0.5, 0.6, 0.7], width: 2, height: 2, radius: 2, process_version: 1 }, payload: new Uint8Array() });
+  await expect(host.sampleLinearPrint('s1', 0.5, 0.5, 2)).rejects.toThrow(/process version/i);
+  requestSpy.mockResolvedValueOnce({
+    result: { image: { width: 1, height: 1, row_bytes: 4, format: 'rgba8', color_space: 'sRGB' }, generation: 10, process_version: 1 },
+    payload: new Uint8Array(4),
+  });
+  await expect(host.renderSource('s1', { long_edge: 2560, display: 'srgb', generation: 10, process_version: 2 }))
+    .rejects.toThrow(/process version/i);
+});
