@@ -11,6 +11,7 @@ import type { PairInfo } from '@shared/protocol';
 import { decodeSidecar, encodeSidecar, newSidecar, renderProcessVersion, type DecodeSettings, type Sidecar } from '@shared/sidecar';
 import { t } from '../i18n';
 import { dirName, platform } from '../platform';
+import { savedSidecarToken } from './sidecarPersistence';
 import { hostPort } from '../ports/host';
 import { pairFocus } from './film';
 import { createPairActions, type PairActionDeps } from './pair';
@@ -33,6 +34,7 @@ interface PairControllerDeps extends PairActionDeps<PairControllerState> {
   hostProcessVersions(): Parameters<typeof renderProcessVersion>[1];
   pairSourceSidecars: Map<string, Sidecar>;
   pendingPairDecodes: Map<string, DecodeSettings>;
+  documentEpoch(): number;
 }
 
 export type PairController = ReturnType<typeof createPairController>;
@@ -41,7 +43,7 @@ export function createPairController(deps: PairControllerDeps) {
   const {
     get, set, flushSave, newEditorSidecar, select, saveFrameOrder, setTool, noteError,
     scheduleLatitudeRefresh, closeEngineSession, hostProcessVersions, pairSourceSidecars,
-    pendingPairDecodes, scheduleSave, requestPrint,
+    pendingPairDecodes, documentEpoch, scheduleSave, requestPrint,
   } = deps;
   const { updatePair } = createPairActions(deps);
   const pairHoleGeneration = { left: 0, right: 0 };
@@ -107,12 +109,20 @@ export function createPairController(deps: PairControllerDeps) {
   async function writePairDecode(path: string, decode: DecodeSettings): Promise<void> {
     // Keep each hole's original revision token. A fresh background read must
     // not authorize this older editing snapshot to overwrite an external edit.
+    const epoch = documentEpoch();
     let own = pairSourceSidecars.get(path);
-    if (!own) { const raw = await platform().sidecarLoad(path); own = raw ? decodeSidecar(raw) : newEditorSidecar(path); }
+    if (!own) {
+      const raw = await platform().sidecarLoad(path);
+      if (documentEpoch() !== epoch) return;
+      own = raw ? decodeSidecar(raw) : newEditorSidecar(path);
+      pairSourceSidecars.set(path, own);
+    }
     renderProcessVersion(own, hostProcessVersions());
     const next = { ...own, decode, state: own.state === 'processed' ? 'stale' as const : own.state };
-    await platform().sidecarSave(path, encodeSidecar(next));
-    pairSourceSidecars.set(path, next);
+    const saved = await platform().sidecarSave(path, encodeSidecar(next));
+    if (documentEpoch() !== epoch || pairSourceSidecars.get(path) !== own) return;
+    const token = savedSidecarToken(saved);
+    pairSourceSidecars.set(path, token ? { ...next, raw: { ...next.raw, _spkRevision: token } } : next);
   }
 
   async function setPairDecode(fn: (d: DecodeSettings) => DecodeSettings) {

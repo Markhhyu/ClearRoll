@@ -26,7 +26,7 @@ export const patches = {
     ['await refreshThumb();\n      scheduleLatitudeRefresh();\n    } catch (e) {', null,
      "await refreshThumb(); window.__at?.('thumbDone',gen);\n      scheduleLatitudeRefresh();\n    } catch (e) {"],
   ]],
-  'state/sidecarPersistence.ts': ['9516e4b2a9a20f11ea710d3326714edb3aa081e4', [
+  'state/sidecarPersistence.ts': ['1aa88145df34b38433f39c010aaebea6c682d754', [
     ['const document = encodeSidecar(s.sidecar);','encodeStart','revision',true],
     ['const document = encodeSidecar(s.sidecar);','encoded','revision'],
     ['await platform().sidecarSave(path, document);','saved','revision'],

@@ -15,7 +15,7 @@ PINS = {
     "engine/host/rpc_transport.cpp": "00196b103c8efce37628cf62c126c37e7ae91b76",
     "engine/src/pipeline/view_process.cpp": "ab687c76593d5ae954dd57a5eceb814de9cd3ea9",
     "desktop/src-tauri/src/host.rs": "3e50bb80f5369994a4fd9ba4e6790093b8ed2b66",
-    "desktop/src-tauri/src/lib.rs": "08292c402722726e20068eb13dce347d286fc9b2",
+    "desktop/src-tauri/src/lib.rs": "fe207b9413690397d2c46399663bab4d308229f5",
     "desktop/src-tauri/src/frame_cache.rs": "e0c6a4d11dcd5be17c6355263ef1d2f766d18a6d",
 }
 

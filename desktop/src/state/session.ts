@@ -376,6 +376,7 @@ function pairActions(): PairController {
     flushSave, newEditorSidecar, select, saveFrameOrder, setTool, noteError,
     scheduleLatitudeRefresh, closeEngineSession, hostProcessVersions,
     pairSourceSidecars, pendingPairDecodes,
+    documentEpoch: () => sidecarPersistence.documentEpoch,
     resetUndoCoalescing: () => resetUndoCoalescing(0),
     markStale: () => {
       renderScheduler.invalidate();

@@ -1,0 +1,158 @@
+{
+  "product_eligible": false,
+  "verdict": "NOT_SUBSTITUTABLE",
+  "engineering_parity": "synthetic_host_only",
+  "resource_feasibility": {
+    "stock_full_film": "not_admitted",
+    "research_heap": "synthetic_only",
+    "real_photo_runs": 0,
+    "stops": [
+      {
+        "stage": "synthetic_drain",
+        "idle": 3142,
+        "limit": 3270,
+        "peak": 3519,
+        "tail": 3349
+      },
+      {
+        "stage": "monitor",
+        "gap_s": 1.671
+      },
+      {
+        "stage": "host_free_admission",
+        "points": 19,
+        "time_s": 3.261,
+        "cpu_pct": 45.3125,
+        "required_below_pct": 40,
+        "vram_min": 3228,
+        "vram_max": 3229
+      }
+    ]
+  },
+  "quality_evidence": "unverified",
+  "external_benchmark": {
+    "Lightroom Classic": "DEFERRED_EXTERNAL",
+    "Capture One": "DEFERRED_EXTERNAL",
+    "DxO PhotoLab": "DEFERRED_EXTERNAL"
+  },
+  "prohibited_claims": [
+    "quality_superiority",
+    "full_replacement",
+    "desktop_parity",
+    "external_ranking",
+    "B5_signoff"
+  ],
+  "synthetic_host": [
+    {
+      "width": 512,
+      "height": 384,
+      "scope": "full_frame",
+      "stock_compared": true,
+      "pv1": {
+        "l1": 297195,
+        "over": 0,
+        "peak": 7,
+        "proof_peak": 0
+      },
+      "pv2": {
+        "l1": 0,
+        "over": 0,
+        "peak": 0,
+        "proof_peak": 0
+      },
+      "vram_mib": {
+        "idle": 3061,
+        "peak": 3338,
+        "end": 3065
+      },
+      "outlet": "no_film"
+    },
+    {
+      "width": 3584,
+      "height": 2560,
+      "scope": "full_frame",
+      "stock_compared": true,
+      "pv1": {
+        "l1": 7529425802,
+        "over": 692396,
+        "peak": 40039,
+        "proof_peak": 0
+      },
+      "pv2": {
+        "l1": 0,
+        "over": 0,
+        "peak": 0,
+        "proof_peak": 0
+      },
+      "vram_mib": {
+        "idle": 3097,
+        "peak": 3763,
+        "end": 3180
+      },
+      "outlet": "no_film",
+      "vma_nonlocal_peak_bytes": {
+        "pv1": 383254528,
+        "pv2": 383254528
+      }
+    },
+    {
+      "width": 7040,
+      "height": 4704,
+      "scope": "full_frame",
+      "stock_compared": false,
+      "pv1": {
+        "l1": 26663679966,
+        "over": 2451561,
+        "peak": 40039,
+        "proof_peak": 0
+      },
+      "pv2": {
+        "l1": 0,
+        "over": 0,
+        "peak": 0,
+        "proof_peak": 0
+      },
+      "vram_mib": {
+        "idle": 3157,
+        "peak": 3828,
+        "end": 3241
+      },
+      "outlet": "no_film"
+    },
+    {
+      "width": 512,
+      "height": 384,
+      "scope": "full_frame",
+      "stock_compared": true,
+      "pv1": {
+        "l1": 389791,
+        "over": 0,
+        "peak": 157,
+        "proof_peak": 0
+      },
+      "pv2": {
+        "l1": 0,
+        "over": 0,
+        "peak": 0,
+        "proof_peak": 0
+      },
+      "vram_mib": {
+        "idle": 3356,
+        "peak": 3511,
+        "end": 3290
+      },
+      "outlet": "50D+2383"
+    }
+  ],
+  "baselines": {
+    "research": "ef9a98e",
+    "main": "824f5f5"
+  },
+  "per_process_drain_verified": false,
+  "missing_synthetic_stages": [
+    "3584x2560_50D+2383",
+    "7040x4704_50D+2383",
+    "default",
+    "recovery"
+  ]
+}
