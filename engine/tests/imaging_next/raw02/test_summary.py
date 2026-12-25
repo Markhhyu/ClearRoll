@@ -17,9 +17,17 @@ class Summary(unittest.TestCase):
         self.assertIs(self.report["no_ground_truth"], True)
         for flag in ("ranking_allowed", "timing_claims_allowed", "product_eligible"):
             self.assertIs(self.report[flag], False)
+        self.assertIs(self.report["separate_film_section"], True)
+        self.assertCountEqual(self.report["prohibited_claims"], (
+            "quality_superiority", "external_ranking", "full_replacement", "B5_signoff", "performance_claim"))
+        self.assertEqual(len(self.batches), 22)
+        self.assertEqual(sum(b["processes"] for b in self.batches.values()), 116)
+        photos = [b for b in self.batches.values() if "recipe" in b]
+        self.assertCountEqual([b["recipe"] for b in photos], ROWS.keys())
+        for batch in photos:
+            self.assertEqual(batch["processes"], 4)
         self.assertEqual(self.report["external"], dict.fromkeys(
             ("capture_one", "lightroom_classic", "dxo_photolab"), "DEFERRED_EXTERNAL"))
-        self.assertEqual({b["recipe"] for b in self.batches.values() if "recipe" in b}, set(ROWS))
 
     def test_batches(self):
         for label, batch in self.batches.items():
