@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 from pathlib import Path
 
 import numpy as np
@@ -709,11 +710,9 @@ def analyze_dir(directory, *, run="run", verify_model=True, actual_sha256=None,
         }
         del oracle, diff
     packed_digest = _sha256_file(pack_path)
-    equivalence["packed_sha256"] = packed_digest
     if actual_sha256 is not None:
         equivalence["actual_output"] = {
-            "expected_sha256": actual_sha256.lower(),
-            "actual_sha256": packed_digest,
+            "method": "hash",
             "match": packed_digest == actual_sha256.lower(),
         }
     if actual_bytes is not None:
@@ -725,10 +724,9 @@ def analyze_dir(directory, *, run="run", verify_model=True, actual_sha256=None,
             arr = np.frombuffer(raw_packed, dtype=item).reshape(ph, pw, 4)[..., :3]
             raw_packed = arr.tobytes()
         equivalence["actual_output"] = {
-            "bytes_equal": raw_packed == actual,
-            "expected_sha256": hashlib.sha256(actual).hexdigest(),
-            "actual_sha256": hashlib.sha256(raw_packed).hexdigest(),
+            "method": "bytes",
             "match": raw_packed == actual,
+            "bytes": len(actual),
         }
 
     summary = {
@@ -748,12 +746,6 @@ def analyze_dir(directory, *, run="run", verify_model=True, actual_sha256=None,
         "first_loss": first_loss,
         "path": path_block,
         "equivalence": equivalence,
-        "stage_digests": {
-            "raw_bayer": _sha256_file(directory / "raw_bayer.u16"),
-            "demosaic": _sha256_file(directory / "demosaic_rgb.f32"),
-            "grade": _sha256_file(directory / "grade_rgb.f32"),
-            "packed": packed_digest,
-        },
         "checks": {
             "errors": errors,
             "warnings": warnings,
@@ -868,6 +860,8 @@ def validate_summary(summary) -> None:
     for token in ("c:\\\\", "c:/", "/users/", "/home/", "\\\\users\\\\", ".arw", ".dng"):
         if token in lowered:
             raise ValueError(f"summary leaks local path or source name: {token}")
+    if re.search(r"(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])", lowered):
+        raise ValueError("summary contains a hash-like digest")
     def walk(node, key=None):
         if isinstance(node, dict):
             if len(node) > 512:
@@ -875,6 +869,9 @@ def validate_summary(summary) -> None:
             for child_key, value in node.items():
                 if not isinstance(child_key, str):
                     raise ValueError("non-string key")
+                lowered_key = child_key.lower()
+                if "sha256" in lowered_key or "digest" in lowered_key:
+                    raise ValueError("summary contains a digest field")
                 walk(value, child_key)
         elif isinstance(node, list):
             if len(node) > MAX_LIST:

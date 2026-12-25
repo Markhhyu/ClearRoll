@@ -21,6 +21,29 @@
     "doc": "docs/imaging-next/RAW03A.md",
     "json": "docs/imaging-next/RAW03A.json"
   },
+  "local_build": {
+    "source": "git archive 71e3088 into two private out-of-repo trees",
+    "variants": [
+      "probe: default instrument.py including RAW01D R-HEAP bounded+ledger",
+      "control: instrument.py --bounded-only, no probe and no ledger"
+    ],
+    "generator": "Ninja with MinGW GCC/G++ 16.2.0",
+    "cmake": {
+      "CMAKE_BUILD_TYPE": "Release",
+      "CMAKE_CXX_SCAN_FOR_MODULES": "OFF",
+      "SPEKTRALAB_ENABLE_LTO": "OFF",
+      "SPEKTRALAB_BUILD_NATIVE_RAW": "ON",
+      "SPEKTRALAB_BUILD_HOST": "ON",
+      "SPEKTRALAB_BUILD_DESKTOP": "OFF",
+      "SPEKTRALAB_STATIC_RUNTIME": "ON",
+      "BUILD_TESTING": "OFF",
+      "jobs": 5
+    },
+    "deps": "read-only Vulkan-Headers, glslang-16.7.0, LibRaw-0.22.3 and staged input/lens/export codecs; vulkan-1.dll from System32",
+    "gate": "experiment_gate.py build --wait 900 with in-lock AC power, memory, disk and process conflict checks",
+    "dynamic_gpu_run": false,
+    "artifacts": "two clearroll-host executables and resources retained in private local artifact directory outside repo"
+  },
   "raw02b_targets": {
     "source": "docs/imaging-next/RAW02B.md and RAW02B.json ar01/at01",
     "total_pixels": 32947264,
@@ -117,10 +140,12 @@
       "rheap_logs": ["RAW01D_HEAPS", "RAW01D_STAGES", "memory_report audit_faults and pending_bytes"]
     },
     "analyzer_command": "python -B engine/tests/imaging_next/raw03a/analyze.py --manifest <private/manifest.json> --out <private/summary.json>",
+    "summary_contains_hashes": false,
+    "hash_whitelist_owner": "coordinator_C",
     "manifest_schema": {
       "runs": "label -> private stage directory",
       "pairs": "list of [left_label, right_label, variable]",
-      "actual_sha256": "optional label -> SHA-256 of unmodified host output pixel bytes",
+      "actual_sha256": "optional label -> SHA-256 of unmodified host output pixel bytes, used locally for comparison only and never echoed",
       "actual_bytes": "optional label -> path to unmodified host output pixel bytes"
     },
     "pair_variables": ["process_version", "raw_mode", "output_mapping"],
@@ -172,7 +197,7 @@
       "first clamp stage and first stage reaching final clip or all-zero",
       "single-variable comparison overlap and reversible candidate counts",
       "pack model recomputation versus actual packed bytes",
-      "packed digest or bytes versus unmodified host output"
+      "packed bytes versus unmodified host output; summary reports boolean match only and contains no hash or digest values"
     ],
     "clamp_candidates_at_baseline": [
       {
@@ -340,7 +365,7 @@
     ],
     "required_controls": [
       "unmodified build versus probe build output byte equality",
-      "probe packed bytes or digest versus unmodified host output",
+      "probe packed bytes versus unmodified host output; boolean match only, no hash echoed",
       "path_ok true and pack_model close or exact for every case",
       "legal black border and active area recorded from raw metadata"
     ],

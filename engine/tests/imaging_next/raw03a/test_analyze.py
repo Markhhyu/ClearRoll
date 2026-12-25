@@ -60,6 +60,9 @@ class AnalyzeCliTest(unittest.TestCase):
             text = out.read_text(encoding="utf-8")
             self.assertNotIn("C:\\\\", text)
             self.assertNotIn(str(tmp), text)
+            self.assertNotIn("sha256", text.lower())
+            self.assertNotIn("digest", text.lower())
+            self.assertNotIn("stage_digests", text)
 
     def test_run_pair_flags(self):
         with tempfile.TemporaryDirectory(prefix="raw03a-cli-") as tmp:

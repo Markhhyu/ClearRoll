@@ -369,6 +369,14 @@ class MetricsTest(unittest.TestCase):
             long_list["raw"]["slots"] = [0] * 65
             with self.assertRaises(ValueError):
                 metrics.validate_summary(long_list)
+            hash_leak = json.loads(json.dumps(summary))
+            hash_leak["equivalence"]["packed"] = "a" * 64
+            with self.assertRaises(ValueError):
+                metrics.validate_summary(hash_leak)
+            digest_key = json.loads(json.dumps(summary))
+            digest_key["equivalence"]["packed_sha256"] = True
+            with self.assertRaises(ValueError):
+                metrics.validate_summary(digest_key)
 
 
 if __name__ == "__main__":

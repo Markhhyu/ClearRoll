@@ -144,7 +144,7 @@ RCD_LOOP_END_BEFORE = """        if (!gpu->flush(error)) return false;
 }
 """
 RCD_LOOP_END_AFTER = """        if (!gpu->flush(error)) return false;
-        if (!raw03a_highlight.rows(*gpu, recovered, recovered_start_plus_one, start, end, error))
+        if (!raw03a_highlight.rows(gpu, recovered, recovered_start_plus_one, start, end, error))
             return false;
     }
     if (!raw03a_highlight.finish(error)) return false;
