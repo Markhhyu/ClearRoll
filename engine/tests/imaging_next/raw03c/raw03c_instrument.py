@@ -77,8 +77,9 @@ VIEW_OP_AFTER = """        int raw03c_op = 0;
             if (raw03c_op == 4 && working_linear) {
                 const Json& raw03c_cj = req.adjustments.at("contrast");
                 const double raw03c_cv = raw03c_cj.is_number() ? raw03c_cj.as_double() : 0.0;
-                if (raw03c_cv != 0.0 && raw03c_cv < -83.33333333333333) {
-                    error = "RAW03C_OP D2 contrast outside feasible range [-83.3333, 100]";
+                const double raw03c_k = 1.0 + 1.2 * (raw03c_cv / 100.0);
+                if (raw03c_cv != 0.0 && raw03c_k < 0.0) {
+                    error = "RAW03C_OP D2 k<0 impossible: contrast outside feasible range [-83.3333, 100]";
                     return false;
                 }
             }
@@ -296,7 +297,7 @@ float raw03c_D2_tone(float y, float k)
         return y;
     const float t = midGrey * (k - 1.0) / k;
     const float j = 1.5 * t;
-    if (!(j > 0.0))
+    if (!(j > 1e-12))
         return y;
     float torig;
     if (y < j)
@@ -324,7 +325,7 @@ float3 raw03c_D2(float3 rgb, float k)
         return rgb;
     const float t = midGrey * (k - 1.0) / k;
     const float j = 1.5 * t;
-    if (!(j > 0.0))
+    if (!(j > 1e-12))
         return rgb;
     if (y < j)
     {
@@ -506,7 +507,7 @@ float raw03c_D2_tone_0(float y_0, float k_0)
     }
     float t_0 = 0.18000000715255737 * (k_0 - 1.0) / k_0;
     float j_0 = 1.5 * t_0;
-    if(!(j_0 > 0.0))
+    if(!(j_0 > 1e-12))
     {
         return y_0;
     }
@@ -540,7 +541,7 @@ vec3 raw03c_D2_0(vec3 rgb_0, float k_0)
     }
     float t_0 = 0.18000000715255737 * (k_0 - 1.0) / k_0;
     float j_0 = 1.5 * t_0;
-    if(!(j_0 > 0.0))
+    if(!(j_0 > 1e-12))
     {
         return rgb_0;
     }

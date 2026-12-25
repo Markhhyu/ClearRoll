@@ -11,10 +11,10 @@
 
 - 新增子树 `engine/tests/imaging_next/raw03c/`：`raw03c_ops.py`、`raw03c_tap.hpp`、`raw03c_instrument.py`、`raw03c_synth.py`、`raw03c_run.py`、`raw03c_analyze.py`、4 个测试文件（27 个 CPU 测试）。
 - 唯一新候选 **D2**；A/C/D 按 RAW03B 正式定义保留（A 逐通道现行，C 逐通道 cap=4 对数曝光，D 亮度 B 曲线）；原版对照为同构建 bounded-only control 宿主。
-- **版本状态**：固定暗带 `[0.06, 0.12]` 版与 253ed23 正向去截断版均不采纳。当前唯一版按 `msg_6832e621ed8c` 修复：保持 `Y<=eps=1e-12` 恒等；`Y>eps` 取 `max(eps,T_orig)`，正向内段比值 `max(eps/Y,(k/3)(Y/j)^2)`，`j` 及以上用稳定 `k*(Y-t)` 防抵消；负向保留原固定带保护与可行域；不改变其他数学。旧开发构建/绑定/计划（`build-control`/`build-probe`、`binding-control.json`/`binding-probe.json`、`plan-synth-01.json`）**仅作开发暂存并作废**，不用于正式 GPU；旧 RAW03B 目录未动。
-- **当前版本（唯一一版，待 A 预审）**：只做静态实现、CPU 测试与书面公式预审；**不重建正式绑定、不跑 GPU**；旧开发绑定作废。
-- 静态验证：CPU 测试 **27/27 通过**（门禁 test `run_4c3bf7b875aa-raw03c-21`）；带内等价/可行性复核 `run_4c3bf7b875aa-raw03c-20`；INV-04、INV-07、`operator_checks`、Linux 无 `ctypes.WinDLL` 导入模拟通过；D2 动态正向/负向分支、`eps` 平台、混合负值连续性、参数单调、有限精度、冲突反例与可行域均有 CPU 测试覆盖。
-- 正式构建/绑定/GPU 计划：等 A 预审公式通过后，在新的隔离目录重新生成 control/probe、重建绑定、重新生成完整合成计划，再按独立协议放行执行；不覆盖旧开发目录或旧 RAW03B 目录。
+- **版本状态**：固定暗带 `[0.06, 0.12]` 版与 253ed23 正向去截断版均不采纳。当前唯一版按 `msg_6832e621ed8c` 与 A R2 条件 3C-P01/3C-P02 修复：保持 `Y<=eps=1e-12` 恒等；`Y>eps` 取 `max(eps,T_orig)`，正向内段比值 `max(eps/Y,(k/3)(Y/j)^2)`，`j` 及以上用稳定 `k*(Y-t)` 防抵消；float32 `j<=1e-12` 防护退化为恒等；负向固定 `g_D=max(0.05,k)`，`k<0` 在宿主与 CPU 显式拒绝；其他数学不变。旧开发构建/绑定/计划（`build-control`/`build-probe`、`binding-control.json`/`binding-probe.json`、`plan-synth-01.json`）**仅作开发暂存并作废、隔离保留**，不用于正式 GPU；旧 RAW03B 目录未动。
+- **当前版本（唯一一版，A 已批准 R2 构建；GPU 待 A 终版放行）**：静态实现、CPU 测试、离树新构建与绑定、完整合成计划均已冻结；**未跑 GPU**。
+- 静态验证：CPU 测试 **27/27 通过**（门禁 test `run_4c3bf7b875aa-raw03c-22`）；带内等价/可行性复核 `run_4c3bf7b875aa-raw03c-20`；INV-04、INV-07、`operator_checks`、Linux 无 `ctypes.WinDLL` 导入模拟通过；D2 动态正向/负向分支、`eps` 平台、3C-P01 `j<=1e-12` 防护、3C-P02 `k<0` 拒绝、混合负值连续性、参数单调、有限精度、冲突反例与可行域均有 CPU 测试覆盖。
+- 正式构建/绑定/计划：新隔离目录 `src-control-r2`/`src-probe-r2`、`build-control-r2`/`build-probe-r2`、`binding-control-r2.json`/`binding-probe-r2.json`、`plan-synth-r2.json`（90 项，输出 `out-synth-r2`）；旧开发目录/绑定/计划隔离保留且作废。GPU 等待 A 终版放行后执行。
 
 ## 2. 最小接口、收据与 PV1
 
@@ -41,7 +41,8 @@ D 亮度曲线 `T_D(Y) = B_tone(Y; g)`：`x < 0` 恒等；`0 <= x <= p` 时 `x -
 - `Y > eps`：`T(Y) = max(eps, T_orig(Y))`，其中：
   - `eps < Y < j`：`T_orig = (k/3) Y (Y/j)^2`，输出比值 `T/Y = max(eps/Y, (k/3)(Y/j)^2)`；`T_orig'(Y)=k (Y/j)^2`，`T_orig(0)=0`、`T_orig'(0)=0`，在 `Y=j` 处 `T_orig=0.5 p(k-1)`、`T_orig'=k`，与 A 亮度 C1 相接。
   - `Y >= j`：`T_orig = k (Y - t)`（稳定写法，避免 `p+(Y-p)k` 在 `t` 附近抵消）；输出比值 `max(eps, k(Y-t))/Y`。
-- 实现：`Y<=eps` 原样返回；`Y>eps` 内段直接算 `max(eps/Y, (k/3)(Y/j)^2)` 乘 RGB，外段用 `max(eps, k*(Y-t))/Y` 乘 RGB；`j<=0` 浮点保护退化为恒等（CPU 测试覆盖 `c=1e-8..1e-4` 时 `j>0` 且有限）。
+- 实现：`Y<=eps` 原样返回；`Y>eps` 内段直接算 `max(eps/Y, (k/3)(Y/j)^2)` 乘 RGB，外段用 `max(eps, k*(Y-t))/Y` 乘 RGB；`j<=1e-12` 浮点防护退化为恒等（CPU 测试覆盖 `c=1e-8..1e-4` 时 `j>0` 且有限）。
+- **3C-P01**：float32 下 `j<=1e-12` 时正向防护退化为恒等（`j=1.5*p(k-1)/k`，极小正 c 时避免除极小 `j`）；CPU 与着色器均按 `j>1e-12` 判断。
 - `T(Y)` 在 `Y=eps` 连续：`T(eps)=eps`，`Y>eps` 时 `max(eps,T_orig)=eps` 直到 `T_orig` 超过 `eps`；极小 `T=eps` 平台结束于 `Y_seam`（`+4/+15/+50/+100` 约 `7.59e-6 / 1.63e-5 / 2.68e-5 / 3.09e-5`），平台期间标量 `T` 非降、输出 `RGB*(eps/Y)`，混合负值在 `eps` 处比值趋于 1、连续。
 - 正向不保留旧版 `Y<=0` 才恒等的去截断写法；`eps=1e-12` 固定。真黑 `Y=0` 输出 0；正通道非负；负通道随正比值缩放；色度/色相保持；比值上界 `<= max(1,k)=k <= 2.2`；低 Y 纯蓝 `(0,0,1)` 比值约 `3.4e-7..2.3e-5`（`+4..+100`），无放大。
 
@@ -56,6 +57,7 @@ D 亮度曲线 `T_D(Y) = B_tone(Y; g)`：`x < 0` 恒等；`0 <= x <= p` 时 `x -
 
 - 保留原固定暗带方案（未改数学）：`Y <= 1e-12` 恒等；`Y <= 0.06` 用 `T_D(Y)=B_tone(Y;g)`；`0.06 < Y < 0.12` 用 Fritsch-Carlson 钳制单调三次 Hermite 从 `(0.06, B_tone(0.06;g))` 到 `(0.12, L_A(0.12))`，端点斜率 `(max(B_tone'(0.06;g),0), max(k,0))`；`Y >= 0.12` 用 `L_A(Y)`；`Y > 1e-12` 输出 `RGB*T/Y`。
 - 负向可行域 `c in [-5/6, 0]`；`c=-5/6`（`k=0`）仍单调；`k<0`（`c<-5/6`）明确不可能，显式拒绝；负向低端 `T'(0)=1`。
+- **3C-P02**：负向暗部固定 `g_D=max(0.05,k)`；`k<0`（`c<-5/6`）在宿主 `view_process.cpp` 与 CPU `operator_d2` 均显式拒绝（错误含 `k<0 impossible` 与 `outside feasible range`），不回退 A。
 - `c=0`（`k=1`）精确恒等；host 对比度为 0 跳过算术；数学上 D 曲线与 A 亮度均退化为恒等。
 
 ### 3.4 可行域、带内等价与不变量
@@ -82,14 +84,16 @@ D 亮度曲线 `T_D(Y) = B_tone(Y; g)`：`x < 0` 恒等；`0 <= x <= p` 时 `x -
 ## 5. 静态实现与验证收据
 
 - 插桩：`raw03c_instrument.py` 生成 `view_process.cpp`（`raw03c_tap.hpp`、严格臂名、PV1/D2 范围拒绝、收据/阶段）、`layer2_linear.slang`（`raw03c_C`、`raw03c_D`、`eps` 平台动态正向/负向原段 `raw03c_D2`、`settings[61]` 选臂）、`spk_view_grade_linear.comp`（等价 GLSL 与 source SHA 更新）、R-HEAP bounded+ledger。`slangc` 仅显式 `--slangc`、`RAW03C_SLANGC` 或 PATH；无本机固定盘 fallback。
-- CPU 测试（门禁 test `run_4c3bf7b875aa-raw03c-21`，27/27 通过）：A/C/D/D2 校准、零恒等、真黑/负值、输入/参数单调、INV-04、INV-07、C cap=4、D/D2 色度保持、D2 正向动态窄区/负向原段、`eps` 恒等与 `max(eps,T)` 平台、`j` 处 C1、固定带反例、`1e-12` 冲突与混合负值连续性、小 `c` 有限精度、D2 拒绝范围、D2 增益/负值安全、分段数学界、合成 DNG、插桩确定性/硬链接/工作树拒绝、无 `slangc` fallback、分析器无摘要/哈希输出、Linux 无 `WinDLL` 导入。
+- CPU 测试（门禁 test `run_4c3bf7b875aa-raw03c-22`，27/27 通过）：A/C/D/D2 校准、零恒等、真黑/负值、输入/参数单调、INV-04、INV-07、C cap=4、D/D2 色度保持、D2 正向动态窄区/负向原段、`eps` 恒等与 `max(eps,T)` 平台、3C-P01 `j<=1e-12` 防护、3C-P02 `k<0` 宿主/CPU 拒绝、`j` 处 C1、固定带反例、`1e-12` 冲突与混合负值连续性、小 `c` 有限精度、D2 拒绝范围、D2 增益/负值安全、分段数学界、合成 DNG、插桩确定性/硬链接/工作树拒绝、无 `slangc` fallback、分析器无摘要/哈希输出、Linux 无 `WinDLL` 导入。
 - 带内等价/可行性复核（门禁 test `run_4c3bf7b875aa-raw03c-20`）：密集输入单调非降、参数单调、局部/对数/波段与 A 等价、平台接缝数值、混合负值在 `eps` 连续；`+100` 波段偏差 5.07% 仅作诊断（不在 INV-04 波段要求内）。
-- **旧开发构建/绑定作废**：此前 `run_4c3bf7b875aa-raw03c-build-01` 的 control/probe 与 `binding-control.json`/`binding-probe.json`、`plan-synth-01.json` 基于旧固定带版本，只作开发暂存，不用于正式 GPU、不写入正式证据；旧 RAW03B 目录未动。当前版本尚未重建正式绑定/计划，等待 A 预审公式。
-- 保留的仓外开发暂存（不含实拍/私人样片）：`src-baseline`、旧 `src-control`/`src-probe`、旧 `build-control`/`build-probe`、旧绑定与计划；A 预审通过后在新隔离目录重建。
+- **旧开发构建/绑定作废且隔离保留**：`run_4c3bf7b875aa-raw03c-build-01` 的旧 `src-control`/`src-probe`、`build-control`/`build-probe`、`binding-control.json`/`binding-probe.json`、`plan-synth-01.json` 基于旧固定带版本，只作开发暂存，不用于正式 GPU、不写入正式证据；旧 RAW03B 目录未动。
+- **R2 新构建/绑定/计划**：门禁 test `run_4c3bf7b875aa-raw03c-23` 从干净 `a5282a2` 重新生成 `src-control-r2`/`src-probe-r2`；门禁 build `run_4c3bf7b875aa-raw03c-build-02` 构建 `build-control-r2`/`build-probe-r2` 并生成 `binding-control-r2.json`/`binding-probe-r2.json`，绑定 `exe`/`shader`/`resources_manifest`/`resources_files` 全部为 `true`，338 资源文件，探针 6 源文件哈希记录在绑定中；门禁 test `run_4c3bf7b875aa-raw03c-24` 生成 `plan-synth-r2.json`（90 项，输出 `out-synth-r2`）。精确哈希与仓外路径由主控私信获取。
+- 最终静态复核（门禁 test `run_4c3bf7b875aa-raw03c-25`）：27/27 通过；报告 2 个表格块 0 错误、无本地路径/完整哈希；R2 绑定批前/批后全 `true`；旧开发绑定未被覆盖且与旧 RAW03B 绑定隔离；`plan-synth-r2.json` 90 项且 `out-synth-r2` 未创建（未跑 GPU）。
+- 保留的仓外产物（不含实拍/私人样片）：`src-baseline`、作废的旧 `src-control`/`src-probe`/`build-control`/`build-probe`/旧绑定/旧计划、以及新的 `src-control-r2`/`src-probe-r2`/`build-control-r2`/`build-probe-r2`/`binding-control-r2.json`/`binding-probe-r2.json`/`plan-synth-r2.json`。
 
-## 6. 正式 GPU 可执行协议（待 A 预审公式后重建与独立放行）
+## 6. 正式 GPU 可执行协议（R2 构建/绑定/计划已冻结，待 A 终版放行）
 
-放行流程：A 预审通过本文件 §3 公式 → 在新的隔离目录从干净 `a5282a2` 重新生成 control/probe 并重建绑定 → 重新冻结完整合成计划 → 独立协议放行 → 才执行 measure/GPU；旧开发绑定和旧计划作废，不覆盖旧 RAW03B 目录，不改产品/PV1。
+放行流程：R2 静态公式已按 A 条件冻结；A 已批准 R2 构建，新隔离目录 control/probe、绑定与完整合成计划已生成；正式终版仍需 A 复核放行后才执行 measure/GPU；旧开发绑定和旧计划作废且隔离保留，不覆盖旧 RAW03B 目录，不改产品/PV1。
 
 - 宿主：control（`op=orig`）与 probe（`op=A/C/D/D2`）同构建、同资源；每批前后重核绑定与资源清单。
 - 矩阵：`patches` 与 `ramp` 合成图；配方 `zero`、`at01`（曝光 +0.18、对比度 +4、亮度 +13、高光 −45、阴影 +1）、`pos15`、`neg25`、`neg50`、`c50`、`c100`、`disabled`；每配方四臂 A/C/D/D2 与 control 原版对照；`patches` 走 `view/view/proof/export` 多表面，`ramp` 走 `view`；胶片保护组 `film_c0`/`film_pos15`（Vision3 50D + 2383，种子 211，颗粒/光晕/眩光/扫描锐化关）；PV1 `zero`/`pos15` 只测 control 与 A 并逐值对照，PV1 拒绝 C/D/D2；非法臂名（空、小写、未知）拒绝；D2 越界 `-100` 拒绝；无 `RAW03A_STAGE_DIR` 与默认 A 收据检查；D2 零强度四臂/原版恒等检查。
@@ -98,7 +102,6 @@ D 亮度曲线 `T_D(Y) = B_tone(Y; g)`：`x < 0` 恒等；`0 <= x <= p` 时 `x -
 
 ## 7. 待办与预审请求
 
-- 已完成：ACK/最小接口、动态正向/负向 D2 数学、`eps` 恒等平台与混合负值连续修复、沿零接缝反例、静态实现、27 项 CPU 测试、带内等价/可行性复核；未重建正式绑定、未跑 GPU。
-- 待 A 预审：请审核 §3 唯一公式、§3.2 `eps` 平台/混合负值/沿零接缝说明、§4 反例与可行域；通过后我将在新隔离目录重建 control/probe 与绑定、重冻结完整合成计划，再按独立协议放行执行 GPU。
-- 当前显存仍超/设备未放行：不跑 GPU、不降限；正式 GPU 仅在预审通过且独立放行后执行。
-
+- 已完成：ACK/最小接口、动态正向/负向 D2 数学、`eps` 恒等平台与混合负值连续修复、3C-P01/3C-P02、沿零接缝反例、静态实现、27 项 CPU 测试、带内等价/可行性复核、R2 新隔离 control/probe 构建、新绑定与 90 项完整合成计划；未跑 GPU。
+- 待 A 终版放行：请复核 R2 新绑定与 `docs/imaging-next/RAW03C-OPS.md` §3/§4；放行后按 §6 执行正式 GPU 并回传脱敏合成汇总。
+- 当前不跑 GPU、不降显存限制；正式 GPU 仅在 A 终版放行后执行。

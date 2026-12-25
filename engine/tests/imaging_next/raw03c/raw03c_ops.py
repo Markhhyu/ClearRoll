@@ -285,7 +285,7 @@ def d2_positive_params(k: float) -> dict:
         return {"t": 0.0, "j": 0.0, "guard": True}
     t = MID_GREY * (k - 1.0) / k
     j = D2_POS_J_FACTOR * t
-    return {"t": t, "j": j, "guard": not (j > 0.0)}
+    return {"t": t, "j": j, "guard": not (j > D2_EPS)}
 
 
 def d2_positive_seam(k: float) -> float:
@@ -359,6 +359,10 @@ def operator_d2(rgb, contrast_percent: float):
     arr = _as_rgb(rgb)
     if contrast_percent == 0.0:
         return arr.copy()
+    if slope_a(contrast_percent) < 0.0:
+        raise ValueError(
+            f"D2 k<0 impossible: contrast {contrast_percent} outside "
+            f"feasible range [{D2_MIN_S}, {D2_MAX_S}]")
     if not (D2_MIN_S <= contrast_percent <= D2_MAX_S):
         raise ValueError(
             f"D2 contrast {contrast_percent} outside feasible range "

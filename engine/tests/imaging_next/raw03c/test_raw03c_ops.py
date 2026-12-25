@@ -86,9 +86,24 @@ class CalibrationTest(unittest.TestCase):
             self.assertGreater(float(out[1, 0]), 0.0)
             self.assertTrue(np.all(np.diff(out[:, 0]) >= 0.0))
         # D2 explicitly rejects outside its feasible region.
-        for s in (-100.0, -84.0, 101.0):
+        for s in (-100.0, -84.0):
+            with self.assertRaisesRegex(ValueError, "k<0"):
+                ops.operator_d2(np.array([[0.18, 0.18, 0.18]], dtype=np.float32), s)
+        for s in (101.0,):
             with self.assertRaises(ValueError):
                 ops.operator_d2(np.array([[0.18, 0.18, 0.18]], dtype=np.float32), s)
+        # 3C-P01 float32 j<=1e-12 guard: tiny positive c returns identity.
+        k_tiny = ops.slope_a(1e-10)
+        self.assertTrue(ops.d2_positive_params(k_tiny)["guard"])
+        self.assertLessEqual(ops.d2_positive_params(k_tiny)["j"], ops.D2_EPS)
+        rgb = np.array([[0.001, 0.01, 0.05], [0.18, 0.18, 0.18]], dtype=np.float32)
+        np.testing.assert_array_equal(ops.apply_operator(rgb, "D2", 1e-10), rgb)
+        ys = np.array([1e-9, 1e-4, 0.18], dtype=np.float64)
+        np.testing.assert_array_equal(ops.f_d2_scalar(ys, k_tiny), ys)
+        # Just above the guard, j>1e-12 and the cubic is active.
+        k_small = ops.slope_a(1e-8)
+        self.assertFalse(ops.d2_positive_params(k_small)["guard"])
+        self.assertGreater(ops.d2_positive_params(k_small)["j"], ops.D2_EPS)
 
     def test_zero_negative_and_true_black(self):
         for arm in ops.ARMS:
