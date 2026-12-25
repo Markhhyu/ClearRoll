@@ -59,10 +59,17 @@
 - **原图缓存版本隔离**：`render_source` 显式带版本与 generation；`cachedDisplayDescriptor('original')` 配置加入 `processVersion`，使内存与磁盘缓存键按版本区分；切版清除 `frameImages.original`、最后键并在途代次，迟到旧版本响应、迟到磁盘缓存读取与旧版本相机占位均按 epoch/描述符戳丢弃；缓存写入只落到请求捕获的版本键。
 - **反例转为真实回归**：`desktop_flow.test.ts`、`layer2_neutral_flow.test.ts` 中原 `it.fails` 与 `reproduces ...` 反例改为正反断言，并新增 `original_cache_flow.test.ts`；仍保留 5 项未修范围（预设/同步/粘贴的 PV2 DI/半格、桌面导出提前拒绝 PV2 DI/半格）为 `it.fails`，未删除保护。
 
+## RAW02B-D 宿主协议回归与构建（续）
+
+- **宿主协议回归**：`host_process_version.py` 增加真实 `hello`/`capabilities` 字段与 `params_schema` 适用性断言（`process_version` 不是胶片参数、不出现在 schema、放入 `params` 被拒），并覆盖 `render_source`/`pick_neutral`/`sample_linear_print` 的非法版本拒绝与显式版本回显；`host_source.py` 增加 PNG 与可选 RAW 的 `render_source`/`pick_neutral` 显式版本绑定、切换与非法版拒绝；`host_linear_sample.py` 增加显式 PV2 取样回显、非法版本拒绝、PV1 会话显式 PV2 绑定，并登记为 CTest `spk_host_linear_sample_workflow`（GPU 资源锁）；`host_bayer_rcd.py` 增加 Bayer 源 `render_source` 显式 PV1/PV2 切换、回显、往返字节一致与非法版本不改变当前解码源。`desktop/HOST-PROTOCOL.md`、`API-SPEC-callable-render-service.md` 与 `docs/VERIFY-CHECKLIST.md` 同步说明。
+- **构建**：使用任务指定的只读 `deps` 依赖（`glslang-16.7.0/bin/glslang.exe`、`LibRaw-0.22.3`），Ninja + GCC 16.2.0 Release，`SPEKTRALAB_ENABLE_LTO=OFF`、`SPEKTRALAB_STATIC_RUNTIME=ON`、`SPEKTRALAB_BUILD_NATIVE_RAW=ON`、`SPEKTRALAB_BUILD_HOST=ON`、`SPEKTRALAB_LIBRAW_OPENMP=OFF`（该编译器无静态 `libgomp.a`），独立短构建目录 `<TEMP>/r02bd`。受影响目标 `clearroll-host.exe` 重建成功，导入表仅系统 DLL（静态运行时确认）；本批日志在 `<TEMP>/raw02b-80d7-d`。
+- **验证**：非 GPU CTest 子集 36/36 通过（核心、RAW 纯 CPU、宿主纯 CPU 与 WP3I 数学测试）；真实宿主二进制与 GPU 动态宿主协议 CTest（含新增 `spk_host_process_version_workflow`、`spk_host_source_workflow`、`spk_host_bayer_rcd_workflow`、`spk_host_linear_sample_workflow` 断言）按分工留给 C 执行。本批未运行 GPU、实拍或真实宿主协议测试；未推送。
+
 ## 未验证与未运行
 
 - 原生引擎/宿主 GPU 像素级 PV2 预览与导出对照、半幅/全幅解码路径、真实设备显存与温度准入：本角色未构建或运行宿主/GPU 批，未访问实拍或 RAW 副本；现有 RAW-01B/C/D 实拍结论未在本批复跑。
-- 本批宿主 C++ 改动（`engine/host/main.cpp`）未在本角色重新编译或运行宿主二进制/GPU 动态验证；只做源码审阅、协议文档同步、桌面 `Host` 假传输与 `mock-host` 协议回归。复核时需按仓库构建流程重建宿主并跑既有宿主协议测试与真机对照。
+- 宿主 C++ 改动（`engine/host/main.cpp`）已在续作重建为 `clearroll-host.exe`，但本角色未运行宿主二进制的 GPU 动态验证；只做构建、非 GPU CTest、源码审阅、协议文档同步、桌面 `Host` 假传输与 `mock-host` 协议回归。真实宿主协议测试与真机对照仍按分工由 C 执行。
+- 续作已重建 `clearroll-host.exe`（`<TEMP>/r02bd`）并跑通 36 项非 GPU CTest；真实宿主 `hello`/`params_schema`/非法版/切换请求的 GPU 动态 CTest 仍按分工留给 C 运行与回报。
 - 真 Tauri IPC 保存流探针、Rust 测试与 Clippy：本批未重跑（未改 Rust/保存链），沿用 `#383` 回执；桌面 `npm run check` 与合成流程 Vitest、Python 声明模型已重跑。
 - 真实桌面 GUI 端到端点击、显示合成、软打样画面与导出文件读回：仅做隔离桌面模块级与 mock 协议验证，未做真实 UI 操作或截图。
 - `main` `824f5f5` 桌面的动态行为、跨设备、性能与统计区间：未运行；基线差异只做源码对照与 `workspace.rs` 相同性核对。
@@ -79,4 +86,4 @@
 
 - `#383` 返修隔离构建与合成 IPC 二进制保留在 `<TEMP>/cr-raw02-d/rework-cargo-target` 与 `<TEMP>/cr-raw02-d/ipc-rework-final-7`（含回执、`logs/` 与隔离 profile；`ipc-rework-final*` 的历次探针目录一并保留），按任务要求不自行删除；本批日志保留在 `<TEMP>/raw02b-80d7-d`，未提交任何实拍、私人路径或临时输出。
 - 工作树内 `desktop/node_modules` 由 `npm ci --offline` 按锁文件生成（未跟踪），未复制旧依赖；`desktop/dist`、`desktop/public`、`desktop/src-tauri/gen` 等构建中间物不提交。
-- 本分支 `Markhhyu/raw02b-d-80d7` 基于 `ed440e4`，本批提交仅涉及 `desktop/src/host/client.ts`、`desktop/src/ports/host.ts`、`desktop/src/adapters/host/tauriHostPort.ts`、`desktop/src/shared/protocol.ts`、`desktop/src/state/displayRecipe.ts`、`desktop/src/state/session.ts`、相关桌面测试、`desktop/mock-host/`、`desktop/HOST-PROTOCOL.md`、`API-SPEC-callable-render-service.md`、`engine/host/main.cpp`、`engine/tests/imaging_next/raw02_flow/` 与本文档；未推送、未创建 PR。
+- 本分支 `Markhhyu/raw02b-d-80d7` 基于 `ed440e4`，`af05d61` 实现吸管与原图缓存，随后增量提交宿主协议回归（`engine/tests/host_*.py`、`engine/host/CMakeLists.txt`、协议/验证文档）与本文档更新；未推送、未创建 PR。构建输出在 `<TEMP>/r02bd`，本批日志在 `<TEMP>/raw02b-80d7-d`。

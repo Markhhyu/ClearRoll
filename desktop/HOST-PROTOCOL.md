@@ -407,7 +407,12 @@ source re-decodes when needed), so a stale request cannot read another
 version's decode. Open and rendered-view replies report the version as
 `process_version`; `render_source` and `pick_neutral` report the effective
 source version, and `sample_linear_print` echoes it when the request supplies
-one.
+one. `process_version` is a request-envelope field, not a film parameter: it is
+not listed in `params_schema` and is rejected inside `params` as an unknown
+parameter. A real host advertises available versions in `hello.process_versions`
+and the picker/source methods in `hello.methods`; `hello.capabilities.backend`
+reports the active GPU, render core and math mode, and `params_schema.subject_ai`
+matches `hello.capabilities.subject_ai`.
 
 Version 2 uses GPU Ratio Corrected Demosaicing (RCD) for supported full-size
 Bayer RAWs. With valid sensor white levels it first reconstructs clipped
