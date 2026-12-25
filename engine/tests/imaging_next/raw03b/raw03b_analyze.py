@@ -17,7 +17,6 @@ from pathlib import Path
 import numpy as np
 
 import raw03b_ops as ops
-import raw03b_run as runmod
 
 GAIN_TOL = 1e-4
 MODEL_TOL = 2e-4
@@ -160,6 +159,7 @@ def compare_views(a_path: Path, b_path: Path, w: int, h: int) -> dict:
 
 
 def compare_exports(a_path: Path, b_path: Path) -> dict:
+    import raw03b_run as runmod
     a = runmod.parse_tiff_rgb(a_path)
     b = runmod.parse_tiff_rgb(b_path)
     if (a["width"], a["height"], len(a["raw"])) != (b["width"], b["height"], len(b["raw"])):
