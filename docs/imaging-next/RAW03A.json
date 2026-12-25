@@ -24,8 +24,8 @@
   "local_build": {
     "source": "git archive 71e3088 into two private out-of-repo trees",
     "variants": [
-      "probe: default instrument.py including RAW01D R-HEAP bounded+ledger",
-      "control: instrument.py --bounded-only, no probe and no ledger"
+      "probe: default raw03a_instrument.py including RAW01D R-HEAP bounded+ledger",
+      "control: raw03a_instrument.py --bounded-only, no probe and no ledger"
     ],
     "generator": "Ninja with MinGW GCC/G++ 16.2.0",
     "cmake": {
@@ -84,7 +84,14 @@
     }
   },
   "probe_interface": {
-    "instrument_command": "python -B engine/tests/imaging_next/raw03a/instrument.py <fresh_tree>",
+    "instrument_command": "python -B engine/tests/imaging_next/raw03a/raw03a_instrument.py <fresh_tree>",
+    "instrument_guards": [
+      "reject repository or any .git worktree and copies inside one",
+      "reject reparse-point target or ancestor paths (junction or symlink)",
+      "reject multi-hardlink or non-regular source files",
+      "reject existing probe headers before writing",
+      "reject already instrumented sources before writing"
+    ],
     "modified_sources": [
       "engine/src/io/raw_decoder.cpp",
       "engine/src/pipeline/engine.cpp",
@@ -139,7 +146,8 @@
       "pack_json": "records prepack_stage and is checked against the last dumped float stage",
       "rheap_logs": ["RAW01D_HEAPS", "RAW01D_STAGES", "memory_report audit_faults and pending_bytes"]
     },
-    "analyzer_command": "python -B engine/tests/imaging_next/raw03a/analyze.py --manifest <private/manifest.json> --out <private/summary.json>",
+    "analyzer_command": "python -B engine/tests/imaging_next/raw03a/raw03a_analyze.py --manifest <private/manifest.json> --out <private/summary.json>",
+    "synth_command": "python -B engine/tests/imaging_next/raw03a/raw03a_synth.py --out <private_dir>",
     "summary_contains_hashes": false,
     "hash_whitelist_owner": "coordinator_C",
     "manifest_schema": {
@@ -153,20 +161,21 @@
       "raw.json",
       "raw_bayer.u16",
       "highlight.json",
-      "highlight_cfa.f32",
+      "highlight.f32",
       "demosaic.json",
-      "demosaic_rgb.f32",
+      "demosaic.f32",
+      "demosaic_flags.json",
       "demosaic_flags.u32",
       "print.json",
-      "print_rgb.f32",
+      "print.f32",
       "grade.json",
-      "grade_rgb.f32",
+      "grade.f32",
       "grade_flags.json",
       "grade_flags.u32",
       "matrix.json",
-      "matrix_rgb.f32",
+      "matrix.f32",
       "cam16.json",
-      "cam16_rgb.f32",
+      "cam16.f32",
       "pack.json",
       "packed.u16",
       "path.json"
@@ -234,7 +243,7 @@
   },
   "synthetic_self_test": {
     "command": "python -B -m unittest discover -s engine/tests/imaging_next/raw03a",
-    "tests": 33,
+    "tests": 36,
     "failures": 0,
     "errors": 0,
     "skipped": 0,
@@ -339,6 +348,20 @@
       "rejects_ratio_mismatch": true,
       "rejects_long_list": true,
       "rejects_oversized_summary": true
+    },
+    "writer_analyzer_contract": {
+      "raw": "raw.json + raw_bayer.u16",
+      "highlight": "highlight.json + highlight.f32 (applied only)",
+      "demosaic": "demosaic.json + demosaic.f32 + demosaic_flags.json + demosaic_flags.u32",
+      "print": "print.json + print.f32 (PV1 no-film only)",
+      "grade": "grade.json + grade.f32 + grade_flags.json + grade_flags.u32 (flags only non-linear, non-DI)",
+      "matrix": "matrix.json + matrix.f32 (only when matrix applied)",
+      "cam16": "cam16.json + cam16.f32 (only when gamut compression applied)",
+      "pack": "pack.json + packed.u16|u8|f32",
+      "path": "path.json and optional RAW03A_RECEIPT append log",
+      "old_rgb_suffix_names_rejected": true,
+      "missing_optional_payload_reported": true,
+      "adjustments_enabled_default": true
     },
     "controlled_arm_checks": {
       "malvar_plus_matrix_only_pv2": "path_ok true; prepack_stage matrix; cam16 absent",

@@ -11,9 +11,9 @@ from pathlib import Path
 
 import numpy as np
 
-import model
-import synth
-from test_metrics import _write_pv1_counterexample
+import raw03a_model as model
+import raw03a_synth as synth
+from test_raw03a_metrics import _write_pv1_counterexample
 
 HERE = Path(__file__).resolve().parent
 
@@ -46,7 +46,7 @@ class AnalyzeCliTest(unittest.TestCase):
             manifest_path = tmp / "manifest.json"
             manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
             out = tmp / "summary.json"
-            subprocess.run([sys.executable, "-B", str(HERE / "analyze.py"),
+            subprocess.run([sys.executable, "-B", str(HERE / "raw03a_analyze.py"),
                             "--manifest", str(manifest_path), "--out", str(out)],
                            check=True)
             result = json.loads(out.read_text(encoding="utf-8"))
@@ -72,7 +72,7 @@ class AnalyzeCliTest(unittest.TestCase):
             actual = tmp / "actual.u16"
             actual.write_bytes(packed)
             proc = subprocess.run(
-                [sys.executable, "-B", str(HERE / "analyze.py"),
+                [sys.executable, "-B", str(HERE / "raw03a_analyze.py"),
                  "--run", f"a={tmp / 'a'}", "--actual-bytes", f"a={actual}"],
                 check=True, capture_output=True, text=True)
             result = json.loads(proc.stdout)
@@ -80,7 +80,7 @@ class AnalyzeCliTest(unittest.TestCase):
             bad = tmp / "bad.u16"
             bad.write_bytes(packed[:-2] + b"\x00\x00")
             proc = subprocess.run(
-                [sys.executable, "-B", str(HERE / "analyze.py"),
+                [sys.executable, "-B", str(HERE / "raw03a_analyze.py"),
                  "--run", f"a={tmp / 'a'}", "--actual-bytes", f"a={bad}"],
                 check=True, capture_output=True, text=True)
             result = json.loads(proc.stdout)
@@ -88,7 +88,7 @@ class AnalyzeCliTest(unittest.TestCase):
 
     def test_rejects_bad_labels(self):
         proc = subprocess.run(
-            [sys.executable, "-B", str(HERE / "analyze.py"), "--run", "bad label=x"],
+            [sys.executable, "-B", str(HERE / "raw03a_analyze.py"), "--run", "bad label=x"],
             capture_output=True, text=True)
         self.assertNotEqual(proc.returncode, 0)
 

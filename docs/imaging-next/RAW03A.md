@@ -11,7 +11,7 @@
 从基线 `71e3088` 或本任务提交导出一份**仓外全新源码副本**到私有临时目录，不要直接对仓库工作树插桩。然后在仓库根执行：
 
 ```text
-python -B engine/tests/imaging_next/raw03a/instrument.py <fresh_tree>
+python -B engine/tests/imaging_next/raw03a/raw03a_instrument.py <fresh_tree>
 ```
 
 脚本只改 `<fresh_tree>` 中的 7 个文件，并写入 2 个头文件：
@@ -19,7 +19,7 @@ python -B engine/tests/imaging_next/raw03a/instrument.py <fresh_tree>
 - 修改：`engine/src/io/raw_decoder.cpp`、`engine/src/pipeline/engine.cpp`、`engine/src/pipeline/view_process.cpp`、`engine/src/gpu/vulkan_gpu.cpp`、`engine/src/shaders/vulkan/spk_bayer_demosaic.comp`、`engine/src/shaders/vulkan/spk_bayer_rcd.comp`、`engine/src/shaders/vulkan/spk_view_grade_body.glsl`。
 - 新增到临时树：`engine/src/io/raw03a_tap.hpp`、`engine/src/pipeline/raw03a_gpu_tap.hpp`。
 
-锚点必须唯一；任何漂移、目标已是仓库根或已插桩都会在写任何文件前失败。插桩只新增只读回读、每像素钳位标志缓冲与受控映射开关，不改变默认像素算术；`RAW03A_STAGE_DIR` 未设置时所有回读与写文件都是空操作。默认还会套用 RAW01D R-HEAP 的 `bounded+ledger`（VMA 堆上限与审计/阶段日志）；`--bounded-only` 只对 `vulkan_gpu.cpp` 应用 `bounded`，不插桩、不启用 ledger，用于同基线无探针对照。用既有 Windows 构建脚本在该临时树以 Release 构建 `clearroll-host`（原生 RAW、宿主、Vulkan，关闭 LTO），产物只留私有目录，不打包。
+锚点必须唯一；写入前会一并拒绝：仓库或其他 `.git` 工作树及其内部副本、目标路径及祖先的联接/符号链接重解析点、源文件多硬链接或非普通文件、目标已有探针头、以及已插桩源码；任何拒绝都不写文件。插桩只新增只读回读、每像素钳位标志缓冲与受控映射开关，不改变默认像素算术；`RAW03A_STAGE_DIR` 未设置时所有回读与写文件都是空操作。默认还会套用 RAW01D R-HEAP 的 `bounded+ledger`（VMA 堆上限与审计/阶段日志）；`--bounded-only` 只对 `vulkan_gpu.cpp` 应用 `bounded`，不插桩、不启用 ledger，用于同基线无探针对照。用既有 Windows 构建脚本在该临时树以 Release 构建 `clearroll-host`（原生 RAW、宿主、Vulkan，关闭 LTO），产物只留私有目录，不打包。
 
 本轮在仓外私有目录用 `git archive 71e3088` 导出两份全新树：探针树执行默认插桩（含 R-HEAP `bounded+ledger`），对照树执行 `--bounded-only`。两份都在 `experiment_gate.py build --wait 900` 锁内先确认交流供电、可用物理/提交内存、目标盘余量与无冲突进程，再以 Ninja + MinGW GCC/G++、`Release`、`CMAKE_CXX_SCAN_FOR_MODULES=OFF`、`SPEKTRALAB_ENABLE_LTO=OFF`、`SPEKTRALAB_BUILD_NATIVE_RAW=ON`、`SPEKTRALAB_BUILD_HOST=ON`、`SPEKTRALAB_STATIC_RUNTIME=ON`、`SPEKTRALAB_BUILD_DESKTOP=OFF`、`BUILD_TESTING=OFF`、`-j5` 独立配置与构建，依赖指向只读的 Vulkan-Headers、glslang-16.7.0、LibRaw-0.22.3 与导出编解码目录，`vulkan-1.dll` 用 System32。两个宿主及各自 `engine/resources` 留在仓外产物目录，导入表只含 Windows 系统 DLL；没有运行任何动态 GPU 或桌面操作。
 
@@ -52,7 +52,7 @@ python -B engine/tests/imaging_next/raw03a/instrument.py <fresh_tree>
 | `at01_pv1_export`、`at01_pv2_export` | 分版匹配（对齐 RAW02B `at01`）：PV1 `(+0.17, 10, 11, −56, 1)`，PV2 `(+0.18, 4, 13, −45, 1)`，无胶片 TIFF16 sRGB | 分版压黑：PV2 213,655 像素三通道全零对 PV1 零 |
 | `at01_pv2_headroom_export` | 与 `at01_pv2_export` 仅换 `decode.raw_mode: headroom` | 分版压黑的单变量高光余量对照 |
 | 映射矩阵 | 同一无胶片 sRGB 请求，按 `RAW03A_DEMOSAIC`（`malvar`/`rcd`）× `RAW03A_OUTPUT`（`lc_off`/`lc_on`/`matrix_only`）× `decode.raw_mode`（`compatible16`/`headroom`）逐项单变量运行 | 分离去马赛克核、cam16 亮度压缩、仅矩阵与高光余量；PV1/PV2 保留 Layer2 编码/线性差异，`grade.input_vs_output` 定位对比度前后与钳位 |
-| `syn_*` | 用 `synth.py --out <私有目录>` 生成合成 DNG，按上述请求跑小图 | 真机前先验路径、阶段文件、像素等价与合法黑边排除 |
+| `syn_*` | 用 `raw03a_synth.py --out <私有目录>` 生成合成 DNG，按上述请求跑小图 | 真机前先验路径、阶段文件、像素等价与合法黑边排除 |
 
 `export_frame` 也可换成同尺寸 `render_view` rgba16；只要同例两端请求一致并在回执中记录实际宽度、方向、参数、解码模式、版本和路径。分版匹配的参数只用于 `at01` 描述性对照，不外推到其他图。
 
@@ -61,7 +61,7 @@ python -B engine/tests/imaging_next/raw03a/instrument.py <fresh_tree>
 所有宿主进程退出后，在仓库根运行分析器（先写清单，只放标签与私有目录，不写进仓库）：
 
 ```text
-python -B engine/tests/imaging_next/raw03a/analyze.py --manifest <private/manifest.json> --out <private/summary.json>
+python -B engine/tests/imaging_next/raw03a/raw03a_analyze.py --manifest <private/manifest.json> --out <private/summary.json>
 ```
 
 清单格式：
@@ -84,11 +84,11 @@ python -B engine/tests/imaging_next/raw03a/analyze.py --manifest <private/manife
 | 阶段 | 探针文件 | 记录内容 |
 | --- | --- | --- |
 | 原始归一化 | `raw.json`、`raw_bayer.u16` | 活跃裁剪 `w×h`、方向输出 `out_w×out_h`、传感器 `raw_w×raw_h` 与四边 margin、`border_pixels`；`cfa`、`black[4]`、`white[4]`、`wb_norm[4]`、`as_shot_wb[4]`、`inv_span`、`scale[4]`、`exposure_restore`、`camera_to_output[9]`；每 CFA 槽 `raw>=white`、`raw<black`、`raw==0`、`raw==black`、`max(raw−black,0)*scale > 1`、信号为零数。合法黑边（活跃裁剪之外）单独计 `legal_border_pixels`，不进入任何活跃区计数；活跃区内真实零值单列 `active_zero_pixels`。 |
-| 高光重建 | `highlight.json`、`highlight_cfa.f32` | 仅 RCD 路径：`can_recover`、`guided`、`recovered_buffer`；被裁切 CFA 样本数、重建后高于原线性信号/仍等于原信号/等于 1/高于 1 的样本数；Malvar（PV1）无此阶段。 |
-| 白平衡与去马赛克 | `demosaic.json`、`demosaic_rgb.f32`、`demosaic_flags.u32` | 核实际核名 `malvar`/`rcd`、`headroom`、半幅标志；每像素位标志：相机域 R/G/B 负值、>1、兼容低/高钳位；矩阵后 R/G/B 负值、>1、兼容低/高钳位；高光重建是否改动、本像素 CFA 是否触顶、非有限值。另有矩阵后线性缓冲的负值/超 1/零/一/非有限统计。 |
-| 打印前编码（PV1 无胶片） | `print.json`、`print_rgb.f32` | 验证 ProPhoto OETF 后的打印缓冲与去马赛克缓冲的 OETF 最大绝对差；记录负值与 >1。PV2 无胶片打印直接等于线性源，不另写文件。 |
-| 调色 | `grade.json`、`grade_rgb.f32`、`grade_flags.u32` | 核实际调色核 `spk_view_grade_linear`（PV2 线性，不钳位不量化）或 `spk_view_grade_float`/`spk_view_grade`（PV1 编码域，末尾钳位并量化到 16 位网格）。PV1 位标志记录钳位前 R/G/B 负值、>1、低/高钳位、16 位量化、钳位后任一零/三通道全零/任一 1、非有限值；另算离 16 位网格通道数。 |
-| 输出矩阵与色调/色域映射 | `matrix_rgb.f32`、`cam16_rgb.f32`、`path.json` | 矩阵后（cam16 前）与 cam16 压缩后各自的负值、>1、零、一、最小/最大；记录 `matrix_applied`、`gamut_applied`、`gamut_algorithm`、`lightness_compression_active`、`source_linear`、`grade_kernel`、`export_intent`、`process_version`、`working_linear`、`adjustments_enabled`。 |
+| 高光重建 | `highlight.json`、`highlight.f32` | 仅 RCD 路径：`can_recover`、`guided`、`recovered_buffer`；被裁切 CFA 样本数、重建后高于原线性信号/仍等于原信号/等于 1/高于 1 的样本数；Malvar（PV1）无此阶段。 |
+| 白平衡与去马赛克 | `demosaic.json`、`demosaic.f32`、`demosaic_flags.json`、`demosaic_flags.u32` | 核实际核名 `malvar`/`rcd`、`headroom`、半幅标志；每像素位标志：相机域 R/G/B 负值、>1、兼容低/高钳位；矩阵后 R/G/B 负值、>1、兼容低/高钳位；高光重建是否改动、本像素 CFA 是否触顶、非有限值。另有矩阵后线性缓冲的负值/超 1/零/一/非有限统计。 |
+| 打印前编码（PV1 无胶片） | `print.json`、`print.f32` | 验证 ProPhoto OETF 后的打印缓冲与去马赛克缓冲的 OETF 最大绝对差；记录负值与 >1。PV2 无胶片打印直接等于线性源，不另写文件。 |
+| 调色 | `grade.json`、`grade.f32`、`grade_flags.json`、`grade_flags.u32` | 核实际调色核 `spk_view_grade_linear`（PV2 线性，不钳位不量化）或 `spk_view_grade_float`/`spk_view_grade`（PV1 编码域，末尾钳位并量化到 16 位网格）。PV1 位标志记录钳位前 R/G/B 负值、>1、低/高钳位、16 位量化、钳位后任一零/三通道全零/任一 1、非有限值；另算离 16 位网格通道数。 |
+| 输出矩阵与色调/色域映射 | `matrix.f32`、`cam16.f32`、`path.json` | 矩阵后（cam16 前）与 cam16 压缩后各自的负值、>1、零、一、最小/最大；记录 `matrix_applied`、`gamut_applied`、`gamut_algorithm`、`lightness_compression_active`、`source_linear`、`grade_kernel`、`export_intent`、`process_version`、`working_linear`、`adjustments_enabled`（缺省与 `view_process` 一致为真）。 |
 | 输出限幅与量化 | `pack.json`、`packed.u16` | 用与 `spk_view_pack` 相同的编码/钳位/量化模型从最后浮点阶段重算 16 位码，报告与真实 `packed` 的不一致通道数与最大码差（像素等价）；统计任一通道 65535 的像素数/比例、三通道全零像素数/比例、每通道触顶/零计数、外圈 1/2/4/8/16 像素环与内部的触顶/全零分布；量化前负通道变 0、>1 通道变 65535、NaN 变 0、正小数/近 1 舍入到 0/65535 的通道数。 |
 
 `same_coordinate` 按同坐标统计各阶段掩码到最终触顶/全零的交集，例如 `raw_saturated_to_clip`、`raw_below_black_to_black`、`recovered_used_to_*`、`camera_above_one_to_clip`、`matrix_negative_to_black`、`grade_pre_negative_to_black`、`grade_post_all_zero_to_final_black`、`prepack_negative_to_black`、`prepack_above_one_to_clip`。`first_loss` 给出传感器自身饱和数、各阶段事件计数、首个流水线钳位阶段、首个使像素最终触顶/全零的阶段。`comparisons` 对同坐标比较两例的触顶/全零交集与差集、变化像素数、最大码差；单变量类别（`raw_mode`、`process_version`、`output_mapping`）另给可逆候选计数（被切换消除或新增的触顶/全零像素数）。
@@ -109,7 +109,7 @@ python -B engine/tests/imaging_next/raw03a/analyze.py --manifest <private/manife
 
 ## 四、合成用例与自测结果
 
-工具：`synth.py`（合成 DNG 与阶段目录）、`model.py`（CCTF/打包/方向/Malvar 独立预言机）、`instrument.py`（离树插桩）、`metrics.py` 与 `analyze.py`（阶段分析与脱敏汇总）。
+工具：`raw03a_synth.py`（合成 DNG 与阶段目录）、`raw03a_model.py`（CCTF/打包/方向/Malvar 独立预言机）、`raw03a_instrument.py`（离树插桩）、`raw03a_metrics.py` 与 `raw03a_analyze.py`（阶段分析与脱敏汇总）。工具与测试模块统一使用 `raw03a_` 前缀，避免与 `raw01c_probe/instrument.py` 等锁定套件同名收集冲突。
 
 | 合成用例 | 构造 | 已知反例 |
 | --- | --- | --- |
@@ -124,7 +124,7 @@ python -B engine/tests/imaging_next/raw03a/analyze.py --manifest <private/manife
 python -B -m unittest discover -s engine/tests/imaging_next/raw03a
 ```
 
-结果：**33 项通过，0 失败，0 跳过**；`raw01d_probe` 既有 6 项测试复跑通过。覆盖要点：
+结果：**36 项通过，0 失败，0 跳过**；`raw01d_probe` 既有 6 项测试复跑通过。覆盖要点：
 
 - 打包模型：负值/0/1/超 1/NaN 的 16 位与 8 位结果，ProPhoto 断点 `1/512` 两侧连续、sRGB 线性段、12 位分支。
 - 方向：8 种 LibRaw flip 与着色器映射逐点一致。
@@ -134,6 +134,7 @@ python -B -m unittest discover -s engine/tests/imaging_next/raw03a
 - 比较与脱敏：同坐标比较得出左例独有触顶 2、右例新增全零 1、共同全零 2；`validate_summary` 拒绝路径泄漏、负计数、比例不符、超长数组、超大摘要、64 位哈希样值与摘要字段；清单/命令行两种入口均通过；合成 DNG 标签、裁剪偏移与像素字节回读通过。
 - 插桩：对当前基线 7 个源码文件全部锚点唯一；重复/篡改锚点拒绝；拒绝插桩仓库本身与已插桩树；生成后原仓库文件哈希不变；着色器绑定数与 `vulkan_gpu.cpp` 内核绑定数一致（demosaic 5、RCD finish/rgb_strip 8、grade/grade_float 6，DI 与 grade_linear 不变）。两个头文件另经 `g++ -std=c++20 -fsyntax-only` 语法检查通过。
 - 受控开关与 R-HEAP：生成源包含 `RAW03A_DEMOSAIC`、`RAW03A_OUTPUT`、非法值拒绝、`RAW03A_RECEIPT`、`prepack_stage` 与 `RAW01D_HEAPS`/`RAW01D_STAGES`/`audit_faults`/`pending_bytes` 锚点；`--bounded-only` 只改 `vulkan_gpu.cpp` 且不含探针或 ledger 标记；分析器核对 `malvar`+`matrix_only`、PV2 `lc_off` 路径并拒绝 `matrix_only` 仍带 cam16/压缩的错配；合成目录记录 `grade.input_vs_output` 前后变化、负值与全零变化。
+- 写出契约与离树保护：探针实际写出 `raw_bayer.u16`、`highlight.f32`、`demosaic.f32`、`demosaic_flags.u32/json`、`print.f32`、`grade.f32`、`grade_flags.u32/json`、`matrix.f32`、`cam16.f32`、`packed.*`、`*.json`；分析器与合成夹具使用同一文件名，旧 `*_rgb.f32` 名会被拒绝；可选阶段元数据存在但负载缺失时报告 `*_file_missing` 而非误读；`.git` 目录/文件、重解析点祖先（联接或符号链接）、多硬链接源文件、已存在探针头均被拒绝且不改文件；`adjustments.enabled` 缺省回归与 `view_process` 默认 true 一致。
 
 ## 五、第一阶段结论与残留
 

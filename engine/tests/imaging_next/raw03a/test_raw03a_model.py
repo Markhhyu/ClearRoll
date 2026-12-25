@@ -7,8 +7,8 @@ import unittest
 
 import numpy as np
 
-import model
-import synth
+import raw03a_model as model
+import raw03a_synth as synth
 
 
 class PackModelTest(unittest.TestCase):

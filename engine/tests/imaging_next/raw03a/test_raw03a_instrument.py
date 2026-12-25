@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
-import instrument
+import raw03a_instrument as instrument
+import raw03a_metrics as metrics
 
 REPO = Path(__file__).resolve().parents[4]
 SOURCES = {rel: (REPO / rel).read_text(encoding="utf-8") for rel in instrument.SOURCES}
@@ -45,6 +48,8 @@ class InstrumentTest(unittest.TestCase):
         self.assertIn('raw03a_prepack_stage="cam16"', view)
         self.assertIn('RAW03A_DEMOSAIC', view)
         self.assertIn('RAW03A_OUTPUT', view)
+        self.assertIn('req.adjustments.at("enabled").as_bool(true)', view)
+        self.assertNotIn('at("enabled").as_bool(false)', view)
         self.assertIn('invalid RAW03A_DEMOSAIC arm', engine)
         self.assertIn('invalid RAW03A_OUTPUT arm', engine)
         self.assertIn('raw03a_output_override', engine)
@@ -104,14 +109,95 @@ class InstrumentTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             instrument.bounded_only_sources(SOURCES)
 
+    def test_stage_file_contract(self):
+        tap = (Path(__file__).parent / "raw03a_tap.hpp").read_text(encoding="utf-8")
+        gpu = (Path(__file__).parent / "raw03a_gpu_tap.hpp").read_text(encoding="utf-8")
+        inst = (Path(__file__).parent / "raw03a_instrument.py").read_text(encoding="utf-8")
+        self.assertIn('write_bytes("raw_bayer", "u16"', tap)
+        self.assertIn('write_text("raw"', tap)
+        self.assertIn('stage_path("highlight", "f32")', gpu)
+        self.assertIn('write_text("highlight"', gpu)
+        self.assertIn('dump_buffer(gpu, image.buf.get(), image.bytes(), stage, "f32"', gpu)
+        self.assertIn('write_bytes("packed", ext', gpu)
+        self.assertIn('write_text("pack"', gpu)
+        for stage in ("demosaic", "print", "grade", "matrix", "cam16"):
+            self.assertIn(stage, inst)
+            self.assertEqual(getattr(metrics, stage.upper() + "_FILE"), f"{stage}.f32")
+        self.assertEqual(metrics.RAW_FILE, "raw_bayer.u16")
+        self.assertEqual(metrics.HIGHLIGHT_FILE, "highlight.f32")
+        self.assertEqual(metrics.DEMOSAIC_FLAGS_FILE, "demosaic_flags.u32")
+        self.assertEqual(metrics.GRADE_FLAGS_FILE, "grade_flags.u32")
+        self.assertIn('"demosaic_flags"', gpu)
+        self.assertIn('"grade_flags"', inst)
+
+    def _copy_sources(self, root: Path):
+        for rel in instrument.SOURCES:
+            dest = root / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(REPO / rel, dest)
+        return root
+
+    def test_preflight_rejections(self):
+        with tempfile.TemporaryDirectory(prefix="raw03a-preflight-") as tmp:
+            tmp = Path(tmp)
+            # Git worktree directory and .git file pointer.
+            for name, kind in (("gitdir", "dir"), ("gitfile", "file")):
+                tree = self._copy_sources(tmp / name)
+                if kind == "dir":
+                    (tree / ".git").mkdir()
+                else:
+                    (tree / ".git").write_text("gitdir: elsewhere\n", encoding="utf-8")
+                before = (tree / "engine/src/pipeline/engine.cpp").read_bytes()
+                with self.assertRaises(ValueError, msg=name):
+                    instrument.apply_to_tree(tree)
+                self.assertEqual((tree / "engine/src/pipeline/engine.cpp").read_bytes(), before)
+                self.assertFalse((tree / "engine/src/io/raw03a_tap.hpp").exists())
+            # Pre-existing probe header must not be overwritten.
+            tree = self._copy_sources(tmp / "header")
+            existing = tree / "engine/src/io/raw03a_tap.hpp"
+            existing.write_text("keep-me\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                instrument.apply_to_tree(tree)
+            self.assertEqual(existing.read_text(encoding="utf-8"), "keep-me\n")
+            with self.assertRaises(ValueError):
+                instrument.apply_to_tree(tree, bounded_only=True)
+            # Multi-hardlink source file.
+            tree = self._copy_sources(tmp / "hardlink")
+            linked = tmp / "engine-linked.cpp"
+            os.link(tree / "engine/src/pipeline/engine.cpp", linked)
+            before = (tree / "engine/src/pipeline/engine.cpp").read_bytes()
+            with self.assertRaises(ValueError):
+                instrument.apply_to_tree(tree)
+            self.assertEqual((tree / "engine/src/pipeline/engine.cpp").read_bytes(), before)
+            linked.unlink()
+            # Reparse-point ancestor (junction, or directory symlink fallback).
+            real = self._copy_sources(tmp / "real")
+            junction = tmp / "junction"
+            made = subprocess.run(
+                ["cmd", "/c", "mklink", "/J", str(junction), str(real)],
+                capture_output=True, text=True)
+            if made.returncode != 0:
+                try:
+                    os.symlink(real, junction, target_is_directory=True)
+                except OSError as exc:
+                    self.skipTest(f"cannot create reparse point: {exc}")
+            try:
+                with self.assertRaises(ValueError):
+                    instrument.apply_to_tree(junction)
+                self.assertFalse((real / "engine/src/io/raw03a_tap.hpp").exists())
+            finally:
+                if os.path.isjunction(junction):
+                    os.rmdir(junction)
+                elif junction.is_symlink():
+                    junction.unlink()
+
     def test_apply_to_tree_is_isolated_and_refuses_rerun(self):
         with tempfile.TemporaryDirectory(prefix="raw03a-instrument-") as tmp:
             fresh = Path(tmp) / "fresh"
-            for rel in (*instrument.SOURCES, *instrument.HEADERS):
+            for rel in instrument.SOURCES:
                 dest = fresh / rel
                 dest.parent.mkdir(parents=True, exist_ok=True)
-                source = REPO / rel if rel in instrument.SOURCES else instrument.HERE / Path(rel).name
-                shutil.copyfile(source, dest)
+                shutil.copyfile(REPO / rel, dest)
             before = {rel: hashlib.sha256((REPO / rel).read_bytes()).hexdigest()
                       for rel in instrument.SOURCES}
             written = instrument.apply_to_tree(fresh)

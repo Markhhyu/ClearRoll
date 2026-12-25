@@ -1,22 +1,26 @@
 """RAW-03A out-of-tree stage instrumentation generator.
 
 Run against a *fresh* exported copy of the baseline source tree, never against
-the repository worktree. The generated copy is a research-only build: when
-RAW03A_STAGE_DIR is unset every tap is a no-op and the pixel arithmetic is the
-baseline's; when it is set the taps read existing stage buffers back and write
-them to that private local directory.
+the repository worktree, another git worktree, a reparse-point path or a tree
+with hard-linked sources or pre-existing probe headers. The generated copy is
+a research-only build: when RAW03A_STAGE_DIR is unset every tap is a no-op and
+the pixel arithmetic is the baseline's; when it is set the taps read existing
+stage buffers back and write them to that private local directory.
 
-    python -B engine/tests/imaging_next/raw03a/instrument.py <fresh_tree>
+    python -B engine/tests/imaging_next/raw03a/raw03a_instrument.py <fresh_tree>
+    python -B engine/tests/imaging_next/raw03a/raw03a_instrument.py <fresh_tree> --bounded-only
 
 The target tree must contain engine/src/... from baseline 71e3088 or an
-identical source state. Anchors that do not occur exactly once abort the whole
-operation before any file is written.
+identical source state. Anchors that do not occur exactly once and every
+preflight rejection abort before any file is written.
 """
 
 from __future__ import annotations
 
 import argparse
 import importlib.util
+import os
+import stat
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -28,6 +32,8 @@ HEADERS = {
     "engine/src/io/raw03a_tap.hpp": "raw03a_tap.hpp",
     "engine/src/pipeline/raw03a_gpu_tap.hpp": "raw03a_gpu_tap.hpp",
 }
+
+FILE_ATTRIBUTE_REPARSE_POINT = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
 
 SOURCES = (
     "engine/src/io/raw_decoder.cpp",
@@ -387,8 +393,8 @@ VIEW_PACK_META_AFTER = """        {
                 << ",\\"source_linear\\":" << (raw03a_source_linear?"true":"false")
                 << ",\\"gamut_algorithm\\":\\"" << transform.at("gamut_compress").at("algorithm").as_string() << "\\""
                 << ",\\"lightness_compression_active\\":" << (transform.at("gamut_compress").at("lightness_compression_active").as_bool(false)?"true":"false")
-                << ",\\"adjustments_enabled\\":" << (req.adjustments.at("enabled").as_bool(false)?"true":"false")
-                << ",\\"adjustments\\":{\\"enabled\\":" << (req.adjustments.at("enabled").as_bool(false)?"true":"false")
+                << ",\\"adjustments_enabled\\":" << (req.adjustments.at("enabled").as_bool(true)?"true":"false")
+                << ",\\"adjustments\\":{\\"enabled\\":" << (req.adjustments.at("enabled").as_bool(true)?"true":"false")
                 << ",\\"exposure\\":" << raw03a_adj("exposure",0.0)
                 << ",\\"contrast\\":" << raw03a_adj("contrast",0.0)
                 << ",\\"brightness\\":" << raw03a_adj("brightness",0.0)
@@ -661,24 +667,67 @@ def bounded_only_sources(sources: dict[str, str]) -> dict[str, str]:
     return {key: _heap_probe().bounded(sources[key])}
 
 
-def apply_to_tree(fresh: Path, *, bounded_only: bool = False) -> list[str]:
-    fresh = fresh.resolve()
-    if REPO_ROOT is not None and fresh == REPO_ROOT.resolve():
-        raise ValueError("refusing to instrument the repository worktree itself")
-    if not (fresh / "engine/src").is_dir():
+def _is_reparse(st) -> bool:
+    return bool(getattr(st, "st_file_attributes", 0) & FILE_ATTRIBUTE_REPARSE_POINT) or stat.S_ISLNK(st.st_mode)
+
+
+def _reject_reparse_ancestors(path: Path) -> None:
+    absolute = Path(os.path.abspath(str(path)))
+    parts = absolute.parts
+    current = Path(parts[0])
+    for part in parts[1:]:
+        current = current / part
+        try:
+            st = os.lstat(current)
+        except FileNotFoundError:
+            continue
+        if _is_reparse(st):
+            raise ValueError(f"refusing reparse-point path component: {current.name}")
+    if hasattr(os.path, "isjunction") and os.path.isjunction(absolute):
+        raise ValueError("refusing junction target")
+
+
+def _reject_git_worktree(path: Path) -> None:
+    absolute = Path(os.path.abspath(str(path)))
+    for current in (absolute, *absolute.parents):
+        if os.path.lexists(current / ".git"):
+            raise ValueError("refusing git worktree or a copy inside one")
+
+
+def _preflight_target(fresh: Path, *, bounded_only: bool) -> tuple[Path, tuple[str, ...]]:
+    raw = Path(os.path.abspath(str(fresh)))
+    _reject_reparse_ancestors(raw)
+    _reject_git_worktree(raw)
+    if not (raw / "engine/src").is_dir():
         raise ValueError("target is not a ClearRoll source tree")
+    if REPO_ROOT is not None and raw.resolve() == REPO_ROOT.resolve():
+        raise ValueError("refusing to instrument the repository worktree itself")
+    for dest in HEADERS:
+        if os.path.lexists(raw / dest):
+            raise ValueError(f"target already has probe header: {dest}")
+    rels = ("engine/src/gpu/vulkan_gpu.cpp",) if bounded_only else SOURCES
+    for rel in rels:
+        path = raw / rel
+        _reject_reparse_ancestors(path)
+        if not os.path.lexists(path):
+            raise ValueError(f"target is missing {rel}")
+        st = os.lstat(path)
+        if _is_reparse(st) or not stat.S_ISREG(st.st_mode):
+            raise ValueError(f"target source is not a regular file: {rel}")
+        if getattr(st, "st_nlink", 1) > 1:
+            raise ValueError(f"target source has multiple hard links: {rel}")
+    return raw, rels
+
+
+def apply_to_tree(fresh: Path, *, bounded_only: bool = False) -> list[str]:
+    fresh, rels = _preflight_target(fresh, bounded_only=bounded_only)
     if bounded_only:
-        key = "engine/src/gpu/vulkan_gpu.cpp"
-        if not (fresh / key).is_file():
-            raise ValueError(f"target is missing {key}")
+        key = rels[0]
         text = (fresh / key).read_text(encoding="utf-8")
         modified = bounded_only_sources({key: text})[key]
         (fresh / key).write_text(modified, encoding="utf-8", newline="\n")
         return [key]
-    for rel in SOURCES:
-        if not (fresh / rel).is_file():
-            raise ValueError(f"target is missing {rel}")
-    texts = {rel: (fresh / rel).read_text(encoding="utf-8") for rel in SOURCES}
+    texts = {rel: (fresh / rel).read_text(encoding="utf-8") for rel in rels}
     for rel, text in texts.items():
         if "raw03a::" in text or "raw03a_flags" in text:
             raise ValueError(f"target is already instrumented: {rel}")
@@ -686,10 +735,9 @@ def apply_to_tree(fresh: Path, *, bounded_only: bool = False) -> list[str]:
     for rel, text in modified.items():
         if text == texts[rel]:
             raise ValueError(f"instrumentation did not apply to {rel}")
-    for dest, name in HEADERS.items():
-        header = (HERE / name).read_text(encoding="utf-8")
-        target = fresh / dest
-        target.write_text(header, encoding="utf-8", newline="\n")
+    headers = {dest: (HERE / name).read_text(encoding="utf-8") for dest, name in HEADERS.items()}
+    for dest, header in headers.items():
+        (fresh / dest).write_text(header, encoding="utf-8", newline="\n")
     for rel, text in modified.items():
         (fresh / rel).write_text(text, encoding="utf-8", newline="\n")
     return [*HEADERS, *SOURCES]

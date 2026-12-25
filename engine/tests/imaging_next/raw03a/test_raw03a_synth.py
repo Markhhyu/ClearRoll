@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
-import synth
+import raw03a_synth as synth
 
 
 def _read_ifd(path):

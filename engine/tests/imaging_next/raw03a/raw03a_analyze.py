@@ -1,15 +1,17 @@
 """RAW-03A analyzer CLI.
 
 Reads one or more private local probe stage directories and writes a
-desensitised JSON summary (counts, ratios, digests, fixed-schema flags).
+desensitised JSON summary (counts, ratios, fixed-schema flags and boolean
+matches only; no real-photo, stage or output hash/digest values).
 
-    python -B engine/tests/imaging_next/raw03a/analyze.py \
+    python -B engine/tests/imaging_next/raw03a/raw03a_analyze.py \
         --run ar01_pv1=stage/ar01_pv1 --run ar01_pv2=stage/ar01_pv2 \
         --pair ar01_pv1,ar01_pv2,process_version \
         --out private/summary.json
 
 A manifest JSON with {"runs": {label: dir}, "pairs": [[left, right, variable]],
-"actual_sha256": {label: hex}} is accepted with --manifest.
+"actual_sha256": {label: hex}} is accepted with --manifest; actual hashes are
+used locally for comparison only and are never copied into the summary.
 """
 
 from __future__ import annotations
@@ -19,7 +21,7 @@ import json
 import re
 from pathlib import Path
 
-import metrics
+import raw03a_metrics as metrics
 
 LABEL = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 

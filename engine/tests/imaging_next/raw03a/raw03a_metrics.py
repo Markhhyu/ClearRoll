@@ -2,8 +2,8 @@
 
 Input is a private local directory written by the out-of-tree probe (one
 render/export per process). Output is a desensitised summary: counts, ratios,
-digests and fixed-schema flags only. No path, pixel dump or real-image
-coordinate is ever copied into the summary.
+boolean matches and fixed-schema flags only. No path, pixel dump, hash/digest
+value or real-image coordinate is ever copied into the summary.
 """
 
 from __future__ import annotations
@@ -16,7 +16,18 @@ from pathlib import Path
 
 import numpy as np
 
-import model
+import raw03a_model as model
+
+# File names written by raw03a_tap.hpp / raw03a_gpu_tap.hpp.
+RAW_FILE = "raw_bayer.u16"
+HIGHLIGHT_FILE = "highlight.f32"
+DEMOSAIC_FILE = "demosaic.f32"
+DEMOSAIC_FLAGS_FILE = "demosaic_flags.u32"
+PRINT_FILE = "print.f32"
+GRADE_FILE = "grade.f32"
+GRADE_FLAGS_FILE = "grade_flags.u32"
+MATRIX_FILE = "matrix.f32"
+CAM16_FILE = "cam16.f32"
 
 FLAG_NAMES = (
     "cam_R_neg", "cam_G_neg", "cam_B_neg",
@@ -166,7 +177,9 @@ def analyze_dir(directory, *, run="run", verify_model=True, actual_sha256=None,
     white = [float(v) for v in meta["white"]]
     scale = _scale_from_meta(meta)
     headroom = bool(meta["headroom"])
-    raw = _read_u16(directory / "raw_bayer.u16", w, h)
+    if not (directory / RAW_FILE).is_file():
+        raise ValueError("missing raw_bayer stage file")
+    raw = _read_u16(directory / RAW_FILE, w, h)
 
     errors = []
     warnings = []
@@ -248,8 +261,10 @@ def analyze_dir(directory, *, run="run", verify_model=True, actual_sha256=None,
             "rows_written": int(hl_meta.get("rows_written", 0)),
             "headroom": bool(hl_meta.get("headroom", headroom)),
         })
-        hl_path = directory / "highlight_cfa.f32"
-        if hl_block["applied"] and hl_path.is_file():
+        hl_path = directory / HIGHLIGHT_FILE
+        if hl_block["applied"] and not hl_path.is_file():
+            errors.append("highlight_file_missing")
+        elif hl_block["applied"]:
             highlight_cfa = np.fromfile(hl_path, dtype="<f4")
             if highlight_cfa.size != w * h:
                 errors.append("highlight_shape_mismatch")
@@ -275,8 +290,12 @@ def analyze_dir(directory, *, run="run", verify_model=True, actual_sha256=None,
 
     # ---- demosaic / matrix stage -----------------------------------------
     demosaic_meta = _json(directory / "demosaic.json")
-    demosaic_rgb = _read_f32(directory / "demosaic_rgb.f32", out_w, out_h, 3)
-    flags = _read_u32(directory / "demosaic_flags.u32", out_w, out_h)
+    if not (directory / DEMOSAIC_FILE).is_file():
+        raise ValueError("missing demosaic stage file")
+    if not (directory / DEMOSAIC_FLAGS_FILE).is_file():
+        raise ValueError("missing demosaic_flags stage file")
+    demosaic_rgb = _read_f32(directory / DEMOSAIC_FILE, out_w, out_h, 3)
+    flags = _read_u32(directory / DEMOSAIC_FLAGS_FILE, out_w, out_h)
     flag_counts = _flag_counts(flags, FLAG_NAMES)
     demosaic_post = model.channel_counts(demosaic_rgb)
     own_slot = model.orient(slot, flip)
@@ -312,10 +331,13 @@ def analyze_dir(directory, *, run="run", verify_model=True, actual_sha256=None,
     # ---- print stage (PV1 no-film ProPhoto OETF) --------------------------
     print_rgb = None
     print_block = {"present": (directory / "print.json").is_file()}
-    if print_block["present"]:
+    if print_block["present"] and not (directory / PRINT_FILE).is_file():
+        errors.append("print_file_missing")
+        print_block["present"] = False
+    elif print_block["present"]:
         pmeta = _json(directory / "print.json")
         if int(pmeta.get("w", 0)) == out_w and int(pmeta.get("h", 0)) == out_h:
-            print_rgb = _read_f32(directory / "print_rgb.f32", out_w, out_h, 3)
+            print_rgb = _read_f32(directory / PRINT_FILE, out_w, out_h, 3)
             print_block.update({
                 "kind": pmeta.get("kind", ""),
                 "post": model.channel_counts(print_rgb),
@@ -332,12 +354,16 @@ def analyze_dir(directory, *, run="run", verify_model=True, actual_sha256=None,
     grade_meta = _json(directory / "grade.json")
     if int(grade_meta.get("w", 0)) != out_w or int(grade_meta.get("h", 0)) != out_h:
         errors.append("grade_shape_mismatch")
-    grade_rgb = _read_f32(directory / "grade_rgb.f32", out_w, out_h, 3)
+    if not (directory / GRADE_FILE).is_file():
+        raise ValueError("missing grade stage file")
+    grade_rgb = _read_f32(directory / GRADE_FILE, out_w, out_h, 3)
     grade_post = model.channel_counts(grade_rgb)
     grade_block = {"post": grade_post}
     grade_flags = None
-    if (directory / "grade_flags.json").is_file() and (directory / "grade_flags.u32").is_file():
-        grade_flags = _read_u32(directory / "grade_flags.u32", out_w, out_h)
+    if (directory / "grade_flags.json").is_file() and not (directory / GRADE_FLAGS_FILE).is_file():
+        errors.append("grade_flags_file_missing")
+    if (directory / "grade_flags.json").is_file() and (directory / GRADE_FLAGS_FILE).is_file():
+        grade_flags = _read_u32(directory / GRADE_FLAGS_FILE, out_w, out_h)
         gf = _flag_counts(grade_flags, GRADE_FLAG_NAMES)
         grade_block["flags"] = gf
         grade_block["pre_clamp"] = {
@@ -363,18 +389,24 @@ def analyze_dir(directory, *, run="run", verify_model=True, actual_sha256=None,
     matrix_rgb = None
     cam16_rgb = None
     matrix_block = {"present": (directory / "matrix.json").is_file()}
-    if matrix_block["present"]:
+    if matrix_block["present"] and not (directory / MATRIX_FILE).is_file():
+        errors.append("matrix_file_missing")
+        matrix_block["present"] = False
+    elif matrix_block["present"]:
         mmeta = _json(directory / "matrix.json")
         if int(mmeta.get("w", 0)) == out_w and int(mmeta.get("h", 0)) == out_h:
-            matrix_rgb = _read_f32(directory / "matrix_rgb.f32", out_w, out_h, 3)
+            matrix_rgb = _read_f32(directory / MATRIX_FILE, out_w, out_h, 3)
             matrix_block["post"] = model.channel_counts(matrix_rgb)
         else:
             errors.append("matrix_shape_mismatch")
     cam16_block = {"present": (directory / "cam16.json").is_file()}
-    if cam16_block["present"]:
+    if cam16_block["present"] and not (directory / CAM16_FILE).is_file():
+        errors.append("cam16_file_missing")
+        cam16_block["present"] = False
+    elif cam16_block["present"]:
         cmeta = _json(directory / "cam16.json")
         if int(cmeta.get("w", 0)) == out_w and int(cmeta.get("h", 0)) == out_h:
-            cam16_rgb = _read_f32(directory / "cam16_rgb.f32", out_w, out_h, 3)
+            cam16_rgb = _read_f32(directory / CAM16_FILE, out_w, out_h, 3)
             cam16_block["post"] = model.channel_counts(cam16_rgb)
         else:
             errors.append("cam16_shape_mismatch")

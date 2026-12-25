@@ -15,7 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
-import model
+import raw03a_model as model
 
 
 def write_dng(path, width, height, sample, *, raw_width=None, raw_height=None,
@@ -231,7 +231,8 @@ def write_stage_dir(directory, *, raw, meta, headroom=False, rcd=False,
     meta = dict(meta)
     meta.setdefault("scale", [meta["wb_norm"][meta["cfa"][s]] * meta["inv_span"]
                               for s in range(4)])
-    (directory / "raw.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    raw_meta = {key: value for key, value in meta.items() if key != "scale"}
+    (directory / "raw.json").write_text(json.dumps(raw_meta, indent=2), encoding="utf-8")
     raw.tofile(directory / "raw_bayer.u16")
     if highlight is not None:
         hl = {"stage": "highlight", "applied": True, "w": meta["w"], "h": meta["h"],
@@ -239,7 +240,7 @@ def write_stage_dir(directory, *, raw, meta, headroom=False, rcd=False,
               "guided": False, "recovered_buffer": True,
               "rows_written": meta["h"], "bytes": int(np.asarray(highlight).size * 4)}
         (directory / "highlight.json").write_text(json.dumps(hl, indent=2), encoding="utf-8")
-        np.asarray(highlight, dtype=np.float32).tofile(directory / "highlight_cfa.f32")
+        np.asarray(highlight, dtype=np.float32).tofile(directory / "highlight.f32")
     elif rcd:
         hl = {"stage": "highlight", "applied": False, "w": meta["w"], "h": meta["h"],
               "headroom": bool(headroom), "can_recover": False,
@@ -249,10 +250,14 @@ def write_stage_dir(directory, *, raw, meta, headroom=False, rcd=False,
     if demosaic is None:
         demosaic = model.malvar_oracle(raw, meta, headroom, meta.get("half_size", False))
     demosaic = np.asarray(demosaic, dtype=np.float32)
-    np.asarray(demosaic, dtype=np.float32).tofile(directory / "demosaic_rgb.f32")
+    np.asarray(demosaic, dtype=np.float32).tofile(directory / "demosaic.f32")
     if flags is None:
         flags = np.zeros(demosaic.shape[:2], dtype=np.uint32)
     np.asarray(flags, dtype=np.uint32).tofile(directory / "demosaic_flags.u32")
+    (directory / "demosaic_flags.json").write_text(json.dumps(
+        {"stage": "demosaic_flags", "bytes": int(np.asarray(flags).size * 4),
+         "w": demosaic.shape[1], "h": demosaic.shape[0], "format": "u32"},
+        indent=2), encoding="utf-8")
     dm = {"stage": "demosaic", "bytes": int(demosaic.size * 4), "w": demosaic.shape[1],
           "h": demosaic.shape[0], "c": 3, "kernel": "rcd" if rcd else "malvar",
           "rcd": bool(rcd), "headroom": bool(headroom),
@@ -263,7 +268,7 @@ def write_stage_dir(directory, *, raw, meta, headroom=False, rcd=False,
     (directory / "demosaic.json").write_text(json.dumps(dm, indent=2), encoding="utf-8")
     if print_rgb is not None:
         print_rgb = np.asarray(print_rgb, dtype=np.float32)
-        print_rgb.tofile(directory / "print_rgb.f32")
+        print_rgb.tofile(directory / "print.f32")
         (directory / "print.json").write_text(json.dumps(
             {"stage": "print", "bytes": int(print_rgb.size * 4),
              "w": print_rgb.shape[1], "h": print_rgb.shape[0], "c": 3,
@@ -271,7 +276,7 @@ def write_stage_dir(directory, *, raw, meta, headroom=False, rcd=False,
     if grade_rgb is None:
         grade_rgb = demosaic if print_rgb is None else model.prophoto_oetf(print_rgb)
     grade_rgb = np.asarray(grade_rgb, dtype=np.float32)
-    grade_rgb.tofile(directory / "grade_rgb.f32")
+    grade_rgb.tofile(directory / "grade.f32")
     (directory / "grade.json").write_text(json.dumps(
         {"stage": "grade", "bytes": int(grade_rgb.size * 4), "w": grade_rgb.shape[1],
          "h": grade_rgb.shape[0], "c": 3}, indent=2), encoding="utf-8")
@@ -283,14 +288,14 @@ def write_stage_dir(directory, *, raw, meta, headroom=False, rcd=False,
             indent=2), encoding="utf-8")
     if matrix_rgb is not None:
         matrix_rgb = np.asarray(matrix_rgb, dtype=np.float32)
-        matrix_rgb.tofile(directory / "matrix_rgb.f32")
+        matrix_rgb.tofile(directory / "matrix.f32")
         (directory / "matrix.json").write_text(json.dumps(
             {"stage": "matrix", "bytes": int(matrix_rgb.size * 4),
              "w": matrix_rgb.shape[1], "h": matrix_rgb.shape[0], "c": 3},
             indent=2), encoding="utf-8")
     if cam16_rgb is not None:
         cam16_rgb = np.asarray(cam16_rgb, dtype=np.float32)
-        cam16_rgb.tofile(directory / "cam16_rgb.f32")
+        cam16_rgb.tofile(directory / "cam16.f32")
         (directory / "cam16.json").write_text(json.dumps(
             {"stage": "cam16", "bytes": int(cam16_rgb.size * 4),
              "w": cam16_rgb.shape[1], "h": cam16_rgb.shape[0], "c": 3},

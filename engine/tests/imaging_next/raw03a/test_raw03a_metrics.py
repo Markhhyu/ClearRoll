@@ -9,9 +9,9 @@ from pathlib import Path
 
 import numpy as np
 
-import metrics
-import model
-import synth
+import raw03a_metrics as metrics
+import raw03a_model as model
+import raw03a_synth as synth
 
 
 def _write_pv1_counterexample(directory):
@@ -97,6 +97,8 @@ class MetricsTest(unittest.TestCase):
             self.assertEqual(summary["active_area"]["legal_border_pixels"], 0)
             self.assertEqual(summary["raw"]["sensor_saturated_pixels"], 0)
             self.assertIsNone(summary["first_loss"]["first_pipeline_clamp_stage"])
+            self.assertTrue(summary["path"]["adjustments_enabled"])
+            self.assertTrue(summary["grade"]["adjustments"]["enabled"])
             self.assertEqual(masks["pixels"], w * h)
             metrics.validate_summary(summary)
 
@@ -377,6 +379,55 @@ class MetricsTest(unittest.TestCase):
             digest_key["equivalence"]["packed_sha256"] = True
             with self.assertRaises(ValueError):
                 metrics.validate_summary(digest_key)
+
+    def test_conditionally_absent_files_and_old_names(self):
+        with tempfile.TemporaryDirectory(prefix="raw03a-") as tmp:
+            tmp = Path(tmp)
+            info = _write_pv1_counterexample(tmp / "case")
+            case = tmp / "case"
+            # Old *_rgb.f32 names must not satisfy the analyzer contract.
+            broken = tmp / "oldname"
+            synth.write_stage_dir(
+                broken, raw=info["raw"], meta=info["meta"], headroom=False, rcd=False,
+                demosaic=info["demosaic"], print_rgb=info["print_rgb"],
+                grade_rgb=info["grade_rgb"], grade_flags=info["grade_flags"],
+                matrix_rgb=info["matrix_rgb"], cam16_rgb=info["cam16_rgb"],
+                pack_mode=0, path=info["path"], flags=info["flags"],
+                packed=info["packed"])
+            (broken / "demosaic.f32").rename(broken / "demosaic_rgb.f32")
+            with self.assertRaises(ValueError):
+                metrics.analyze_dir(broken, run="oldname")
+            # Optional stage payload missing while its metadata exists.
+            for stage, filename, expected in (
+                ("matrix", "matrix.f32", "matrix_file_missing"),
+                ("cam16", "cam16.f32", "cam16_file_missing"),
+                ("print", "print.f32", "print_file_missing"),
+            ):
+                sub = tmp / f"missing-{stage}"
+                synth.write_stage_dir(
+                    sub, raw=info["raw"], meta=info["meta"], headroom=False, rcd=False,
+                    demosaic=info["demosaic"], print_rgb=info["print_rgb"],
+                    grade_rgb=info["grade_rgb"], grade_flags=info["grade_flags"],
+                    matrix_rgb=info["matrix_rgb"], cam16_rgb=info["cam16_rgb"],
+                    pack_mode=0, path=info["path"], flags=info["flags"],
+                    packed=info["packed"])
+                (sub / filename).unlink()
+                summary, _ = metrics.analyze_dir(sub, run=stage)
+                self.assertIn(expected, summary["checks"]["errors"])
+                self.assertFalse(summary["checks"]["ok"])
+            # Highlight payload missing while applied.
+            hl = tmp / "missing-highlight"
+            raw = np.full((6, 8), 65535, dtype=np.uint16)
+            meta = synth.default_meta(raw, headroom=True)
+            demosaic = np.full((6, 8, 3), 0.3, dtype=np.float32)
+            synth.write_stage_dir(
+                hl, raw=raw, meta=meta, headroom=True, rcd=True,
+                highlight=np.ones((6, 8), dtype=np.float32), demosaic=demosaic,
+                grade_rgb=demosaic, matrix_rgb=demosaic, cam16_rgb=demosaic,
+                pack_mode=0, flags=np.zeros((6, 8), dtype=np.uint32))
+            (hl / "highlight.f32").unlink()
+            summary, _ = metrics.analyze_dir(hl, run="hl-missing")
+            self.assertIn("highlight_file_missing", summary["checks"]["errors"])
 
 
 if __name__ == "__main__":
