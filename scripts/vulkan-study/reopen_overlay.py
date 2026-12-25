@@ -7,7 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SOURCES = {
     "host/session_handlers.cpp": "d8b269c22b86b319f6ae7f82f3f0726f165e2f431944a40c5ae351fad7d77d7e",
-    "host/main.cpp": "ec0f776c0088151fd3b8b1c36013569db7e8ef249e12bf5504a7383649dea516",
+    "host/main.cpp": "fadf52d9f26104c24f0992fe4452dea09bfe55a5ed8bc4932fa0357eb9dca156",
     "host/image_io.cpp": "5295b33617772303e29ec299fd8c901d88431b47ab5d33029bea6231d067b380",
     "src/io/raw_decoder.cpp": "92484e496088e3cdc95ce907d8234ad4d47622d653f2a267b3a151d7f2c3b40e",
 }
