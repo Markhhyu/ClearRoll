@@ -3,7 +3,14 @@
 use crate::{agent_files, files::SidecarStore};
 use serde_json::{json,Value};
 use sha2::{Digest,Sha256};
-use std::{collections::HashMap, fs::File, path::{Path, PathBuf}, sync::{Arc, Mutex}};
+use std::{
+    collections::{hash_map::RandomState, HashMap},
+    fs::File,
+    hash::{BuildHasher, Hash, Hasher},
+    path::{Path, PathBuf},
+    sync::{atomic::{AtomicU64, Ordering}, Arc, Mutex},
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 #[derive(Default)]
 struct Active { file: Option<File>, users: usize, batch: Option<u64>, serial: u64 }
@@ -24,6 +31,14 @@ struct Versions {
 }
 
 impl Versions {
+    fn next_reader(&mut self) -> Result<u64, String> {
+        if self.issued >= (1_u64 << 53) - 1 {
+            return Err("Sidecar read id exhausted".into());
+        }
+        self.issued += 1;
+        Ok(self.issued)
+    }
+
     fn record(&mut self, key: PathBuf, owner: Option<u64>, base: String, expected: String) {
         self.writers.insert(key, Writer { owner, base, expected, issued_at_save: self.issued });
     }
@@ -43,13 +58,28 @@ impl Versions {
     }
 }
 
-pub struct Workspace { root: PathBuf, active: Mutex<Active>, versions: Mutex<Versions> }
+#[derive(Debug)]
+pub struct Saved { pub path: PathBuf, pub token: Option<Value> }
+pub struct Workspace { root: PathBuf, active: Mutex<Active>, versions: Mutex<Versions>, instance: String }
 pub struct Guard(Arc<Workspace>);
 impl Drop for Guard {
     fn drop(&mut self) { if let Ok(mut a)=self.0.active.lock(){ a.users-=1; if a.users==0&&a.batch.is_none(){a.file=None;} } }
 }
+static INSTANCE_SEQ: AtomicU64 = AtomicU64::new(1);
+fn instance_nonce() -> String {
+    let mut first = RandomState::new().build_hasher();
+    std::process::id().hash(&mut first);
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0).hash(&mut first);
+    INSTANCE_SEQ.fetch_add(1, Ordering::Relaxed).hash(&mut first);
+    let left = first.finish();
+    let right = RandomState::new().hash_one(left);
+    let value = ((left as u128) << 64) | right as u128;
+    format!("{:032x}", if value == 0 { 1 } else { value })
+}
 impl Workspace {
-    pub fn new(root: PathBuf) -> Arc<Self> { Arc::new(Self{root,active:Mutex::new(Active::default()),versions:Mutex::new(Versions::default())}) }
+    pub fn new(root: PathBuf) -> Arc<Self> {
+        Arc::new(Self{root,active:Mutex::new(Active::default()),versions:Mutex::new(Versions::default()),instance:instance_nonce()})
+    }
     pub fn enter(self: &Arc<Self>) -> Result<Guard,String> {
         let mut a=self.active.lock().map_err(|e|e.to_string())?;
         if a.file.is_none(){a.file=Some(agent_files::acquire(&self.root)?);}
@@ -102,29 +132,29 @@ impl Workspace {
         let base = revision(&value);
         if let Some(v) = value.as_mut() {
             // Opaque UI-only marker. Keep base intact for exact portrait swaps.
-            // Use only integers which round-trip through WebView JSON.
-            if versions.issued >= (1_u64 << 53) - 1 {
-                return Err("Sidecar read id exhausted".into());
-            }
-            versions.issued += 1;
-            v["_spkRevision"] = json!({"key":store.path_for(image),"base":base,"reader":versions.issued});
+            // The instance binds the token to this Workspace and never reaches disk.
+            let reader = versions.next_reader()?;
+            v["_spkRevision"] = json!({"key":store.path_for(image),"base":base,"reader":reader,"instance":self.instance});
         }
         Ok(value)
     }
-    pub fn save(&self,store:&SidecarStore,image:&Path,value:&Value)->Result<PathBuf,String>{
+    pub fn save(&self,store:&SidecarStore,image:&Path,value:&Value)->Result<Saved,String>{
         let mut versions = self.versions.lock().map_err(|e| e.to_string())?;
         let key = store.path_for(image);
         let disk = revision(&store.load(image)?);
-        // A never-saved document has no token. It cannot replace an existing
-        // file or borrow the reader of a different photo.
+        // A never-saved document or a new local recipe can only create; the
+        // save returns a fresh writer token so its own chain can continue.
+        let mut mint = true;
         let (reader, base) = if let Some(token) = value.get("_spkRevision") {
             let reader = token["reader"].as_u64().ok_or("Invalid sidecar revision")?;
             let base = token["base"].as_str().ok_or("Invalid sidecar revision")?;
-            if reader == 0 || reader > versions.issued || !token["key"].is_string()
+            if token["instance"].as_str() != Some(self.instance.as_str())
+                || reader == 0 || reader > versions.issued || !token["key"].is_string()
                 || base.len() != 64 || !base.bytes().all(|b| b.is_ascii_hexdigit()) {
                 return Err("Invalid sidecar revision".into());
             }
             if token["key"] == json!(key) {
+                mint = false;
                 (reader, base)
             } else if disk == "missing" {
                 // Importing an external pair can seed a new local recipe.
@@ -138,8 +168,18 @@ impl Workspace {
         }
         let mut clean=value.clone();if let Some(o)=clean.as_object_mut(){o.remove("_spkRevision");}
         let path = store.save(image, &clean)?;
-        versions.record(key, Some(reader), base.to_owned(), revision(&store.load(image)?));
-        Ok(path)
+        let expected = revision(&store.load(image)?);
+        if mint {
+            let owner = versions.next_reader()?;
+            // Bind the minted writer to the content identity just written, not
+            // to the absent-file sentinel; only the original caller receives it.
+            versions.record(key.clone(), Some(owner), expected.clone(), expected.clone());
+            let token = json!({"key": key, "base": expected, "reader": owner, "instance": self.instance});
+            Ok(Saved { path, token: Some(token) })
+        } else {
+            versions.record(key, Some(reader), base.to_owned(), expected);
+            Ok(Saved { path, token: None })
+        }
     }
 }
 fn revision(value:&Option<Value>)->String{
@@ -149,20 +189,48 @@ fn revision(value:&Option<Value>)->String{
 
 #[cfg(test)] mod tests {
     use super::*;use serde_json::json;
+    struct TempRoot(PathBuf);
+    impl TempRoot {
+        fn new(tag: &str) -> Self {
+            let root = std::env::temp_dir().join(format!(
+                "spk-{tag}-{}-{}",
+                std::process::id(),
+                instance_nonce()
+            ));
+            // Exclusive create of a fresh random name: never reuse or delete an
+            // unknown directory that happened to share an old name.
+            std::fs::create_dir(&root).unwrap();
+            Self(root)
+        }
+        fn path(&self) -> PathBuf { self.0.clone() }
+    }
+    impl Drop for TempRoot {
+        // Only remove the uniquely created directory owned by this guard.
+        fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+    }
+    fn fixture(tag: &str) -> (TempRoot, SidecarStore, PathBuf) {
+        let temp = TempRoot::new(tag);
+        let root = temp.path();
+        let store = SidecarStore { dir: root.join("Sidecars") };
+        std::fs::create_dir(&store.dir).unwrap();
+        let photo = root.join("sample.png");
+        std::fs::write(&photo, b"fixture").unwrap();
+        (temp, store, photo)
+    }
     #[test] fn overlapping_gui_and_batch_exclude_agents_and_release_on_drop(){
-        let root=std::env::temp_dir().join(format!("spk-workspace-{}",std::process::id()));
+        let temp=TempRoot::new("workspace");let root=temp.path();
         let w=Workspace::new(root.clone());let g=w.enter().unwrap();let h=w.enter().unwrap();
         assert!(agent_files::acquire(&root).is_err());drop(g);assert!(agent_files::acquire(&root).is_err());
         let token=w.begin().unwrap();drop(h);assert!(agent_files::acquire(&root).is_err());
         assert!(w.end(token+1).is_err());w.end(token).unwrap();let cli=agent_files::acquire(&root).unwrap();
         assert!(w.enter().is_err());assert!(w.begin().is_err());drop(cli);drop(w.enter().unwrap());
-        let _=std::fs::remove_dir_all(root);
     }
     #[test]
     fn portrait_undo_only_restores_the_revision_it_wrote() {
-        let root = std::env::temp_dir().join(format!("spk-portrait-{}", std::process::id()));
+        let temp = TempRoot::new("portrait");
+        let root = temp.path();
         let store = SidecarStore { dir: root.join("Sidecars") };
-        std::fs::create_dir_all(&store.dir).unwrap();
+        std::fs::create_dir(&store.dir).unwrap();
         let w = Workspace::new(root.clone());
         let photo = root.join("face.jpg");
         std::fs::write(&photo, b"fixture").unwrap();
@@ -174,13 +242,13 @@ fn revision(value:&Option<Value>)->String{
         store.save(&photo, &json!({"other":true})).unwrap();
         assert!(w.portrait_swap(&store, &photo, &applied, None).is_err());
         assert_eq!(store.load(&photo).unwrap().unwrap()["other"], true);
-        let _ = std::fs::remove_dir_all(root);
     }
     #[test]
     fn unreadable_edits_survive_load_and_save_attempts() {
-        let root = std::env::temp_dir().join(format!("spk-unreadable-{}", std::process::id()));
+        let temp = TempRoot::new("unreadable");
+        let root = temp.path();
         let store = SidecarStore { dir: root.join("Sidecars") };
-        std::fs::create_dir_all(&store.dir).unwrap();
+        std::fs::create_dir(&store.dir).unwrap();
         let w = Workspace::new(root.clone());
         let image = root.join("photo.tif");
         std::fs::write(&image, b"fixture").unwrap();
@@ -198,14 +266,14 @@ fn revision(value:&Option<Value>)->String{
             assert_eq!(std::fs::read(&neighbour).unwrap(), fallback);
             assert!(!root.join("Agents/changed.json").exists());
         }
-        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
     fn absent_and_unreadable_sidecars_are_distinct() {
-        let root = std::env::temp_dir().join(format!("spk-neighbour-error-{}", std::process::id()));
+        let temp = TempRoot::new("neighbour-error");
+        let root = temp.path();
         let store = SidecarStore { dir: root.join("Sidecars") };
-        std::fs::create_dir_all(&store.dir).unwrap();
+        std::fs::create_dir(&store.dir).unwrap();
         let w = Workspace::new(root.clone());
         let image = root.join("photo.tif");
         std::fs::write(&image, b"fixture").unwrap();
@@ -223,15 +291,20 @@ fn revision(value:&Option<Value>)->String{
         std::fs::create_dir(store.path_for(&image)).unwrap();
         assert!(w.load(&store, &image).is_err());
         assert!(store.path_for(&image).is_dir());
-        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test] fn external_sidecar_edits_are_not_overwritten(){
-        let root=std::env::temp_dir().join(format!("spk-conflict-{}",std::process::id()));std::fs::create_dir_all(&root).unwrap();
+        let temp=TempRoot::new("conflict");let root=temp.path();
         let image=root.join("source.png");std::fs::write(&image,b"fixture").unwrap();
-        let store=SidecarStore{dir:root.join("Sidecars")};let w=Workspace::new(root.clone());
-        assert!(w.load(&store,&image).unwrap().is_none());let original=json!({"edit":1});w.save(&store,&image,&original).unwrap();
-        w.save(&store,&image,&json!({"edit":11})).unwrap(); // same local snapshot chain
+        let store=SidecarStore{dir:root.join("Sidecars")};std::fs::create_dir(&store.dir).unwrap();
+        let w=Workspace::new(root.clone());
+        assert!(w.load(&store,&image).unwrap().is_none());
+        let created=w.save(&store,&image,&json!({"edit":1})).unwrap();
+        let token=created.token.expect("new document writer token");
+        assert_eq!(token["instance"], json!(w.instance));
+        assert!(w.save(&store,&image,&json!({"edit":99})).is_err());
+        assert_eq!(store.load(&image).unwrap().unwrap()["edit"],1);
+        w.save(&store,&image,&json!({"edit":11,"_spkRevision":token})).unwrap(); // same local snapshot chain
         let mut snapshot=w.load(&store,&image).unwrap().unwrap();
         store.save(&image,&json!({"edit":2})).unwrap();
         let mut fresh=w.load(&store,&image).unwrap().unwrap(); // background read cannot rebase the old edit
@@ -241,39 +314,36 @@ fn revision(value:&Option<Value>)->String{
         fresh["edit"]=json!(4);w.save(&store,&image,&fresh).unwrap();
         fresh["edit"]=json!(5);w.save(&store,&image,&fresh).unwrap();
         let final_value=store.load(&image).unwrap().unwrap();assert_eq!(final_value["edit"],5);assert!(final_value.get("_spkRevision").is_none());
-        let _=std::fs::remove_dir_all(root);
     }
 
     #[test]
     fn returning_to_same_recipe_can_start_a_new_autosave_chain() {
-        let root = std::env::temp_dir().join(format!("spk-revisit-{}", std::process::id()));
-        let store = SidecarStore { dir: root.join("Sidecars") };
-        std::fs::create_dir_all(&store.dir).unwrap();
-        let photo = root.join("sample.png");
-        std::fs::write(&photo, b"fixture").unwrap();
+        let (temp, store, photo) = fixture("revisit");
+        let root = temp.path();
         let w = Workspace::new(root.clone());
         exercise_workspace_aba(&w, &store, &photo);
         assert_eq!(w.versions.lock().unwrap().writers.len(), 1);
         let other = root.join("other.png");
         std::fs::write(&other, b"fixture").unwrap();
         let snapshot = w.load(&store, &photo).unwrap().unwrap();
-        w.save(&store, &other, &snapshot).unwrap();
+        let seeded = w.save(&store, &other, &snapshot).unwrap();
+        let token = seeded.token.expect("seeded recipe writer token");
+        assert_eq!(token["base"], json!(revision(&store.load(&other).unwrap())));
+        assert_eq_disk(&store, &other, 9);
         assert!(w.save(&store, &other, &snapshot).is_err());
         assert!(w.save(&store, &other, &json!({"_spkRevision":{}})).is_err());
-        w.save(&store, &other, &json!({"edit": 10})).unwrap();
+        assert!(w.save(&store, &other, &json!({"edit": 10})).is_err());
+        w.save(&store, &other, &json!({"edit": 10, "_spkRevision": token})).unwrap();
+        assert_eq!(store.load(&other).unwrap().unwrap()["edit"], 10);
         store.remove(&other).unwrap();
         assert!(w.save(&store, &other, &json!({"edit": 11})).is_err());
         assert!(store.load(&other).unwrap().is_none());
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn reopened_workspace_keeps_the_last_save_and_requires_a_fresh_read() {
-        let root = std::env::temp_dir().join(format!("spk-reopen-{}", std::process::id()));
-        let store = SidecarStore { dir: root.join("Sidecars") };
-        std::fs::create_dir_all(&store.dir).unwrap();
-        let photo = root.join("sample.png");
-        std::fs::write(&photo, b"fixture").unwrap();
+        let (temp, store, photo) = fixture("reopen");
+        let root = temp.path();
         let w = Workspace::new(root.clone());
         store.save(&photo, &json!({"edit": 1, "processVersion": 1})).unwrap();
         let a = w.load(&store, &photo).unwrap().unwrap();
@@ -310,7 +380,71 @@ fn revision(value:&Option<Value>)->String{
         accepted["edit"] = json!(7);
         reopened_workspace.save(&store, &photo, &accepted).unwrap();
         assert_eq!(store.load(&photo).unwrap().unwrap()["edit"], 7);
-        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn reopened_workspace_rejects_old_instance_token_with_same_reader_number() {
+        let (temp, store, photo) = fixture("instance");
+        store.save(&photo, &json!({"edit": 1, "processVersion": 1})).unwrap();
+        let old_workspace = Workspace::new(temp.path());
+        let old = old_workspace.load(&store, &photo).unwrap().unwrap();
+        let old_token = old["_spkRevision"].clone();
+        let new_workspace = Workspace::new(temp.path());
+        let fresh = new_workspace.load(&store, &photo).unwrap().unwrap();
+        assert_eq!(old_token["reader"], json!(1));
+        assert_eq!(fresh["_spkRevision"]["reader"], json!(1));
+        assert_ne!(old_token["instance"], fresh["_spkRevision"]["instance"]);
+        assert_eq_disk(&store, &photo, 1);
+        let mut stale = old.clone();
+        stale["edit"] = json!(9);
+        assert!(new_workspace.save(&store, &photo, &stale).unwrap_err().contains("Invalid sidecar revision"));
+        assert_eq!(store.load(&photo).unwrap().unwrap()["edit"], 1);
+        let mut next = fresh.clone();
+        next["edit"] = json!(8);
+        new_workspace.save(&store, &photo, &next).unwrap();
+        assert_eq!(store.load(&photo).unwrap().unwrap()["edit"], 8);
+        assert!(new_workspace.save(&store, &photo, &stale).unwrap_err().contains("Invalid sidecar revision"));
+        assert_eq!(store.load(&photo).unwrap().unwrap()["edit"], 8);
+        next["edit"] = json!(9);
+        new_workspace.save(&store, &photo, &next).unwrap();
+        assert_eq!(store.load(&photo).unwrap().unwrap()["edit"], 9);
+    }
+
+    #[test]
+    fn tokenless_saves_only_create_and_returned_tokens_continue_the_chain() {
+        let (temp, store, photo) = fixture("create");
+        let root = temp.path();
+        let w = Workspace::new(root.clone());
+        let created = w.save(&store, &photo, &json!({"edit": 1})).unwrap();
+        let token = created.token.expect("new document writer token");
+        assert_eq!(token["instance"], json!(w.instance));
+        assert_eq!(token["base"], json!(revision(&store.load(&photo).unwrap())));
+        assert_eq!(token["base"].as_str().unwrap().len(), 64);
+        let mut absent_base = token.clone();
+        absent_base["base"] = json!("missing");
+        assert!(w.save(&store, &photo, &json!({"edit": 5, "_spkRevision": absent_base})).is_err());
+        assert!(w.save(&store, &photo, &json!({"edit": 2})).is_err());
+        assert_eq!(store.load(&photo).unwrap().unwrap()["edit"], 1);
+        let mut draft = json!({"edit": 2, "_spkRevision": token});
+        assert!(w.save(&store, &photo, &draft).unwrap().token.is_none());
+        draft["edit"] = json!(3);
+        w.save(&store, &photo, &draft).unwrap();
+        assert_eq!(store.load(&photo).unwrap().unwrap()["edit"], 3);
+        assert!(w.save(&store, &photo, &json!({"edit": 4})).is_err());
+        assert_eq!(store.load(&photo).unwrap().unwrap()["edit"], 3);
+
+        let portrait = root.join("portrait.png");
+        std::fs::write(&portrait, b"fixture").unwrap();
+        let fill = json!({"adjustments":{"local":[{"id":"clearroll-portrait-fill"}]}});
+        let revision = w.portrait_swap(&store, &portrait, "missing", Some(fill)).unwrap();
+        w.portrait_swap(&store, &portrait, &revision, None).unwrap();
+        let recreated = w.save(&store, &portrait, &json!({"edit": 1})).unwrap();
+        assert!(recreated.token.is_some());
+        assert!(w.save(&store, &portrait, &json!({"edit": 2})).is_err());
+    }
+
+    fn assert_eq_disk(store: &SidecarStore, image: &Path, edit: u64) {
+        assert_eq!(store.load(image).unwrap().unwrap()["edit"], json!(edit));
     }
 
     fn exercise_workspace_aba(w: &Workspace, store: &SidecarStore, image: &Path) {

@@ -73,7 +73,7 @@ describe('RAW-02 preset process-version and LUT boundaries', () => {
     expect(presetProcessVersion(99)).toBe(99);
   });
 
-  it('allows PV2 look tables only on the film layer of a half-frame pair', () => {
+  it('allows PV2 look tables only on the film layer, not on a single pair hole', () => {
     const preset = createPreset('Linear', {
       params: FILM_PARAMS_DEFAULT,
       adjustments: { ...ADJUSTMENTS_DEFAULT, lookLut },
@@ -83,7 +83,7 @@ describe('RAW-02 preset process-version and LUT boundaries', () => {
 
     state.sidecar = { ...newSidecar(), processVersion: 2, adjustments: { ...ADJUSTMENTS_DEFAULT, lookLut: otherLook } };
     state.pair = newPair('/owned');
-    state.pairLayer = 'print';
+    state.pairLayer = 'left';
     expect(applyPreset(preset.id)).toBe(true);
     expect(state.sidecar.adjustments.lookLut).toEqual(otherLook);
 

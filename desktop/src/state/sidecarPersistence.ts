@@ -5,6 +5,13 @@ import { platform } from '../platform';
 import { notifyLibraryRecipeSaved } from '../app/libraryActions';
 import type { SessionState } from './session';
 
+/** Native sidecar writes return a non-disk writer token when they mint one. */
+export function savedSidecarToken(result: unknown): unknown {
+  return result && typeof result === 'object' && !Array.isArray(result) && 'token' in result
+    ? (result as { token?: unknown }).token
+    : undefined;
+}
+
 type PersistenceState = Pick<SessionState,
   'sidecar' | 'pair' | 'selection' | 'hello' | 'savedGeometry' | 'lastSavedAt' |
   'savingEdits' | 'externalEditConflict' | 'status' | 'lastError'>;
@@ -27,6 +34,7 @@ export function createSidecarPersistence({
   let saveTask: Promise<boolean> | null = null;
   let savedDocument: { path: string; content: string } | null = null;
   let savedPair: { path: string; value: string } | null = null;
+  let documentEpoch = 0;
 
   function clearSaveTimer() {
     if (saveTimer) clearTimeout(saveTimer);
@@ -47,6 +55,7 @@ export function createSidecarPersistence({
     if (saveTask) return saveTask;
     if (get().externalEditConflict) return Promise.resolve(false);
     if (!savePending && !pendingPairDecodes.size) return Promise.resolve(true);
+    const epochAtStart = documentEpoch;
     saveTask = Promise.resolve().then(async () => {
       set({ savingEdits: true });
       try {
@@ -67,22 +76,31 @@ export function createSidecarPersistence({
           }
           const path = s.selection;
           const revision = saveRevision;
+          const epoch = documentEpoch;
+          const sameDocument = () => documentEpoch === epoch && get().selection === path;
           const document = encodeSidecar(s.sidecar);
-          await platform().sidecarSave(path, document);
-          if (get().selection === path) savedDocument = { path, content: sidecarContent(document) };
-          if (s.pair) {
+          const saved = await platform().sidecarSave(path, document);
+          const token = savedSidecarToken(saved);
+          if (token && sameDocument()) {
+            const current = get().sidecar;
+            set({ sidecar: { ...current, raw: { ...current.raw, _spkRevision: token } } });
+          }
+          if (sameDocument()) savedDocument = { path, content: sidecarContent(document) };
+          if (sameDocument() && s.pair) {
             const pair = encodePair(s.pair), value = JSON.stringify(pair);
             if (savedPair?.path !== path || savedPair.value !== value) {
               await platform().pairSave(path, pair);
-              savedPair = { path, value };
+              if (sameDocument()) savedPair = { path, value };
             }
           }
-          void notifyLibraryRecipeSaved(path, s.sidecar);
+          if (sameDocument()) {
+            void notifyLibraryRecipeSaved(path, s.sidecar);
+            set({ savedGeometry: { ...get().savedGeometry, [path]: s.sidecar.geometry } });
+          }
           if (revision === saveRevision) savePending = false;
-          set({ savedGeometry: { ...get().savedGeometry, [path]: s.sidecar.geometry } });
         }
         if (get().externalEditConflict) return false;
-        set({ lastSavedAt: Date.now() });
+        if (documentEpoch === epochAtStart) set({ lastSavedAt: Date.now() });
         return true;
       } catch (e) {
         if (String(e).includes('EXTERNAL_EDIT_CONFLICT')) markExternalConflict();
@@ -109,12 +127,14 @@ export function createSidecarPersistence({
     get hasPendingDocument() { return savePending; },
     get hasPendingWrites() { return savePending || pendingPairDecodes.size > 0 || saveTask !== null; },
     get activeWrite() { return saveTask; },
+    get documentEpoch() { return documentEpoch; },
     discardPendingWrites() {
       clearSaveTimer();
       savePending = false;
       pendingPairDecodes.clear();
     },
     adoptSavedSelection(path: string, raw: unknown, pairDocument: string | null) {
+      documentEpoch++;
       savedPair = pairDocument ? { path, value: pairDocument } : null;
       savedDocument = { path, content: sidecarContent(raw) };
       savePending = false;
