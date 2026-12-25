@@ -1,5 +1,7 @@
 # 研发任务台账与并行派单
 
+**RAW-03C / RAW-02D · 续办。** 原三方分工不变。Codex 核对五方 Default、联合查重、锁定唯一新组并核验[原生输出和脱敏统计](RAW03C.md)。DeepSeek Harness 实现[唯一新候选 D2 和合成反例](RAW03C-OPS.md)。Antigravity 独立冻结判据、审查放行、合成复验与脱敏复算。禁止以已见留出复充新样本，禁止由成片推断基础解码排名。
+
 **RAW-03B / RAW-02D · 研究线 bf752a2。** Codex 独占[人工导出接收](RAW02D.md)、实拍、原生图册和集成。DeepSeek Harness 独立实现[四臂离树对照](RAW03B-OPS.md)。Antigravity 只读冻结正反例、复验返修、按[登记方案](RAW03B.md)审核放行与脱敏统计。只共享合成数据和无来源标识的数值。研究工具不接入产品，PV1 与历史编辑保留。
 
 **RAW-02C / RAW-03A · 研究线 71e3088。** Codex 独占桌面、实拍、[同坐标对照](RAW02C.md)及集成。DeepSeek Harness 独占[离树探针与合成归因](RAW03A.md)，Antigravity 独立冻结准入条件、正反例及复核。每批持有统一门禁和项目双锁，画质批保留 RAW-02B 资源保护。只共享合成输入与脱敏汇总。
