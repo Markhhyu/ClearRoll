@@ -26,13 +26,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-for _extra in (HERE.parent / "raw01_monitor", HERE.parent / "raw01d_probe"):
-    if str(_extra) not in sys.path:
-        sys.path.insert(0, str(_extra))
-from memory_guard import with_memory  # noqa: E402
-from quality_watch import QualityWatch  # noqa: E402
-from resource_watch import Stop, owns_gate  # noqa: E402
-import guard  # noqa: E402
 
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 FORBIDDEN_PROCESSES = ("clearroll-host.exe", "spk_raw_render.exe", "ctest.exe")
@@ -49,6 +42,18 @@ DEFAULT_OPEN_PARAMS = {
     "auto_exposure": False, "grain_active": False, "halation_active": False,
     "glare_active": False, "digital_intermediate": False,
 }
+
+
+def _monitor_modules():
+    """Load the Windows admission monitors only on the dynamic host path."""
+    for extra in (HERE.parent / "raw01_monitor", HERE.parent / "raw01d_probe"):
+        if str(extra) not in sys.path:
+            sys.path.insert(0, str(extra))
+    from memory_guard import with_memory
+    from quality_watch import QualityWatch
+    from resource_watch import Stop, owns_gate
+    import guard
+    return with_memory, QualityWatch, Stop, owns_gate, guard
 
 
 def sha256_file(path: Path) -> str:
@@ -133,6 +138,8 @@ def verify_binding(config: dict) -> dict:
 # ---------------------------------------------------------------------------
 
 def _memory_status() -> dict:
+    if os.name != "nt" or not hasattr(ctypes, "windll"):
+        raise OSError("Windows-only admission path")
     class MEMORYSTATUSEX(ctypes.Structure):
         _fields_ = [
             ("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
@@ -179,7 +186,36 @@ def _process_snapshot() -> list[dict]:
     return rows
 
 
-_K32 = ctypes.WinDLL("kernel32", use_last_error=True)
+_WIN_API = None
+
+
+def _win_api():
+    """Resolve kernel32/job APIs lazily on Windows only."""
+    global _WIN_API
+    if _WIN_API is not None:
+        return _WIN_API
+    if os.name != "nt" or not hasattr(ctypes, "WinDLL"):
+        raise OSError("Windows-only host driver path")
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    query = k32.QueryInformationJobObject
+    query.restype = ctypes.c_int
+    query.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p,
+                      ctypes.c_uint32, ctypes.c_void_p]
+    snap = k32.CreateToolhelp32Snapshot
+    snap.restype = ctypes.c_void_p
+    snap.argtypes = [ctypes.c_uint32, ctypes.c_uint32]
+    first = k32.Process32FirstW
+    first.restype = ctypes.c_int
+    first.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    next_ = k32.Process32NextW
+    next_.restype = ctypes.c_int
+    next_.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    close = k32.CloseHandle
+    close.restype = ctypes.c_int
+    close.argtypes = [ctypes.c_void_p]
+    _WIN_API = {"query": query, "snap": snap, "first": first,
+                "next": next_, "close": close}
+    return _WIN_API
 
 
 class _JobAccounting(ctypes.Structure):
@@ -190,15 +226,10 @@ class _JobAccounting(ctypes.Structure):
     ]
 
 
-_QUERY_JOB = _K32.QueryInformationJobObject
-_QUERY_JOB.restype = ctypes.c_int
-_QUERY_JOB.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p,
-                       ctypes.c_uint32, ctypes.c_void_p]
-
-
 def job_active_count(handle) -> int:
+    api = _win_api()
     info = _JobAccounting()
-    if not _QUERY_JOB(handle, 1, ctypes.byref(info), ctypes.sizeof(info), None):
+    if not api["query"](handle, 1, ctypes.byref(info), ctypes.sizeof(info), None):
         raise OSError("job query failed")
     return int(info.active)
 
@@ -209,8 +240,9 @@ class _JobPidList(ctypes.Structure):
 
 
 def job_process_ids(handle) -> list[int]:
+    api = _win_api()
     info = _JobPidList()
-    if not _QUERY_JOB(handle, 3, ctypes.byref(info), ctypes.sizeof(info), None):
+    if not api["query"](handle, 3, ctypes.byref(info), ctypes.sizeof(info), None):
         return []
     return [int(pid) for pid in info.pids[:info.listed]]
 
@@ -225,34 +257,21 @@ class _ProcessEntry32W(ctypes.Structure):
     ]
 
 
-_SNAP = _K32.CreateToolhelp32Snapshot
-_SNAP.restype = ctypes.c_void_p
-_SNAP.argtypes = [ctypes.c_uint32, ctypes.c_uint32]
-_FIRST = _K32.Process32FirstW
-_FIRST.restype = ctypes.c_int
-_FIRST.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-_NEXT = _K32.Process32NextW
-_NEXT.restype = ctypes.c_int
-_NEXT.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-_CLOSE = _K32.CloseHandle
-_CLOSE.restype = ctypes.c_int
-_CLOSE.argtypes = [ctypes.c_void_p]
-
-
 def _native_processes() -> list[dict]:
-    snap = _SNAP(2, 0)
+    api = _win_api()
+    snap = api["snap"](2, 0)
     if not snap or snap == ctypes.c_void_p(-1).value:
         raise OSError("snapshot failed")
     rows = []
     try:
         entry = _ProcessEntry32W()
         entry.dwSize = ctypes.sizeof(entry)
-        ok = _FIRST(snap, ctypes.byref(entry))
+        ok = api["first"](snap, ctypes.byref(entry))
         while ok:
             rows.append({"image": entry.szExeFile, "pid": str(entry.th32ProcessID)})
-            ok = _NEXT(snap, ctypes.byref(entry))
+            ok = api["next"](snap, ctypes.byref(entry))
     finally:
-        _CLOSE(snap)
+        api["close"](snap)
     return rows
 
 
@@ -356,6 +375,7 @@ def preflight(out_dir: Path, config: dict) -> dict:
         raise RuntimeError("ORCA_EXPERIMENT_ACTIVE is not set; run only inside experiment_gate.py")
     if not isinstance(active, dict) or active.get("run") != gate_run:
         raise RuntimeError(f"gate active record mismatch: {active!r} vs {gate_run!r}")
+    _, _, _, owns_gate, guard = _monitor_modules()
     exclusive = bool(owns_gate(active_path))
     clear = bool(guard.clear_of_known_jobs())
     memory = _memory_status()
@@ -1017,6 +1037,7 @@ def run_one(run: dict, hosts: dict, out_dir: Path, gate_run: str, timeout: float
             if calls and "calls" not in record:
                 record["calls"] = calls
 
+    with_memory, QualityWatch, Stop, _, _ = _monitor_modules()
     watch_log = work / "watch.jsonl"
     MemoryWatch = with_memory(QualityWatch)
     watch = MemoryWatch(watch_log, "host")
@@ -1115,6 +1136,7 @@ def main():
         gate_run = os.environ.get("ORCA_EXPERIMENT_ACTIVE", "")
         if not plan.get("skip_preflight"):
             preflight(out_dir, plan.get("preflight", {}))
+        _, _, _, owns_gate, guard = _monitor_modules()
         active_path = Path.home() / ".agents" / "orca-experiments" / "active.json"
         if not owns_gate(active_path):
             raise RuntimeError("not a direct measure child of experiment_gate.py")
@@ -1165,6 +1187,7 @@ def main():
     out_dir.mkdir(parents=True, exist_ok=True)
     gate_run = os.environ.get("ORCA_EXPERIMENT_ACTIVE", "")
     preflight(out_dir, {})
+    _, _, _, owns_gate, guard = _monitor_modules()
     active_path = Path.home() / ".agents" / "orca-experiments" / "active.json"
     if not owns_gate(active_path):
         raise RuntimeError("not a direct measure child of experiment_gate.py")

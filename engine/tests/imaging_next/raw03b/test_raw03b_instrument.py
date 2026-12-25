@@ -103,7 +103,9 @@ class InstrumentSourcesTest(unittest.TestCase):
                 path = fresh / rel
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(text, encoding="utf-8", newline="\n")
-            written = inst.apply_to_tree(fresh)
+            # Deterministic manual-fallback path even if slangc is on PATH.
+            with mock.patch.object(inst, "_find_slangc", return_value=None):
+                written = inst.apply_to_tree(fresh)
             self.assertEqual(written, [inst.HEADER, *inst.SOURCES])
             self.assertTrue((fresh / inst.HEADER).is_file())
             self.assertIn("raw03b::", (fresh / "engine/src/pipeline/view_process.cpp").read_text(encoding="utf-8"))
