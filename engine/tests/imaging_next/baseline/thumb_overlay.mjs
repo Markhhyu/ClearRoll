@@ -4,7 +4,7 @@ import { lane } from './thumb_lane.mjs';
 
 const pins = {
   'thumbs.ts': '34afb65a1ebbf67c7632fe7f51d28bbb68d65e79',
-  'session.ts': '756700bef8ccb4a3811576d145d645a0528bf00a',
+  'session.ts': '71291a987f4b4dacb7db44fa498e8ef840cab6d5',
   'sessionRuntime.ts': '20967671268542e57bfedbdb2d1815eb57fff8d4',
   'renderScheduler.ts': '45d8688b69d620fcacda03295f37b70ee44a4e36'
 };
