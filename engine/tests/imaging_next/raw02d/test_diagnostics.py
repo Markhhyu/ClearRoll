@@ -1,8 +1,10 @@
+import io
 import unittest
 
 import numpy as np
 
 import diagnostics as d
+import paired_table as table
 import slots
 from reference import APPS, BATCHES, IDS
 
@@ -27,6 +29,25 @@ class Tests(unittest.TestCase):
         self.assertEqual(d.flags(base, base), [])
         self.assertTrue({"anchor", "lift", "warm_endpoints"} <= set(d.flags(row, base, True)))
         slots.safe_numbers(row)
+
+        frames = {}
+        for key, mode, op in table.schedule():
+            frames.setdefault(key, {}).setdefault(mode, {})[op] = row if op == "B" else base
+        buf = io.StringIO()
+        table.write(frames, buf)
+        text = buf.getvalue()
+        data = table.read(io.StringIO(text))
+        self.assertEqual(len(data), 185)
+        groups = list(table.grouped(data))
+        self.assertEqual(len(groups), 32)
+        self.assertEqual(groups[1][6]["anchor"], ["S01"])
+        self.assertEqual(groups[-1][3], 2)
+        self.assertEqual(groups[1][4], 101 / 512**2)
+        for broken in (text.replace("frame,", "rank,"), text.replace("S01", "S12", 1),
+                       text[:text.rfind("\n", 0, -1)], text.replace("262144", "nan", 1),
+                       text.replace("262144", "a"*64, 1)):
+            with self.assertRaises(ValueError):
+                table.read(io.StringIO(broken))
 
     def test_disclosure(self):
         for item in ({"rank": 1}, {"foo": ["bad.tiff"]}, {"winner": False},
