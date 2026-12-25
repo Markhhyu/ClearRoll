@@ -89,6 +89,8 @@ class MetricsTest(unittest.TestCase):
             self.assertTrue(summary["path"]["path_ok"], summary["path"]["path_errors"])
             self.assertTrue(summary["checks"]["ok"])
             self.assertEqual(summary["demosaic"]["kernel"], "rcd")
+            self.assertEqual(summary["demosaic"]["flags_scope"], "pre_chroma_filter")
+            self.assertEqual(summary["demosaic"]["demosaic_scope"], "post_chroma_filter")
             self.assertEqual(summary["pack"]["pixels_any_channel_at_max"], 0)
             self.assertEqual(summary["pack"]["pixels_all_channels_zero"], 0)
             self.assertTrue(summary["equivalence"]["pack_model"]["exact"])
@@ -198,6 +200,9 @@ class MetricsTest(unittest.TestCase):
             self.assertEqual(summary["demosaic"]["kernel"], "malvar")
             self.assertEqual(summary["path"]["demosaic_arm"], "malvar")
             self.assertEqual(summary["path"]["output_arm"], "matrix_only")
+            self.assertIsNone(summary["path"]["lightness_compression_active"])
+            self.assertFalse(summary["path"]["lightness_compression_applicable"])
+            self.assertEqual(summary["path"]["lightness_compression_status"], "not_applicable")
             self.assertEqual(summary["pack"]["prepack_stage"], "matrix")
             self.assertFalse(summary["cam16"]["present"])
             self.assertEqual(summary["grade"]["adjustments"]["contrast"], 25.0)
@@ -219,6 +224,8 @@ class MetricsTest(unittest.TestCase):
             self.assertTrue(s_lc["path"]["path_ok"], s_lc["path"]["path_errors"])
             self.assertEqual(s_lc["pack"]["prepack_stage"], "cam16")
             self.assertFalse(s_lc["path"]["lightness_compression_active"])
+            self.assertTrue(s_lc["path"]["lightness_compression_applicable"])
+            self.assertEqual(s_lc["path"]["lightness_compression_status"], "off")
 
             bad = tmp / "bad"
             path_bad = dict(path, gamut_applied=True, gamut_algorithm="cam16ucs",
@@ -233,6 +240,69 @@ class MetricsTest(unittest.TestCase):
             self.assertFalse(s_bad["path"]["path_ok"])
             self.assertIn("matrix_only_gamut_present", s_bad["path"]["path_errors"])
             self.assertIn("matrix_only_cam16_present", s_bad["path"]["path_errors"])
+
+    def test_preview_forced_lc_is_rejected(self):
+        with tempfile.TemporaryDirectory(prefix="raw03a-") as tmp:
+            tmp = Path(tmp)
+            info = _write_pv1_counterexample(tmp / "src")
+            preview = tmp / "preview"
+            path = dict(info["path"], export_intent=False, output_arm="lc_on")
+            synth.write_stage_dir(
+                preview, raw=info["raw"], meta=info["meta"], headroom=False, rcd=False,
+                demosaic=info["demosaic"], print_rgb=info["print_rgb"],
+                grade_rgb=info["grade_rgb"], grade_flags=info["grade_flags"],
+                matrix_rgb=info["matrix_rgb"], cam16_rgb=info["cam16_rgb"],
+                pack_mode=0, path=path, flags=info["flags"], packed=info["packed"])
+            summary, _ = metrics.analyze_dir(preview, run="preview_lc")
+            self.assertFalse(summary["path"]["path_ok"])
+            self.assertIn("output_arm_preview_lc_not_applicable",
+                          summary["path"]["path_errors"])
+            self.assertFalse(summary["checks"]["ok"])
+            self.assertEqual(summary["pack"]["pixels_any_channel_at_max"], 3)
+            metrics.validate_summary(summary)
+
+    def test_8bit_rounding_uses_8bit_codes(self):
+        with tempfile.TemporaryDirectory(prefix="raw03a-") as tmp:
+            tmp = Path(tmp)
+            w, h = 8, 6
+            raw = np.full((h, w), 20000, dtype=np.uint16)
+            meta = synth.default_meta(raw, headroom=True, wb=(2.0, 1.0, 1.0, 1.0))
+            demosaic = np.full((h, w, 3), 0.3, dtype=np.float32)
+            demosaic[0, 0] = (-2.91e-11, 0.3, 0.3)  # post-chroma filter rounding negative
+            grade = demosaic
+            matrix = grade
+            cam16 = np.full((h, w, 3), 0.5, dtype=np.float32)
+            cam16[0, 0] = (0.001, 0.5, 0.5)   # 8-bit code 0
+            cam16[0, 1] = (0.999, 0.5, 0.5)   # 8-bit code 255
+            packed = model.pack_codes(cam16, 4, 8)
+            path = {
+                "stage": "path", "call": 1, "process_version": 2,
+                "working_linear": True, "export_intent": True, "no_film": True,
+                "rgba16": True, "linear_output": False, "proof_long_edge": 0,
+                "target_space": "sRGB", "source_color_space": "ProPhoto RGB",
+                "target_color_space": "sRGB", "grade_kernel": "spk_view_grade_linear",
+                "matrix_applied": True, "gamut_applied": True, "source_linear": True,
+                "gamut_algorithm": "cam16ucs", "lightness_compression_active": True,
+                "adjustments_enabled": True, "geometry_steps": 0, "local_layers": 0,
+                "look_lut": False, "demosaic_arm": "default", "output_arm": "default",
+                "prepack_stage": "cam16",
+                "adjustments": {"enabled": True, "exposure": 0.0, "contrast": 0.0,
+                                "brightness": 0.0, "highlights": 0.0, "shadows": 0.0,
+                                "blackPoint": 0.0, "whitePoint": 0.0, "saturation": 0.0,
+                                "temperature": 0.0, "tint": 0.0},
+                "print_w": w, "print_h": h, "print_c": 3, "w": w, "h": h,
+                "output_channels": 3, "bits": 8, "encode_mode": 4,
+            }
+            synth.write_stage_dir(tmp, raw=raw, meta=meta, headroom=True, rcd=True,
+                                  demosaic=demosaic, grade_rgb=grade, matrix_rgb=matrix,
+                                  cam16_rgb=cam16, pack_mode=4, path=path,
+                                  flags=np.zeros((h, w), dtype=np.uint32), packed=packed)
+            summary, _ = metrics.analyze_dir(tmp, run="8bit")
+            self.assertEqual(summary["pack"]["bits"], 8)
+            self.assertEqual(summary["pack"]["prepack_loss"]["rounding_to_zero_channels"], 1)
+            self.assertEqual(summary["pack"]["prepack_loss"]["rounding_to_max_channels"], 1)
+            self.assertTrue(summary["equivalence"]["pack_model"]["exact"])
+            metrics.validate_summary(summary)
 
     def test_comparison_same_coordinate(self):
         with tempfile.TemporaryDirectory(prefix="raw03a-") as tmp:
@@ -347,6 +417,7 @@ class MetricsTest(unittest.TestCase):
             highlight[1, 1] = 1.0      # base 0.5: at one from below
             highlight[1, 2] = 1.2      # base 0.5: above one
             demosaic = np.full((h, w, 3), 0.3, dtype=np.float32)
+            demosaic[0, 0] = (-2.91e-11, 0.3, 0.3)  # post-chroma filter rounding negative
             packed = model.pack_codes(demosaic, 0, 16)
             synth.write_stage_dir(tmp, raw=raw, meta=meta, headroom=True, rcd=True,
                                   highlight=highlight, demosaic=demosaic,
@@ -369,6 +440,10 @@ class MetricsTest(unittest.TestCase):
                              ["recovered_used", "raw_at_white"])
             self.assertEqual(summary["demosaic"]["recovered_used_source"],
                              "cpu_raw_bayer_and_highlight")
+            self.assertEqual(summary["demosaic"]["flags_scope"], "pre_chroma_filter")
+            self.assertEqual(summary["demosaic"]["demosaic_scope"], "post_chroma_filter")
+            self.assertEqual(summary["demosaic"]["pre_clamp"]["camera_negative_pixels"], 0)
+            self.assertEqual(summary["demosaic"]["post"]["negative_pixels"], 1)
             self.assertNotIn("raw_at_white_flag_mismatch", summary["checks"]["warnings"])
             self.assertNotIn("gpu_raw_highlight_flag_bits_ignored", summary["checks"]["warnings"])
             # Stale GPU bits must be ignored with an explicit warning.
@@ -430,6 +505,21 @@ class MetricsTest(unittest.TestCase):
             digest_key["equivalence"]["packed_sha256"] = True
             with self.assertRaises(ValueError):
                 metrics.validate_summary(digest_key)
+            non_path_error = json.loads(json.dumps(summary))
+            non_path_error["checks"]["errors"] = ["highlight_file_missing"]
+            non_path_error["checks"]["ok"] = False
+            metrics.validate_summary(non_path_error)
+            false_ok = json.loads(json.dumps(non_path_error))
+            false_ok["checks"]["ok"] = True
+            with self.assertRaises(ValueError):
+                metrics.validate_summary(false_ok)
+            for leaked_value in ("D:/private/sample", "E:\\private\\sample",
+                                 "sample.tif", "sample.tiff", "sample.png",
+                                 "sample.nef", "sample.cr3"):
+                leak = json.loads(json.dumps(summary))
+                leak["path"]["decoder"] = leaked_value
+                with self.assertRaises(ValueError, msg=leaked_value):
+                    metrics.validate_summary(leak)
             signed = json.loads(json.dumps(summary))
             signed["path"]["adjustments"] = {
                 "enabled": True, "exposure": -2, "contrast": -10, "brightness": -5,
@@ -495,6 +585,7 @@ class MetricsTest(unittest.TestCase):
             (hl / "highlight.f32").unlink()
             summary, _ = metrics.analyze_dir(hl, run="hl-missing")
             self.assertIn("highlight_file_missing", summary["checks"]["errors"])
+            metrics.validate_summary(summary)
 
 
 if __name__ == "__main__":

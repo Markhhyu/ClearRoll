@@ -85,17 +85,21 @@ python -B engine/tests/imaging_next/raw03a/raw03a_analyze.py --manifest <private
 | --- | --- | --- |
 | 原始归一化 | `raw.json`、`raw_bayer.u16` | 活跃裁剪 `w×h`、方向输出 `out_w×out_h`、传感器 `raw_w×raw_h` 与四边 margin、`border_pixels`；`cfa`、`black[4]`、`white[4]`、`wb_norm[4]`、`as_shot_wb[4]`、`inv_span`、`scale[4]`、`exposure_restore`、`camera_to_output[9]`；每 CFA 槽 `raw>=white`、`raw<black`、`raw==0`、`raw==black`、`max(raw−black,0)*scale > 1`、信号为零数。合法黑边（活跃裁剪之外）单独计 `legal_border_pixels`，不进入任何活跃区计数；活跃区内真实零值单列 `active_zero_pixels`。 |
 | 高光重建 | `highlight.json`、`highlight.f32` | 仅 RCD 路径：`can_recover`、`guided`、`recovered_buffer`；被裁切 CFA 样本数，重建变化方向（`recovered_changed_up` / `recovered_changed_down` / `recovered_still_base`）与限幅（`recovered_at_one` / `recovered_to_one_from_below` / `recovered_above_one` / `recovered_below_zero`）；Malvar（PV1）无此阶段。 |
-| 白平衡与去马赛克 | `demosaic.json`、`demosaic.f32`、`demosaic_flags.json`、`demosaic_flags.u32` | 核实际核名 `malvar`/`rcd`、`headroom`、半幅标志；每像素位标志：相机域 R/G/B 负值、>1、兼容低/高钳位；矩阵后 R/G/B 负值、>1、兼容低/高钳位；非有限值。GPU 位 16/17（`recovered_used`、`raw_at_white`）不再由着色器填写，汇总显式列出 `gpu_flag_bits_unavailable`；`raw_at_white` 由 `raw_bayer.u16` 在 CPU 计算，`recovered_used` 由 `raw_bayer.u16` 与 `highlight.f32` 在 CPU 同坐标计算（含方向/限幅字段），旧构建的位 16/17 若非零会告警 `gpu_raw_highlight_flag_bits_ignored` 并被忽略。另有矩阵后线性缓冲的负值/超 1/零/一/非有限统计。 |
+| 白平衡与去马赛克 | `demosaic.json`、`demosaic.f32`、`demosaic_flags.json`、`demosaic_flags.u32` | 核实际核名 `malvar`/`rcd`、`headroom`、半幅标志；每像素位标志：相机域 R/G/B 负值、>1、兼容低/高钳位；矩阵后 R/G/B 负值、>1、兼容低/高钳位；非有限值。**RCD 的 `demosaic_flags` 由 `spk_bayer_rcd_rgb_strip` 在 `spk_bayer_chroma_denoise`/`defringe` 写 `demosaic.f32` 之前写出，故标志为 pre-chroma 边界（`flags_scope=pre_chroma_filter`，重叠行重覆写同值），`demosaic.f32` 与其 `post` 统计为去紫边/降噪后的 post-chroma 输出（`demosaic_scope=post_chroma_filter`）；Malvar 两者同阶段（`demosaic_output`）。** GPU 位 16/17（`recovered_used`、`raw_at_white`）不再由着色器填写，汇总显式列出 `gpu_flag_bits_unavailable`；`raw_at_white` 由 `raw_bayer.u16` 在 CPU 计算，`recovered_used` 由 `raw_bayer.u16` 与 `highlight.f32` 在 CPU 同坐标计算（含方向/限幅字段），旧构建的位 16/17 若非零会告警 `gpu_raw_highlight_flag_bits_ignored` 并被忽略。另有矩阵后线性缓冲的负值/超 1/零/一/非有限统计。 |
 | 打印前编码（PV1 无胶片） | `print.json`、`print.f32` | 验证 ProPhoto OETF 后的打印缓冲与去马赛克缓冲的 OETF 最大绝对差；记录负值与 >1。PV2 无胶片打印直接等于线性源，不另写文件。 |
 | 调色 | `grade.json`、`grade.f32`、`grade_flags.json`、`grade_flags.u32` | 核实际调色核 `spk_view_grade_linear`（PV2 线性，不钳位不量化）或 `spk_view_grade_float`/`spk_view_grade`（PV1 编码域，末尾钳位并量化到 16 位网格）。PV1 位标志记录钳位前 R/G/B 负值、>1、低/高钳位、16 位量化、钳位后任一零/三通道全零/任一 1、非有限值；另算离 16 位网格通道数。 |
-| 输出矩阵与色调/色域映射 | `matrix.f32`、`cam16.f32`、`path.json` | 矩阵后（cam16 前）与 cam16 压缩后各自的负值、>1、零、一、最小/最大；记录 `matrix_applied`、`gamut_applied`、`gamut_algorithm`、`lightness_compression_active`、`source_linear`、`grade_kernel`、`export_intent`、`process_version`、`working_linear`、`adjustments_enabled`（缺省与 `view_process` 一致为真）。 |
-| 输出限幅与量化 | `pack.json`、`packed.u16` | 用与 `spk_view_pack` 相同的编码/钳位/量化模型从最后浮点阶段重算 16 位码，报告与真实 `packed` 的不一致通道数与最大码差（像素等价）；统计任一通道 65535 的像素数/比例、三通道全零像素数/比例、每通道触顶/零计数、外圈 1/2/4/8/16 像素环与内部的触顶/全零分布；量化前负通道变 0、>1 通道变 65535、NaN 变 0、正小数/近 1 舍入到 0/65535 的通道数。 |
+| 输出矩阵与色调/色域映射 | `matrix.f32`、`cam16.f32`、`path.json` | 矩阵后（cam16 前）与 cam16 压缩后各自的负值、>1、零、一、最小/最大；记录 `matrix_applied`、`gamut_applied`、`gamut_algorithm`、`lightness_compression_active`、`source_linear`、`grade_kernel`、`export_intent`、`process_version`、`working_linear`、`adjustments_enabled`（缺省与 `view_process` 一致为真）。`gamut_applied=false`（含 `matrix_only`）时汇总把 `lightness_compression_active` 规范为 `null`，并写 `lightness_compression_applicable=false`、`lightness_compression_status="not_applicable"`，不再回显未用字段；PV1 预览（`export_intent=false`、`working_linear=false`）强制 `lc_off/lc_on` 会被分析器以 `output_arm_preview_lc_not_applicable` 明确拒绝，不改变已测导出像素。 |
+| 输出限幅与量化 | `pack.json`、`packed.u16` | 用与 `spk_view_pack` 相同的编码/钳位/量化模型从最后浮点阶段重算 16 位码，报告与真实 `packed` 的不一致通道数与最大码差（像素等价）；统计任一通道 65535 的像素数/比例、三通道全零像素数/比例、每通道触顶/零计数、外圈 1/2/4/8/16 像素环与内部的触顶/全零分布；量化前负通道变 0、>1 通道变 65535、NaN 变 0、正小数/近 1 舍入到 0/最大值（按 16 位或 8 位码重算，8 位使用 `to8` 码而非硬编码 65535）的通道数。 |
 
 `same_coordinate` 按同坐标统计各阶段掩码到最终触顶/全零的交集，例如 `raw_saturated_to_clip`、`raw_below_black_to_black`、`recovered_used_to_*`（CPU 掩码）、`camera_above_one_to_clip`、`matrix_negative_to_black`、`grade_pre_negative_to_black`、`grade_post_all_zero_to_final_black`、`prepack_negative_to_black`、`prepack_above_one_to_clip`。`first_loss` 给出传感器自身饱和数、各阶段事件计数、首个流水线钳位/量化阶段、首个使像素最终触顶/全零的阶段；**首个损失与首次跨上界不是同一概念**：`first_loss` 是逐像素流水线钳位/量化事件与最终端点同坐标交集，`above_one` 是某阶段任一通道严格大于 1 的计数；例如 PV1 同参在 demosaic/print/grade 无 `above_one`，输出 matrix 才首次 `above_one`，最终触顶还受 cam16 `lc=false` 与 pack 限幅影响；PV2 分版 cam16 `above_one=0` 但最终全黑来自对比度负/非正，并非跨上界。`comparisons` 对同坐标比较两例的触顶/全零交集与差集、变化像素数、最大码差；单变量类别（`raw_mode`、`process_version`、`output_mapping`）另给可逆候选计数（被切换消除或新增的触顶/全零像素数）。
 
-## 三、基线源码中的候选夹点（待实跑确认）
+**F07 边界注记。** PV2 默认 `DenoiseAndDefringe` 下，`spk_bayer_rcd_rgb_strip` 先写 `demosaic_flags`（条带重叠行重复写同值），随后 `spk_bayer_chroma_defringe` 才写 `demosaic.f32`；`with_chroma_delta` 的浮点舍入可在去马赛克后产生极小负值（例如 `cohort01["2"]` 的 17 个约 `-2.9e-11` 像素）。因此 `demosaic_flags` 只作 pre-chroma 边界，`demosaic.f32`/`post` 才是 post-chroma 结果；D-F07 已移除着色器对原始/恢复缓冲的错误二次读取，`channel(p)` 误用不再存在，GPU 位 16/17 作废，`raw_at_white`/`recovered_used` 由 CPU 用 `raw_bayer.u16` 与 `highlight.f32` 复算。
 
-以下为 `71e3088` 源码位置，只是探针要分辨的假设，不是对 S01 的结论：
+**路径与校验注记（F06）。** `validate_summary` 以 `checks.ok` 判断不一致，路径正常但存在非路径错误（如 `highlight_file_missing`）时输出 `checks.ok=false` 汇总而不崩溃；路径检查拦截任意盘符路径与 ARW/DNG/TIF/TIFF/PNG/NEF/CR3 扩展名；`round_zero/round_max` 按实际 16/8 位码计算。
+
+## 三、基线源码中的候选夹点（对照 S01 汇总）
+
+以下为 `71e3088` 源码位置，用于解释探针字段；S01 实拍归因与限制见第六节，不把源码假设当实拍结论：
 
 | 环节 | 位置 | 行为 |
 | --- | --- | --- |
@@ -124,7 +128,7 @@ python -B engine/tests/imaging_next/raw03a/raw03a_analyze.py --manifest <private
 python -B -m unittest discover -s engine/tests/imaging_next/raw03a
 ```
 
-结果：**37 项通过，0 失败，0 跳过**；`raw01d_probe` 既有 6 项测试复跑通过。覆盖要点：
+结果：**39 项通过，0 失败，0 跳过**；`raw01d_probe` 既有 6 项测试复跑通过。覆盖要点：
 
 - 打包模型：负值/0/1/超 1/NaN 的 16 位与 8 位结果，ProPhoto 断点 `1/512` 两侧连续、sRGB 线性段、12 位分支。
 - 方向：8 种 LibRaw flip 与着色器映射逐点一致。
@@ -136,6 +140,7 @@ python -B -m unittest discover -s engine/tests/imaging_next/raw03a
 - 受控开关与 R-HEAP：生成源包含 `RAW03A_DEMOSAIC`、`RAW03A_OUTPUT`、非法值拒绝、`RAW03A_RECEIPT`、`prepack_stage` 与 `RAW01D_HEAPS`/`RAW01D_STAGES`/`audit_faults`/`pending_bytes` 锚点；`--bounded-only` 只改 `vulkan_gpu.cpp` 且不含探针或 ledger 标记；分析器核对 `malvar`+`matrix_only`、PV2 `lc_off` 路径并拒绝 `matrix_only` 仍带 cam16/压缩的错配；合成目录记录 `grade.input_vs_output` 前后变化、负值与全零变化。
 - 写出契约与离树保护：探针实际写出 `raw_bayer.u16`、`highlight.f32`、`demosaic.f32`、`demosaic_flags.u32/json`、`print.f32`、`grade.f32`、`grade_flags.u32/json`、`matrix.f32`、`cam16.f32`、`packed.*`、`*.json`；分析器与合成夹具使用同一文件名，旧 `*_rgb.f32` 名会被拒绝；可选阶段元数据存在但负载缺失时报告 `*_file_missing` 而非误读；`.git` 目录/文件、重解析点祖先（联接或符号链接）、多硬链接源文件、已存在探针头均被拒绝且不改文件；`adjustments.enabled` 缺省回归与 `view_process` 默认 true 一致。跨平台测试在 Unix 用原生 `os.symlink`，Windows 用带 30 秒超时的 junction 回退且不拼接 shell 字符串；分析器测试子进程均有超时和显式 UTF-8 容错。
 - 高光标志与方向：RCD 着色器不再二次读取原始/重建缓冲，GPU 位 16/17 标记为不可用；`raw_at_white` 由 `raw_bayer.u16`、`recovered_used` 由 `raw_bayer.u16` 与 `highlight.f32` 在 CPU 同坐标计算，区分重建上调/下调/保持/到 1/从下方到 1/超 1/负值；旧位非零仅告警并忽略。HighlightTap 增加空尺寸、行范围、读取边界、行重叠与不完整行检查。
+- F06/F07/F08 回归：`validate_summary` 以 `checks.ok` 校验且路径正常但存在非路径错误时不崩溃；拒绝任意盘符路径与 TIF/TIFF/PNG/NEF/CR3 扩展名；8 位舍入统计按实际 8 位码重算；RCD `demosaic_flags` 标注 `pre_chroma_filter`、`demosaic.f32` 标注 `post_chroma_filter` 且合成后置负值仅计入 post；PV1 预览强制 `lc_off/lc_on` 被拒绝、`gamut=false` 的 `lightness_compression_active` 规范为 `null`/不适用。
 
 ## 五、工具阶段结论与残留（第一阶段）
 
@@ -192,23 +197,26 @@ C 定义：`negative` 为任一通道为负；`nonpositive` 为三通道均非�
 | 1tune | cam16 | 460 | 0 | 0 | 0 | 0 |
 | 2tune | demosaic | 17 | 0 | 4 | 4 | 0 |
 | 2tune | exposure（重放） | 17 | 1,823,009 | 4 | 4 | 0 |
-| 2tune | grade（GPU） | 302,020 | 1,708,347 | 106,615 | 106,615 | 0 |
-| 2tune | shadows（重放） | 302,021 | 1,877,773 | 106,615 | 106,615 | 0 |
-| 2tune | brightness（重放） | 449,195 | 1,877,773 | 166,872 | 152,234 | 0 |
 | 2tune | contrast（重放） | 449,195 | 1,877,773 | 166,872 | 152,234 | 0 |
+| 2tune | brightness（重放） | 449,195 | 1,877,773 | 166,872 | 152,234 | 0 |
+| 2tune | shadows（重放） | 302,021 | 1,877,773 | 106,615 | 106,615 | 0 |
 | 2tune | highlights（重放） | 302,021 | 1,708,346 | 106,615 | 106,615 | 0 |
+| 2tune | grade（GPU） | 302,020 | 1,708,347 | 106,615 | 106,615 | 0 |
 | 2tune | matrix（GPU） | 2,145,371 | 1,745,528 | 91,387 | 91,387 | 0 |
 | 2tune | cam16（GPU） | 224,322 | 0 | 213,155 | 213,155 | 0 |
 | 2tuneflat | demosaic | 17 | 0 | 4 | 0 | 0 |
 | 2tuneflat | exposure（重放） | 17 | 1,823,009 | 4 | 0 | 0 |
-| 2tuneflat | grade（GPU） | 0 | 48,727 | 0 | 0 | 0 |
-| 2tuneflat | contrast / brightness（重放） | 0 | 1,823,009 | 4 | 0 | 0 |
+| 2tuneflat | contrast（重放） | 0 | 1,823,009 | 4 | 0 | 0 |
+| 2tuneflat | brightness（重放） | 0 | 1,823,009 | 4 | 0 | 0 |
 | 2tuneflat | shadows（重放） | 0 | 1,823,009 | 0 | 0 | 0 |
 | 2tuneflat | highlights（重放） | 0 | 48,727 | 0 | 0 | 0 |
+| 2tuneflat | grade（GPU） | 0 | 48,727 | 0 | 0 | 0 |
 | 2tuneflat | matrix | 14,264 | 237,780 | 0 | 0 | 0 |
 | 2tuneflat | cam16 | 0 | 0 | 0 | 0 | 0 |
 
 `2tune` 重放 `replay_peak=3.5762786865234375e-07`、`replay_nonpositive_disagree=0`；`2tuneflat` 为 `2.384185791015625e-07`、`0`。`1` 与 `2` 的最终 clip/black 同坐标交集分别等于各自计数（`clip_both` 1,368,181 / 0，`black_both` 11 / 4），`2tuneflat` 对 `2tune` 的 `black_both=0`。
+
+**F04 口径注记（C 返修中）：** 上表 `cohort01` 的 `2tuneflat` 在 `exposure.negative=17` 之后又给出 `contrast.negative=0`、`brightness.negative=0`，与 `layer2_linear.slang` 中 `contrast==0` 为空操作不符，也与 `ablate01["2contrast"]` 的 `contrast=17`、`brightness=17`、`shadows=0` 矛盾；C 负责按单套重放逻辑重算 `cohort01` 并回填，本表先保留原值并标注冲突，不据此下结论。实际执行顺序为 `exposure -> contrast -> brightness -> shadows -> highlights -> grade(GPU) -> matrix(GPU) -> cam16(GPU)`。
 
 ### 6.3 离线分步消融（`ablate01.json`）
 
@@ -237,23 +245,23 @@ C 定义：`negative` 为任一通道为负；`nonpositive` 为三通道均非�
 | 2contrast | shadows / highlights | 0 | 0 | 0 | +0.00042098 / +0.00040451 |
 | 2brightness（亮度归零） | shadows / highlights | 208,411 | 59,460 | 59,460 | −0.00817601 / −0.00787607 |
 | 2shadows（暗部归零） | highlights | 449,195 | 166,872 | 152,234 | −0.01351760 |
-| 2power（亮度符号保负变体） | brightness | 0 | 166,872 | 152,234 | 0 |
+| 2power（亮度 max(c,0) 截零变体） | brightness | 0 | 166,872 | 152,234 | 0 |
 | 2power | shadows / highlights | 0 | 0 | 0 | +0.00041422 / +0.00039783 |
 
-`1baseline` `peak=1.531839370727539e-05`、`disagree=0`；`2baseline` `peak=3.5762786865234375e-07`、`disagree=0`；各消融步的 `at_black` 在 PV1 全为 0，在 PV2 除 `2contrast` 后段与 `2power` 后段为 0 外与基线同坐标定义一致。
+`1baseline` `peak=1.531839370727539e-05`、`disagree=0`；`2baseline` `peak=3.5762786865234375e-07`、`disagree=0`；各消融步的 `at_black` 在 PV1 全为 0，在 PV2 除 `2contrast` 后段与 `2power` 后段为 0 外与基线同坐标定义一致。`1power` 是 PV1 亮度符号保负变体，`2power` 是 PV2 亮度 `max(c,0)` 截零变体（与 §6.4 一致）。`2contrast` 中 `contrast==0` 为空操作，故 `exposure=17 / contrast=17 / brightness=17`，到 `shadows` 才清为 0；这与 F04 要求的 `17/17/17/0` 一致。
 
 ### 6.4 首批归因
 
 1. **PV1 同参 1,368,181 个触顶像素首次出现在输出矩阵之后，而不是去马赛克、打印编码或调色。** `1` 的 demosaic/print/grade 三阶段 `above_one=0`、`negative=0`，已全部在 [0,1]；matrix 阶段 `above_one=1,654,749`，其中 1,368,163 个与最终 clip 同坐标；cam16（lc=false）后仍有 `above_one=1,368,003` 且 `clip_above_one=1,368,003`，最终 1,368,181 个由输出限幅/量化落顶（比 cam16 的 above_one 多 178，属端点舍入/临界）。对照 PV2 同参（RCD，lc=true）：matrix 也有 `above_one=1,641,422`，但 cam16 后 `above_one=0`、最终 clip=0。因此该触顶差异定位在**输出矩阵产生的超 1 与 cam16 亮度压缩开关（PV1 lc=false 对 PV2 lc=true）**，不是 compatible16 下去马赛克或 Layer2 调色先产生超 1。
 2. **PV1 同参 11 个全黑像素在去马赛克阶段已三通道非正并一路保持**（demosaic/print/grade/matrix 的 `black_nonpositive=11`，cam16 后为 0 但端点仍为 11）；不是输出映射新造。PV2 同参 4 个全黑在 demosaic/grade/matrix 均为 `black_nonpositive=4`，cam16 后 `nonpositive=0`，最终 4 个只能来自端点量化/舍入，量级与分版的 213,655 无关。
-3. **PV2 分版 213,655 个三通道全零由 Layer2 线性调色的对比度触发。** `2tune` 中 final-black 同坐标的三通道非正数从 demosaic/exposure 的 4 增到 grade 的 106,615、brightness/contrast 重放的 152,234、cam16 的 213,155，最终 213,655（比 cam16 非正多 500，属最终量化/舍入）。对比度 4→0（`2tuneflat`）后最终 black 从 213,655 降到 0，其 contrast/brightness 重放 `negative=0`、`nonpositive=4`、`shadows/highlights nonpositive=0`；消融 `2contrast` 的 contrast 重放为 `negative=17`、`nonpositive=4`、`at_black=4`（对比基线 449,195 / 166,872 / 152,234），matrix `negative` 从 2,145,371 降到 14,264，cam16 `negative` 从 224,322 降到 0。PV1 分版（1tune）grade `nonpositive=0`、最终 black=0，虽然 matrix `negative=2,354,762`、cam16 `negative=460`，但编码域调色的钳位/16 位量化与 lc=false 路径没有产生三通道全零端点。故分版压黑差异定位在 **PV2 线性 Layer2 对比度产生负值/非正像素，cam16（lc=true）后仍有 213,155 个三通道非正，最终输出限幅为 0；PV1 编码域调色路径不产生该全黑**。
+3. **PV2 分版 213,655 个三通道全零由 Layer2 线性调色的对比度触发。** `2tune` 中 final-black 同坐标的三通道非正数从 demosaic/exposure 的 4 增到 grade 的 106,615、brightness/contrast 重放的 152,234、cam16 的 213,155，最终 213,655（比 cam16 非正多 500，属最终量化/舍入）。对比度 4→0（`2tuneflat`）后最终 black 从 213,655 降到 0；`cohort01` 的 `2tuneflat` contrast/brightness `negative=0` 与 `exposure=17` 及 `ablate01["2contrast"]` 的 `contrast=17`、`brightness=17`、`shadows=0` 冲突，属 C 的 F04 返修项，待回填；消融 `2contrast` 的 contrast 重放为 `negative=17`、`nonpositive=4`、`at_black=4`（对比基线 449,195 / 166,872 / 152,234），matrix `negative` 从 2,145,371 降到 14,264，cam16 `negative` 从 224,322 降到 0。PV1 分版（1tune）grade `nonpositive=0`、最终 black=0，虽然 matrix `negative=2,354,762`、cam16 `negative=460`，但编码域调色的钳位/16 位量化与 lc=false 路径没有产生三通道全零端点。故分版压黑差异定位在 **PV2 线性 Layer2 对比度产生负值/非正像素，cam16（lc=true）后仍有 213,155 个三通道非正，最终输出限幅为 0；PV1 编码域调色路径不产生该全黑**。
 4. **Layer2 对比度前后与亮度/暗部消融。** PV1 分版重放中 contrast 制造任一通道负值（75,230）和三通道非正（6,733），brightness 不新增负值但保留 6,733 非正，shadows +1 将其清到 0；去掉 contrast 后负值归零，去掉 brightness 后 shadows/highlights 反而保留 60,917 个负值，去掉 shadows 后 contrast 保留 75,230 个负值、highlights 保留 6,733 个非正。PV2 分版重放中 contrast 制造 449,195 个负值、166,872 个非正、152,234 个最终黑同坐标非正；brightness 保持同量级；shadows +1 将其降到 302,021 个负值、106,615 个非正、106,615 个最终黑同坐标非正，highlights 保持该水平；去掉 contrast 后 shadows/highlights 非正归零；去掉 brightness 后 highlights 非正降到 59,460；去掉 shadows 后 highlights 非正升到 166,872；`2power` 仅把亮度符号改为 max 截零后，brightness 阶段 `negative=0` 而 `nonpositive` 不变，随后 shadows/highlights 的非正与 `at_black` 都清到 0。由此在重放层面说明：基线亮度运算保留负值是 PV2 分版非正残留到 shadows/highlights 的条件之一，而对比度是主要触发项。
 5. **Layer2 后与最终量化。** PV2 分版 grade（GPU）`above_one=1,708,347`，matrix 为 1,745,528，cam16（lc=true）后 `above_one=0`，最终 clip=0；PV1 分版 grade `above_one=0`，matrix 8,044，cam16 后 0，最终 clip=0。说明 cam16 能消除分版中的超 1，但不消除 PV2 线性调色产生的三通道非正（cam16 后 213,155）；最终端点量化在 2tune 再贡献 500 个全黑、在 1 同参再贡献 178 个触顶（相对 cam16 的 above_one）。
 
 ### 6.5 边界与待补
 
 - 以上全部是 S01 在给定配方下的编码端计数与 float32 参考重放；`ablate01.json` 不是新增 GPU 运行，也不是最终 TIFF 计数；`cohort01` 的 exposure/contrast/brightness/shadows/highlights 为离线重放，其余阶段为 GPU 实测。
-- 6.1–6.4 首批所有例 `headroom=false`；6.7 已补入 headroom 全幅与 14 臂同坐标；完整同坐标 cohort、修正 probe2 实测及更多工具统计仍待 C 后续脱敏汇总补送。
+- 6.1–6.4 首批所有例 `headroom=false`；6.7 已补入 headroom 全幅与 14 臂同坐标；`cohort01` 的 F04 重放冲突由 C 返修，`ar01_pv1_preview`/`ar01_pv2_preview` 预览探针未在放行汇总中、已从必测清单移出；完整同坐标 cohort、修正 probe2 实测及更多工具统计仍待 C 后续脱敏汇总补送。
 - 无包围曝光真值，不声称恢复真实高光纹理或暗部细节；不据此判定 PV1/PV2 画质优劣，也不改产品默认或旧作。
 
 ### 6.6 复跑、受控臂与首个损失/首次跨上界
@@ -292,9 +300,9 @@ C 通知：未插桩 TIFF headroom 的 PV1 同参为 82,476 clip / 11 black，PV
 | 2 | rcd | true | true | false | 0 | 4 | true | 0 / 4 |
 | 2head | rcd | true | true | true | 113 | 77 | true | 0 / 3（reference 2） |
 | 2mal | malvar | true | true | false | 0 | 11 | false | 0 / 11 |
-| 2malmatrix | malvar | true | false | false | 1,654,811 | 11 | false | 0 / 11（reference 2mal） |
+| 2malmatrix | malvar | 不适用（原 JSON 回显 true 未用） | false | false | 1,654,811 | 11 | false | 0 / 11（reference 2mal） |
 | 2maloff | malvar | false | true | false | 1,368,131 | 11 | false | 0 / 11（reference 2mal） |
-| 2matrix | rcd | true | false | false | 1,641,779 | 4 | false | 0 / 4（reference 2） |
+| 2matrix | rcd | 不适用（原 JSON 回显 true 未用） | false | false | 1,641,779 | 4 | false | 0 / 4（reference 2） |
 | 2off | rcd | false | true | false | 1,363,311 | 4 | false | 0 / 4（reference 2） |
 | 2tune | rcd | true | true | false | 0 | 213,655 | true | 0 / 213,655 |
 | 2tuneflat | rcd | true | true | false | 0 | 0 | true | 0 / 0（reference 2tune） |
@@ -335,3 +343,9 @@ C 通知：未插桩 TIFF headroom 的 PV1 同参为 82,476 clip / 11 black，PV
 - 分版：`2tune - 1tune` 与 `2tune - 2tuneflat` 都是 black 仅左 213,655、clip 无差异，再次确认 PV2 分版全黑由对比度触发，而非触顶或 PV1 编码路径。
 
 **严格局限（补）。** `paths03`/`reverse03` 只含 C 放行的端点与同坐标计数，不含阶段分布；headroom 计数为未插桩 TIFF 结果（C 通知，`paths03` 的 1head/2head/2tunehead 数值一致）；修正 `probe2-build` 的逐阶段实测与旧 RCD GPU flag 作废后的 CPU 复算结果仍待 C 另传；受控臂无产品端 override 对照；无包围真值，不据此判断画质优劣或真实细节恢复。
+
+**F03 时间线与几何同步。** 本节与 `RAW03A.json` 已更新到 `paths03/reverse03` 与 headroom 全幅状态，不再停留在首批状态；S01 活跃区几何按 C/审阅报告为原始 `7168×5120` 到输出 `7028×4688`，非活跃/合法边界 `3,752,896` 像素（`7168×5120 − 7028×4688`），与 `RAW02C.md` 的引用对齐。
+
+**F08 边界。** `paths03` 中 `2matrix`/`2malmatrix` 的 `gamut=false`，原 JSON 的 `lc: true` 是 `output_default()` 未用字段的回显；分析器现将其规范为 `lightness_compression_active=null`、`lightness_compression_applicable=false`、`lightness_compression_status="not_applicable"`。PV1 预览强制 `lc_off/lc_on` 由分析器拒绝（`output_arm_preview_lc_not_applicable`）；已测导出像素与 `probe2-build` 未改。
+
+**F09 证据边界。** `paths03` 的 14 臂中只有 8 个默认路径臂 `has_control: true`（`1, 1head, 1tune, 2, 2head, 2tune, 2tuneflat, 2tunehead`）；受控 6 臂（`1on, 2mal, 2malmatrix, 2maloff, 2matrix, 2off`）均为 `has_control: false`。因此受控 6 臂的探针算术等价性依赖默认路径 8 组的对照证据，不能声称每个受控臂都有独立未插桩对照；`required_cases` 已同步收紧，未测的 `ar01_pv1_preview`/`ar01_pv2_preview` 移出必测清单并单列未测。
