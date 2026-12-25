@@ -203,7 +203,7 @@ describe('RAW-02 neutral picker request version and late response', () => {
       .rejects.toThrow(/process version/i);
   });
 
-  it('rejects a missing process_version echo on multi-version hosts and allows a legacy PV1 host', async () => {
+  it('rejects a missing process_version echo for explicit picker and source requests', async () => {
     const { Host } = await import('../../../../desktop/src/host/client');
     const make = (processVersions: number[]) => new Host({
       kind: 'tauri' as never,
@@ -218,17 +218,14 @@ describe('RAW-02 neutral picker request version and late response', () => {
       onState: () => () => {}, onEvent: () => () => {},
       restart: async () => {}, diagnostics: async () => ({}),
     });
-    const multi = make([1, 2]);
-    for (const version of [1, 2]) {
-      await expect(multi.pickNeutral('s1', 0.5, 0.5, version)).rejects.toThrow(/process version/i);
-      await expect(multi.renderSource('s1', { long_edge: 2560, display: 'srgb', generation: 1, process_version: version }))
-        .rejects.toThrow(/process version/i);
+    for (const versions of [[1, 2], [1]]) {
+      const host = make(versions);
+      for (const version of [1, 2]) {
+        await expect(host.pickNeutral('s1', 0.5, 0.5, version)).rejects.toThrow(/process version/i);
+        await expect(host.renderSource('s1', { long_edge: 2560, display: 'srgb', generation: 1, process_version: version }))
+          .rejects.toThrow(/process version/i);
+      }
     }
-    const legacy = make([1]);
-    expect(await legacy.pickNeutral('s1', 0.5, 0.5, 1)).toEqual({ temperature_k: 6000, tint: 0 });
-    expect((await legacy.renderSource('s1', { long_edge: 2560, display: 'srgb', generation: 1, process_version: 1 })).width).toBe(1);
-    await expect(legacy.renderSource('s1', { long_edge: 2560, display: 'srgb', generation: 1, process_version: 2 }))
-      .rejects.toThrow(/process version/i);
   });
 
   it('ignores a late neutral response after a process-version switch and disarms the tool', async () => {

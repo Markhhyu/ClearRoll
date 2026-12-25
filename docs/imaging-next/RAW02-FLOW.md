@@ -54,14 +54,14 @@
 
 ## RAW02B-D 吸管与原图缓存修复
 
-- **请求与宿主绑定**：`pick_neutral`、`sample_linear_print`、`render_source` 均显式发送 `process_version`；宿主解析并校验版本（未知版本 `bad_request`、Layer 2 非 PV2 `unsupported`），按显式版本把 Bayer 解码源切换到对应版本后再取样/读源，`render_source` 与 `pick_neutral` 回显有效版本，`sample_linear_print` 在请求带版本时回显；拒绝请求不改变会话。桌面要求回显版本匹配；缺失回显时拒绝，仅请求版本 1 且宿主不支持 PV2 的旧宿主可豁免。
+- **请求与宿主绑定**：`pick_neutral`、`sample_linear_print`、`render_source` 均显式发送 `process_version`；宿主解析并校验版本（未知版本 `bad_request`、Layer 2 非 PV2 `unsupported`），按显式版本把 Bayer 解码源切换到对应版本后再取样/读源，`render_source` 与 `pick_neutral` 回显有效版本，`sample_linear_print` 在请求带版本时回显；拒绝请求不改变会话。桌面要求成功响应必有相同版本回显，缺失或不匹配一律拒绝，不设历史兼容例外。
 - **桌面代次与取消**：会话订阅改用引用/原始值比较（不逐事件深序列化），跟踪帧、会话、处理版本、解码设置、配对、宿主支持版本、`redecoding` 与 `frameOpen` 代次；任何变化递增单调 source epoch 并清除最后原图键，A→B→A 不能复用旧响应。RAW 与 Layer 2 每次点击递增拾取代次并捕获 epoch/解码源/版本/配对/参数；切图、切版、切回、工具取消、解码源变化、双击乱序或后续点击失败都会丢弃迟到响应。Layer 2 的 PV2 前提失效或切版时自动退出工具；失败/拒绝后工具保持可重试且不写入猜测值。
 - **原图缓存版本隔离**：`render_source` 显式带版本与 generation；`cachedDisplayDescriptor('original')` 配置加入 `processVersion`，使内存与磁盘缓存键按版本区分；切版清除 `frameImages.original`、最后键并在途代次，迟到旧版本响应、迟到磁盘缓存读取与旧版本相机占位均按 epoch/描述符戳丢弃；缓存写入只落到请求捕获的版本键。
 - **反例转为真实回归**：`desktop_flow.test.ts`、`layer2_neutral_flow.test.ts` 中原 `it.fails` 与 `reproduces ...` 反例改为正反断言，并新增 `original_cache_flow.test.ts`；仍保留 5 项未修范围（预设/同步/粘贴的 PV2 DI/半格、桌面导出提前拒绝 PV2 DI/半格）为 `it.fails`，未删除保护。
 
 ## RAW02B-D Stage 2 返修（D-F01..F06）
 
-- **D-F01 缺失回显拒绝**：`client.ts` 的 `render_source`/`pick_neutral`/`sample_linear_print` 在宿主省略 `process_version` 回显时抛 `HostCallError(..., 'internal', ...)`；仅当请求版本为 1 且宿主不声明 PV2 时豁免旧宿主。补多版本宿主拒绝与旧版 PV1 豁免单测。
+- **D-F01 缺失回显拒绝**：`client.ts` 的 `render_source`/`pick_neutral`/`sample_linear_print` 对显式请求一律要求成功响应回显相同 `process_version`；缺失或不匹配均抛 `HostCallError(..., 'internal', ...)`，不设历史兼容例外。补 PV1/PV2 与不同宿主声明下的缺失/不匹配单测。
 - **D-F02 全分辨率重解与重开代次**：`redecodeNow` 启动及完成切源时调用 `bumpSourceEpoch()`（递增 `sourceEpoch` 并重置 `neutralGen`/`originalGen`）；订阅纳入 `engineSession`、`redecoding` 与 `frameOpen` 代次，使半幅→全分辨率替换和同图重开会话丢弃旧源在途吸管/原图。
 - **D-F03 失败点击夺权**：`pickNeutralAt` 与 `pickLayer2NeutralAt` 在确认工具激活后立即 `bumpNeutral()`，再做前置/坐标/半格孔边界检查；第二击越界、孔外或前置失败同样废止先前在途点击。
 - **D-F04 撤销重做可见原图**：`restore()` 在版本切换且未改解码、`originalVisible` 为真时触发 `refreshOriginal()`；清空 `frameImages.original` 时递增 `imageVersion`，撤销/重做/跳转切版后可见原图自动重拉。

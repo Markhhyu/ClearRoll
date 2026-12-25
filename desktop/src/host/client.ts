@@ -89,20 +89,12 @@ export class Host {
     return { result: r.result as T, payload: r.payload };
   }
 
-  /** A versioned picker/source reply must prove which decoded source it came
-   * from. Missing echo is only tolerated for a PV1 request on a legacy host
-   * that does not advertise PV2. */
-  private async verifyProcessVersionEcho(method: string, requested: number,
-                                         echoed: number | undefined, mismatch: string): Promise<void> {
-    if (echoed !== undefined) {
-      if (echoed !== requested) throw new HostCallError(method, 'internal', mismatch);
-      return;
-    }
-    const state = this.cachedReadyState ?? await this.transport.state();
-    if (state.phase === 'ready') this.cachedReadyState = state;
-    const versions = state.phase === 'ready' ? (state.hello.process_versions ?? [1]) : null;
-    if (requested === 1 && versions !== null && !versions.includes(2)) return;
-    throw new HostCallError(method, 'internal', `${method}: process version echo missing`);
+  /** A versioned picker/source reply must echo the requested process version;
+   * a missing echo is rejected as strictly as a mismatched one. */
+  private verifyProcessVersionEcho(method: string, requested: number,
+                                   echoed: number | undefined, mismatch: string): void {
+    if (echoed === undefined) throw new HostCallError(method, 'internal', `${method}: process version echo missing`);
+    if (echoed !== requested) throw new HostCallError(method, 'internal', mismatch);
   }
 
   state(): Promise<HostState> {
@@ -167,7 +159,7 @@ export class Host {
     if (r.result.generation !== opts.generation || !i || i.width <= 0 || i.height <= 0 ||
         i.row_bytes !== i.width * 4 || r.payload.byteLength !== i.width * i.height * 4)
       throw new HostCallError('render_source', 'internal', 'invalid or outdated decoded source response');
-    await this.verifyProcessVersionEcho('render_source', opts.process_version, r.result.process_version,
+    this.verifyProcessVersionEcho('render_source', opts.process_version, r.result.process_version,
       'decoded source process version mismatch');
     return displayImage(i, r.payload);
   }
@@ -183,7 +175,7 @@ export class Host {
   async pickNeutral(session: string, x: number, y: number, processVersion: number, side?: 'left' | 'right'): Promise<{ temperature_k: number; tint: number }> {
     const r = await this.call<{ temperature_k: number; tint: number; process_version?: number }>(
       'pick_neutral', { session, x, y, process_version: processVersion, ...(side ? { side } : {}) }, 30_000);
-    await this.verifyProcessVersionEcho('pick_neutral', processVersion, r.result.process_version,
+    this.verifyProcessVersionEcho('pick_neutral', processVersion, r.result.process_version,
       'neutral pick process version mismatch');
     return { temperature_k: r.result.temperature_k, tint: r.result.tint };
   }
@@ -202,7 +194,7 @@ export class Host {
       || !Number.isSafeInteger(sample.height) || sample.height <= 0
       || !Number.isInteger(sample.radius) || sample.radius < 0 || sample.radius > 8)
       throw new HostCallError('sample_linear_print', 'internal', 'invalid linear print sample');
-    await this.verifyProcessVersionEcho('sample_linear_print', processVersion, sample.process_version,
+    this.verifyProcessVersionEcho('sample_linear_print', processVersion, sample.process_version,
       'linear print process version mismatch');
     return { rgb: sample.rgb, width: sample.width, height: sample.height, radius: sample.radius };
   }

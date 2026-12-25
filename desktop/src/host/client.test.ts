@@ -183,7 +183,7 @@ it('sends explicit process_version for picker and source requests and rejects mi
     .rejects.toThrow(/process version/i);
 });
 
-it('rejects a missing process_version echo except for PV1 on a legacy host', async () => {
+it('rejects a missing process_version echo for every explicit picker and source request', async () => {
   const missingEcho = (processVersions?: number[]) => {
     const requestSpy = vi.fn(async (method: string, params: Record<string, unknown>): Promise<{ result: Record<string, unknown>; payload: Uint8Array }> => {
       if (method === 'pick_neutral') return { result: { temperature_k: 6000, tint: 2 }, payload: new Uint8Array() };
@@ -207,18 +207,13 @@ it('rejects a missing process_version echo except for PV1 on a legacy host', asy
     };
     return new Host(transport);
   };
-  const multi = missingEcho([1, 2]);
-  for (const version of [1, 2]) {
-    await expect(multi.pickNeutral('s1', 0.5, 0.5, version)).rejects.toThrow(/process version/i);
-    await expect(multi.sampleLinearPrint('s1', 0.5, 0.5, version)).rejects.toThrow(/process version/i);
-    await expect(multi.renderSource('s1', { long_edge: 2560, display: 'srgb', generation: 1, process_version: version }))
-      .rejects.toThrow(/process version/i);
+  for (const versions of [[1, 2], [1], undefined]) {
+    const host = missingEcho(versions);
+    for (const version of [1, 2]) {
+      await expect(host.pickNeutral('s1', 0.5, 0.5, version)).rejects.toThrow(/process version/i);
+      await expect(host.sampleLinearPrint('s1', 0.5, 0.5, version)).rejects.toThrow(/process version/i);
+      await expect(host.renderSource('s1', { long_edge: 2560, display: 'srgb', generation: 1, process_version: version }))
+        .rejects.toThrow(/process version/i);
+    }
   }
-  const legacy = missingEcho([1]);
-  expect(await legacy.pickNeutral('s1', 0.5, 0.5, 1)).toEqual({ temperature_k: 6000, tint: 2 });
-  expect(await legacy.sampleLinearPrint('s1', 0.5, 0.5, 1)).toEqual({ rgb: [0.5, 0.6, 0.7], width: 2, height: 2, radius: 2 });
-  expect((await legacy.renderSource('s1', { long_edge: 2560, display: 'srgb', generation: 1, process_version: 1 })).width).toBe(1);
-  await expect(legacy.pickNeutral('s1', 0.5, 0.5, 2)).rejects.toThrow(/process version/i);
-  const undeclared = missingEcho();
-  expect((await undeclared.renderSource('s1', { long_edge: 2560, display: 'srgb', generation: 1, process_version: 1 })).width).toBe(1);
 });

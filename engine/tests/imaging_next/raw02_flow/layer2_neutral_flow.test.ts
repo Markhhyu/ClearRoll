@@ -103,16 +103,20 @@ describe('RAW-02 Layer 2 neutral eyedropper', () => {
     await expect(host.sampleLinearPrint('s1', 0.5, 0.5, 2)).rejects.toThrow(/process version/i);
   });
 
-  it('rejects a missing process_version echo on a multi-version host', async () => {
+  it('rejects a missing process_version echo for every explicit sample request', async () => {
     const { Host } = await import('../../../../desktop/src/host/client');
-    const host = new Host({
-      kind: 'tauri' as never,
-      request: async () => ({ result: sample([0.5, 0.6, 0.7]), payload: new Uint8Array() }),
-      state: async () => ({ phase: 'ready', hello }),
-      onState: () => () => {}, onEvent: () => () => {},
-      restart: async () => {}, diagnostics: async () => ({}),
-    });
-    await expect(host.sampleLinearPrint('s1', 0.5, 0.5, 2)).rejects.toThrow(/process version/i);
+    for (const processVersions of [[1, 2], [1]]) {
+      const host = new Host({
+        kind: 'tauri' as never,
+        request: async () => ({ result: sample([0.5, 0.6, 0.7]), payload: new Uint8Array() }),
+        state: async () => ({ phase: 'ready', hello: { ...hello, process_versions: processVersions } }),
+        onState: () => () => {}, onEvent: () => () => {},
+        restart: async () => {}, diagnostics: async () => ({}),
+      });
+      for (const version of [1, 2]) {
+        await expect(host.sampleLinearPrint('s1', 0.5, 0.5, version)).rejects.toThrow(/process version/i);
+      }
+    }
   });
 
   it('disarms and drops a late PV2 sample after switching to PV1 and back', async () => {

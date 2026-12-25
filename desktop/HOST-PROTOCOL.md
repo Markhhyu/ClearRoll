@@ -412,7 +412,9 @@ not listed in `params_schema` and is rejected inside `params` as an unknown
 parameter. A real host advertises available versions in `hello.process_versions`
 and the picker/source methods in `hello.methods`; `hello.capabilities.backend`
 reports the active GPU, render core and math mode, and `params_schema.subject_ai`
-matches `hello.capabilities.subject_ai`.
+matches `hello.capabilities.subject_ai`. The desktop rejects a successful
+reply that omits or mismatches the requested `process_version`; there is no
+legacy exception for explicit versioned requests.
 
 Version 2 uses GPU Ratio Corrected Demosaicing (RCD) for supported full-size
 Bayer RAWs. With valid sensor white levels it first reconstructs clipped
