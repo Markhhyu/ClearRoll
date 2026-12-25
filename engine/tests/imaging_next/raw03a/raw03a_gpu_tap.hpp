@@ -115,6 +115,10 @@ struct HighlightTap {
         guided = guide;
         has_recovered = has;
         if (stage_dir().empty()) return true;
+        if (w == 0 || h == 0) {
+            error = "raw03a: empty highlight dimensions";
+            return false;
+        }
         if (has && can) {
             const std::string path = stage_path("highlight", "f32");
             file = std::fopen(path.c_str(), "wb");
@@ -133,13 +137,24 @@ struct HighlightTap {
         if (!active || !recovered) return true;
         if (recovered_start_plus_one == 0 || end <= start) return true;
         const uint32_t first = recovered_start_plus_one - 1u;
-        if (start < first || end > h) {
+        if (first >= h || start < first || end > h) {
             error = "raw03a: highlight rows out of range";
             return false;
         }
-        const std::size_t samples = std::size_t(end - start) * w;
+        const uint64_t samples64 = uint64_t(end - start) * w;
+        const uint64_t offset_bytes = uint64_t(start - first) * w * sizeof(float);
+        if (samples64 > std::size_t(-1) / sizeof(float) ||
+            offset_bytes + samples64 * sizeof(float) > uint64_t(w) * h * sizeof(float)) {
+            error = "raw03a: highlight read out of bounds";
+            return false;
+        }
+        if (rows_written + (end - start) > h) {
+            error = "raw03a: highlight rows overlap";
+            return false;
+        }
+        const std::size_t samples = std::size_t(samples64);
         std::vector<float> host(samples);
-        const std::size_t offset = std::size_t(start - first) * w * sizeof(float);
+        const std::size_t offset = std::size_t(offset_bytes);
         if (!gpu->read(recovered.get(), offset, host.data(), samples * sizeof(float), error))
             return false;
         if (std::fwrite(host.data(), sizeof(float), samples, file) != samples) {
@@ -159,6 +174,10 @@ struct HighlightTap {
                 error = "raw03a: highlight stage close failed";
                 return false;
             }
+        }
+        if (active && rows_written != h) {
+            error = "raw03a: highlight rows incomplete";
+            return false;
         }
         std::ostringstream meta;
         meta << "{\"stage\":\"highlight\",\"applied\":" << (active ? "true" : "false")

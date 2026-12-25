@@ -555,17 +555,6 @@ RCD_CLAMP_AFTER = """    uint r03_f = 0u;
     if (output_rgb.b > 1.0) r03_f |= 1u << 13;
     if ((r03_f & (7u << 8)) != 0u) r03_f |= 1u << 14;
     if (meta.headroom == 0u && (r03_f & (7u << 11)) != 0u) r03_f |= 1u << 15;
-    {
-        uint r03_slot = channel(p);
-        float r03_white = params.values[18u + r03_slot];
-        uint r03_index = uint(p.y) * meta.width + uint(p.x);
-        uint r03_raw = (bayer.values[r03_index >> 1u] >> (16u * (r03_index & 1u))) & 65535u;
-        if (float(r03_raw) >= r03_white) {
-            r03_f |= 1u << 17;
-            float r03_base = max(float(r03_raw) - params.values[r03_slot], 0.0) * params.values[4u + r03_slot];
-            if (meta.recovered_start_plus_one != 0u && signal(p) > r03_base + 1e-7) r03_f |= 1u << 16;
-        }
-    }
     if (meta.headroom == 0u) output_rgb = clamp(output_rgb, vec3(0.0), vec3(1.0));
     {
         uvec2 r03_pixel = uvec2(p);
