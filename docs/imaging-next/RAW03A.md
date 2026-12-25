@@ -2,7 +2,7 @@
 
 [第三版验收](RAW-QUALITY-V3.md) · [RAW-02B 观测](RAW02B.md) · [RAW-02B 数字](RAW02B.json) · [数字摘要](RAW03A.json)
 
-**仅研究，`product_eligible: false`。** 基线研究线 `71e3088`。本阶段只新增 `engine/tests/imaging_next/raw03a/` 下的研究工具、离树探针、测试和本文件及同名 JSON；没有读取任何实拍、指针、原日志、商业软件或主控私有目录，没有改产品默认、迁移旧作或删除 PV1，也没有推送或开 PR。真实数据运行由协调者 C 在实验门禁和 RAW02B 画质准入下执行；本文第四节数字来自合成数组或合成阶段目录，第六节数字来自 C 放行的 S01 脱敏汇总（仅 `paths01.json`、`cohort01.json`、`ablate01.json`，未访问任何实拍目录）。没有包围曝光真值，不声称恢复了真实高光细节，也不做画质优劣排名。
+**仅研究，`product_eligible: false`。** 基线研究线 `71e3088`。本阶段只新增 `engine/tests/imaging_next/raw03a/` 下的研究工具、离树探针、测试和本文件及同名 JSON；没有读取任何实拍、指针、原日志、商业软件或主控私有目录，没有改产品默认、迁移旧作或删除 PV1，也没有推送或开 PR。全部动态运行由协调者 C 在实验门禁和 RAW02B 画质准入下执行（d75a2ae 两宿主，显式 `adjustments.enabled=true`）；本工作者只构建过离树探针并复算/汇总 C 放行的脱敏结果（仅 `paths01.json`、`cohort01.json`、`ablate01.json`，未访问任何实拍目录）。本文第四节数字来自合成数组或合成阶段目录，第六节来自 S01 汇总与 C 的受控臂通知；受控臂没有产品端对应 override 对照。没有包围曝光真值，不声称恢复了真实高光细节，也不做画质优劣排名。
 
 ## 一、给 C 的最小接口与真实运行法
 
@@ -84,14 +84,14 @@ python -B engine/tests/imaging_next/raw03a/raw03a_analyze.py --manifest <private
 | 阶段 | 探针文件 | 记录内容 |
 | --- | --- | --- |
 | 原始归一化 | `raw.json`、`raw_bayer.u16` | 活跃裁剪 `w×h`、方向输出 `out_w×out_h`、传感器 `raw_w×raw_h` 与四边 margin、`border_pixels`；`cfa`、`black[4]`、`white[4]`、`wb_norm[4]`、`as_shot_wb[4]`、`inv_span`、`scale[4]`、`exposure_restore`、`camera_to_output[9]`；每 CFA 槽 `raw>=white`、`raw<black`、`raw==0`、`raw==black`、`max(raw−black,0)*scale > 1`、信号为零数。合法黑边（活跃裁剪之外）单独计 `legal_border_pixels`，不进入任何活跃区计数；活跃区内真实零值单列 `active_zero_pixels`。 |
-| 高光重建 | `highlight.json`、`highlight.f32` | 仅 RCD 路径：`can_recover`、`guided`、`recovered_buffer`；被裁切 CFA 样本数、重建后高于原线性信号/仍等于原信号/等于 1/高于 1 的样本数；Malvar（PV1）无此阶段。 |
-| 白平衡与去马赛克 | `demosaic.json`、`demosaic.f32`、`demosaic_flags.json`、`demosaic_flags.u32` | 核实际核名 `malvar`/`rcd`、`headroom`、半幅标志；每像素位标志：相机域 R/G/B 负值、>1、兼容低/高钳位；矩阵后 R/G/B 负值、>1、兼容低/高钳位；高光重建是否改动、本像素 CFA 是否触顶、非有限值。另有矩阵后线性缓冲的负值/超 1/零/一/非有限统计。 |
+| 高光重建 | `highlight.json`、`highlight.f32` | 仅 RCD 路径：`can_recover`、`guided`、`recovered_buffer`；被裁切 CFA 样本数，重建变化方向（`recovered_changed_up` / `recovered_changed_down` / `recovered_still_base`）与限幅（`recovered_at_one` / `recovered_to_one_from_below` / `recovered_above_one` / `recovered_below_zero`）；Malvar（PV1）无此阶段。 |
+| 白平衡与去马赛克 | `demosaic.json`、`demosaic.f32`、`demosaic_flags.json`、`demosaic_flags.u32` | 核实际核名 `malvar`/`rcd`、`headroom`、半幅标志；每像素位标志：相机域 R/G/B 负值、>1、兼容低/高钳位；矩阵后 R/G/B 负值、>1、兼容低/高钳位；非有限值。GPU 位 16/17（`recovered_used`、`raw_at_white`）不再由着色器填写，汇总显式列出 `gpu_flag_bits_unavailable`；`raw_at_white` 由 `raw_bayer.u16` 在 CPU 计算，`recovered_used` 由 `raw_bayer.u16` 与 `highlight.f32` 在 CPU 同坐标计算（含方向/限幅字段），旧构建的位 16/17 若非零会告警 `gpu_raw_highlight_flag_bits_ignored` 并被忽略。另有矩阵后线性缓冲的负值/超 1/零/一/非有限统计。 |
 | 打印前编码（PV1 无胶片） | `print.json`、`print.f32` | 验证 ProPhoto OETF 后的打印缓冲与去马赛克缓冲的 OETF 最大绝对差；记录负值与 >1。PV2 无胶片打印直接等于线性源，不另写文件。 |
 | 调色 | `grade.json`、`grade.f32`、`grade_flags.json`、`grade_flags.u32` | 核实际调色核 `spk_view_grade_linear`（PV2 线性，不钳位不量化）或 `spk_view_grade_float`/`spk_view_grade`（PV1 编码域，末尾钳位并量化到 16 位网格）。PV1 位标志记录钳位前 R/G/B 负值、>1、低/高钳位、16 位量化、钳位后任一零/三通道全零/任一 1、非有限值；另算离 16 位网格通道数。 |
 | 输出矩阵与色调/色域映射 | `matrix.f32`、`cam16.f32`、`path.json` | 矩阵后（cam16 前）与 cam16 压缩后各自的负值、>1、零、一、最小/最大；记录 `matrix_applied`、`gamut_applied`、`gamut_algorithm`、`lightness_compression_active`、`source_linear`、`grade_kernel`、`export_intent`、`process_version`、`working_linear`、`adjustments_enabled`（缺省与 `view_process` 一致为真）。 |
 | 输出限幅与量化 | `pack.json`、`packed.u16` | 用与 `spk_view_pack` 相同的编码/钳位/量化模型从最后浮点阶段重算 16 位码，报告与真实 `packed` 的不一致通道数与最大码差（像素等价）；统计任一通道 65535 的像素数/比例、三通道全零像素数/比例、每通道触顶/零计数、外圈 1/2/4/8/16 像素环与内部的触顶/全零分布；量化前负通道变 0、>1 通道变 65535、NaN 变 0、正小数/近 1 舍入到 0/65535 的通道数。 |
 
-`same_coordinate` 按同坐标统计各阶段掩码到最终触顶/全零的交集，例如 `raw_saturated_to_clip`、`raw_below_black_to_black`、`recovered_used_to_*`、`camera_above_one_to_clip`、`matrix_negative_to_black`、`grade_pre_negative_to_black`、`grade_post_all_zero_to_final_black`、`prepack_negative_to_black`、`prepack_above_one_to_clip`。`first_loss` 给出传感器自身饱和数、各阶段事件计数、首个流水线钳位阶段、首个使像素最终触顶/全零的阶段。`comparisons` 对同坐标比较两例的触顶/全零交集与差集、变化像素数、最大码差；单变量类别（`raw_mode`、`process_version`、`output_mapping`）另给可逆候选计数（被切换消除或新增的触顶/全零像素数）。
+`same_coordinate` 按同坐标统计各阶段掩码到最终触顶/全零的交集，例如 `raw_saturated_to_clip`、`raw_below_black_to_black`、`recovered_used_to_*`（CPU 掩码）、`camera_above_one_to_clip`、`matrix_negative_to_black`、`grade_pre_negative_to_black`、`grade_post_all_zero_to_final_black`、`prepack_negative_to_black`、`prepack_above_one_to_clip`。`first_loss` 给出传感器自身饱和数、各阶段事件计数、首个流水线钳位/量化阶段、首个使像素最终触顶/全零的阶段；**首个损失与首次跨上界不是同一概念**：`first_loss` 是逐像素流水线钳位/量化事件与最终端点同坐标交集，`above_one` 是某阶段任一通道严格大于 1 的计数；例如 PV1 同参在 demosaic/print/grade 无 `above_one`，输出 matrix 才首次 `above_one`，最终触顶还受 cam16 `lc=false` 与 pack 限幅影响；PV2 分版 cam16 `above_one=0` 但最终全黑来自对比度负/非正，并非跨上界。`comparisons` 对同坐标比较两例的触顶/全零交集与差集、变化像素数、最大码差；单变量类别（`raw_mode`、`process_version`、`output_mapping`）另给可逆候选计数（被切换消除或新增的触顶/全零像素数）。
 
 ## 三、基线源码中的候选夹点（待实跑确认）
 
@@ -124,34 +124,35 @@ python -B engine/tests/imaging_next/raw03a/raw03a_analyze.py --manifest <private
 python -B -m unittest discover -s engine/tests/imaging_next/raw03a
 ```
 
-结果：**36 项通过，0 失败，0 跳过**；`raw01d_probe` 既有 6 项测试复跑通过。覆盖要点：
+结果：**37 项通过，0 失败，0 跳过**；`raw01d_probe` 既有 6 项测试复跑通过。覆盖要点：
 
 - 打包模型：负值/0/1/超 1/NaN 的 16 位与 8 位结果，ProPhoto 断点 `1/512` 两侧连续、sRGB 线性段、12 位分支。
 - 方向：8 种 LibRaw flip 与着色器映射逐点一致。
 - Malvar 预言机：平场精确；`wb=(2,1,1,1)` 兼容模式把 R 截到 1、headroom 保留 >1.5，未触顶暗像素在两模式一致；负矩阵只在兼容模式被截到 0；高光渐变兼容最大 ≤1、headroom >1.5。
 - 阶段分析反例（合成 8×6 目录）：最终任一通道触顶 3/48、三通道全零 2/48、任一通道为零 5/48；量化前负通道 2 个→0、>1 通道 2 个→65535、NaN 1 个→0、正小数舍入到 0 共 1 通道、近 1 舍入到 65535 共 1 通道；同坐标 `camera_above_one_to_clip=1`、`grade_pre_negative_to_black=1`、`grade_post_all_zero_to_final_black=1`、`prepack_above_one_to_clip=2`；首次钳位阶段为 `demosaic_camera_clamp`，首次到达最终全零的阶段为 `grade_clamp`；打包模型重算零不一致。
 - 合法黑边：活跃 12×8、原始 20×16 时 `legal_border_pixels=224`，活跃区饱和 1、零 1 只按活跃裁剪统计。
-- 比较与脱敏：同坐标比较得出左例独有触顶 2、右例新增全零 1、共同全零 2；`validate_summary` 拒绝路径泄漏、负计数、比例不符、超长数组、超大摘要、64 位哈希样值与摘要字段；清单/命令行两种入口均通过；合成 DNG 标签、裁剪偏移与像素字节回读通过。
+- 比较与脱敏：同坐标比较得出左例独有触顶 2、右例新增全零 1、共同全零 2；`validate_summary` 拒绝路径泄漏、负计数、比例不符、超长数组、超大摘要、64 位哈希样值与摘要字段，同时允许 `path.adjustments`/`grade.adjustments` 下已知可负字段（如 `highlights=-56`）而仍拒绝未知字段和计数负值；清单/命令行两种入口均通过；合成 DNG 标签、裁剪偏移与像素字节回读通过。
 - 插桩：对当前基线 7 个源码文件全部锚点唯一；重复/篡改锚点拒绝；拒绝插桩仓库本身与已插桩树；生成后原仓库文件哈希不变；着色器绑定数与 `vulkan_gpu.cpp` 内核绑定数一致（demosaic 5、RCD finish/rgb_strip 8、grade/grade_float 6，DI 与 grade_linear 不变）。两个头文件另经 `g++ -std=c++20 -fsyntax-only` 语法检查通过。
 - 受控开关与 R-HEAP：生成源包含 `RAW03A_DEMOSAIC`、`RAW03A_OUTPUT`、非法值拒绝、`RAW03A_RECEIPT`、`prepack_stage` 与 `RAW01D_HEAPS`/`RAW01D_STAGES`/`audit_faults`/`pending_bytes` 锚点；`--bounded-only` 只改 `vulkan_gpu.cpp` 且不含探针或 ledger 标记；分析器核对 `malvar`+`matrix_only`、PV2 `lc_off` 路径并拒绝 `matrix_only` 仍带 cam16/压缩的错配；合成目录记录 `grade.input_vs_output` 前后变化、负值与全零变化。
-- 写出契约与离树保护：探针实际写出 `raw_bayer.u16`、`highlight.f32`、`demosaic.f32`、`demosaic_flags.u32/json`、`print.f32`、`grade.f32`、`grade_flags.u32/json`、`matrix.f32`、`cam16.f32`、`packed.*`、`*.json`；分析器与合成夹具使用同一文件名，旧 `*_rgb.f32` 名会被拒绝；可选阶段元数据存在但负载缺失时报告 `*_file_missing` 而非误读；`.git` 目录/文件、重解析点祖先（联接或符号链接）、多硬链接源文件、已存在探针头均被拒绝且不改文件；`adjustments.enabled` 缺省回归与 `view_process` 默认 true 一致。
+- 写出契约与离树保护：探针实际写出 `raw_bayer.u16`、`highlight.f32`、`demosaic.f32`、`demosaic_flags.u32/json`、`print.f32`、`grade.f32`、`grade_flags.u32/json`、`matrix.f32`、`cam16.f32`、`packed.*`、`*.json`；分析器与合成夹具使用同一文件名，旧 `*_rgb.f32` 名会被拒绝；可选阶段元数据存在但负载缺失时报告 `*_file_missing` 而非误读；`.git` 目录/文件、重解析点祖先（联接或符号链接）、多硬链接源文件、已存在探针头均被拒绝且不改文件；`adjustments.enabled` 缺省回归与 `view_process` 默认 true 一致。跨平台测试在 Unix 用原生 `os.symlink`，Windows 用带 30 秒超时的 junction 回退且不拼接 shell 字符串；分析器测试子进程均有超时和显式 UTF-8 容错。
+- 高光标志与方向：RCD 着色器不再二次读取原始/重建缓冲，GPU 位 16/17 标记为不可用；`raw_at_white` 由 `raw_bayer.u16`、`recovered_used` 由 `raw_bayer.u16` 与 `highlight.f32` 在 CPU 同坐标计算，区分重建上调/下调/保持/到 1/从下方到 1/超 1/负值；旧位非零仅告警并忽略。HighlightTap 增加空尺寸、行范围、读取边界、行重叠与不完整行检查。
 
 ## 五、工具阶段结论与残留（第一阶段）
 
 **目前能说的。** 工具链已就绪：可在仓外新树生成只读回读的探针，按阶段记录原始归一化、高光重建、白平衡/去马赛克、矩阵、调色、色调/色域映射、输出限幅与量化前后的负值、超 1、触顶、三通道全零、同坐标变化与首次损失；合成反例证明分析器能区分这些事件并核对打包模型与阶段路径。基线源码里已定位兼容模式相机域/矩阵后/重建钳位、PV1 调色末尾钳位量化、PV1 预览与导出变换差异、PV2 线性调色不截断以及打包钳位等候选夹点。
 
-**尚不能说的。** 还没有运行真实 S01：本机缺 Vulkan SDK 与 LibRaw/输入编解码依赖，且真实运行由 C 执行；因此尚不能把 RAW02B 的 1,368,181 个 PV1 触顶像素或 213,655 个 PV2 三通道全零像素归到具体阶段，也不能判断哪个版本更好或是否恢复了真实细节。`RAW03A.json` 的 `real_run` 保留为待填。
+**尚不能说的。** 真实 S01 已由 C 在 `d75a2ae` 两宿主上跑出（显式 `enabled=true`），本工作者只复算/汇总放行结果；能说的是编码端阶段归因与受控臂差异，不能判断哪个版本画质更好、是否恢复真实高光/暗部细节，也不能把受控臂当成产品端 override 对照。尚无包围曝光真值。
 
 **残留与待核。**
 
-1. 插桩源码与着色器的真实编译、GLSL 校验、运行期像素等价需 C 在构建机执行；本机只做了锚点、绑定计数、头文件语法与合成分析测试。
-2. 未插桩与插桩构建的最终像素逐字节等价需 C 用同一请求核对；分析器的 `actual_output` 只核对探针 `packed` 与 C 提供的真实出口字节/摘要，并只在汇总写匹配布尔，不回传哈希；白名单由 C 另做。
+1. C 已完成探针编译、GLSL 校验与 S01 实拍；本工作者侧仍只有锚点、绑定计数、头文件语法、合成分析和门禁内复算，不把合成当真实验收。
+2. C 报告：`1`/`2` 同参分析均为 0 errors、0 path_errors、checks ok；离线打包模型与 GPU 并非逐值等价（PV1 最大差 1 码，`pack_model.close=true`、`exact=false`），而插桩/对照输出与探针 pack/TIFF 逐值等价；分析器 `actual_output` 只写匹配布尔，不回传哈希。
 3. 软打样、非空几何、局部调整、3D LUT、半幅和 Cineon/DI 不在本探针模型内，分析器会拒绝或警告。
 4. 每例约 2.6–2.8 GB 阶段文件；必须在私有本地目录运行、预算磁盘并在汇总后清理，禁止上传或入库。
-5. `legal_black_border` 合成 DNG 依赖 LibRaw 对 `DefaultCropOrigin/Size` 的解析，需 C 用合成 DNG 冒烟确认实际活跃尺寸与 margin 后再跑实拍。
-6. RCD 高光重建按条带回读；带 guided 的高光路径只记录 `guided` 标志与重建值统计，未单独拆引导核贡献。
+5. `legal_black_border` 合成 DNG 依赖 LibRaw 对 `DefaultCropOrigin/Size` 的解析；S01 活跃区/合法黑边的同坐标统计待 C 后续脱敏汇总补送。
+6. RCD 高光重建按条带回读；D-F07 已修复（1e3771f）：移除着色器中错误的 `channel(p)`/恢复条带 u16 二次读取，GPU 位 16/17 禁用，改为 CPU 用 `raw_bayer.u16` 与 `highlight.f32` 同坐标计算；独立修正宿主建在 `probe2-build`，旧 `probe-build`/`control-build` 保留，C 用 `probe2-build` 配 `control-build` 复跑。带 guided 的高光路径只记录 `guided` 标志与重建值统计，未单独拆引导核贡献。
 7. 无包围曝光真值，任何输出都只是编码端现象；不得据此声称恢复真实高光纹理或肤色正确。
-8. 受控映射开关与 R-HEAP 仅用于仓外研究构建；未在真实数据上运行，不改变产品默认、旧作或 PV1 保留策略。
+8. 受控映射开关与 R-HEAP 仅用于仓外研究构建；受控臂没有产品端对应 override 对照，不改变产品默认、旧作或 PV1 保留策略。
 
 ## 六、S01 实拍归因（C 放行脱敏汇总）
 
@@ -252,5 +253,28 @@ C 定义：`negative` 为任一通道为负；`nonpositive` 为三通道均非�
 ### 6.5 边界与待补
 
 - 以上全部是 S01 在给定配方下的编码端计数与 float32 参考重放；`ablate01.json` 不是新增 GPU 运行，也不是最终 TIFF 计数；`cohort01` 的 exposure/contrast/brightness/shadows/highlights 为离线重放，其余阶段为 GPU 实测。
-- 首批所有例 `headroom=false`；单变量 compatible16/headroom、Malvar/RCD × lc=false/true × matrix_only 的完整受控矩阵与更多输出映射统计尚未在首批汇总中给出，待 C 后续交接后补写。
+- 首批所有例 `headroom=false`；单变量 compatible16/headroom、同坐标统计、完整 Malvar/RCD × lc=false/true × matrix_only 交叉及更多输出映射统计仍待 C 后续脱敏汇总补送。
 - 无包围曝光真值，不声称恢复真实高光纹理或暗部细节；不据此判定 PV1/PV2 画质优劣，也不改产品默认或旧作。
+
+### 6.6 复跑、受控臂与首个损失/首次跨上界
+
+C 通知（非本工作者运行）：d75a2ae 两宿主在实拍上显式传 `adjustments.enabled=true`；新批与 RAW02C 同参/分版四输出逐值相同，五组含 `2tuneflat` 原生对照差 0；ta03 整批门禁排空通过。S01 同参 compatible16 下 PV1 常规 clip 1,368,181，单开 lc 降为 0。受控臂核实路径与探针 pack 等于 TIFF，但**没有产品端对应 override 对照**；这些是研究臂结果，不代表产品默认或产品端可切换行为。
+
+| 受控臂（S01，compatible16） | 最终任一通道 65535（clip） |
+| --- | ---: |
+| PV1 同参常规 | 1,368,181 |
+| PV1 同参单开 lc | 0 |
+| PV2 线性固定 RCD：matrix_only | 1,641,779 |
+| PV2 线性固定 RCD：cam16 lc_off | 1,363,311 |
+| PV2 线性固定 RCD：cam16 lc_on | 0 |
+| PV2 强制 Malvar：matrix_only | 1,654,811 |
+| PV2 强制 Malvar：cam16 lc_off | 1,368,131 |
+| PV2 强制 Malvar：cam16 lc_on | 0 |
+
+受控臂与首批一致地显示：PV2 在 `lc_off` 下仍保留大量触顶（RCD 1,363,311、Malvar 1,368,131），`lc_on` 才降为 0；`matrix_only` 下 RCD 与 Malvar 分别 1,641,779 / 1,654,811；PV1 同参单开 lc 也降为 0。这与 6.4 的“输出矩阵产生超 1 + cam16 亮度压缩开关”定位一致，但受控臂没有产品端 override 对照，不能推断产品 UI/默认会暴露这些臂。
+
+**首个损失与首次跨上界不同。** `first_loss` 是分析器按流水线钳位/量化事件及最终端点同坐标交集给出的阶段计数（`first_pipeline_clamp_stage`、`first_pipeline_loss_stage`、`first_stage_reaching_final_clip`、`first_stage_reaching_final_black`）；`above_one` 是某阶段任一通道严格大于 1 的计数。PV1 同参在 demosaic/print/grade 阶段 `above_one=0`、`negative=0`，输出 matrix 才首次 `above_one=1,654,749`；最终 1,368,181 触顶是 cam16 `lc=false` 后仍有 1,368,003 个 `above_one` 再经 pack 限幅/量化（多 178 个端点舍入）。PV2 分版 cam16 `above_one=0`、最终 clip=0，但最终全黑 213,655 来自 Layer2 对比度产生的负/非正，而非首次跨上界。二者不可混用，也不能用 `first_loss` 直接替代跨上界阶段或最终端点归因。
+
+**等价性口径。** C 报告 `1`/`2` 同参分析均为 0 errors、0 path_errors、`checks.ok=true`；离线打包模型与 GPU 并非逐值等价（PV1 最大差 1 码，`pack_model.close=true`、`exact=false`），而插桩/对照输出逐值等价、探针 pack 与 TIFF 输出逐值等价。分析器的 `actual_output` 只输出匹配布尔，不输出任何哈希。
+
+**严格局限。** 本工作者只复算/汇总 C 放行的三份脱敏汇总，不访问任何实拍目录、不新增 GPU 运行；`ablate01` 与 `cohort01` 的 replay 阶段为 numpy float32 离线重放，不是最终 TIFF 计数；首批全部 `headroom=false`；受控臂无产品端 override 对照；仅 S01 与给定配方；无包围曝光真值；不据此判定画质优劣或真实细节恢复。D-F07 修复后 GPU 位 16/17 禁用，`raw_at_white`/`recovered_used` 由 CPU 复算；旧构建的相关 GPU 标志不可用，C 的端点数由 TIFF、对照和 CPU 复算确认。D-F05/D-F06/D-F07 修订见 1e3771f。
