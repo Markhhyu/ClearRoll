@@ -19,7 +19,19 @@ python -B engine/tests/imaging_next/raw03a/instrument.py <fresh_tree>
 - 修改：`engine/src/io/raw_decoder.cpp`、`engine/src/pipeline/engine.cpp`、`engine/src/pipeline/view_process.cpp`、`engine/src/gpu/vulkan_gpu.cpp`、`engine/src/shaders/vulkan/spk_bayer_demosaic.comp`、`engine/src/shaders/vulkan/spk_bayer_rcd.comp`、`engine/src/shaders/vulkan/spk_view_grade_body.glsl`。
 - 新增到临时树：`engine/src/io/raw03a_tap.hpp`、`engine/src/pipeline/raw03a_gpu_tap.hpp`。
 
-锚点必须唯一；任何漂移、目标已是仓库根或已插桩都会在写任何文件前失败。插桩只新增只读回读与每像素钳位标志缓冲，不改变像素算术；`RAW03A_STAGE_DIR` 未设置时所有回读与写文件都是空操作。用既有 Windows 构建脚本在该临时树以 Release 构建 `clearroll-host`（原生 RAW、宿主、Vulkan，关闭 LTO），产物只留私有目录，不打包。
+锚点必须唯一；任何漂移、目标已是仓库根或已插桩都会在写任何文件前失败。插桩只新增只读回读、每像素钳位标志缓冲与受控映射开关，不改变默认像素算术；`RAW03A_STAGE_DIR` 未设置时所有回读与写文件都是空操作。默认还会套用 RAW01D R-HEAP 的 `bounded+ledger`（VMA 堆上限与审计/阶段日志）；`--bounded-only` 只对 `vulkan_gpu.cpp` 应用 `bounded`，不插桩、不启用 ledger，用于同基线无探针对照。用既有 Windows 构建脚本在该临时树以 Release 构建 `clearroll-host`（原生 RAW、宿主、Vulkan，关闭 LTO），产物只留私有目录，不打包。
+
+### 1.1 受控映射开关、回执与 R-HEAP
+
+以下环境变量只存在于仓外插桩构建，默认未设置时原生路径完全不变；非法值或越界请求会以错误失败，不会静默降级：
+
+| 变量 | 取值 | 作用 | 限制 |
+| --- | --- | --- | --- |
+| `RAW03A_DEMOSAIC` | `malvar` / `rcd` / `default` | 强制去马赛克核，覆盖 PV 默认（PV1 Malvar、PV2 RCD） | 仅全幅；`rcd` 需宽高至少 9；半幅拒绝 |
+| `RAW03A_OUTPUT` | `lc_off` / `lc_on` / `matrix_only` / `default` | 强制输出变换：cam16ucs 且亮度压缩关/开，或仅 3×3 矩阵不做 cam16 | 仅无胶片、sRGB、`proof_long_edge=0`、非线性输出、非 Cineon |
+| 宿主 `decode.raw_mode` | `compatible16` / `headroom` | 原有单变量高光余量开关 | 与 RAW02B 相同 |
+
+每次请求把实际路径写入 `path.json`（含 `demosaic_arm`、`output_arm`、`process_version`、`working_linear`、`grade_kernel`、`matrix_applied`、`gamut_applied`、`gamut_algorithm`、`lightness_compression_active`、`prepack_stage`、`adjustments` 全字段、几何/局部层/LUT 计数），并在设置 `RAW03A_RECEIPT=<私有文件>` 时把同一行追加到该回执日志。`pack.json` 记录 `prepack_stage`（`grade`/`matrix`/`cam16`），分析器据此核对包前浮点阶段并重算 16 位码。R-HEAP 兼容沿用 `RAW01D_HEAPS`（堆高水位、非本地分配与计算计数）和 `RAW01D_STAGES`（阶段池统计）以及 `memory_report` 的 `audit_faults`/`pending_bytes`。
 
 ### 2. 运行约定
 
@@ -37,6 +49,7 @@ python -B engine/tests/imaging_next/raw03a/instrument.py <fresh_tree>
 | `ar01_pv1_preview`、`ar01_pv2_preview` | 同参，`render_view` rgba16 sRGB（`export_intent` 假） | 输出映射：PV1 显示变换（无 cam16）对导出（cam16 且亮度压缩关）；PV2 两端均输出变换（亮度压缩开） |
 | `at01_pv1_export`、`at01_pv2_export` | 分版匹配（对齐 RAW02B `at01`）：PV1 `(+0.17, 10, 11, −56, 1)`，PV2 `(+0.18, 4, 13, −45, 1)`，无胶片 TIFF16 sRGB | 分版压黑：PV2 213,655 像素三通道全零对 PV1 零 |
 | `at01_pv2_headroom_export` | 与 `at01_pv2_export` 仅换 `decode.raw_mode: headroom` | 分版压黑的单变量高光余量对照 |
+| 映射矩阵 | 同一无胶片 sRGB 请求，按 `RAW03A_DEMOSAIC`（`malvar`/`rcd`）× `RAW03A_OUTPUT`（`lc_off`/`lc_on`/`matrix_only`）× `decode.raw_mode`（`compatible16`/`headroom`）逐项单变量运行 | 分离去马赛克核、cam16 亮度压缩、仅矩阵与高光余量；PV1/PV2 保留 Layer2 编码/线性差异，`grade.input_vs_output` 定位对比度前后与钳位 |
 | `syn_*` | 用 `synth.py --out <私有目录>` 生成合成 DNG，按上述请求跑小图 | 真机前先验路径、阶段文件、像素等价与合法黑边排除 |
 
 `export_frame` 也可换成同尺寸 `render_view` rgba16；只要同例两端请求一致并在回执中记录实际宽度、方向、参数、解码模式、版本和路径。分版匹配的参数只用于 `at01` 描述性对照，不外推到其他图。
@@ -109,7 +122,7 @@ python -B engine/tests/imaging_next/raw03a/analyze.py --manifest <private/manife
 python -B -m unittest discover -s engine/tests/imaging_next/raw03a
 ```
 
-结果：**31 项通过，0 失败，0 跳过**。覆盖要点：
+结果：**33 项通过，0 失败，0 跳过**；`raw01d_probe` 既有 6 项测试复跑通过。覆盖要点：
 
 - 打包模型：负值/0/1/超 1/NaN 的 16 位与 8 位结果，ProPhoto 断点 `1/512` 两侧连续、sRGB 线性段、12 位分支。
 - 方向：8 种 LibRaw flip 与着色器映射逐点一致。
@@ -118,6 +131,7 @@ python -B -m unittest discover -s engine/tests/imaging_next/raw03a
 - 合法黑边：活跃 12×8、原始 20×16 时 `legal_border_pixels=224`，活跃区饱和 1、零 1 只按活跃裁剪统计。
 - 比较与脱敏：同坐标比较得出左例独有触顶 2、右例新增全零 1、共同全零 2；`validate_summary` 拒绝路径泄漏、负计数、比例不符、超长数组与超大摘要；清单/命令行两种入口均通过；合成 DNG 标签、裁剪偏移与像素字节回读通过。
 - 插桩：对当前基线 7 个源码文件全部锚点唯一；重复/篡改锚点拒绝；拒绝插桩仓库本身与已插桩树；生成后原仓库文件哈希不变；着色器绑定数与 `vulkan_gpu.cpp` 内核绑定数一致（demosaic 5、RCD finish/rgb_strip 8、grade/grade_float 6，DI 与 grade_linear 不变）。两个头文件另经 `g++ -std=c++20 -fsyntax-only` 语法检查通过。
+- 受控开关与 R-HEAP：生成源包含 `RAW03A_DEMOSAIC`、`RAW03A_OUTPUT`、非法值拒绝、`RAW03A_RECEIPT`、`prepack_stage` 与 `RAW01D_HEAPS`/`RAW01D_STAGES`/`audit_faults`/`pending_bytes` 锚点；`--bounded-only` 只改 `vulkan_gpu.cpp` 且不含探针或 ledger 标记；分析器核对 `malvar`+`matrix_only`、PV2 `lc_off` 路径并拒绝 `matrix_only` 仍带 cam16/压缩的错配；合成目录记录 `grade.input_vs_output` 前后变化、负值与全零变化。
 
 ## 五、第一阶段结论与残留
 
@@ -134,3 +148,4 @@ python -B -m unittest discover -s engine/tests/imaging_next/raw03a
 5. `legal_black_border` 合成 DNG 依赖 LibRaw 对 `DefaultCropOrigin/Size` 的解析，需 C 用合成 DNG 冒烟确认实际活跃尺寸与 margin 后再跑实拍。
 6. RCD 高光重建按条带回读；带 guided 的高光路径只记录 `guided` 标志与重建值统计，未单独拆引导核贡献。
 7. 无包围曝光真值，任何输出都只是编码端现象；不得据此声称恢复真实高光纹理或肤色正确。
+8. 受控映射开关与 R-HEAP 仅用于仓外研究构建；未在真实数据上运行，不改变产品默认、旧作或 PV1 保留策略。

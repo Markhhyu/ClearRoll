@@ -118,6 +118,9 @@ class MetricsTest(unittest.TestCase):
             self.assertEqual(summary["grade"]["pre_clamp"]["negative_pixels"], 2)
             self.assertEqual(summary["grade"]["pre_clamp"]["clamped_low_pixels"], 2)
             self.assertEqual(summary["grade"]["off_16bit_grid_channels"], 0)
+            self.assertGreater(summary["grade"]["input_vs_output"]["changed_pixels"], 0)
+            self.assertGreater(summary["grade"]["input_vs_output"]["max_abs_diff"], 1.0)
+            self.assertGreaterEqual(summary["grade"]["input_vs_output"]["input_negative_pixels"], 1)
             self.assertEqual(summary["pack"]["pixels_any_channel_at_max"], 3)
             self.assertEqual(summary["pack"]["pixels_all_channels_zero"], 2)
             self.assertEqual(summary["pack"]["pixels_any_channel_zero"], 5)
@@ -155,6 +158,80 @@ class MetricsTest(unittest.TestCase):
             self.assertTrue(masks["clip"][0, 1] and masks["clip"][0, 4])
             self.assertTrue(masks["black"][0, 3] and masks["black"][0, 5])
             metrics.validate_summary(summary)
+
+    def test_controlled_mapping_arms(self):
+        with tempfile.TemporaryDirectory(prefix="raw03a-") as tmp:
+            tmp = Path(tmp)
+            w, h = 8, 6
+            raw = np.full((h, w), 20000, dtype=np.uint16)
+            meta = synth.default_meta(raw, headroom=True, wb=(2.0, 1.0, 1.0, 1.0))
+            demosaic = np.full((h, w, 3), 0.2, dtype=np.float32)
+            grade = demosaic * 1.1
+            matrix = grade * 0.9
+            packed = model.pack_codes(matrix, 0, 16)
+            path = {
+                "stage": "path", "call": 1, "process_version": 2,
+                "working_linear": True, "export_intent": True, "no_film": True,
+                "rgba16": True, "linear_output": False, "proof_long_edge": 0,
+                "target_space": "sRGB", "source_color_space": "ProPhoto RGB",
+                "target_color_space": "sRGB", "grade_kernel": "spk_view_grade_linear",
+                "matrix_applied": True, "gamut_applied": False, "source_linear": True,
+                "gamut_algorithm": "off", "lightness_compression_active": False,
+                "adjustments_enabled": True, "geometry_steps": 0, "local_layers": 0,
+                "look_lut": False, "demosaic_arm": "malvar", "output_arm": "matrix_only",
+                "prepack_stage": "matrix",
+                "adjustments": {"enabled": True, "exposure": 0.18, "contrast": 25.0,
+                                "brightness": 0.0, "highlights": 0.0, "shadows": 0.0,
+                                "blackPoint": 0.0, "whitePoint": 0.0, "saturation": 0.0,
+                                "temperature": 0.0, "tint": 0.0},
+                "print_w": w, "print_h": h, "print_c": 3, "w": w, "h": h,
+                "output_channels": 3, "bits": 16, "encode_mode": 0,
+            }
+            synth.write_stage_dir(tmp, raw=raw, meta=meta, headroom=True, rcd=False,
+                                  demosaic=demosaic, grade_rgb=grade,
+                                  matrix_rgb=matrix, cam16_rgb=None, pack_mode=0,
+                                  path=path, flags=np.zeros((h, w), dtype=np.uint32),
+                                  packed=packed)
+            summary, _ = metrics.analyze_dir(tmp, run="arms")
+            self.assertTrue(summary["path"]["path_ok"], summary["path"]["path_errors"])
+            self.assertEqual(summary["demosaic"]["kernel"], "malvar")
+            self.assertEqual(summary["path"]["demosaic_arm"], "malvar")
+            self.assertEqual(summary["path"]["output_arm"], "matrix_only")
+            self.assertEqual(summary["pack"]["prepack_stage"], "matrix")
+            self.assertFalse(summary["cam16"]["present"])
+            self.assertEqual(summary["grade"]["adjustments"]["contrast"], 25.0)
+            self.assertEqual(summary["grade"]["input_vs_output"]["changed_pixels"], w * h)
+            metrics.validate_summary(summary)
+
+            cam16 = matrix * 1.02
+            packed_lc = model.pack_codes(cam16, 0, 16)
+            path_lc = dict(path, gamut_applied=True, gamut_algorithm="cam16ucs",
+                           lightness_compression_active=False, output_arm="lc_off",
+                           prepack_stage="cam16")
+            d_lc = tmp / "lc_off"
+            synth.write_stage_dir(d_lc, raw=raw, meta=meta, headroom=True, rcd=False,
+                                  demosaic=demosaic, grade_rgb=grade,
+                                  matrix_rgb=matrix, cam16_rgb=cam16, pack_mode=0,
+                                  path=path_lc, flags=np.zeros((h, w), dtype=np.uint32),
+                                  packed=packed_lc)
+            s_lc, _ = metrics.analyze_dir(d_lc, run="lc_off")
+            self.assertTrue(s_lc["path"]["path_ok"], s_lc["path"]["path_errors"])
+            self.assertEqual(s_lc["pack"]["prepack_stage"], "cam16")
+            self.assertFalse(s_lc["path"]["lightness_compression_active"])
+
+            bad = tmp / "bad"
+            path_bad = dict(path, gamut_applied=True, gamut_algorithm="cam16ucs",
+                            lightness_compression_active=False, output_arm="matrix_only",
+                            prepack_stage="cam16")
+            synth.write_stage_dir(bad, raw=raw, meta=meta, headroom=True, rcd=False,
+                                  demosaic=demosaic, grade_rgb=grade,
+                                  matrix_rgb=matrix, cam16_rgb=cam16, pack_mode=0,
+                                  path=path_bad, flags=np.zeros((h, w), dtype=np.uint32),
+                                  packed=packed_lc)
+            s_bad, _ = metrics.analyze_dir(bad, run="bad")
+            self.assertFalse(s_bad["path"]["path_ok"])
+            self.assertIn("matrix_only_gamut_present", s_bad["path"]["path_errors"])
+            self.assertIn("matrix_only_cam16_present", s_bad["path"]["path_errors"])
 
     def test_comparison_same_coordinate(self):
         with tempfile.TemporaryDirectory(prefix="raw03a-") as tmp:

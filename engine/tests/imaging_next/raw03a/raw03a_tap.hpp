@@ -61,6 +61,23 @@ inline bool write_text(const char* stage, const std::string& text, std::string& 
     return write_bytes(stage, "json", text.data(), text.size(), error);
 }
 
+inline bool append_receipt(const std::string& line, std::string& error) {
+    const char* path = std::getenv("RAW03A_RECEIPT");
+    if (!path || !*path) return true;
+    std::FILE* file = std::fopen(path, "a");
+    if (!file) {
+        error = "raw03a: cannot open receipt log";
+        return false;
+    }
+    const bool wrote = std::fprintf(file, "%s\n", line.c_str()) > 0;
+    const bool closed = std::fclose(file) == 0;
+    if (!wrote || !closed) {
+        error = "raw03a: cannot append receipt log";
+        return false;
+    }
+    return true;
+}
+
 struct RawInfo {
     uint32_t w = 0, h = 0;                 // active crop, sensor order
     uint32_t out_w = 0, out_h = 0;         // oriented output size

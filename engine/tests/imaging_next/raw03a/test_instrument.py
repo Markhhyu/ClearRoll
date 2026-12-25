@@ -40,6 +40,15 @@ class InstrumentTest(unittest.TestCase):
         self.assertIn('raw03a::dump_image(gpu,current,"cam16"', view)
         self.assertIn("raw03a::dump_packed(gpu,packed.get()", view)
         self.assertIn("raw03a::write_text(\"path\"", view)
+        self.assertIn('raw03a::append_receipt(raw03a_path.str(),error)', view)
+        self.assertIn('raw03a_prepack_stage="matrix"', view)
+        self.assertIn('raw03a_prepack_stage="cam16"', view)
+        self.assertIn('RAW03A_DEMOSAIC', view)
+        self.assertIn('RAW03A_OUTPUT', view)
+        self.assertIn('invalid RAW03A_DEMOSAIC arm', engine)
+        self.assertIn('invalid RAW03A_OUTPUT arm', engine)
+        self.assertIn('raw03a_output_override', engine)
+        self.assertIn('RAW03A_DEMOSAIC rcd requires at least 9x9', engine)
         gpu = out["engine/src/gpu/vulkan_gpu.cpp"]
         for line in (
             '{"spk_view_grade", 6, kWorkgroup}',
@@ -52,6 +61,12 @@ class InstrumentTest(unittest.TestCase):
         self.assertIn('{"spk_view_grade_di", 6, kWorkgroup}', gpu)
         self.assertIn('{"spk_view_grade_linear", 5, kWorkgroup}', gpu)
         self.assertIn('{"spk_bayer_chroma_denoise", 3, kWorkgroup}', gpu)
+        self.assertIn("pHeapSizeLimit=limits.data()", gpu)
+        self.assertIn("RAW01D_HEAPS", gpu)
+        self.assertIn("RAW01D_STAGES", engine)
+        self.assertIn("audit_faults", engine)
+        self.assertIn("pending_bytes", engine)
+        self.assertIn("system_peak_", gpu)
         demo = out["engine/src/shaders/vulkan/spk_bayer_demosaic.comp"]
         self.assertIn("binding = 4, std430) buffer Flags", demo)
         self.assertIn("raw03a_flags.v[idx] = r03_f;", demo)
@@ -74,6 +89,21 @@ class InstrumentTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             instrument.apply_to_tree(REPO)
 
+    def test_bounded_only_control(self):
+        key = "engine/src/gpu/vulkan_gpu.cpp"
+        out = instrument.bounded_only_sources({key: SOURCES[key]})
+        self.assertEqual(set(out), {key})
+        self.assertIn("pHeapSizeLimit=limits.data()", out[key])
+        self.assertNotIn("raw03a::", out[key])
+        self.assertNotIn("raw03a_flags", out[key])
+        self.assertNotIn("RAW01D_HEAPS", out[key])
+        self.assertNotIn("RAW01D_STAGES", out[key])
+        self.assertNotIn("audit_faults", out[key])
+        with self.assertRaises(ValueError):
+            instrument.bounded_only_sources({key: out[key]})
+        with self.assertRaises(ValueError):
+            instrument.bounded_only_sources(SOURCES)
+
     def test_apply_to_tree_is_isolated_and_refuses_rerun(self):
         with tempfile.TemporaryDirectory(prefix="raw03a-instrument-") as tmp:
             fresh = Path(tmp) / "fresh"
@@ -93,9 +123,23 @@ class InstrumentTest(unittest.TestCase):
                 self.assertNotIn("raw03a::", (REPO / rel).read_text(encoding="utf-8"))
             with self.assertRaises(ValueError):
                 instrument.apply_to_tree(fresh)
+            control = Path(tmp) / "control"
+            for rel in instrument.SOURCES:
+                dest = control / rel
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(REPO / rel, dest)
+            written_control = instrument.apply_to_tree(control, bounded_only=True)
+            self.assertEqual(written_control, ["engine/src/gpu/vulkan_gpu.cpp"])
+            control_gpu = (control / "engine/src/gpu/vulkan_gpu.cpp").read_text(encoding="utf-8")
+            self.assertIn("pHeapSizeLimit=limits.data()", control_gpu)
+            self.assertNotIn("raw03a::", control_gpu)
+            self.assertNotIn("RAW01D_HEAPS", control_gpu)
+            self.assertFalse((control / "engine/src/io/raw03a_tap.hpp").exists())
+            self.assertFalse((control / "engine/src/pipeline/raw03a_gpu_tap.hpp").exists())
             # No-op when the stage directory is unset: every writer checks it.
             tap = (fresh / "engine/src/io/raw03a_tap.hpp").read_text(encoding="utf-8")
             self.assertIn("if (stage_dir().empty()) return true;", tap)
+            self.assertIn("RAW03A_RECEIPT", tap)
             gpu = (fresh / "engine/src/pipeline/raw03a_gpu_tap.hpp").read_text(encoding="utf-8")
             self.assertIn("if (stage_dir().empty()) return true;", gpu)
 

@@ -308,6 +308,8 @@ def write_stage_dir(directory, *, raw, meta, headroom=False, rcd=False,
         {"stage": "packed", "w": packed.shape[1], "h": packed.shape[0],
          "channels": int(packed.shape[2]), "bits": bits,
          "encode_mode": int(pack_mode), "target": target,
+         "prepack_stage": "cam16" if cam16_rgb is not None else (
+             "matrix" if matrix_rgb is not None else "grade"),
          "bytes": int(packed.size * packed.dtype.itemsize)}, indent=2), encoding="utf-8")
     if path is None:
         path = {
@@ -323,6 +325,16 @@ def write_stage_dir(directory, *, raw, meta, headroom=False, rcd=False,
             "cam16ucs" if cam16_rgb is not None else "off",
             "lightness_compression_active": bool(headroom and cam16_rgb is not None),
             "adjustments_enabled": True, "geometry_steps": 0,
+            "adjustments": {
+                "enabled": True, "exposure": 0.0, "contrast": 0.0,
+                "brightness": 0.0, "highlights": 0.0, "shadows": 0.0,
+                "blackPoint": 0.0, "whitePoint": 0.0, "saturation": 0.0,
+                "temperature": 0.0, "tint": 0.0,
+            },
+            "demosaic_arm": "default", "output_arm": "default",
+            "prepack_stage": "cam16" if cam16_rgb is not None else (
+                "matrix" if matrix_rgb is not None else "grade"),
+            "local_layers": 0, "look_lut": False,
             "print_w": raw.shape[1], "print_h": raw.shape[0], "print_c": 3,
             "w": raw.shape[1], "h": raw.shape[0], "output_channels": 3,
             "bits": bits, "encode_mode": int(pack_mode),

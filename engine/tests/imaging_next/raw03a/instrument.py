@@ -16,6 +16,7 @@ operation before any file is written.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -153,7 +154,25 @@ RCD_LOOP_END_AFTER = """        if (!gpu->flush(error)) return false;
 DEMOSAIC_USE_RCD_BEFORE = """    const bool use_rcd = process_version >= view::ProcessVersion::Linear &&
                          !bayer.half_size && bayer.src_w >= 9 && bayer.src_h >= 9;
 """
-DEMOSAIC_USE_RCD_AFTER = DEMOSAIC_USE_RCD_BEFORE + """    auto raw03a_flags = gpu->alloc(size_t(bayer.out_w) * bayer.out_h * 4, error);
+DEMOSAIC_USE_RCD_AFTER = """    bool use_rcd = process_version >= view::ProcessVersion::Linear &&
+                   !bayer.half_size && bayer.src_w >= 9 && bayer.src_h >= 9;
+    const char* raw03a_demosaic_arm = std::getenv("RAW03A_DEMOSAIC");
+    if (raw03a_demosaic_arm && *raw03a_demosaic_arm &&
+        std::strcmp(raw03a_demosaic_arm, "default") != 0) {
+        if (bayer.half_size) { error = "RAW03A_DEMOSAIC requires full size"; return false; }
+        if (std::strcmp(raw03a_demosaic_arm, "rcd") == 0) {
+            if (bayer.src_w < 9 || bayer.src_h < 9) {
+                error = "RAW03A_DEMOSAIC rcd requires at least 9x9"; return false;
+            }
+            use_rcd = true;
+        } else if (std::strcmp(raw03a_demosaic_arm, "malvar") == 0) {
+            use_rcd = false;
+        } else {
+            error = "invalid RAW03A_DEMOSAIC arm";
+            return false;
+        }
+    }
+    auto raw03a_flags = gpu->alloc(size_t(bayer.out_w) * bayer.out_h * 4, error);
     if (!raw03a_flags) return false;
 """
 
@@ -193,6 +212,54 @@ PRINT_BEFORE = """        if (!gpu->dispatch("spk_cctf_encode_matrix", {gpu::Arg
 PRINT_AFTER = PRINT_BEFORE + """        if (!raw03a::dump_image(gpu, print, "print", "\\"kind\\":\\"pv1_prophoto_oetf\\"", error)) return false;
 """
 
+OUTPUT_ARM_BEFORE = """    if (request.export_intent || working_linear) {
+        char* text = nullptr;
+        // PV1 applied the lightness shoulder during printing. PV2 uses the
+        // full delivery transform on the graded print for view and export.
+        const char* options = working_linear ? nullptr : "{\\"lightness_compression_active\\":false}";
+        if (spk_output_transform(session->engine, "ProPhoto RGB", request.target_space.c_str(), options,
+                                 &text, &cmax, &count) != SPK_OK) {
+            error = spk_last_error(session->engine); return false;
+        }
+        bool parsed = Json::parse(text, transform, error); spk_string_free(text);
+        if (!parsed) return false;
+    } else if (!display_transform("ProPhoto RGB", request.target_space, transform)) return false;
+"""
+OUTPUT_ARM_AFTER = """    const char* raw03a_output_arm = std::getenv("RAW03A_OUTPUT");
+    const bool raw03a_output_override = raw03a_output_arm && *raw03a_output_arm &&
+        std::strcmp(raw03a_output_arm, "default") != 0;
+    if (raw03a_output_override) {
+        if (!no_film || request.proof_long_edge || request.target_space != "sRGB" ||
+            request.linear_output || request.cineon ||
+            (std::strcmp(raw03a_output_arm, "lc_off") != 0 &&
+             std::strcmp(raw03a_output_arm, "lc_on") != 0 &&
+             std::strcmp(raw03a_output_arm, "matrix_only") != 0)) {
+            error = "invalid RAW03A_OUTPUT arm";
+            return false;
+        }
+    }
+    if (request.export_intent || working_linear || raw03a_output_override) {
+        char* text = nullptr;
+        // PV1 applied the lightness shoulder during printing. PV2 uses the
+        // full delivery transform on the graded print for view and export.
+        const char* options = working_linear ? nullptr : "{\\"lightness_compression_active\\":false}";
+        if (raw03a_output_override) {
+            if (std::strcmp(raw03a_output_arm, "lc_off") == 0)
+                options = "{\\"lightness_compression_active\\":false}";
+            else if (std::strcmp(raw03a_output_arm, "lc_on") == 0)
+                options = "{\\"lightness_compression_active\\":true}";
+            else
+                options = "{\\"algorithm\\":\\"off\\"}";
+        }
+        if (spk_output_transform(session->engine, "ProPhoto RGB", request.target_space.c_str(), options,
+                                 &text, &cmax, &count) != SPK_OK) {
+            error = spk_last_error(session->engine); return false;
+        }
+        bool parsed = Json::parse(text, transform, error); spk_string_free(text);
+        if (!parsed) return false;
+    } else if (!display_transform("ProPhoto RGB", request.target_space, transform)) return false;
+"""
+
 
 def instrument_engine(text: str) -> str:
     text = once(text, ENGINE_INCLUDE_BEFORE, ENGINE_INCLUDE_AFTER)
@@ -204,7 +271,8 @@ def instrument_engine(text: str) -> str:
     text = once(text, DEMOSAIC_USE_RCD_BEFORE, DEMOSAIC_USE_RCD_AFTER)
     text = once(text, DEMOSAIC_RCD_BEFORE, DEMOSAIC_RCD_AFTER)
     text = once(text, DEMOSAIC_MALVAR_BEFORE, DEMOSAIC_MALVAR_AFTER)
-    return once(text, PRINT_BEFORE, PRINT_AFTER)
+    text = once(text, PRINT_BEFORE, PRINT_AFTER)
+    return once(text, OUTPUT_ARM_BEFORE, OUTPUT_ARM_AFTER)
 
 
 # --------------------------------------------------------------------------
@@ -268,6 +336,7 @@ VIEW_CONVERT_HEAD_BEFORE = """        auto stats=gpu->alloc_zeroed(12,error);if(
 VIEW_CONVERT_HEAD_AFTER = """        auto stats=gpu->alloc_zeroed(12,error);if(!stats)return false;
         uint32_t encode_mode=4;
         bool raw03a_identity=false, raw03a_apply_gamut=false, raw03a_source_linear=false;
+        std::string raw03a_prepack_stage="grade";
         auto convert=[&](const Json& transform,bool compress,bool source_linear = false)->bool {
         const bool identity=transform.at("source_color_space").as_string()==transform.at("target_color_space").as_string();
         const bool apply_gamut=compress&&transform.at("gamut_compress").at("algorithm").as_string()=="cam16ucs";
@@ -277,7 +346,7 @@ VIEW_CONVERT_HEAD_AFTER = """        auto stats=gpu->alloc_zeroed(12,error);if(!
 
 VIEW_MATRIX_BEFORE = """            const Json& gc=transform.at("gamut_compress");
 """
-VIEW_MATRIX_AFTER = """            if(!identity){if(!raw03a::dump_image(gpu,current,"matrix","",error))return false;}
+VIEW_MATRIX_AFTER = """            if(!identity){if(!raw03a::dump_image(gpu,current,"matrix","",error))return false;raw03a_prepack_stage="matrix";}
             const Json& gc=transform.at("gamut_compress");
 """
 
@@ -285,6 +354,7 @@ VIEW_CAM16_BEFORE = """                if(!gpu->dispatch(req.proof_long_edge?"sp
                 current=std::move(next);
 """
 VIEW_CAM16_AFTER = VIEW_CAM16_BEFORE + """                if(!raw03a::dump_image(gpu,current,"cam16","",error))return false;
+                raw03a_prepack_stage="cam16";
 """
 
 VIEW_PACK_META_BEFORE = """        const auto pack_started = Clock::now();
@@ -292,7 +362,13 @@ VIEW_PACK_META_BEFORE = """        const auto pack_started = Clock::now();
 VIEW_PACK_META_AFTER = """        {
             static std::atomic<unsigned> raw03a_calls{0};
             const unsigned raw03a_call=++raw03a_calls;
+            const char* raw03a_demosaic_env=std::getenv("RAW03A_DEMOSAIC");
+            const char* raw03a_output_env=std::getenv("RAW03A_OUTPUT");
+            const std::string raw03a_demosaic_arm=(raw03a_demosaic_env&&*raw03a_demosaic_env)?raw03a_demosaic_env:"default";
+            const std::string raw03a_output_arm=(raw03a_output_env&&*raw03a_output_env)?raw03a_output_env:"default";
+            auto raw03a_adj=[&](const char* key,double fallback){const Json& v=req.adjustments.at(key);return v.is_number()?v.as_double():fallback;};
             std::ostringstream raw03a_path;
+            raw03a_path << std::setprecision(9);
             raw03a_path << "{\\"stage\\":\\"path\\",\\"call\\":" << raw03a_call
                 << ",\\"process_version\\":" << static_cast<int>(req.process_version)
                 << ",\\"working_linear\\":" << (working_linear?"true":"false")
@@ -311,6 +387,20 @@ VIEW_PACK_META_AFTER = """        {
                 << ",\\"gamut_algorithm\\":\\"" << transform.at("gamut_compress").at("algorithm").as_string() << "\\""
                 << ",\\"lightness_compression_active\\":" << (transform.at("gamut_compress").at("lightness_compression_active").as_bool(false)?"true":"false")
                 << ",\\"adjustments_enabled\\":" << (req.adjustments.at("enabled").as_bool(false)?"true":"false")
+                << ",\\"adjustments\\":{\\"enabled\\":" << (req.adjustments.at("enabled").as_bool(false)?"true":"false")
+                << ",\\"exposure\\":" << raw03a_adj("exposure",0.0)
+                << ",\\"contrast\\":" << raw03a_adj("contrast",0.0)
+                << ",\\"brightness\\":" << raw03a_adj("brightness",0.0)
+                << ",\\"highlights\\":" << raw03a_adj("highlights",0.0)
+                << ",\\"shadows\\":" << raw03a_adj("shadows",0.0)
+                << ",\\"blackPoint\\":" << raw03a_adj("blackPoint",0.0)
+                << ",\\"whitePoint\\":" << raw03a_adj("whitePoint",0.0)
+                << ",\\"saturation\\":" << raw03a_adj("saturation",0.0)
+                << ",\\"temperature\\":" << raw03a_adj("temperature",0.0)
+                << ",\\"tint\\":" << raw03a_adj("tint",0.0) << "}"
+                << ",\\"demosaic_arm\\":\\"" << raw03a_demosaic_arm << "\\""
+                << ",\\"output_arm\\":\\"" << raw03a_output_arm << "\\""
+                << ",\\"prepack_stage\\":\\"" << raw03a_prepack_stage << "\\""
                 << ",\\"local_layers\\":" << req.local_layers.size()
                 << ",\\"look_lut\\":" << (req.look ? "true" : "false")
                 << ",\\"geometry_steps\\":" << geometry.steps.size()
@@ -319,6 +409,7 @@ VIEW_PACK_META_AFTER = """        {
                 << ",\\"output_channels\\":" << output_channels << ",\\"bits\\":" << bits
                 << ",\\"encode_mode\\":" << encode_mode << "}";
             if(!raw03a::write_text("path",raw03a_path.str(),error))return false;
+            if(!raw03a::append_receipt(raw03a_path.str(),error))return false;
         }
         const auto pack_started = Clock::now();
 """
@@ -327,7 +418,7 @@ VIEW_PACK_BEFORE = """        if(!gpu->flush(error))return false;
         // Only the packed result is needed from here. Drop the final float
 """
 VIEW_PACK_AFTER = """        if(!gpu->flush(error))return false;
-        if(!raw03a::dump_packed(gpu,packed.get(),bytes,w,h,output_channels,bits,encode_mode,req.target_space,error))return false;
+        if(!raw03a::dump_packed(gpu,packed.get(),bytes,w,h,output_channels,bits,encode_mode,req.target_space,raw03a_prepack_stage,error))return false;
         // Only the packed result is needed from here. Drop the final float
 """
 
@@ -535,22 +626,54 @@ INSTRUMENTERS = {
 }
 
 
-def instrument_sources(sources: dict[str, str]) -> dict[str, str]:
+def _heap_probe():
+    path = HERE.parent / "raw01d_probe" / "heap_probe.py"
+    spec = importlib.util.spec_from_file_location("raw03a_heap_probe", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def instrument_sources(sources: dict[str, str], *, rheap: bool = True) -> dict[str, str]:
     """Pure in-memory transform used by tests and by the tree writer."""
     if set(sources) != set(INSTRUMENTERS):
         raise ValueError("unexpected research source set")
     out = {}
     for name, transform in INSTRUMENTERS.items():
         out[name] = transform(sources[name])
+    if rheap:
+        heap = _heap_probe()
+        gpu = heap.bounded(out["engine/src/gpu/vulkan_gpu.cpp"])
+        gpu, engine = heap.ledger(gpu, out["engine/src/pipeline/engine.cpp"])
+        out["engine/src/gpu/vulkan_gpu.cpp"] = gpu
+        out["engine/src/pipeline/engine.cpp"] = engine
     return out
 
 
-def apply_to_tree(fresh: Path) -> list[str]:
+def bounded_only_sources(sources: dict[str, str]) -> dict[str, str]:
+    """Same baseline with only RAW01D R-HEAP bounded; no probe and no ledger."""
+    key = "engine/src/gpu/vulkan_gpu.cpp"
+    if set(sources) != {key}:
+        raise ValueError("unexpected bounded-only source set")
+    if "pHeapSizeLimit" in sources[key]:
+        raise ValueError("target is already bounded")
+    return {key: _heap_probe().bounded(sources[key])}
+
+
+def apply_to_tree(fresh: Path, *, bounded_only: bool = False) -> list[str]:
     fresh = fresh.resolve()
     if fresh == REPO_ROOT.resolve():
         raise ValueError("refusing to instrument the repository worktree itself")
     if not (fresh / "engine/src").is_dir():
         raise ValueError("target is not a ClearRoll source tree")
+    if bounded_only:
+        key = "engine/src/gpu/vulkan_gpu.cpp"
+        if not (fresh / key).is_file():
+            raise ValueError(f"target is missing {key}")
+        text = (fresh / key).read_text(encoding="utf-8")
+        modified = bounded_only_sources({key: text})[key]
+        (fresh / key).write_text(modified, encoding="utf-8", newline="\n")
+        return [key]
     for rel in SOURCES:
         if not (fresh / rel).is_file():
             raise ValueError(f"target is missing {rel}")
@@ -574,8 +697,10 @@ def apply_to_tree(fresh: Path) -> list[str]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("fresh_tree", type=Path)
+    parser.add_argument("--bounded-only", action="store_true",
+                        help="apply only RAW01D R-HEAP bounded for the no-probe control")
     args = parser.parse_args()
-    written = apply_to_tree(args.fresh_tree)
+    written = apply_to_tree(args.fresh_tree, bounded_only=args.bounded_only)
     for rel in written:
         print(f"instrumented {rel}")
 

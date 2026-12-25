@@ -50,6 +50,7 @@ inline bool dump_image(spk::gpu::Gpu* gpu, const spk::Image& image, const char* 
 inline bool dump_packed(spk::gpu::Gpu* gpu, spk::gpu::Buffer* packed, std::size_t bytes,
                         uint32_t w, uint32_t h, uint32_t channels, uint32_t bits,
                         uint32_t encode_mode, const std::string& target,
+                        const std::string& prepack_stage,
                         std::string& error) {
     if (stage_dir().empty()) return true;
     if (!gpu || !packed) {
@@ -64,6 +65,7 @@ inline bool dump_packed(spk::gpu::Gpu* gpu, spk::gpu::Buffer* packed, std::size_
     meta << "{\"stage\":\"packed\",\"w\":" << w << ",\"h\":" << h
          << ",\"channels\":" << channels << ",\"bits\":" << bits
          << ",\"encode_mode\":" << encode_mode << ",\"target\":\"" << target
+         << "\",\"prepack_stage\":\"" << prepack_stage
          << "\",\"bytes\":" << bytes << "}";
     return write_text("pack", meta.str(), error);
 }

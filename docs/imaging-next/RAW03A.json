@@ -77,7 +77,12 @@
     ],
     "environment": {
       "RAW03A_STAGE_DIR": "required private local empty directory per host process; unset makes every tap a no-op",
-      "RAW03A_RUN": "optional filename prefix; current analyzer expects unset"
+      "RAW03A_RUN": "optional filename prefix; current analyzer expects unset",
+      "RAW03A_RECEIPT": "optional append-only private receipt log path; each request appends its path JSON line",
+      "RAW03A_DEMOSAIC": "malvar|rcd|default controlled demosaic arm; default leaves native path unchanged",
+      "RAW03A_OUTPUT": "lc_off|lc_on|matrix_only|default controlled output transform arm; default leaves native path unchanged",
+      "RAW01D_HEAPS": "RAW01D R-HEAP heap high-water and non-local allocation log",
+      "RAW01D_STAGES": "RAW01D R-HEAP stage pool and audit log"
     },
     "request_constraints": [
       "one open plus one render_view or export_frame per process",
@@ -89,6 +94,28 @@
       "no 3D LUT",
       "proof_long_edge zero"
     ],
+    "controlled_arms": {
+      "RAW03A_DEMOSAIC": {
+        "values": ["malvar", "rcd", "default"],
+        "scope": "full-size Bayer only; rcd requires at least 9x9; invalid value fails",
+        "default": "native PV1 Malvar and PV2 RCD"
+      },
+      "RAW03A_OUTPUT": {
+        "values": ["lc_off", "lc_on", "matrix_only", "default"],
+        "scope": "no_film, sRGB, proof_long_edge zero, non-linear output, non-Cineon; invalid value fails",
+        "default": "native PV1 preview display transform, PV1 export cam16 with lightness compression off, PV2 cam16 with lightness compression on"
+      },
+      "headroom": {
+        "wire": "decode.raw_mode compatible16|headroom",
+        "default": "compatible16"
+      }
+    },
+    "receipts": {
+      "path_json": "written per request with arms, actual kernels, transform flags, prepack_stage and full adjustments",
+      "RAW03A_RECEIPT": "optional append-only copy of each path JSON line",
+      "pack_json": "records prepack_stage and is checked against the last dumped float stage",
+      "rheap_logs": ["RAW01D_HEAPS", "RAW01D_STAGES", "memory_report audit_faults and pending_bytes"]
+    },
     "analyzer_command": "python -B engine/tests/imaging_next/raw03a/analyze.py --manifest <private/manifest.json> --out <private/summary.json>",
     "manifest_schema": {
       "runs": "label -> private stage directory",
@@ -182,12 +209,13 @@
   },
   "synthetic_self_test": {
     "command": "python -B -m unittest discover -s engine/tests/imaging_next/raw03a",
-    "tests": 31,
+    "tests": 33,
     "failures": 0,
     "errors": 0,
     "skipped": 0,
     "result": "pass",
     "header_syntax_check": "g++ -std=c++20 -fsyntax-only on both tap headers: pass",
+    "raw01d_probe_regression": "python -B -m unittest discover -s engine/tests/imaging_next/raw01d_probe: 6 tests pass",
     "cases": {
       "highlight_gradient": {
         "size": [64, 32],
@@ -286,6 +314,12 @@
       "rejects_ratio_mismatch": true,
       "rejects_long_list": true,
       "rejects_oversized_summary": true
+    },
+    "controlled_arm_checks": {
+      "malvar_plus_matrix_only_pv2": "path_ok true; prepack_stage matrix; cam16 absent",
+      "pv2_lc_off": "path_ok true; cam16 present; lightness_compression_active false",
+      "matrix_only_with_cam16": "path errors matrix_only_gamut_present and matrix_only_cam16_present",
+      "bounded_only_control": "only vulkan_gpu.cpp modified; pHeapSizeLimit present; no raw03a or RAW01D_HEAPS/STAGES markers"
     }
   },
   "real_run": {
@@ -301,7 +335,8 @@
       "ar01_pv2_preview",
       "at01_pv1_export",
       "at01_pv2_export",
-      "at01_pv2_headroom_export"
+      "at01_pv2_headroom_export",
+      "controlled mapping matrix: malvar/rcd x lc_off/lc_on/matrix_only x compatible16/headroom"
     ],
     "required_controls": [
       "unmodified build versus probe build output byte equality",

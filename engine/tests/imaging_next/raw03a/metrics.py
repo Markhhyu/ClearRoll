@@ -104,6 +104,40 @@ def _ring_stats(mask: np.ndarray):
     return out
 
 
+def _buffer_compare(left: np.ndarray, right: np.ndarray, chunk_rows: int = 256):
+    """Chunked before/after comparison for grade input versus output."""
+    h, w = left.shape[:2]
+    changed = 0
+    max_abs = 0.0
+    in_neg = out_neg = in_gt = out_gt = in_all_zero = out_all_zero = 0
+    for y0 in range(0, h, chunk_rows):
+        a = left[y0:y0 + chunk_rows].astype(np.float64, copy=False)
+        b = right[y0:y0 + chunk_rows].astype(np.float64, copy=False)
+        diff = np.abs(a - b)
+        changed += int((diff > 0).any(axis=2).sum())
+        if diff.size:
+            max_abs = max(max_abs, float(diff.max()))
+        in_neg += int((a < 0).any(axis=2).sum())
+        out_neg += int((b < 0).any(axis=2).sum())
+        in_gt += int((a > 1).any(axis=2).sum())
+        out_gt += int((b > 1).any(axis=2).sum())
+        in_all_zero += int(((a == 0).all(axis=2)).sum())
+        out_all_zero += int(((b == 0).all(axis=2)).sum())
+        del a, b, diff
+    total = h * w
+    return {
+        "changed_pixels": changed,
+        "changed_ratio": _ratio(changed, total),
+        "max_abs_diff": max_abs,
+        "input_negative_pixels": in_neg,
+        "output_negative_pixels": out_neg,
+        "input_above_one_pixels": in_gt,
+        "output_above_one_pixels": out_gt,
+        "input_all_zero_pixels": in_all_zero,
+        "output_all_zero_pixels": out_all_zero,
+    }
+
+
 def _scale_from_meta(meta: dict) -> list[float]:
     cfa = [int(v) for v in meta["cfa"]]
     wb_norm = [float(v) for v in meta["wb_norm"]]
@@ -322,6 +356,7 @@ def analyze_dir(directory, *, run="run", verify_model=True, actual_sha256=None,
     grade_block["input_stage"] = "print" if print_rgb is not None else "demosaic"
     grade_input = print_rgb if print_rgb is not None else demosaic_rgb
     grade_block["input_vs_output_max_abs_diff"] = float(np.abs(grade_input - grade_rgb).max()) if grade_rgb.size else 0.0
+    grade_block["input_vs_output"] = _buffer_compare(grade_input, grade_rgb)
 
     # ---- output matrix / gamut mapping -----------------------------------
     matrix_rgb = None
@@ -368,6 +403,13 @@ def analyze_dir(directory, *, run="run", verify_model=True, actual_sha256=None,
     pack_block = {"bits": bits, "channels": channels,
                   "encode_mode": int(pack_meta.get("encode_mode", 4)),
                   "target": pack_meta.get("target", "")}
+    prepack_expected = "cam16" if cam16_rgb is not None else (
+        "matrix" if matrix_rgb is not None else "grade")
+    pack_block["prepack_stage"] = pack_meta.get("prepack_stage")
+    if pack_block["prepack_stage"] is None:
+        warnings.append("prepack_stage_missing")
+    elif pack_block["prepack_stage"] != prepack_expected:
+        errors.append("prepack_stage_mismatch")
     model_ok = None
     if bits in (8, 16):
         predicted = model.pack_codes(prepack, int(pack_meta.get("encode_mode", 4)), bits)
@@ -565,6 +607,17 @@ def analyze_dir(directory, *, run="run", verify_model=True, actual_sha256=None,
     else:
         pv = int(path_meta.get("process_version", 0))
         wl = bool(path_meta.get("working_linear", False))
+        demosaic_arm = str(path_meta.get("demosaic_arm", "default") or "default")
+        output_arm = str(path_meta.get("output_arm", "default") or "default")
+        expected_kernel = ("malvar" if demosaic_arm == "malvar" else
+                           "rcd" if demosaic_arm == "rcd" else
+                           ("rcd" if wl else "malvar"))
+        if demosaic_arm not in ("default", "malvar", "rcd"):
+            path_errors.append("invalid_demosaic_arm")
+        if output_arm not in ("default", "lc_off", "lc_on", "matrix_only"):
+            path_errors.append("invalid_output_arm")
+        if demosaic_meta.get("kernel") != expected_kernel:
+            path_errors.append("demosaic_kernel_arm_mismatch")
         if (pv == 2) != wl:
             path_errors.append("process_version_working_linear_mismatch")
         if int(path_meta.get("call", 1)) != 1:
@@ -582,17 +635,9 @@ def analyze_dir(directory, *, run="run", verify_model=True, actual_sha256=None,
                 path_errors.append("pv2_grade_kernel_mismatch")
             if not path_meta.get("source_linear", False):
                 path_errors.append("pv2_source_linear_mismatch")
-            if demosaic_meta.get("kernel") != "rcd":
-                path_errors.append("pv2_demosaic_kernel_mismatch")
-            if not path_meta.get("gamut_applied", False):
-                path_errors.append("pv2_gamut_missing")
-            if not path_meta.get("lightness_compression_active", False):
-                path_errors.append("pv2_lightness_compression_missing")
         else:
             if path_meta.get("grade_kernel") not in ("spk_view_grade", "spk_view_grade_float"):
                 path_errors.append("pv1_grade_kernel_mismatch")
-            if demosaic_meta.get("kernel") != "malvar":
-                path_errors.append("pv1_demosaic_kernel_mismatch")
             if path_meta.get("source_linear", False):
                 path_errors.append("pv1_source_linear_mismatch")
             if path_meta.get("no_film") and int(path_meta.get("print_c", 0)) == 3:
@@ -600,7 +645,28 @@ def analyze_dir(directory, *, run="run", verify_model=True, actual_sha256=None,
                     path_errors.append("pv1_no_film_grade_kernel_mismatch")
                 if not print_block.get("present", False):
                     path_errors.append("pv1_no_film_print_stage_missing")
+        if output_arm == "matrix_only":
             if path_meta.get("gamut_applied", False):
+                path_errors.append("matrix_only_gamut_present")
+            if not path_meta.get("matrix_applied", False):
+                path_errors.append("matrix_only_matrix_missing")
+            if cam16_block["present"]:
+                path_errors.append("matrix_only_cam16_present")
+        elif output_arm in ("lc_off", "lc_on"):
+            if not path_meta.get("gamut_applied", False):
+                path_errors.append("output_arm_gamut_missing")
+            if not cam16_block["present"]:
+                path_errors.append("output_arm_cam16_missing")
+            want_lc = output_arm == "lc_on"
+            if bool(path_meta.get("lightness_compression_active", False)) != want_lc:
+                path_errors.append("output_arm_lightness_mismatch")
+        else:
+            if wl:
+                if not path_meta.get("gamut_applied", False):
+                    path_errors.append("pv2_gamut_missing")
+                if not path_meta.get("lightness_compression_active", False):
+                    path_errors.append("pv2_lightness_compression_missing")
+            elif path_meta.get("gamut_applied", False):
                 if path_meta.get("lightness_compression_active", False):
                     path_errors.append("pv1_gamut_lightness_should_be_off")
                 if not cam16_block["present"]:
@@ -617,6 +683,7 @@ def analyze_dir(directory, *, run="run", verify_model=True, actual_sha256=None,
     path_block = dict(path_meta)
     path_block["path_errors"] = path_errors
     path_block["path_ok"] = len(path_errors) == 0
+    grade_block["adjustments"] = path_meta.get("adjustments")
 
     # ---- equivalence -----------------------------------------------------
     equivalence = {
