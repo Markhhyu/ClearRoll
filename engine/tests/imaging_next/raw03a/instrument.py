@@ -476,8 +476,8 @@ DEMOSAIC_CAMERA_AFTER = """    uint r03_f = 0u;
     if (R > 1.0) r03_f |= 8u;
     if (G > 1.0) r03_f |= 16u;
     if (B > 1.0) r03_f |= 32u;
-    if (r03_f & 7u) r03_f |= 64u;
-    if (!headroom && (r03_f & 56u)) r03_f |= 128u;
+    if ((r03_f & 7u) != 0u) r03_f |= 64u;
+    if (!headroom && (r03_f & 56u) != 0u) r03_f |= 128u;
 """ + DEMOSAIC_CAMERA_BEFORE
 
 DEMOSAIC_MATRIX_BEFORE = """    if (!headroom) {
@@ -495,8 +495,8 @@ DEMOSAIC_MATRIX_AFTER = """    if (isnan(o0) || isnan(o1) || isnan(o2)) r03_f |=
     if (o0 > 1.0) r03_f |= 1u << 11;
     if (o1 > 1.0) r03_f |= 1u << 12;
     if (o2 > 1.0) r03_f |= 1u << 13;
-    if (r03_f & (7u << 8)) r03_f |= 1u << 14;
-    if (!headroom && (r03_f & (7u << 11))) r03_f |= 1u << 15;
+    if ((r03_f & (7u << 8)) != 0u) r03_f |= 1u << 14;
+    if (!headroom && (r03_f & (7u << 11)) != 0u) r03_f |= 1u << 15;
     raw03a_flags.v[idx] = r03_f;
 
     if (!headroom) {
@@ -535,8 +535,8 @@ RCD_CLAMP_AFTER = """    uint r03_f = 0u;
     if (rgb.r > 1.0) r03_f |= 8u;
     if (rgb.g > 1.0) r03_f |= 16u;
     if (rgb.b > 1.0) r03_f |= 32u;
-    if (r03_f & 7u) r03_f |= 64u;
-    if (meta.headroom == 0u && (r03_f & 56u)) r03_f |= 128u;
+    if ((r03_f & 7u) != 0u) r03_f |= 64u;
+    if (meta.headroom == 0u && (r03_f & 56u) != 0u) r03_f |= 128u;
     rgb = max(rgb, vec3(0.0));
     if (meta.headroom == 0u) rgb = min(rgb, vec3(1.0));
     vec3 output_rgb = vec3(output_primary(rgb, 0u), output_primary(rgb, 1u), output_primary(rgb, 2u));
@@ -547,8 +547,8 @@ RCD_CLAMP_AFTER = """    uint r03_f = 0u;
     if (output_rgb.r > 1.0) r03_f |= 1u << 11;
     if (output_rgb.g > 1.0) r03_f |= 1u << 12;
     if (output_rgb.b > 1.0) r03_f |= 1u << 13;
-    if (r03_f & (7u << 8)) r03_f |= 1u << 14;
-    if (meta.headroom == 0u && (r03_f & (7u << 11))) r03_f |= 1u << 15;
+    if ((r03_f & (7u << 8)) != 0u) r03_f |= 1u << 14;
+    if (meta.headroom == 0u && (r03_f & (7u << 11)) != 0u) r03_f |= 1u << 15;
     {
         uint r03_slot = channel(p);
         float r03_white = params.values[18u + r03_slot];
@@ -596,8 +596,8 @@ GRADE_CLAMP_AFTER = """#ifndef SPK_DI_VIEW
     if(c.r>1.0) r03_f|=1u<<3;
     if(c.g>1.0) r03_f|=1u<<4;
     if(c.b>1.0) r03_f|=1u<<5;
-    if(r03_f&7u) r03_f|=1u<<6;
-    if(r03_f&(7u<<3)) r03_f|=1u<<7;
+    if((r03_f&7u)!=0u) r03_f|=1u<<6;
+    if((r03_f&(7u<<3))!=0u) r03_f|=1u<<7;
     r03_f|=1u<<8;
 #endif
     c=floor(clamp(c,0.0,1.0)*65535.0+0.5)/65535.0;
