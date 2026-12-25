@@ -1,0 +1,338 @@
+{
+  "task": "RAW-03A",
+  "campaign_kind": "research_tooling",
+  "baseline": "71e3088",
+  "product_eligible": false,
+  "no_ground_truth": true,
+  "ranking_allowed": false,
+  "real_data_read": false,
+  "prohibited_claims": [
+    "quality_superiority",
+    "external_ranking",
+    "real_detail_recovery_without_bracketed_reference",
+    "full_replacement",
+    "B5_signoff",
+    "product_default_change",
+    "performance_claim"
+  ],
+  "phase": "first_phase_tooling_and_synthetic_self_test",
+  "deliverables": {
+    "subtree": "engine/tests/imaging_next/raw03a/",
+    "doc": "docs/imaging-next/RAW03A.md",
+    "json": "docs/imaging-next/RAW03A.json"
+  },
+  "raw02b_targets": {
+    "source": "docs/imaging-next/RAW02B.md and RAW02B.json ar01/at01",
+    "total_pixels": 32947264,
+    "no_film_same_parameters": {
+      "batch": "ar01",
+      "pv1_pixels_any_channel_at_65535": 1368181,
+      "pv1_ratio": 0.04152639199418805,
+      "pv2_pixels_any_channel_at_65535": 0,
+      "to_attribute": [
+        "same_parameter_versus_version_matched",
+        "active_area_versus_legal_black_border",
+        "per_stage_first_loss",
+        "reversible_single_variable_switch"
+      ]
+    },
+    "version_matched": {
+      "batch": "at01",
+      "pv2_pixels_all_channels_zero": 213655,
+      "pv2_ratio": 0.006484756974054052,
+      "pv1_pixels_all_channels_zero": 0,
+      "recipes": {
+        "pv1": {
+          "exposure": 0.17,
+          "contrast": 10,
+          "brightness": 11,
+          "highlights": -56,
+          "shadows": 1
+        },
+        "pv2": {
+          "exposure": 0.18,
+          "contrast": 4,
+          "brightness": 13,
+          "highlights": -45,
+          "shadows": 1
+        }
+      },
+      "note": "descriptive fit for S01 only; not a general recipe"
+    }
+  },
+  "probe_interface": {
+    "instrument_command": "python -B engine/tests/imaging_next/raw03a/instrument.py <fresh_tree>",
+    "modified_sources": [
+      "engine/src/io/raw_decoder.cpp",
+      "engine/src/pipeline/engine.cpp",
+      "engine/src/pipeline/view_process.cpp",
+      "engine/src/gpu/vulkan_gpu.cpp",
+      "engine/src/shaders/vulkan/spk_bayer_demosaic.comp",
+      "engine/src/shaders/vulkan/spk_bayer_rcd.comp",
+      "engine/src/shaders/vulkan/spk_view_grade_body.glsl"
+    ],
+    "copied_headers": [
+      "engine/src/io/raw03a_tap.hpp",
+      "engine/src/pipeline/raw03a_gpu_tap.hpp"
+    ],
+    "environment": {
+      "RAW03A_STAGE_DIR": "required private local empty directory per host process; unset makes every tap a no-op",
+      "RAW03A_RUN": "optional filename prefix; current analyzer expects unset"
+    },
+    "request_constraints": [
+      "one open plus one render_view or export_frame per process",
+      "full-resolution Bayer",
+      "no_film true",
+      "sRGB output",
+      "empty geometry",
+      "no local layers",
+      "no 3D LUT",
+      "proof_long_edge zero"
+    ],
+    "analyzer_command": "python -B engine/tests/imaging_next/raw03a/analyze.py --manifest <private/manifest.json> --out <private/summary.json>",
+    "manifest_schema": {
+      "runs": "label -> private stage directory",
+      "pairs": "list of [left_label, right_label, variable]",
+      "actual_sha256": "optional label -> SHA-256 of unmodified host output pixel bytes",
+      "actual_bytes": "optional label -> path to unmodified host output pixel bytes"
+    },
+    "pair_variables": ["process_version", "raw_mode", "output_mapping"],
+    "stage_files": [
+      "raw.json",
+      "raw_bayer.u16",
+      "highlight.json",
+      "highlight_cfa.f32",
+      "demosaic.json",
+      "demosaic_rgb.f32",
+      "demosaic_flags.u32",
+      "print.json",
+      "print_rgb.f32",
+      "grade.json",
+      "grade_rgb.f32",
+      "grade_flags.json",
+      "grade_flags.u32",
+      "matrix.json",
+      "matrix_rgb.f32",
+      "cam16.json",
+      "cam16_rgb.f32",
+      "pack.json",
+      "packed.u16",
+      "path.json"
+    ],
+    "resource_note": {
+      "stage_disk_per_case_gib": 2.8,
+      "gpu_flag_buffer_mib": 132,
+      "host_readback_transient_mib": 400,
+      "admission": "experiment_gate.py measure plus project locks plus RAW02B quality admission; serial; safety lines unchanged"
+    }
+  },
+  "stage_model": {
+    "order": [
+      "raw_normalize",
+      "highlight_reconstruction_rcd_only",
+      "white_balance_demosaic",
+      "matrix_and_exposure_restore",
+      "print_oetf_pv1_no_film_only",
+      "layer2_grade",
+      "output_matrix_and_gamut_map",
+      "output_clamp_and_quantize"
+    ],
+    "metrics": [
+      "active area versus legal black border",
+      "negative and above-one channels before and after each clamp",
+      "clipping ratio and all-zero ratio",
+      "same-coordinate transitions between stages and final output",
+      "first clamp stage and first stage reaching final clip or all-zero",
+      "single-variable comparison overlap and reversible candidate counts",
+      "pack model recomputation versus actual packed bytes",
+      "packed digest or bytes versus unmodified host output"
+    ],
+    "clamp_candidates_at_baseline": [
+      {
+        "stage": "raw_normalize",
+        "location": "engine/src/io/raw_decoder.cpp norm_div/exposure_restore/scale and shader sample_bayer",
+        "behavior": "max(raw-black,0); compatible16 normalises WB by minimum and shader caps camera samples at 1; headroom normalises by maximum and restores exposure after matrix"
+      },
+      {
+        "stage": "demosaic",
+        "location": "spk_bayer_demosaic.comp lines 121-123 and 130-134; spk_bayer_rcd.comp lines 204-207",
+        "behavior": "compatible16 clamps camera RGB and matrix output to [0,1]; headroom only clamps camera negatives and leaves matrix output unbounded"
+      },
+      {
+        "stage": "highlight_reconstruction",
+        "location": "spk_bayer_highlights.comp line 165",
+        "behavior": "compatible16 caps reconstructed CFA at 1; headroom does not"
+      },
+      {
+        "stage": "grade",
+        "location": "spk_view_grade_body.glsl line 78; spk_view_grade_linear.comp",
+        "behavior": "PV1 no-film grades encoded ProPhoto float then clamps and quantises to 16-bit grid; PV2 grades linear ProPhoto without clamp or quantise"
+      },
+      {
+        "stage": "output_transform",
+        "location": "engine/src/pipeline/engine.cpp no_film branches and view_process.cpp convert()",
+        "behavior": "PV2 uses default cam16ucs with lightness compression active; PV1 preview uses display transform with gamut compression off; PV1 export uses cam16ucs with lightness compression inactive"
+      },
+      {
+        "stage": "pack",
+        "location": "spk_view_pack.comp encode() and encoded16()",
+        "behavior": "CCTF encode then clamp [0,1], round to 16-bit; negative becomes 0, above-one becomes 65535, NaN becomes 0"
+      }
+    ]
+  },
+  "synthetic_self_test": {
+    "command": "python -B -m unittest discover -s engine/tests/imaging_next/raw03a",
+    "tests": 31,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "result": "pass",
+    "header_syntax_check": "g++ -std=c++20 -fsyntax-only on both tap headers: pass",
+    "cases": {
+      "highlight_gradient": {
+        "size": [64, 32],
+        "black": 512,
+        "white": 65535,
+        "known_features": [
+          "2x2 fully saturated cell",
+          "isolated saturated sample",
+          "R saturates before G before B"
+        ]
+      },
+      "dark_steps": {
+        "size": [52, 24],
+        "black": 1024,
+        "white": 65535,
+        "bands": [0, 512, 1023, 1024, 1025, 1026, 1032, 1088, 4096, 8192, 32768, 65534, 65535]
+      },
+      "known_clip_cells": {
+        "size": [16, 16],
+        "black": 0,
+        "known_features": [
+          "all four CFA samples saturated in one 2x2 cell",
+          "three of four samples saturated in one cell",
+          "isolated saturated sample",
+          "below-black and at-black samples"
+        ]
+      },
+      "legal_black_border": {
+        "raw_size": [32, 24],
+        "crop_origin": [4, 4],
+        "crop_size": [24, 16],
+        "active_pixels": 384,
+        "legal_border_pixels": 384,
+        "border_values": [0, 65535]
+      }
+    },
+    "model_checks": {
+      "pack_boundaries": "negative, zero, one, above-one, NaN, ProPhoto breakpoint, sRGB linear segment, 8-bit and 12-bit branches verified",
+      "orientations": 8,
+      "malvar_flat_field_max_abs_error": 1e-06,
+      "white_balance_counterexample": "compatible16 clips R to 1; headroom preserves above 1.5; unclipped dark pixels agree across modes within 1e-6",
+      "negative_matrix_counterexample": "compatible16 clamps negative R to 0; headroom preserves negative R below -0.05; G and B agree within 1e-5"
+    },
+    "pv1_counterexample_synthetic_8x6": {
+      "total_pixels": 48,
+      "pixels_any_channel_at_65535": 3,
+      "pixels_all_channels_zero": 2,
+      "pixels_any_channel_zero": 5,
+      "clip_ratio": 0.0625,
+      "black_ratio": 0.041666666666666664,
+      "prepack_negative_channels": 2,
+      "prepack_negative_to_zero_channels": 2,
+      "prepack_above_one_channels": 2,
+      "prepack_above_one_to_max_channels": 2,
+      "prepack_nonfinite_channels": 1,
+      "rounding_to_zero_channels": 1,
+      "rounding_to_max_channels": 1,
+      "same_coordinate_camera_above_one_to_clip": 1,
+      "same_coordinate_grade_pre_negative_to_black": 1,
+      "same_coordinate_grade_post_all_zero_to_final_black": 1,
+      "same_coordinate_prepack_above_one_to_clip": 2,
+      "first_pipeline_clamp_stage": "demosaic_camera_clamp",
+      "first_stage_reaching_final_clip": "demosaic_camera_clamp",
+      "first_stage_reaching_final_black": "grade_clamp",
+      "grade_quantize16_pixels": 48,
+      "pack_model_mismatch_channels": 0
+    },
+    "comparison_counterexample": {
+      "variable": "process_version",
+      "left_clip_pixels": 3,
+      "right_clip_pixels": 1,
+      "clip_both": 1,
+      "clip_left_only": 2,
+      "clip_right_only": 0,
+      "left_black_pixels": 2,
+      "right_black_pixels": 3,
+      "black_both": 2,
+      "black_left_only": 0,
+      "black_right_only": 1,
+      "reversible_clip_removed_by_right": 2,
+      "reversible_black_added_by_right": 1
+    },
+    "legal_border_analysis_counterexample": {
+      "active_w": 12,
+      "active_h": 8,
+      "raw_w": 20,
+      "raw_h": 16,
+      "legal_border_pixels": 224,
+      "active_saturated_pixels": 1,
+      "active_zero_pixels": 1,
+      "border_excluded": true
+    },
+    "desensitisation": {
+      "rejects_local_path": true,
+      "rejects_negative_count": true,
+      "rejects_ratio_mismatch": true,
+      "rejects_long_list": true,
+      "rejects_oversized_summary": true
+    }
+  },
+  "real_run": {
+    "owner": "coordinator_C",
+    "status": "pending",
+    "baseline": "71e3088",
+    "not_run_reason": "only synthetic data and desensitised summaries may be handled by DeepSeek Harness; real data and build dependencies are reserved for C under experiment gate and RAW02B quality admission",
+    "required_cases": [
+      "ar01_pv1_export",
+      "ar01_pv2_export",
+      "ar01_pv2_headroom_export",
+      "ar01_pv1_preview",
+      "ar01_pv2_preview",
+      "at01_pv1_export",
+      "at01_pv2_export",
+      "at01_pv2_headroom_export"
+    ],
+    "required_controls": [
+      "unmodified build versus probe build output byte equality",
+      "probe packed bytes or digest versus unmodified host output",
+      "path_ok true and pack_model close or exact for every case",
+      "legal black border and active area recorded from raw metadata"
+    ],
+    "expected_summary_fields": [
+      "active_area",
+      "raw",
+      "highlight",
+      "demosaic",
+      "print",
+      "grade",
+      "matrix",
+      "cam16",
+      "pack",
+      "same_coordinate",
+      "first_loss",
+      "path",
+      "equivalence",
+      "comparisons"
+    ]
+  },
+  "residuals": [
+    "out-of-tree probe build, GLSL compilation and host run not executed on this machine; only anchor, binding-count, header syntax and synthetic analyzer tests were run",
+    "instrumented versus unmodified build pixel equivalence must be verified by C",
+    "proofing, non-empty geometry, local adjustments, 3D LUT, half-size and Cineon/DI are outside the analyzer model",
+    "stage files need about 2.6 to 2.8 GiB per case and must stay in private local storage and be cleaned after summary",
+    "synthetic DNG crop and legal-border parsing by LibRaw must be confirmed by C smoke run before real capture",
+    "guided highlight reconstruction is recorded as a flag and recovered-value statistics only",
+    "no bracketed ground truth: output observations are encoding-end phenomena and do not establish real detail recovery"
+  ]
+}
