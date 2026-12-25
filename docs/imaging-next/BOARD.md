@@ -1,6 +1,8 @@
 # 下一代成像引擎 · 并行研发看板
 
-更新于 2026-12-24。研究分支 `research/imaging-next`，第二版规划对照 [61776a8](https://github.com/Markhhyu/ClearRoll/commit/61776a8c2049288d97e30441e7193a42d06b73d8)。早期实验基线 [00f0923](https://github.com/Markhhyu/ClearRoll/commit/00f09234d802324111c38c8bd91f4b61dc4c76d6)。[工作包定义、文件范围和依赖](WORK.md)与[验收判据](VALIDATION.md)仍然有效。这里记录任务进度、派单及交接。编号中的 R 表示实验轮次，与[长期规划](README.md)的期数分开计。
+更新于 2026-12-25。研究分支 `research/imaging-next`，第二版规划对照 [61776a8](https://github.com/Markhhyu/ClearRoll/commit/61776a8c2049288d97e30441e7193a42d06b73d8)。早期实验基线 [00f0923](https://github.com/Markhhyu/ClearRoll/commit/00f09234d802324111c38c8bd91f4b61dc4c76d6)。[工作包定义、文件范围和依赖](WORK.md)与[验收判据](VALIDATION.md)仍然有效。这里记录任务进度、派单及交接。编号中的 R 表示实验轮次，与[长期规划](README.md)的期数分开计。
+
+**RAW-02 · 当前工作流。** 基线 ef9a98e，对照 main 824f5f5。Codex 独占新批实拍、原生对照工具和集成，DeepSeek Harness 在独立子树负责保存冲突与兼容回归，Antigravity 独立冻结反例与验收。静态并行，构建与测试按跨 Run 锁和设备双锁串行。仅研究当下功能，保留产品默认。
 
 **第三版第一轮 · RAW-01**　[实拍路径矩阵、M 复现和逐项阻断表](RAW01.md)。从 647ebc4 起步，Codex 集成并独占离线实拍，DeepSeek Harness 实现合成判别器，Antigravity 独立验收。M 824f5f5 桌面首批触发资源保护，封存。M 与研究线另测宿主，半幅 2×2，全幅 PV1 Malvar、PV2 RCD。M 原生侧车读写复现回到同一内容后新快照保存冲突。仅备高光方案和机型夹具。B5 八项及输入侧均阻断，未提名。
 
