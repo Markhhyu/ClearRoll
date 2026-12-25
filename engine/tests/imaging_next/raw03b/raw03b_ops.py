@@ -59,12 +59,9 @@ LUMA = np.array([0.2880, 0.7119, 0.0001], dtype=np.float32)  # engine PV2 Y row
 ARMS = ("A", "B", "C", "D")
 
 SQRT2 = math.sqrt(2.0)
-_A = SQRT2 - 1.0
-_U = 1.0 / SQRT2
-_SMOOTH_HALF = 3.0 * _U * _U - 2.0 * _U * _U * _U
-_C = (1.0 - _U) * _SMOOTH_HALF
-_B = _U + _C
-B_MONOTONIC_LIMIT = 1.0 + 1.0 / 0.6875  # min derivative of B stays > 0 below this
+# Quartic derivative lower bound: T'(x) = 1 + (g-1) A(u) with min A = -0.8,
+# so monotonicity for g > 1 requires 1 - 0.8 (g - 1) > 0, i.e. g < 1.8/0.8 = 2.25.
+B_MONOTONIC_LIMIT = 2.25
 # Exact piecewise-bound constants for B/D (u = x / p, w = u^2 (2-u)^2):
 #   derivative = 1 + (g-1) * A(u), A(u) = w - (1-u) w' = u(2-u)(-5u^2+10u-4)
 #   min A(u) = -0.8 at u = 1 - sqrt(3/5); max A(u) = 1 at u = 1.

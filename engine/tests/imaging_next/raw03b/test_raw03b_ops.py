@@ -12,6 +12,11 @@ import raw03b_ops as ops
 
 class CalibrationTest(unittest.TestCase):
     def test_calibration_full_slider_and_pivot(self):
+        self.assertEqual(ops.B_MONOTONIC_LIMIT, 2.25)
+        self.assertAlmostEqual(ops.calibrate(100.0)["g_B"], 2.2, places=12)
+        self.assertLess(ops.calibrate(100.0)["g_B"], ops.B_MONOTONIC_LIMIT)
+        for old in ("_A", "_U", "_SMOOTH_HALF", "_C", "_B"):
+            self.assertFalse(hasattr(ops, old), old)
         for s in (-100, -75, -50, -30, -25, -10, 4, 15, 25, 50, 100):
             cal = ops.calibrate(s)
             self.assertEqual(cal["domain"], "calibrated")
