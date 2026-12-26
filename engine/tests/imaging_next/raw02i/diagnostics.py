@@ -1,11 +1,10 @@
 """RAW-02I: fixed-grid controls for one derived table. Never installs a LUT."""
 from itertools import product
 import json
-from pathlib import Path
 
 import numpy as np
 
-from synthetic_grid import HERE, read, require
+from synthetic_grid import read, require
 from raw02h_evidence import digest, scan
 from raw02h_replay import replay, sample
 from verify_published import DOCS, ROOT, table
@@ -44,6 +43,8 @@ def region(old, new):
     require(digest(old) == IDENTITY["file_sha256"], "source")
     require(old[:28] == new[:28], "header")
     a, b = volume(old), volume(new)
+    # This is intentionally stricter than the outer G2 box (index <= 12).
+    # Only the preregistered 48 vertices and common CMY shifts are in scope.
     # Compare the bits (including signed zero), not numerical equality.
     touched = np.argwhere((a.view("<u4") != b.view("<u4")).any(axis=3))
     changed = {tuple(map(int, p)) for p in touched}
@@ -63,6 +64,38 @@ def peak(a, b):
 
 def summary(a):
     return float(np.median(a.astype(float)))
+
+
+def precision(positive, k, vol):
+    """G5 starts with the same FP32 positive, independently promotes LUT and scan."""
+    p = sample(positive, k, vol)["paper"]
+    q = ((positive.astype(float)-k["lo"])*k["inv_span"]).clip(0, 1)*64
+    cell = np.minimum(q.astype(int), 63)
+    frac = q-cell
+    ref = np.zeros_like(q)
+    for corner in BITS:
+        w = np.prod(np.where(corner, frac, 1-frac), axis=1)
+        ref += w[:, None]*vol[tuple((cell+corner).T)]
+    spectra = ref @ k["scan_chd"].reshape(81, 3).T + k["scan_base"]
+    light = np.power(10., -spectra) @ k["scan_ixs"].reshape(81, 3)
+    ep = k["scan_ep"]
+    ref_xyz = np.maximum(0, light*ep[:3]+ep[3:])+1e-10
+    paper, xyz = peak(p, ref), peak(scan(p, k), ref_xyz)
+    require(np.isfinite([paper, xyz]).all(), "nonfinite precision control")
+    return dict(n=len(p), paper=paper, xyz=xyz)
+
+
+def controls(grids, k, old, new):
+    check = np.array([[15, 15, 15], [24, 20, 22], [32, 32, 32], [38, 32, 33],
+                      [48, 44, 46], [60, 58, 59], [64, 64, 64]], "f")
+    require(sample(check, UNITS, old)["paper"].tobytes() ==
+            sample(check, UNITS, new)["paper"].tobytes(), "midtone grid changed")
+    # A separate finite grid never stands in for every position in the middle and highlights.
+    require(old[13:, 13:, 13:].tobytes() == new[13:, 13:, 13:].tobytes(), "high grid changed")
+    neg, trace = [np.concatenate([grids[key][field] for key in sorted(CORE)])
+                  for field in ("negative", "trace_positive")]
+    return dict(from_negative=precision(replay(neg, k, new)["positive"], k, new),
+                from_trace=precision(trace, k, new), midtone_grid_points=len(check))
 
 
 def patch_report(grids, k, old, new):

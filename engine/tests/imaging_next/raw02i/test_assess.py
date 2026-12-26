@@ -1,4 +1,6 @@
 """Controls on public old synthetic grids, mutation detection and score semantics."""
+import csv
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -84,3 +86,105 @@ class Controls(unittest.TestCase):
         self.assertFalse(d.guard_rows([row]))
         row["new_restart"] = 2e-5
         self.assertEqual(len(d.guard_rows([row])), 1)
+
+
+    def test_black_anchor_and_offline_precision_are_scored(self):
+        origin = d.volume(d.SOURCE.read_bytes())[:1, :1, :1]
+        controls = dict(from_negative=dict(paper=2e-5, xyz=1e-6),
+                        from_trace=dict(paper=2e-5, xyz=1e-6))
+        failures = []
+        k = d.constants()
+        self.assertEqual(assess.check_limits(k, origin, origin, controls, failures)["abs_change"], 0)
+        self.assertEqual(failures, [])
+        controls["from_negative"]["xyz"] *= 1.01
+        controls["from_trace"]["paper"] *= 1.01
+        assess.check_limits(k, origin, origin+.2, controls, failures)
+        self.assertEqual(failures, ["black anchor", "offline precision from_negative",
+                                    "offline precision from_trace"])
+
+
+class PublishedRejection(unittest.TestCase):
+    """Reconstruct the evaluated bytes, independent of libm in the generator."""
+
+    @staticmethod
+    def rows(name):
+        with (d.DOCS/f"RAW02I-{name}.csv").open(encoding="utf8", newline="") as stream:
+            return list(csv.DictReader(stream))
+
+    @classmethod
+    def setUpClass(cls):
+        cls.result = json.loads((d.DOCS/"RAW02I-RESULT.json").read_text(encoding="utf8"))
+        cls.src = d.SOURCE.read_bytes()
+        data = bytearray(cls.src)
+        view = d.volume(data)
+        for row in cls.rows("VERTICES"):
+            index = tuple(int(row[k]) for k in "ijk")
+            if view[index].tobytes().hex() != row["old_hex"]:
+                raise ValueError("wrong original vertex")
+            view[index] = np.frombuffer(bytes.fromhex(row["new_hex"]), "<f4")
+        cls.data = bytes(data)
+        cls.old, cls.new = d.volume(cls.src), d.volume(cls.data)
+        cls.changed, cls.cells = d.region(cls.src, cls.data)
+
+    def test_public_delta_and_incident_cells(self):
+        r = self.result
+        self.assertEqual(d.digest(self.src), r["source"])
+        self.assertEqual(r["source"], r["restored"])
+        self.assertEqual(d.digest(self.data), r["derived"])
+        self.assertEqual(d.IDENTITY["constants"], r["constants"])
+        self.assertEqual(r["inputs"], assess.GRID_PIN)
+        self.assertEqual((len(self.changed), len(self.cells)), (34, 87))
+        self.assertEqual(len(self.changed), len(self.rows("VERTICES")))
+        self.assertEqual(d.seams(self.cells, self.old, self.new), r["faces"])
+        dense = self.rows("CELLS")
+        self.assertEqual([tuple(int(s[i]) for i in "ijk") for s in dense], self.cells)
+        self.assertTrue(all(int(s["n"]) == 729 for s in dense))
+
+    def test_published_failure_and_population(self):
+        r = self.result
+        self.assertFalse(r["candidate_gpu_measured"])
+        self.assertEqual(d.IDENTITY["coordinate_exceptions"], r["prior_core_q_fail"])
+        self.assertEqual(d.IDENTITY["strict_paper_exceptions"], r["prior_paper_strict_fail"])
+        rows = self.rows("PATCHES")
+        self.assertEqual(len(rows), 73)
+        self.assertEqual(sum(int(s["n"]) for s in rows if s["core"] == "1"), 1920)
+        self.assertEqual(sum(int(s["n"]) for s in rows if s["core"] == "0"), 2052)
+        self.assertEqual(sum(int(s["n_changed"]) for s in rows), r["changed_points"])
+        self.assertEqual(sum(int(s["q_failed"]) for s in rows), 7+65)
+        self.assertIsNone(r["color"]["vertices"]["hue_max"])
+        self.assertEqual(r["color"]["vertices"]["c3"], 0)
+        interior = r["profiles"]["interior"]
+        self.assertEqual(interior["resolved"]+interior["persistent"], 413)
+        self.assertEqual(interior["introduced"]+interior["persistent"], 181)
+        self.assertEqual(interior["introduced"], 89)
+        self.assertEqual(interior["introduced_in_neighbors"], 89)
+        self.assertEqual(interior["introduced_in_nominated"], 0)
+        self.assertEqual(r["black_anchor"]["abs_change"], 0)
+        self.assertIn("index", r["candidate_checks_failed"])
+
+    def test_replay_both_improvements_and_vetoes(self):
+        k = d.constants()
+        cases = d.read()
+        controls = d.controls(cases, k, self.old, self.new)
+        for name in ("from_negative", "from_trace"):
+            self.assertEqual(controls[name]["n"], 1920)
+            self.assertLessEqual(controls[name]["paper"], 2e-5)
+            self.assertLessEqual(controls[name]["xyz"], 1e-6)
+        rows, trajectory = d.patch_report(cases, k, self.old, self.new)
+        for row, stored in zip(rows, self.rows("PATCHES"), strict=True):
+            self.assertEqual((row["mode"], row["patch"]), (stored["mode"], stored["patch"]))
+            for name in ("old_y", "new_y"):
+                self.assertAlmostEqual(row[name], float(stored[name]), delta=1e-6)
+        failures = []
+        g = assess.check_gray(rows, failures)
+        for case in g["exposures"].values():
+            self.assertLess(case["old_step"], 0)
+            self.assertGreater(case["new_step"], 0)
+        self.assertEqual(failures, ["l gray steps"])
+        p = assess.profiles(k, self.old, self.new, self.cells, trajectory, failures)
+        self.assertIn("index", failures)
+        self.assertIn("near-neutral interiors", failures)
+        self.assertNotIn("equal", failures)
+        self.assertGreater(p["index_segments"]["4-5"]["new"]["fall"], 2e-4)
+        self.assertEqual(p["index_segments"]["5-8"]["new"], p["index_segments"]["5-8"]["old"])
+        self.assertGreater(p["interior"]["introduced"], 0)

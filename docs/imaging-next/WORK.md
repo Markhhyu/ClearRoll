@@ -1,5 +1,7 @@
 # 研发任务台账与并行派单
 
+**RAW-02I · 止于合成验收。** DeepSeek Harness 独立提交[单候选与回退工具](RAW02I-OPS.md)。Antigravity 先冻结判据，再独立复算代表点与完整合成组。Codex 集成并复核[暗端剖面、相邻格与保护组](RAW02I.md)。G3 未通过，不进入 GPU 或实拍。产品默认保持不变。
+
 **RAW-02H · 续办。** Codex 核实[运行时 LUT 与合成灰阶](RAW02H.md)，独占设备采集与集成。DeepSeek Harness 在原子工作树实现[离线回放](RAW02H-OPS.md)。Antigravity 先冻结口径与反例，再独立核对绑定、复算与超界归因。限定公开资源和合成输入，未开启产品修复或实拍实验。
 
 **RAW-02E / RAW-03D / RAW-02F · 续办。** Codex 独占实拍，负责[默认影调分段与归零交叉检查](RAW02E.md)、[可比性规则落地](RAW02F.md)和集成。DeepSeek Harness 在原独立树实现[低照度合成探针](RAW03D-OPS.md)并修复多条带 TIFF 复算。Antigravity 在原会话独立冻结判据、检验合成正反例并复核脱敏统计。双锁串行，异常整批丢弃，设备丢失硬停。所有样本已见，无产品、桌面目视或跨设备签收。

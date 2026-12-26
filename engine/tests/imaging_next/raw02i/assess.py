@@ -100,15 +100,31 @@ def profiles(k, old, new, cells, trajectory, failures):
     coords = (bases[:, None]+offsets).reshape(-1, 3)
     p = coords/(64*k["inv_span"])+k["lo"]
     interior = dict(n=len(p))
+    failed = {}
     for name, v in (("old", old), ("new", new)):
         before, after = [scan(sample(a, k, v)["paper"], k)[:, 1] for a in (p, p+.005)]
         delta = after-before
         i = int(np.argmin(delta))
+        failed[name] = delta < -5e-6
         interior[name] = dict(worst=float(delta[i]), at=coords[i].tolist(),
                               violations=int((delta < -5e-6).sum()))
+    # Paired accounting on the same 810 samples. Counts alone can hide regressions.
+    interior["introduced"] = int((failed["new"] & ~failed["old"]).sum())
+    interior["persistent"] = int((failed["new"] & failed["old"]).sum())
+    interior["resolved"] = int((failed["old"] & ~failed["new"]).sum())
+    introduced = failed["new"] & ~failed["old"]
+    nominated = np.repeat([tuple(b) in d.CELLS for b in bases], len(offsets))
+    interior["introduced_in_nominated"] = int((introduced & nominated).sum())
+    interior["introduced_in_neighbors"] = int((introduced & ~nominated).sum())
     if interior["new"]["violations"]:
         failures.append("near-neutral interiors")
-    return dict(frozen=curves, dense=local, interior=interior)
+    # Diagnostic split only. Acceptance always uses the full preregistered line.
+    segments = {}
+    for a, b in ((0, 4), (4, 5), (5, 8), (8, 14)):
+        q = idx[a*32:b*32+1]
+        segments[f"{a}-{b}"] = {
+            name: d.curve_stats(q, k, vol) for name, vol in (("old", old), ("new", new))}
+    return dict(frozen=curves, dense=local, interior=interior, index_segments=segments)
 
 
 def colors(k, old, new, changed, grids, failures):
@@ -128,6 +144,17 @@ def colors(k, old, new, changed, grids, failures):
     if cmax > 2.2 or de > 2.5:
         failures.append("neutral color")
     return dict(vertices=probes, max_gray_chroma=cmax, max_gray_delta_e=de)
+
+
+def check_limits(k, old, new, controls, failures):
+    y0, y1 = [float(scan(vol[0, 0, 0][None], k)[0, 1]) for vol in (old, new)]
+    if abs(y1-y0) > 1.5e-4:
+        failures.append("black anchor")
+    for key in ("from_negative", "from_trace"):
+        p = controls[key]
+        if p["paper"] > 2e-5 or p["xyz"] > 1e-6:
+            failures.append("offline precision " + key)
+    return dict(old_y=y0, new_y=y1, abs_change=abs(y1-y0))
 
 
 def save_csv(file, records):
@@ -178,14 +205,20 @@ def run(out):
     gray = check_gray(rows, failures)
     curves = profiles(k, old, new, cells, trajectory, failures)
     protection = colors(k, old, new, changed, grids, failures)
+    precision = d.controls(grids, k, old, new)
+    black = check_limits(k, old, new, precision, failures)
     result = dict(algorithm=candidate.ALGORITHM, source=digest(src), derived=digest(data),
                   restored=digest(restored), inputs=GRID_PIN, constants=d.IDENTITY["constants"],
                   generated_by=digest(Path(candidate.__file__).read_bytes().replace(b"\r\n", b"\n")),
                   changes_sha256=info["changes_sha256"], changed=len(changed),
                   max_density_change=extent, slope_sum=slope, cells=len(cells), faces=boundary,
                   gray=gray, profiles=curves, color=protection,
+                  precision=precision, black_anchor=black,
                   prior_core_q_fail=q_core, prior_paper_strict_fail=strict,
                   prior_extra_q_fail=sum(row["q_failed"] for row in rows if not row["core"]),
+                  core_points=sum(row["n"] for row in rows if row["core"]),
+                  extra_points=sum(row["n"] for row in rows if not row["core"]),
+                  changed_points=sum(row["n_changed"] for row in rows),
                   candidate_checks_failed=failures, candidate_gpu_measured=False)
     save_csv(out/"RAW02I-PATCHES.csv", rows)
     save_csv(out/"RAW02I-CELLS.csv", dense)
