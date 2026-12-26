@@ -40,15 +40,15 @@ def fields(value, expected, label):
     require(canonical({k: value[k] for k in expected}) == canonical(expected), label + " mismatch")
 
 
-def check_open(index, opened):
-    require(type(index) is int and 1 <= index <= len(CASES), "case number")
+def check_open(index, opened, *, cameras=CASES):
+    require(type(index) is int and 1 <= index <= len(cameras), "case number")
     fields(opened, dict(width=W, height=H, kind="raw", process_version=2, full_resolution=True,
                         output_color_space="ProPhoto RGB"), "open")
     fields(opened.get("timings_ms"), {"prefetch_hit": False}, "prefetch")
     fields(opened.get("params"), PARAMS, "recipe")
     fields(opened.get("detected_input"), dict(input_color_space="ProPhoto RGB",
            input_cctf_decoding=False, input_color_space_source="caller"), "linear input")
-    make, model = CASES[index - 1]
+    make, model = cameras[index - 1]
     meta = opened.get("metadata")
     require(isinstance(meta, dict), "metadata")
     require({k: meta[k] for k in ("make", "model") if k in meta} ==
@@ -71,13 +71,14 @@ def _settings(value):
             and math.isfinite(value["restore"]) and value["restore"] > 0, "restore")
 
 
-def check_tap(tap, arm, index):
+def check_tap(tap, arm, index, *, cameras=CASES):
     """Parse CB1T/CB1N little-endian words, camera hint, matrices, then two RGB planes."""
     require(type(tap) is bytes and len(tap) >= 36, "missing trace")
     tag, w, h, c, node, applied, colour, off, size = struct.unpack_from("<4s8I", tap)
     require(tag == b"CB1" + arm.encode() and (w, h, c) == (W, H, 3), "trace identity")
     require(node in (1, 2) and (applied, colour, off) == (0, 1, 1), "dispatch or response")
-    make, model = CASES[index - 1]
+    require(type(index) is int and 1 <= index <= len(cameras), "trace case number")
+    make, model = cameras[index - 1]
     hint = (make + " " + model).encode() if make else b""
     require(size == len(hint) and tap[36:36+size] == hint, "pipeline camera hint")
     start = 36 + size
@@ -112,14 +113,14 @@ def check_io(r):
     fields(streams["stdout"], dict(tail_bytes=0), "stdout tail")
 
 
-def check_row(r):
+def check_row(r, *, cameras=CASES):
     arm = r["arm"]
     require(arm in ("X", "T", "N"), "unknown arm")
     check_io(r)
     fields(r["backend"], dict(api="vulkan", available=True), "backend")
     require(all(type(r["backend"].get(k)) is str and r["backend"][k]
                 for k in ("device_name", "render_core", "math_mode")), "device fields")
-    check_open(r["case"], r["open"])
+    check_open(r["case"], r["open"], cameras=cameras)
     fields(r["before"], {"params": r["open"]["params"]}, "get_params")
     require(canonical(r["before"]) == canonical(r["after"]), "state changed")
     source = dict(width=W, height=H, row_bytes=W*4, format="rgba8", color_space="sRGB")
@@ -142,16 +143,16 @@ def check_row(r):
         require(r["tap"] is None and "b1" not in r["before"], "X was instrumented")
         return None
     _settings(r["before"].get("b1"))
-    return check_tap(r["tap"], arm, r["case"])
+    return check_tap(r["tap"], arm, r["case"], cameras=cameras)
 
 
-def check_triplet(rows):
+def check_triplet(rows, *, cameras=CASES):
     require(len(rows) == 3 and {r["arm"] for r in rows} == set("XTN"), "missing/duplicate arm")
     by_arm = {r["arm"]: r for r in rows}
     x, t, n = (by_arm[a] for a in "XTN")
     require(len({r["host"] for r in rows}) == 3, "duplicate host binary")
     for r in (x, t, n):
-        check_row(r)
+        check_row(r, cameras=cameras)
     for r in (t, n):
         # spk_build_info includes each engine.cpp compile date/time.
         for k in ("case", "input", "resources", "backend"):
@@ -163,4 +164,4 @@ def check_triplet(rows):
         require(x["pixels"] == r["pixels"], "printed pixels differ")
     require(canonical(t["before"]["b1"]) == canonical(n["before"]["b1"]), "RAW drift")
     require(t["tap"][4:] == n["tap"][4:], "device traces differ")
-    return check_tap(t["tap"], "T", t["case"])
+    return check_tap(t["tap"], "T", t["case"], cameras=cameras)

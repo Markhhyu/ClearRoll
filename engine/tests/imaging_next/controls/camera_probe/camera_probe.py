@@ -94,11 +94,15 @@ def fixture_bytes():
     return images
 
 
-def fixtures(folder, create=False):
+def fixtures(folder, create=False, *, frozen=None):
+    images = fixture_bytes()
+    if frozen is not None:
+        images = images[:len(frozen)]
+        require(tuple(map(digest, images)) == frozen, "fixture digest mismatch")
     if create:
         new_output(folder)
     expected = {}
-    for number, raw in enumerate(fixture_bytes(), 1):
+    for number, raw in enumerate(images, 1):
         path = folder / f"{number:02}.dng"
         _reject_reparse_ancestors(path)
         if create:
@@ -196,7 +200,8 @@ class Client(Host):
         stats["eof"] = True
 
 
-def _session(arm, host, resources, dng, folder, i, identity):
+def _session(arm, host, resources, dng, folder, i, identity, *, cameras=ev.CASES,
+             client_type=None, admit=None):
     preflight = arm == "preflight"
     case = folder / f"{i:02}"
     case.mkdir()
@@ -208,7 +213,7 @@ def _session(arm, host, resources, dng, folder, i, identity):
     else:
         env.pop("CR_B1_TRACE", None)
     _stage(folder, f"start{i:02}")
-    client = Client([str(host), "--resources", str(resources)], env)
+    client = (client_type or Client)([str(host), "--resources", str(resources)], env)
     expired = threading.Event()
     tail = threading.Thread(target=client.drain_tail, daemon=True)
 
@@ -221,6 +226,8 @@ def _session(arm, host, resources, dng, folder, i, identity):
     timer.start()
     row = dict(case=i, arm=arm, host=identity["host"], resources=identity["resources"],
                input=identity["inputs"][dng.name])
+    if "batch" in identity:
+        row["batch"] = identity["batch"]
     try:
         _stage(folder, f"running{i:02}")
         hello, _ = call(client, "hello")
@@ -233,7 +240,7 @@ def _session(arm, host, resources, dng, folder, i, identity):
         opened, _ = call(client, "open", dict(ev.REQUEST, path=str(dng)))
         row["open"] = opened
         save(case / "open.json", opened)
-        ev.check_open(i, opened)
+        ev.check_open(i, opened, cameras=cameras)
         sid = dict(session=opened["session"])
         if not preflight:
             row["before"], _ = call(client, "get_params", sid)
@@ -270,18 +277,24 @@ def _session(arm, host, resources, dng, folder, i, identity):
         (case / "stderr.tail.txt").write_text("\n".join(client.stderr), encoding="utf8")
         save(case / "receipt.json", row)
     ev.check_io(row)
+    observed = row
     if not preflight:
-        ev.check_row(dict(row, source_bytes=source, pixels=pixels,
-                          tap=trace.read_bytes() if trace.exists() else None))
+        observed = dict(row, source_bytes=source, pixels=pixels,
+                        tap=trace.read_bytes() if trace.exists() else None)
+        ev.check_row(observed, cameras=cameras)
+    if admit is not None:
+        admit(observed, hello)
     _stage(folder, f"done{i:02}")
     return row
 
 
-def _identity(host, resources, inputs, out, arm):
+def _identity(host, resources, inputs, out, arm, *, batch=None):
     assets = inventory(resources)
     save(out / "resources.json", assets)
     ident = dict(arm=arm, host=sha(host), resources=digest(canonical(assets).encode()),
                  inputs=inputs, request=ev.REQUEST)
+    if batch is not None:
+        ident["batch"] = batch
     save(out / "identity.json", ident)
     return ident
 
@@ -316,7 +329,7 @@ def capture(arm, host, resources, inputs, out, preflight=None):
             "c1_executed": False}
 
 
-def read_arm(folder, arm, inputs):
+def read_arm(folder, arm, inputs, *, cameras=ev.CASES):
     require((folder / "stage").read_text(encoding="ascii") == "complete", "incomplete arm")
     ident = load(folder / "identity.json")
     assets = load(folder / "resources.json")
@@ -324,8 +337,8 @@ def read_arm(folder, arm, inputs):
             "incomplete resources")
     ev.fields(ident, dict(arm=arm, inputs=inputs, request=ev.REQUEST,
                           resources=digest(canonical(assets).encode())), "identity")
-    require({p.name for p in folder.iterdir() if p.is_dir()} ==
-            {f"{i:02}" for i in range(1, 8)}, "wrong case inventory")
+    require(len(inputs) == len(cameras) and {p.name for p in folder.iterdir() if p.is_dir()} ==
+            {f"{i:02}" for i in range(1, len(cameras) + 1)}, "wrong case inventory")
     rows = []
     for i, name in enumerate(inputs, 1):
         case = folder / f"{i:02}"
@@ -336,7 +349,7 @@ def read_arm(folder, arm, inputs):
                          input=inputs[name], timeout=False, exit=0, returncode=0, drained=True,
                          backend=hello["backend"], build_info=hello["build_info"],
                          open=load(case / "open.json")), "receipt")
-        ev.check_open(i, r["open"])
+        ev.check_open(i, r["open"], cameras=cameras)
         ev.fields(r["backend"], dict(api="vulkan", available=True), "device")
         require(2 in hello["process_versions"] and r["backend"]["device_name"], "PV2 or device")
         if rows:
