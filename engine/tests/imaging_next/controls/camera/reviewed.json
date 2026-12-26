@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "scope": "B2",
+  "source": "synthetic",
+  "executed": false,
+  "authority": "研究负责人确认，仅核准合成研究判据。产品规则不变。",
+  "approved_aliases": [
+    "A7 IV",
+    "A7M4",
+    "Sony Alpha 7 IV"
+  ],
+  "pending_aliases": [],
+  "target": "sony_a7m4",
+  "other": "sony_a7r2",
+  "fallback": {
+    "monochrome": "skip",
+    "short_table": "identity",
+    "bad_white": "identity",
+    "fit_failed": "identity",
+    "singular_fit": "identity",
+    "det_low": "identity",
+    "det_high": "identity",
+    "det_nonfinite": "identity",
+    "row_collapse": "identity",
+    "bad_illuminant": "abort",
+    "bad_space": "abort"
+  }
+}
