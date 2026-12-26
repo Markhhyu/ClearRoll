@@ -93,11 +93,12 @@ def signature(paths):
     return {p.name: digest(p.read_bytes()) for p in paths}
 
 
-def compile_arms(out):
+def compile_arms(out, *, queue=False):
     # No building in the product tree, no Tauri, no network, and no editable production module.
     shared = {key: source(VERSIONS["M"][0], key, value) for key, value in COMMON.items()}
     common = subset(shared)
-    common["main.rs"] = (HERE / "driver.rs").read_bytes()
+    driver = HERE / "queue" / "queue_driver.rs" if queue else HERE / "driver.rs"
+    common["main.rs"] = driver.read_bytes()
     original_lock = source(VERSIONS["M"][0], "Cargo.lock", LOCK)
     builds = {}
     for arm, (commit, identity) in VERSIONS.items():
