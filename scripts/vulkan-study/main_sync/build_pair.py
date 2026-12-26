@@ -232,16 +232,26 @@ def build(folder, sources, headers, glslang):
         f"-DSPEKTRALAB_VULKAN_HEADERS={headers.as_posix()}",
         f"-DSPEKTRALAB_GLSLANG={glslang.as_posix()}",
     ]
-    subprocess.run(args, check=True, timeout=150)
+    # Query a separate, unbuilt default graph. Never mix its objects into either program.
+    if folder.name == "main":
+        unbuilt = folder / "toolchain-default"
+        probe = [unbuilt if arg == build else arg for arg in args]
+        subprocess.run(probe, check=True, timeout=150)
+        graph = subprocess.check_output(["ninja", "-C", unbuilt, "-t", "commands", "m_fill"], timeout=30)
+        print("default graph link", graph.decode().splitlines()[-1], flush=True)
+    # The study only builds fresh static binaries. Disable optional linker-produced
+    # incremental dependency files on both arms. Keep the option whitelist strict.
+    subprocess.run([*args, "-DCMAKE_LINK_DEPENDS_USE_LINKER=OFF"], check=True, timeout=150)
     subprocess.run(
         ["cmake", "--build", build, "--target", "m_fill", "--parallel", "4"], check=True, timeout=900
     )
     require(sources == manifest(root), "source changed during build")
     commands = json.loads((build / "compile_commands.json").read_text("utf8"))
     steps = subprocess.check_output(["ninja", "-C", build, "-t", "commands", "m_fill"], timeout=30)
-    provenance(root, build, commands, steps.decode())
     with (folder / "commands.log").open("xb") as f:
         f.write(steps)
+    print("study link", steps.decode().splitlines()[-1], flush=True)
+    provenance(root, build, commands, steps.decode())
     state = artifacts(folder)
     save(folder / "built.json", state)
     return state

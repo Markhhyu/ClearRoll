@@ -34,3 +34,7 @@ python -B "$src/validate.py" --main "$M_CHECKOUT" --headers "$HEADERS" \
 ```
 
 查看 `result.json`、四份 `process.json`、层日志、标准流、编译与运行资源清单。`reproduced_and_removed` 仅表示已复现且该单项消除了此最小诊断，`not_reproduced` 是完整执行但没有触发，缺回执为未验证。任何结果均不能证明 Windows 曾经画错、发生数据损坏、Vulkan 1.0 路径通过或主线已修复。若后续打算回流，仍须独立复测旧作、取消和导出。
+
+## 链接检查复验
+
+[首批 Linux 作业](https://github.com/Markhhyu/ClearRoll/actions/runs/51959255810/job/160648515504)在构建归属检查因遇到未登记链接选项停止，没有进入设备阶段。原始完整命令缺失，无法追认失败原因。复验额外生成一份只查询命令的默认构建图，不编译或链接该图。两组全新正式构建都关闭链接器生成增量依赖文件的功能，记录默认图和正式图的完整链接行供对照。编译、链接输入白名单和四臂验收条件不变，禁止拼接旧批。Windows 再次完成双构建并核对每组 282 份资源，仅算构建验证。

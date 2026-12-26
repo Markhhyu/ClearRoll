@@ -80,6 +80,7 @@ class FourArmTest(unittest.TestCase):
             (lib, "/elsewhere/" + lib),
             (f"-o {exe} ", f"-o {exe}-foreign "),
             (" -o ", " -ffp-contract=fast -o "),
+            (f" -o {exe} ", f" -Wl,--dependency-file=unregistered.d -o {exe} "),
             ("-std=gnu++20", "-std=gnu++20 -std=gnu++17"),
             (objects[0], "../../other/build/placeholder.o"),
             ((root / FILE).as_posix(), (build / FILE).as_posix()),
