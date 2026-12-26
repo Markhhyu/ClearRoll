@@ -279,6 +279,8 @@ class RunTest(unittest.TestCase):
         self.assertIn("missing vulkan dispatch: sync", source)
         self.assertIn("first preview must use full frame", source)
         self.assertIn("first preview is not full frame", source)
+        self.assertIn('watch.tick("startup")', source)
+        self.assertIn('"skipped": "aborted"', source)
 
     def test_compare_plan_pairs(self):
         with tempfile.TemporaryDirectory(prefix="raw03d-pairs-") as tmp:

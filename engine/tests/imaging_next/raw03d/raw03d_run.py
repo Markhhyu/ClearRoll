@@ -1322,10 +1322,27 @@ def run_one(run: dict, hosts: dict, out_dir: Path, gate_run: str, timeout: float
                 "idle_peak_mib": watch.idle_peak, "ceiling_mib": watch.ceiling,
                 "batch_idle": batch_idle, "cpu_window_ms": CPU_WINDOW_MS,
             }
-            host = HostProcess(Path(host_cfg["exe"]), Path(host_cfg["resources"]),
-                               env, work, timeout)
-            host_ref["host"] = host
             state["stage"] = "startup"
+            host_box = {}
+
+            def _create_host():
+                try:
+                    host_box["host"] = HostProcess(
+                        Path(host_cfg["exe"]), Path(host_cfg["resources"]),
+                        env, work, timeout)
+                except Exception as exc:  # surfaced on the main thread
+                    host_box["error"] = exc
+
+            creator = threading.Thread(target=_create_host, daemon=True)
+            creator.start()
+            while creator.is_alive():
+                watch.tick("startup")
+                time.sleep(0.05)
+            creator.join(timeout=2)
+            if "error" in host_box:
+                raise host_box["error"]
+            host = host_box["host"]
+            host_ref["host"] = host
             worker = threading.Thread(target=rpc_session, daemon=True)
             worker.start()
             empty_debug = {}
@@ -1489,7 +1506,11 @@ def main():
                 aborted = True
                 break
         after = {name: verify_binding(cfg) for name, cfg in hosts.items()}
-        pairs = compare_plan_pairs(plan, out_dir)
+        if aborted:
+            pairs = {"schema": "raw03d-pairs-v1", "ok": False, "pairs": [],
+                     "skipped": "aborted"}
+        else:
+            pairs = compare_plan_pairs(plan, out_dir)
         summary = {
             "schema": "raw03d-batch-v1",
             "gate_run": gate_run,
