@@ -6,6 +6,8 @@ import sys
 import unittest
 from pathlib import Path
 
+import numpy as np
+
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
@@ -284,6 +286,55 @@ class JointChecks(unittest.TestCase):
         self.assertEqual(budget["color_samples"], 808)
         self.assertFalse(budget["budget"]["gpu"])
         json.dumps(self.result)
+
+    def test_signed_margins_zero_gradient_gray_snapshot_and_boundaries(self):
+        # Zero-gradient positive demand must never return feasible.
+        G0 = np.array([[0.0, 0.0]])
+        b0 = np.array([1.0])
+        feasible, viol, it, zp, nz = joint._bounded_projection(G0, b0, iters=10)
+        self.assertFalse(feasible)
+        self.assertEqual(zp, 1)
+        self.assertAlmostEqual(viol, 1.0)
+        # Negative margin is slack and must not be clipped to zero.
+        G1 = np.array([[1.0, 0.0]])
+        b1 = np.array([-0.5])
+        feasible1, _, _, zp1, _ = joint._bounded_projection(G1, b1, iters=10)
+        self.assertTrue(feasible1)
+        self.assertEqual(zp1, 0)
+        # Positive demand beyond the bound is infeasible.
+        G2 = np.array([[1.0, 0.0]])
+        b2 = np.array([1.0])
+        feasible2, _, _, _, _ = joint._bounded_projection(G2, b2, iters=10)
+        self.assertFalse(feasible2)
+        full = self.result["linear_relaxation_vs_actual"]["full_joint_linear"]
+        self.assertTrue(full["signed_margin_preserved"])
+        self.assertLess(full["min_need"], 0.0)
+        self.assertGreater(full["max_need"], 0.0)
+        self.assertFalse(full["zero_gradient_positive_blocks_feasible"])
+        self.assertEqual(full["rows_zero_gradient_need_positive"], 0)
+        self.assertFalse(full["includes_all_G4_G5"])
+        self.assertIn("neither necessary nor sufficient", full["feasibility_interpretation"])
+        self.assertIn("patch_report", full["gray_value_source"])
+        self.assertTrue(full["gray_gradient_approx"])
+        self.assertIn("self-check", full["trajectory_role"])
+        self.assertIn("raw02j_review", full["C_review_note"])
+        self.assertIn("fixed-original-peak", full["max_fall_snapshot"])
+        self.assertEqual(full["formal_g3_rows_excluding_trajectory_self_check"], 8465)
+        self.assertEqual(full["trajectory_self_check_rows"], 24576)
+        gray = self.result["gray"]
+        self.assertAlmostEqual(gray["steps"]["l"]["new"]["steps"][0],
+                               4.572793841362e-7, delta=1e-12)
+        self.assertIn("patch_report", gray["value_source"])
+        self.assertTrue(gray["gradient_approx"])
+        self.assertIn("splice", self.result["interfaces"]["original_support_cells"]["note"])
+        self.assertIn("splice", self.result["interfaces"]["I_cells"]["note"])
+        self.assertIn("24-point", self.result["support_revision_note"])
+        self.assertIn("26-point", self.result["support_revision_note"])
+        self.assertIn("nonlinear capacity insufficient", self.result["support_revision_note"])
+        self.assertIn("2240", self.result["historical_nominal_note"])
+        self.assertIn("3970", self.result["historical_nominal_note"])
+        self.assertIn("fabricated", self.result["optical_reference_boundary"])
+        self.assertIn("not expanded", self.result["color_sampling_boundary"])
 
 
 if __name__ == "__main__":

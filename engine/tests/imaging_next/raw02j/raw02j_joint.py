@@ -32,76 +32,9 @@ TRAJ_FALL = 2e-6
 G2_NEAR_CELLS = 85  # range<=1 cells with cell indices 0..12 inclusive
 
 
-def _sha256(blob):
-    return hashlib.sha256(blob).hexdigest()
-
-
 def identity_audit(evidence):
-    """Verify full H table, reconstructed I identity, constants and exceptions."""
-    source, data = evidence["source"], evidence["data"]
-    identity, result = evidence["identity"], evidence["result"]
-    old, new = evidence["old"], evidence["new"]
-    changed, cells = evidence["changed"], evidence["cells"]
-    frozen = set(scope.d.REGION)
-    diagonal = {v for v in frozen if v[0] == v[1] == v[2]}
-    changed_diagonal = [v for v in changed if v[0] == v[1] == v[2]]
-    grid_bytes = synthetic_grid.GRID.read_bytes().replace(b"\r\n", b"\n")
-    seams = scope.d.seams(cells, old, new)
-    checks = {
-        "H_sha256_matches_RAW02H_ID": _sha256(source) == identity["file_sha256"],
-        "H_sha256_matches_RAW02I_source": _sha256(source) == result["source"],
-        "I_reconstructed_sha256_matches_RAW02I_derived": _sha256(data) == result["derived"],
-        "RAW02I_restored_equals_source": result["restored"] == result["source"] == _sha256(source),
-        "header_28_bytes_unchanged": source[:28] == data[:28],
-        "length_65cube_fp32": len(source) == len(data) == 28 + 65 ** 3 * 12,
-        "volume_finite_range": bool(
-            np.isfinite(old).all() and np.isfinite(new).all()
-            and old.min() >= 0 and old.max() <= 5
-            and new.min() >= 0 and new.max() <= 5),
-        "changed_count_34_and_cells_87": (
-            len(changed) == result["changed"] == 34 and len(cells) == result["cells"] == 87),
-        "I_changed_vertices_all_non_diagonal": len(changed_diagonal) == 0,
-        "I_frozen_48_includes_diagonal": (
-            len(frozen) == 48 and len(diagonal) == 5),
-        "grid_pin_matches_RAW02I_inputs": _sha256(grid_bytes) == result["inputs"],
-        "constants_match_ID_and_result": (
-            identity["constants"] == result["constants"]),
-        "H_coordinate_exceptions_match": (
-            identity["coordinate_exceptions"] == result["prior_core_q_fail"]
-            == {"l/gray_-8": 7}),
-        "H_strict_paper_exceptions_match": (
-            identity["strict_paper_exceptions"] == result["prior_paper_strict_fail"]
-            == ["k/gray_-8", "l/gray_-8", "l/gray_-7", "l/gray_-5"]),
-        "I_prior_extra_q_fail_65": result["prior_extra_q_fail"] == 65,
-        "I_candidate_gpu_not_measured": result["candidate_gpu_measured"] is False,
-        "I_faces_192_shared_102_exterior_gap0": (
-            seams["shared"] == result["faces"]["shared"] == 192
-            and seams["exterior"] == result["faces"]["exterior"] == 102
-            and seams["max_density_gap"] == 0.0),
-        "I_max_density_change_matches": (
-            float(np.max(np.abs(new.astype(float) - old.astype(float))))
-            == result["max_density_change"]),
-    }
-    if not all(checks.values()):
-        bad = [k for k, ok in checks.items() if not ok]
-        raise ValueError("identity audit failed: " + ",".join(bad))
-    return {
-        "all_ok": True,
-        "checks": checks,
-        "H_sha256": _sha256(source),
-        "I_reconstructed_sha256": _sha256(data),
-        "I_changed_count": len(changed),
-        "I_changed_non_diagonal_count": len(changed) - len(changed_diagonal),
-        "I_changed_diagonal_count": len(changed_diagonal),
-        "I_frozen_count": len(frozen),
-        "I_frozen_diagonal_count": len(diagonal),
-        "I_frozen_non_diagonal_count": len(frozen) - len(diagonal),
-        "H_coordinate_exceptions": identity["coordinate_exceptions"],
-        "H_strict_paper_exceptions": identity["strict_paper_exceptions"],
-        "I_prior_extra_q_fail": result["prior_extra_q_fail"],
-        "I_candidate_gpu_measured": result["candidate_gpu_measured"],
-        "grid_pin": result["inputs"],
-    }
+    """Delegate to the shared entry audit in raw02j_scope."""
+    return evidence.get("identity_audit") or scope.identity_audit(evidence)
 
 
 def _batch_grads(q, k, vol):
@@ -279,14 +212,17 @@ def gray_report(evidence):
     k = evidence["constants"]
     grids = evidence["grids"]
     out = {"steps": {}, "spans": {}, "middle": {}}
+    patch_rows, _ = scope.d.patch_report(grids, k, evidence["old"], evidence["new"])
+    patch_map = {(r["mode"], r["patch"]): r for r in patch_rows}
     old_items = []
     new_items = []
     for mode in ("r", "k", "l"):
         blocks = [grids[(mode, f"gray_{i}")] for i in range(-8, -3)]
         ys = {}
         for tag in ("old", "new"):
-            ys[tag] = [float(np.median(scope._curve_q(b["trace_q"], k, evidence[tag])))
-                       for b in blocks]
+            # G3 gray steps are the prior.patch_report 36-point replay dY values.
+            ys[tag] = [float(patch_map[(mode, f"gray_{i}")][tag + "_y"])
+                       for i in range(-8, -3)]
         for tag in ("old", "new"):
             steps = [b - a for a, b in zip(ys[tag], ys[tag][1:])]
             out["steps"].setdefault(mode, {})[tag] = {
@@ -351,6 +287,9 @@ def gray_report(evidence):
         old_items.append(item)
     out["old_failed_items"] = old_items
     out["new_failed_items"] = new_items
+    out["value_source"] = "prior.patch_report 36-point replay dY (G3 values)"
+    out["gradient_approx"] = True
+    out["gradient_note"] = "trace_q median gradient is an approximation for first-order precheck only"
     return out
 
 
@@ -469,6 +408,9 @@ def interface_report(evidence, cells, tag="old"):
         "seams_I_counterexample": scope.d.seams(cells, old, new),
         "points_per_face": 81,
         "tag": tag,
+        "note": ("I's own 87-cell seams have gap 0; I gaps on original-support "
+                 "affected cells are splice counterexamples (I changes spliced onto "
+                 "original-support boundaries), not I self-discontinuity"),
     }
 
 
@@ -671,17 +613,50 @@ def _project_bounded(G, b, iters=800):
     return False, float(np.max(bn - Gn @ x)), iters
 
 
+def _bounded_projection(G, b, iters=300):
+    """Projected bounded feasibility with signed margins and zero-row guard."""
+    norms = np.linalg.norm(G, axis=1)
+    nz = norms > 1e-18
+    zero_positive = int((~nz & (b > 1e-15)).sum())
+    if zero_positive:
+        return False, float(np.max(b[~nz & (b > 1e-15)])), 0, zero_positive, nz
+    Gn = G[nz] / norms[nz, None]
+    bn = b[nz] / norms[nz]
+    v = np.ones(Gn.shape[1]) / np.sqrt(Gn.shape[1])
+    for _ in range(15):
+        v = Gn.T @ (Gn @ v)
+        nv = np.linalg.norm(v)
+        if nv == 0:
+            break
+        v /= nv
+    step = 1.0 / (2.0 * max(float(np.linalg.norm(Gn @ v) ** 2), 1e-12))
+    x = np.zeros(Gn.shape[1])
+    feasible, max_viol, used = False, None, iters
+    for it in range(iters):
+        viol = np.maximum(0.0, bn - Gn @ x)
+        if viol.max() <= 1e-12:
+            feasible, max_viol, used = True, 0.0, it
+            break
+        x = np.clip(x + step * (2.0 * (Gn.T @ viol)), -BOUND, BOUND)
+    if not feasible:
+        max_viol = float(np.max(bn - Gn @ x))
+    return feasible, max_viol, used, 0, nz
+
+
 def full_linear_precheck(evidence, support, near_cells, iters=300):
     """Bounded first-order relaxation over all full-domain G3 + dark-contrast rows."""
     k, old = evidence["constants"], evidence["old"]
     support = [tuple(v) for v in support]
     cols = {v: 3 * i for i, v in enumerate(support)}
     grids = evidence["grids"]
+    patch_rows, _ = scope.d.patch_report(grids, k, evidence["old"], evidence["new"])
+    patch_map = {(r["mode"], r["patch"]): r for r in patch_rows}
     rows = []  # (need, [(q, sign), ...])
     # Gray steps and old dark-contrast protection row.
     for mode in ("r", "k", "l"):
         blocks = [grids[(mode, f"gray_{i}")] for i in range(-8, -3)]
-        ys = [float(np.median(scope._curve_q(b["trace_q"], k, old))) for b in blocks]
+        # G3 gray steps use the prior.patch_report 36-point replay dY values.
+        ys = [float(patch_map[(mode, f"gray_{i}")]["old_y"]) for i in range(-8, -3)]
         for i in range(4):
             qa = np.median(blocks[i]["trace_q"], axis=0)
             qb = np.median(blocks[i + 1]["trace_q"], axis=0)
@@ -689,8 +664,8 @@ def full_linear_precheck(evidence, support, near_cells, iters=300):
     blocks = [grids[("k", f"gray_{i}")] for i in (-7, -5)]
     qa = np.median(blocks[0]["trace_q"], axis=0)
     qb = np.median(blocks[1]["trace_q"], axis=0)
-    y_mid = float(np.median(scope._curve_q(blocks[1]["trace_q"], k, old))
-                  - np.median(scope._curve_q(blocks[0]["trace_q"], k, old)))
+    y_mid = float(patch_map[("k", "gray_-5")]["old_y"]
+                  - patch_map[("k", "gray_-7")]["old_y"])
     rows.append((1e-4 - y_mid, [(qb, 1.0), (qa, -1.0)]))
     specs, _, _ = curve_specs(evidence)
     for spec in specs:
@@ -737,50 +712,51 @@ def full_linear_precheck(evidence, support, near_cells, iters=300):
     G = np.zeros((len(rows), 3 * len(support)))
     b = np.zeros(len(rows))
     for ri, (need, terms) in enumerate(rows):
-        b[ri] = max(0.0, float(need))
+        # Keep the original signed margin; positive need is a violation,
+        # negative need is slack.  Do not clip it to zero.
+        b[ri] = float(need)
         for q, sign in terms:
             vv, gg = q_sparse[q_index[key(q)]]
             for v, g in zip(vv, gg):
                 col = cols.get(tuple(v))
                 if col is not None:
                     G[ri, col:col + 3] += sign * g
-    norms = np.linalg.norm(G, axis=1)
-    nz = norms > 1e-18
-    zero_positive = int((~nz & (b > 1e-15)).sum())
-    Gn = G[nz] / norms[nz, None]
-    bn = b[nz] / norms[nz]
-    v = np.ones(Gn.shape[1]) / np.sqrt(Gn.shape[1])
-    for _ in range(15):
-        v = Gn.T @ (Gn @ v)
-        nv = np.linalg.norm(v)
-        if nv == 0:
-            break
-        v /= nv
-    step = 1.0 / (2.0 * max(float(np.linalg.norm(Gn @ v) ** 2), 1e-12))
-    x = np.zeros(Gn.shape[1])
-    feasible, max_viol, used = False, None, iters
-    for it in range(iters):
-        viol = np.maximum(0.0, bn - Gn @ x)
-        if viol.max() <= 1e-12:
-            feasible, max_viol, used = True, 0.0, it
-            break
-        x = np.clip(x + step * (2.0 * (Gn.T @ viol)), -BOUND, BOUND)
-    if not feasible:
-        max_viol = float(np.max(bn - Gn @ x))
+    feasible, max_viol, used, zero_positive, nz = _bounded_projection(G, b, iters=iters)
+    trajectory_rows = sum(2 * (len(spec["q"]) - 1) for spec in specs
+                          if spec["kind"] == "trajectory")
+    formal_g3_rows = len(rows) - 1 - trajectory_rows
     return {
         "rows_total": len(rows),
+        "formal_g3_rows_excluding_trajectory_self_check": formal_g3_rows,
+        "trajectory_self_check_rows": trajectory_rows,
         "rows_with_gradient": int(nz.sum()),
         "rows_zero_gradient_need_positive": zero_positive,
+        "zero_gradient_positive_blocks_feasible": bool(zero_positive > 0),
         "old_failing_rows": int((b > 1e-15).sum()),
         "old_passing_rows": int((b <= 1e-15).sum()),
         "prefix_fall_rows": int(sum(len(spec["q"]) - 1 for spec in specs)),
+        "signed_margin_preserved": True,
+        "max_need": float(b.max()),
+        "min_need": float(b.min()),
         "variables_cm3": 3 * len(support),
         "projection_feasible": feasible,
         "projection_max_violation": max_viol,
         "projection_iterations": used,
+        "gray_value_source": "prior.patch_report 36-point replay dY (G3 values)",
+        "gray_gradient_approx": True,
+        "gray_gradient_note": "trace_q median gradient is an approximation for first-order precheck only",
+        "trajectory_role": "self-check only (extra diagnostic trajectories; not a formal G3 acceptance row)",
+        "includes_all_G4_G5": False,
+        "max_fall_snapshot": ("curve max-fall summaries and prefix-fall rows are fixed-original-peak "
+                              "first-order snapshots; solver iterations must refresh prefix peaks"),
+        "C_review_note": ("C raw02j_review.py separately exports per-point prefix-peak full constraints; "
+                          "this D snapshot is not a replacement for that review"),
+        "feasibility_interpretation": ("neither necessary nor sufficient for true nonlinear/G4/G5 "
+                                       "feasibility; zero-gradient positive rows block feasible"),
         "note": ("full-domain bounded linear relaxation over original-table rows; "
-                 "prefix-fall rows are linearized at current prefix peaks and the "
-                 "solver must refresh peaks each iteration; not true nonlinear feasibility"),
+                 "signed margins preserved; prefix-fall rows are linearized at original "
+                 "prefix peaks and the solver must refresh peaks each iteration; not true "
+                 "nonlinear or G4/G5 feasibility"),
     }
 
 
@@ -976,6 +952,9 @@ def joint_analysis(sample_step=2):
     # Bounded joint constraint precheck: linear relaxation separate from exact tables.
     full_g3_rows = (12 + sum(2 * (len(spec["q"]) - 1) for spec in specs)
                     + len(g2_near_cells) * 27)
+    trajectory_self_check_rows = sum(
+        2 * (len(spec["q"]) - 1) for spec in specs if spec["kind"] == "trajectory")
+    formal_g3_rows = full_g3_rows - trajectory_self_check_rows
     full_linear = full_linear_precheck(
         evidence, original["capacity_support"], g2_near_cells, iters=300)
     linear = {
@@ -1058,6 +1037,8 @@ def joint_analysis(sample_step=2):
         "variables_common": len(original["capacity_support"]),
         "bounds_abs_density": BOUND,
         "full_g3_rows": full_g3_rows,
+        "formal_g3_rows_excluding_trajectory_self_check": formal_g3_rows,
+        "trajectory_self_check_rows": trajectory_self_check_rows,
         "failed_rows_old": len(old_items),
         "failed_rows_I_full_prefix": len(new_items_full),
         "prefix_fall_checks": sum(len(spec["q"]) - 1 for spec in specs),
@@ -1083,6 +1064,27 @@ def joint_analysis(sample_step=2):
                 f"original_support.capacity_support ({len(original['capacity_support'])} vertices)"),
             "hypothetical_I_incremental_hitting_set": "I_incremental.capacity_support (12 vertices)",
         },
+        "support_revision_note": (
+            "The 24-point set in commit 20c61285 was a historical single-peak precheck; "
+            "C proved its nonlinear capacity insufficient. Full prefix-max revision "
+            "yields the current 26-point set; the 24-point set is not used and this is "
+            "not a revert to the old single-peak version."),
+        "historical_nominal_note": (
+            "Nominal 2240 offset points / old 3970-row figures are historical placeholders, "
+            "not actual acceptance counts; actual filtered counts are reported here."),
+        "trajectory_role": "self-check only; extra diagnostic trajectories are not formal G3 acceptance rows",
+        "max_fall_snapshot_note": (
+            "Each curve max-fall summary and prefix-fall row is a fixed-original-peak "
+            "first-order snapshot; solver iterations must refresh prefix peaks"),
+        "C_review_note": (
+            "C raw02j_review.py separately exports per-point prefix-peak full constraints; "
+            "D's snapshot is not a replacement for that review"),
+        "optical_reference_boundary": (
+            "Only existing synthetic chart optical Y is used where present; no optical "
+            "reference is fabricated for uniform fields or arbitrary affected points"),
+        "color_sampling_boundary": (
+            "Color evidence is reported on the closed original-support affected region; "
+            "support is not expanded to manufacture high-chroma samples"),
         "identity_audit": audit,
         "not_claimed_global_optimum": True,
         "support_lower_bound_original": original["packing_lower_bound"],
@@ -1141,8 +1143,7 @@ def main():
     parser.add_argument("--sample-step", type=int, default=2)
     args = parser.parse_args()
     result = joint_analysis(sample_step=args.sample_step)
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps(result, indent=2), encoding="utf8")
+    scope.write_json_new(args.out, result)
     compact = {
         "original_support": result["original_support"]["capacity_support"],
         "original_size": result["original_support"]["capacity_size"],

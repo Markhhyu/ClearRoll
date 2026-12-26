@@ -1,13 +1,15 @@
 """RAW02J-D scope mapping of RAW02I G3 failures (no candidate generation).
 
 Uses only public H LUT, public RAW02I evidence CSVs/RESULT and synthetic grid;
-reconstructs the evaluated RAW02I table from published vertex bytes.  H file
-identity is not re-established here; RAW02I exceptions/thresholds are kept.
+reconstructs the evaluated RAW02I table from published vertex bytes.  Entry
+evidence load audits public LUT, reconstructed I, synthetic grid and constants;
+RAW02I exceptions/thresholds are kept.
 """
 from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 import sys
 from itertools import product
@@ -23,6 +25,7 @@ for path in (RAW02I, RAW02H):
         sys.path.insert(0, str(path))
 
 import raw02i_diagnostics as d  # noqa: E402
+import synthetic_grid  # noqa: E402
 from raw02h_evidence import scan  # noqa: E402
 from raw02h_replay import sample  # noqa: E402
 
@@ -40,6 +43,88 @@ BITS = tuple(product((0, 1), repeat=3))
 def _doc_csv(name):
     with (d.DOCS / name).open(encoding="utf8", newline="") as fp:
         return list(csv.DictReader(fp))
+
+
+def _sha256(blob):
+    return hashlib.sha256(blob).hexdigest()
+
+
+def identity_audit(evidence):
+    """Verify full H table, reconstructed I, grid, constants and exceptions."""
+    source, data = evidence["source"], evidence["data"]
+    identity, result = evidence["identity"], evidence["result"]
+    old, new = evidence["old"], evidence["new"]
+    changed, cells = evidence["changed"], evidence["cells"]
+    frozen = set(d.REGION)
+    diagonal = {v for v in frozen if v[0] == v[1] == v[2]}
+    changed_diagonal = [v for v in changed if v[0] == v[1] == v[2]]
+    grid_bytes = synthetic_grid.GRID.read_bytes().replace(b"\r\n", b"\n")
+    seams = d.seams(cells, old, new)
+    checks = {
+        "H_sha256_matches_RAW02H_ID": _sha256(source) == identity["file_sha256"],
+        "H_sha256_matches_RAW02I_source": _sha256(source) == result["source"],
+        "I_reconstructed_sha256_matches_RAW02I_derived": _sha256(data) == result["derived"],
+        "RAW02I_restored_equals_source": result["restored"] == result["source"] == _sha256(source),
+        "header_28_bytes_unchanged": source[:28] == data[:28],
+        "length_65cube_fp32": len(source) == len(data) == 28 + 65 ** 3 * 12,
+        "volume_finite_range": bool(
+            np.isfinite(old).all() and np.isfinite(new).all()
+            and old.min() >= 0 and old.max() <= 5
+            and new.min() >= 0 and new.max() <= 5),
+        "changed_count_34_and_cells_87": (
+            len(changed) == result["changed"] == 34 and len(cells) == result["cells"] == 87),
+        "I_changed_vertices_all_non_diagonal": len(changed_diagonal) == 0,
+        "I_frozen_48_includes_diagonal": (
+            len(frozen) == 48 and len(diagonal) == 5),
+        "grid_pin_matches_RAW02I_inputs": _sha256(grid_bytes) == result["inputs"],
+        "constants_match_ID_and_result": identity["constants"] == result["constants"],
+        "H_coordinate_exceptions_match": (
+            identity["coordinate_exceptions"] == result["prior_core_q_fail"]
+            == {"l/gray_-8": 7}),
+        "H_strict_paper_exceptions_match": (
+            identity["strict_paper_exceptions"] == result["prior_paper_strict_fail"]
+            == ["k/gray_-8", "l/gray_-8", "l/gray_-7", "l/gray_-5"]),
+        "I_prior_extra_q_fail_65": result["prior_extra_q_fail"] == 65,
+        "I_candidate_gpu_not_measured": result["candidate_gpu_measured"] is False,
+        "I_faces_192_shared_102_exterior_gap0": (
+            seams["shared"] == result["faces"]["shared"] == 192
+            and seams["exterior"] == result["faces"]["exterior"] == 102
+            and seams["max_density_gap"] == 0.0),
+        "I_max_density_change_matches": (
+            float(np.max(np.abs(new.astype(float) - old.astype(float))))
+            == result["max_density_change"]),
+    }
+    if not all(checks.values()):
+        bad = [k for k, ok in checks.items() if not ok]
+        raise ValueError("identity audit failed: " + ",".join(bad))
+    return {
+        "all_ok": True,
+        "checks": checks,
+        "H_sha256": _sha256(source),
+        "I_reconstructed_sha256": _sha256(data),
+        "I_changed_count": len(changed),
+        "I_changed_non_diagonal_count": len(changed) - len(changed_diagonal),
+        "I_changed_diagonal_count": len(changed_diagonal),
+        "I_frozen_count": len(frozen),
+        "I_frozen_diagonal_count": len(diagonal),
+        "I_frozen_non_diagonal_count": len(frozen) - len(diagonal),
+        "H_coordinate_exceptions": identity["coordinate_exceptions"],
+        "H_strict_paper_exceptions": identity["strict_paper_exceptions"],
+        "I_prior_extra_q_fail": result["prior_extra_q_fail"],
+        "I_candidate_gpu_measured": result["candidate_gpu_measured"],
+        "grid_pin": result["inputs"],
+    }
+
+
+def write_json_new(path, obj):
+    """Write JSON without overwriting an existing output file."""
+    path = Path(path)
+    if path.exists():
+        raise FileExistsError(str(path))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("x", encoding="utf8", newline="\n") as fp:
+        fp.write(json.dumps(obj, indent=2) + "\n")
+    return path
 
 
 def load_evidence():
@@ -67,11 +152,13 @@ def load_evidence():
     k = d.constants()
     grids = d.read()
     result = json.loads((d.DOCS / "RAW02I-RESULT.json").read_text(encoding="utf8"))
-    return {
+    evidence = {
         "source": source, "data": data, "old": old, "new": new,
         "changed": changed, "cells": cells, "constants": k, "grids": grids,
         "result": result, "identity": d.IDENTITY,
     }
+    evidence["identity_audit"] = identity_audit(evidence)
+    return evidence
 
 
 def cell_vertices(cell):
@@ -423,11 +510,14 @@ def gray_steps(evidence):
     grids = evidence["grids"]
     changed = set(evidence["changed"])
     frozen = set(d.REGION)
+    patch_rows, _ = d.patch_report(grids, k, old, new)
+    patch_map = {(r["mode"], r["patch"]): r for r in patch_rows}
     out = {}
     for mode in ("r", "k", "l"):
         rows = [grids[(mode, f"gray_{i}")] for i in range(-8, -3)]
-        yold = [float(np.median(_curve_q(r["trace_q"], k, old))) for r in rows]
-        ynew = [float(np.median(_curve_q(r["trace_q"], k, new))) for r in rows]
+        # G3 gray steps use the prior.patch_report 36-point replay dY values.
+        yold = [float(patch_map[(mode, f"gray_{i}")]["old_y"]) for i in range(-8, -3)]
+        ynew = [float(patch_map[(mode, f"gray_{i}")]["new_y"]) for i in range(-8, -3)]
         for i in range(len(rows) - 1):
             if ynew[i + 1] - ynew[i] < GRAY_STEP:
                 q_a = np.median(rows[i]["trace_q"], axis=0)
@@ -472,6 +562,9 @@ def gray_steps(evidence):
                     "active_changed_I": sorted(set(active) & changed),
                     "path_in_I_frozen": sorted(set(path_verts) & frozen),
                     "boundary": boundary_info(cells),
+                    "value_source": "prior.patch_report 36-point replay dY (G3 values)",
+                    "gradient_approx": True,
+                    "gradient_note": "trace_q median gradient is an approximation for first-order precheck only",
                 }
     return out
 
@@ -506,7 +599,8 @@ def scope_report():
     all_vertices = sorted({tuple(v) for item in failed_items for v in item["active_vertices"]})
     return {
         "schema": "raw02j-scope-v1",
-        "source": "RAW02I published old/new reconstruction; H identity not re-redone",
+        "source": "RAW02I published old/new reconstruction; public H/I/grid/constants audited on entry",
+        "identity_audit": ev["identity_audit"],
         "fall_mapping_note": (
             "failed_falls here are the legacy distinct-peak diagnostic pairs for the "
             "historical 349-row I residual; full precheck in raw02j_joint uses "
@@ -546,8 +640,7 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     report = scope_report()
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps(report, indent=2), encoding="utf8")
+    write_json_new(args.out, report)
     print(json.dumps(report["failure_summary"], indent=2))
 
 

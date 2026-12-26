@@ -427,10 +427,11 @@ def constraint_catalog():
             "gray_steps": "3 exposures x 4 dark steps (-8..-4), each dY >= 1e-6",
             "equal_profile": "equal log-positive and equal grid-index profiles, q0 0..14 step 1/32: each step >= -1e-6, prefix-max peak-to-trough fall checked at every sample <= 2e-6; solver must refresh prefix peaks each iteration",
             "offset_profiles": "10 near-neutral offset lines, step 1/16, actual filtered domain 2193 points (2183 steps + 2183 prefix-fall sample checks; not nominal 2240): each step >= -5e-6, fall <= 1e-5",
-            "trajectories": "3 actual trajectories, 4097 points each: 12288 steps + 12288 prefix-fall sample checks; step >= -1e-6, fall <= 2e-6",
+            "trajectories": "self-check only: 3 actual trajectories, 4097 points each: 12288 steps + 12288 prefix-fall sample checks; step >= -1e-6, fall <= 2e-6; not formal G3 acceptance rows",
             "near_neutral_interiors": "G2 range<=1 cells (85 max in cells 0..12; support-specific subset) x 27 offsets, all three log-positive components +0.005: dY >= -5e-6",
             "full_domain_counts": G3_COUNTS,
             "full_domain_total": G3_TOTAL,
+            "historical_nominal_note": "2240 offset points and old 3970-row figures are historical nominal placeholders, not actual acceptance counts; actual filtered counts are used",
         },
         "g4": {
             "black_anchor_abs": 1.5e-4,
@@ -622,6 +623,7 @@ def analyze(sample_step=8):
     capacity_out = {k: v for k, v in capacity.items() if not k.startswith("_")}
     return {
         "schema": "raw02j-constraints-v1",
+        "identity_audit": evidence["identity_audit"],
         "scope_failure_summary": report["failure_summary"],
         "structural": structural,
         "capacity_support": capacity_out,
@@ -644,8 +646,7 @@ def main():
     parser.add_argument("--sample-step", type=int, default=8)
     args = parser.parse_args()
     result = analyze(sample_step=args.sample_step)
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps(result, indent=2), encoding="utf8")
+    scope.write_json_new(args.out, result)
     compact = {
         "structural_support": result["structural"]["support"],
         "structural_size": result["structural"]["size"],

@@ -394,14 +394,16 @@ def export_tables(sample_step=2):
 
 
 def write_csvs(csv_dir, sample_step=2):
-    tables = export_tables(sample_step=sample_step)
     out = Path(csv_dir)
-    out.mkdir(parents=True, exist_ok=True)
+    if out.exists():
+        raise FileExistsError(str(out))
+    tables = export_tables(sample_step=sample_step)
+    out.mkdir(parents=True, exist_ok=False)
     counts = {}
     for name, rows in tables.items():
         path = out / f"RAW02J-{name}.csv"
         fields = list(rows[0].keys()) if rows else []
-        with path.open("w", encoding="utf8", newline="") as fp:
+        with path.open("x", encoding="utf8", newline="") as fp:
             writer = csv.DictWriter(fp, fieldnames=fields, lineterminator="\n")
             writer.writeheader()
             for row in rows:

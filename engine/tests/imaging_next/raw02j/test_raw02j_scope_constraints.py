@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -11,6 +12,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import raw02j_constraints as cons  # noqa: E402
 import raw02j_scope as scope  # noqa: E402
+import raw02j_tables as tables  # noqa: E402
 
 
 class ConstraintChecks(unittest.TestCase):
@@ -194,6 +196,22 @@ class ConstraintChecks(unittest.TestCase):
         self.assertEqual(result["capacity_support"]["size"], 12)
         self.assertEqual(result["capacity_support"]["capacity_ok"], 349)
         self.assertEqual(result["classification"]["structural_reachable_proposed"], 349)
+
+    def test_entry_identity_audit_and_no_overwrite_negative(self):
+        ev = scope.load_evidence()
+        self.assertTrue(ev["identity_audit"]["all_ok"])
+        bad = dict(ev)
+        bad["source"] = ev["source"][:-1] + bytes([ev["source"][-1] ^ 1])
+        with self.assertRaises(ValueError):
+            scope.identity_audit(bad)
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "out.json"
+            scope.write_json_new(path, {"ok": True})
+            self.assertTrue(path.exists())
+            with self.assertRaises(FileExistsError):
+                scope.write_json_new(path, {"ok": False})
+            with self.assertRaises(FileExistsError):
+                tables.write_csvs(td)
 
 
 if __name__ == "__main__":
