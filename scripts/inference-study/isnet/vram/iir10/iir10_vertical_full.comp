@@ -1,0 +1,157 @@
+#version 450
+// DIR-10 standalone full-frame vertical pass (CPU iir10._vertical_plane).
+layout(local_size_x = 64) in;
+
+layout(constant_id = 0) const bool SPK_FUSED_FMA = true;
+
+vec2 spk_split_product(float a, float b) {
+    precise float p = a * b;
+    precise float ca = 4097.0 * a;
+    precise float ahi = ca - (ca - a);
+    precise float alo = a - ahi;
+    precise float cb = 4097.0 * b;
+    precise float bhi = cb - (cb - b);
+    precise float blo = b - bhi;
+    precise float e = ((ahi * bhi - p) + ahi * blo + alo * bhi) + alo * blo;
+    return vec2(p, e);
+}
+
+vec2 two_sum(float a, float b) {
+    precise float s = a + b;
+    precise float bb = s - a;
+    precise float e = (a - (s - bb)) + (b - bb);
+    return vec2(s, e);
+}
+
+vec2 quick_two_sum(float a, float b) {
+    precise float s = a + b;
+    precise float e = b - (s - a);
+    return vec2(s, e);
+}
+
+vec2 two_prod(float a, float b) {
+    precise float p = a * b;
+    if (SPK_FUSED_FMA) {
+        precise float e = fma(a, b, -p);
+        return vec2(p, e);
+    }
+    return spk_split_product(a, b);
+}
+
+vec2 df_add(vec2 a, vec2 b) {
+    vec2 s = two_sum(a.x, b.x);
+    vec2 t = two_sum(a.y, b.y);
+    precise float lo = s.y + t.x;
+    s = quick_two_sum(s.x, lo);
+    precise float final_lo = s.y + t.y;
+    return quick_two_sum(s.x, final_lo);
+}
+
+vec2 df_mul(vec2 a, vec2 b) {
+    vec2 p = two_prod(a.x, b.x);
+    precise float cross_terms = a.x * b.y + a.y * b.x;
+    precise float lo = p.y + cross_terms;
+    return quick_two_sum(p.x, lo);
+}
+
+vec2 df_mul_f(vec2 a, float b) {
+    vec2 p = two_prod(a.x, b);
+    precise float lo = p.y + a.y * b;
+    return quick_two_sum(p.x, lo);
+}
+
+layout(set = 0, binding = 0, std430) readonly buffer Coefficients {
+    float value[];
+} coefficients;
+layout(set = 0, binding = 1, std430) readonly buffer Horizontal {
+    float value[];
+} horizontal;
+layout(set = 0, binding = 2, std430) buffer Output {
+    float value[];
+} output_data;
+layout(set = 0, binding = 3, std430) readonly buffer OldAcc {
+    float value[];
+} accumulator;
+layout(set = 0, binding = 4, std430) buffer DebugFwd {
+    float value[];
+} debug_fwd;
+layout(set = 0, binding = 5, std430) buffer DebugBwd {
+    float value[];
+} debug_bwd;
+
+layout(push_constant) uniform PC {
+    uint width;
+    uint height;
+    uint active_mask;
+    float weight[3];
+} pc;
+
+void main() {
+    uint line = gl_GlobalInvocationID.x;
+    uint lines = pc.width * 3u;
+    if (line >= lines || pc.height == 0u) return;
+    uint x = line / 3u;
+    uint c = line % 3u;
+    uint stride = pc.width * 3u;
+    uint base = x * 3u + c;
+    uint cbase = 8u * c;
+    vec2 B = vec2(coefficients.value[cbase + 0u],
+                  coefficients.value[cbase + 1u]);
+    vec2 B1 = vec2(coefficients.value[cbase + 2u],
+                   coefficients.value[cbase + 3u]);
+    vec2 B2 = vec2(coefficients.value[cbase + 4u],
+                   coefficients.value[cbase + 5u]);
+    vec2 B3 = vec2(coefficients.value[cbase + 6u],
+                   coefficients.value[cbase + 7u]);
+    float wc = (c == 0u) ? pc.weight[0]
+             : ((c == 1u) ? pc.weight[1] : pc.weight[2]);
+    if ((pc.active_mask & (1u << c)) == 0u) {
+        uint idx = base;
+        for (uint y = 0u; y < pc.height; ++y) {
+            float src = horizontal.value[idx];
+            debug_fwd.value[idx] = src;
+            debug_bwd.value[idx] = src;
+            precise float prod = wc * src;
+            precise float mixed = accumulator.value[idx] + prod;
+            output_data.value[idx] = mixed;
+            idx += stride;
+        }
+        return;
+    }
+    vec2 w1 = vec2(horizontal.value[base], 0.0);
+    vec2 w2 = w1;
+    vec2 w3 = w1;
+    uint idx = base;
+    for (uint y = 0u; y < pc.height; ++y) {
+        vec2 v = df_mul_f(B, horizontal.value[idx]);
+        v = df_add(v, df_mul(B1, w1));
+        v = df_add(v, df_mul(B2, w2));
+        v = df_add(v, df_mul(B3, w3));
+        output_data.value[idx] = v.x;
+        debug_fwd.value[idx] = v.x;
+        w3 = w2;
+        w2 = w1;
+        w1 = v;
+        idx += stride;
+    }
+    uint last = base + (pc.height - 1u) * stride;
+    float xn = output_data.value[last];
+    vec2 y1 = vec2(xn, 0.0);
+    vec2 y2 = y1;
+    vec2 y3 = y1;
+    idx = last;
+    for (int yi = int(pc.height) - 1; yi >= 0; --yi) {
+        vec2 v = df_mul_f(B, output_data.value[idx]);
+        v = df_add(v, df_mul(B1, y1));
+        v = df_add(v, df_mul(B2, y2));
+        v = df_add(v, df_mul(B3, y3));
+        debug_bwd.value[idx] = v.x;
+        precise float prod = wc * v.x;
+        precise float mixed = accumulator.value[idx] + prod;
+        output_data.value[idx] = mixed;
+        y3 = y2;
+        y2 = y1;
+        y1 = v;
+        idx -= stride;
+    }
+}

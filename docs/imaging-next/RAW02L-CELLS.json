@@ -1,0 +1,110 @@
+{
+  "S01": {
+    "H": {
+      "all_axis_bounds_met": true,
+      "crossing_components": 0,
+      "crossing_cpu_minus_exact": null,
+      "crossing_device_minus_exact": null,
+      "crossing_distance_to_face": null,
+      "crossing_max_exact_shift": null,
+      "crossing_paper": null,
+      "crossing_points": 0,
+      "crossing_q_gap": null,
+      "full_max_cpu_vs_exact": 5.583986522061934e-07,
+      "full_max_device_vs_exact": 4.2478722805938673e-07,
+      "full_max_exact_shift": 1.9081764617290276e-06,
+      "hard_at_q_exception": 0,
+      "observed_strict_at_crossings": 0,
+      "shared_q_exception_points": 4018
+    },
+    "K": {
+      "all_axis_bounds_met": true,
+      "crossing_components": 0,
+      "crossing_cpu_minus_exact": null,
+      "crossing_device_minus_exact": null,
+      "crossing_distance_to_face": null,
+      "crossing_max_exact_shift": null,
+      "crossing_paper": null,
+      "crossing_points": 0,
+      "crossing_q_gap": null,
+      "full_max_cpu_vs_exact": 5.583986522061934e-07,
+      "full_max_device_vs_exact": 4.2478722805938673e-07,
+      "full_max_exact_shift": 1.4136448407420232e-06,
+      "hard_at_q_exception": 0,
+      "observed_strict_at_crossings": 0,
+      "shared_q_exception_points": 4018
+    }
+  },
+  "S07": {
+    "H": {
+      "all_axis_bounds_met": true,
+      "crossing_components": 3,
+      "crossing_cpu_minus_exact": 8.325496336780702e-08,
+      "crossing_device_minus_exact": 1.3866613590707288e-07,
+      "crossing_distance_to_face": 3.814697265625e-06,
+      "crossing_max_exact_shift": 4.3290756701619415e-07,
+      "crossing_paper": 3.5762786865234375e-07,
+      "crossing_points": 3,
+      "crossing_q_gap": 7.62939453125e-06,
+      "full_max_cpu_vs_exact": 5.525426947095013e-07,
+      "full_max_device_vs_exact": 4.3099044733097003e-07,
+      "full_max_exact_shift": 5.364688611564361e-06,
+      "hard_at_q_exception": 0,
+      "observed_strict_at_crossings": 0,
+      "shared_q_exception_points": 993
+    },
+    "K": {
+      "all_axis_bounds_met": true,
+      "crossing_components": 3,
+      "crossing_cpu_minus_exact": 8.325496336780702e-08,
+      "crossing_device_minus_exact": 1.3866613590707288e-07,
+      "crossing_distance_to_face": 3.814697265625e-06,
+      "crossing_max_exact_shift": 4.3290756701619415e-07,
+      "crossing_paper": 3.5762786865234375e-07,
+      "crossing_points": 3,
+      "crossing_q_gap": 7.62939453125e-06,
+      "full_max_cpu_vs_exact": 6.003274437560435e-07,
+      "full_max_device_vs_exact": 3.9484330027761416e-07,
+      "full_max_exact_shift": 3.48788369453068e-06,
+      "hard_at_q_exception": 0,
+      "observed_strict_at_crossings": 0,
+      "shared_q_exception_points": 993
+    }
+  },
+  "S09": {
+    "H": {
+      "all_axis_bounds_met": true,
+      "crossing_components": 0,
+      "crossing_cpu_minus_exact": null,
+      "crossing_device_minus_exact": null,
+      "crossing_distance_to_face": null,
+      "crossing_max_exact_shift": null,
+      "crossing_paper": null,
+      "crossing_points": 0,
+      "crossing_q_gap": null,
+      "full_max_cpu_vs_exact": 5.825316979901629e-07,
+      "full_max_device_vs_exact": 4.471476842127231e-07,
+      "full_max_exact_shift": 5.7896056331330215e-06,
+      "hard_at_q_exception": 0,
+      "observed_strict_at_crossings": 0,
+      "shared_q_exception_points": 666
+    },
+    "K": {
+      "all_axis_bounds_met": true,
+      "crossing_components": 0,
+      "crossing_cpu_minus_exact": null,
+      "crossing_device_minus_exact": null,
+      "crossing_distance_to_face": null,
+      "crossing_max_exact_shift": null,
+      "crossing_paper": null,
+      "crossing_points": 0,
+      "crossing_q_gap": null,
+      "full_max_cpu_vs_exact": 6.796895140048775e-07,
+      "full_max_device_vs_exact": 4.471476842127231e-07,
+      "full_max_exact_shift": 3.556900271650676e-06,
+      "hard_at_q_exception": 0,
+      "observed_strict_at_crossings": 0,
+      "shared_q_exception_points": 666
+    }
+  }
+}

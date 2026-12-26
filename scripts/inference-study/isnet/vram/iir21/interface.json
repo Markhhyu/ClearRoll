@@ -1,0 +1,187 @@
+{
+  "schema": "iir21-interface-v1",
+  "module": "iir21",
+  "hosts_reused_read_only": [
+    "iir18/iir18_vulkan.cpp",
+    "iir19/iir19_vulkan.cpp",
+    "iir20/iir20_vulkan.cpp"
+  ],
+  "versions": [
+    "18",
+    "19",
+    "20"
+  ],
+  "tiers": [
+    {
+      "width": 37,
+      "height": 341,
+      "strip_rows": 85
+    },
+    {
+      "width": 512,
+      "height": 512,
+      "strip_rows": 85
+    }
+  ],
+  "primary": {
+    "width": 37,
+    "height": 341,
+    "strip_rows": 85
+  },
+  "comparison_tier": {
+    "width": 512,
+    "height": 512,
+    "strip_rows": 85
+  },
+  "modes": [
+    "exact",
+    "reset-x",
+    "reset-y"
+  ],
+  "instrument_api": "instrument(version, text) -> instrumented C++ source text",
+  "instrument_versions": [
+    "18",
+    "19",
+    "20"
+  ],
+  "composition_order": "iir21.instrument(version, source) before original vulkan19/vulkan20.instrument(source/text)",
+  "original_instrument_anchor_count": {
+    "18": 7,
+    "19": 7,
+    "20": 7
+  },
+  "strict_anchor_policy": "every DIR21 anchor must occur exactly once; original vulkan19/vulkan20 anchors remain exactly once",
+  "breakdown_key": "dir21_breakdown",
+  "breakdown_keys": [
+    "version",
+    "submissions",
+    "fence_waits",
+    "submit_to_wait_ms",
+    "pure_wait_ms",
+    "host_map_ms",
+    "host_unmap_ms",
+    "host_pack_ms",
+    "host_unpack_ms",
+    "host_map_calls",
+    "host_unmap_calls",
+    "host_pack_calls",
+    "host_pack_bytes",
+    "host_unpack_calls",
+    "host_unpack_bytes",
+    "host_components_ms",
+    "write_transfer_bytes",
+    "read_transfer_bytes",
+    "total_transfer_bytes",
+    "total_cost_ms",
+    "stream_wall_ms",
+    "stream_wall_available",
+    "device_peak_bytes",
+    "device_local_peak_bytes",
+    "external_full_frame_bytes",
+    "external_full_frame_measured",
+    "total_device_plus_external_peak_bytes",
+    "budget_bytes"
+  ],
+  "breakdown_ms_keys": [
+    "submit_to_wait_ms",
+    "pure_wait_ms",
+    "host_map_ms",
+    "host_unmap_ms",
+    "host_pack_ms",
+    "host_unpack_ms",
+    "host_components_ms",
+    "total_cost_ms",
+    "stream_wall_ms"
+  ],
+  "breakdown_int_keys": [
+    "submissions",
+    "fence_waits",
+    "host_map_calls",
+    "host_unmap_calls",
+    "host_pack_calls",
+    "host_pack_bytes",
+    "host_unpack_calls",
+    "host_unpack_bytes",
+    "write_transfer_bytes",
+    "read_transfer_bytes",
+    "total_transfer_bytes",
+    "device_peak_bytes",
+    "device_local_peak_bytes",
+    "external_full_frame_bytes",
+    "total_device_plus_external_peak_bytes",
+    "budget_bytes"
+  ],
+  "breakdown_bool_keys": [
+    "stream_wall_available",
+    "external_full_frame_measured"
+  ],
+  "sum_tolerance_ms": 1e-06,
+  "pure_wait_le_submit_strict": true,
+  "sub_0p01ms_inversion_rejected": true,
+  "max_digits10_instrumented_versions": [
+    "18",
+    "19",
+    "20"
+  ],
+  "prototype_ids": {
+    "18": "iir18_tiled_v1",
+    "19": "iir19_budget_v1",
+    "20": "iir20_dynamic_batch_v1"
+  },
+  "api": [
+    "normalize_version(version)",
+    "instrument(version, text)",
+    "validate_breakdown(version, stats)",
+    "model_512()",
+    "compare_512(stats_by_version)",
+    "packed_bytes_equal(values_a, values_b, version='18')",
+    "reference_seam_checks(exact, reset_x, reset_y, width=37, height=341)",
+    "qualification_checks()",
+    "reference_equivalence()",
+    "interface_list()"
+  ],
+  "pack_timing_includes_coeff_bytes": 96,
+  "pack_counts_bytes_image_only": true,
+  "iir18_upload_before_ready": true,
+  "iir18_readback_after_wait_idle": true,
+  "subtotal_scope": "component_sum_only_not_wall_clock",
+  "external_3p_scope": "logical_streaming_bytes_not_process_peak",
+  "delta_none_policy": "stream_wall_ms_delta and total_device_plus_external_peak_bytes_delta are None when either corresponding available/measured flag is false",
+  "reference_pack_bytes_per_version": true,
+  "reference_seam_both_sides_and_tail": true,
+  "reference_seam_reset_word_diff": true,
+  "reference_seam_side_sums_descriptive_only": true,
+  "reference_signed_zero_byte_sensitive": true,
+  "new_fields_compatible_with_original_validation": true,
+  "frozen_original_fields_renamed": false,
+  "hard_protections_preserved": true,
+  "qualification_37x341_preserved": true,
+  "streaming_4mib_versions": [
+    "19",
+    "20"
+  ],
+  "streaming_4mib_actual_budget": true,
+  "fp32_seam_tail_byte_equality": true,
+  "disconnected_negative_controls": true,
+  "counterexample_groups": {
+    "normal_counterexamples": [
+      "missing or duplicate strict instrument anchors",
+      "invalid version or empty source text",
+      "invalid dir21_breakdown schema/types/relationships",
+      "breakdown mismatch against original measured stats",
+      "breakdown injected into non-tier geometry or wrong mode"
+    ],
+    "disconnected_negative_controls": [
+      "reset-x and reset-y references must differ from exact",
+      "reset-x reference must differ from reset-y",
+      "both reset modes hit primary target-axis seams"
+    ]
+  },
+  "dimension_expansion": false,
+  "static_synthetic_only": true,
+  "dynamic_execution": false,
+  "network": false,
+  "device": false,
+  "model_only": true,
+  "measured": false
+}

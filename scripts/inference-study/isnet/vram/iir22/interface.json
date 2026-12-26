@@ -1,0 +1,176 @@
+{
+  "schema": "iir22-interface-v1",
+  "module": "iir22",
+  "reused_module": "iir21",
+  "reused_versions": [
+    "18",
+    "19",
+    "20"
+  ],
+  "versions": [
+    "18",
+    "19",
+    "20"
+  ],
+  "no_fourth_version": true,
+  "fourth_version": false,
+  "tiers": [
+    {
+      "width": 37,
+      "height": 341,
+      "strip_rows": 85
+    },
+    {
+      "width": 512,
+      "height": 512,
+      "strip_rows": 85
+    }
+  ],
+  "primary": {
+    "width": 37,
+    "height": 341,
+    "strip_rows": 85
+  },
+  "comparison_tier": {
+    "width": 512,
+    "height": 512,
+    "strip_rows": 85
+  },
+  "modes": [
+    "exact",
+    "reset-x",
+    "reset-y"
+  ],
+  "instrument_api": "instrument(version, text) delegates to iir21 strict-anchor instrumentation",
+  "new_host_instrumentation_required": false,
+  "unpack_origin": "research_host_only",
+  "product_path_uses_iir_tile_unpack": false,
+  "product_path_iir_files": [
+    "engine/src/pipeline/blur.cpp",
+    "engine/src/core/numeric.hpp",
+    "engine/src/core/halation_psf.hpp"
+  ],
+  "product_path_unrelated_unpack_pack_files": [
+    "engine/host/local_grade.cpp",
+    "engine/src/io/raw_decoder.hpp"
+  ],
+  "trusted_source_files": [
+    "engine/src/pipeline/blur.cpp",
+    "engine/src/core/numeric.hpp",
+    "engine/src/core/halation_psf.hpp",
+    "engine/host/local_grade.cpp",
+    "engine/src/io/raw_decoder.hpp"
+  ],
+  "symbol_search_scope": "named trusted product source files only",
+  "symlinks_followed": false,
+  "read_errors_ignored": false,
+  "trusted_read_checks": [
+    "symlink path components rejected",
+    "junction path components rejected when platform is_junction is available",
+    "resolved paths must remain within the trusted base"
+  ],
+  "rate_unit": "MiB (1048576 bytes; decimal MB=1000000 bytes is not used)",
+  "mib_bytes": 1048576,
+  "mb_bytes": 1000000,
+  "iir18_copies_policy": "copies field forbidden; None + copies_reported=false; copies_model=4 reported separately; streaming 19/20 measured copies 208/46",
+  "fairness_fields": [
+    "width",
+    "height",
+    "strip_rows",
+    "mode",
+    "flags",
+    "active_mask",
+    "fused_fma",
+    "input_format",
+    "output_format",
+    "output_bytes"
+  ],
+  "fairness_scope": {
+    "tier": {
+      "width": 512,
+      "height": 512,
+      "strip_rows": 85
+    },
+    "mode": "exact",
+    "flags": 15,
+    "active_mask": 7,
+    "fused_fma": true,
+    "input_format": "IIR10IN1",
+    "output_format": "raw_f32_le",
+    "output_bytes": 3145728,
+    "resident_budget_scope": "iir18 256 MiB allocation cap",
+    "streaming_budget_scope": "iir19/iir20 4 MiB actual cap",
+    "external_3p_scope": "logical streaming bytes; iir18 external not measured"
+  },
+  "unpack_decomposition_fields": [
+    "host_unpack_ms",
+    "host_unpack_calls",
+    "host_unpack_bytes",
+    "unpack_bytes_mib",
+    "unpack_share_of_total_cost",
+    "unpack_share_of_host_components",
+    "unpack_ms_per_mib",
+    "unpack_calls_per_mib",
+    "unpack_bytes_per_call",
+    "read_transfer_bytes",
+    "host_pack_ms",
+    "total_cost_ms"
+  ],
+  "sync_transfer_total_cost_fields": [
+    "submissions",
+    "fence_waits",
+    "commands",
+    "barriers",
+    "copies",
+    "copies_reported",
+    "copies_model",
+    "write_transfer_bytes",
+    "read_transfer_bytes",
+    "total_transfer_bytes",
+    "host_map_ms",
+    "host_unmap_ms",
+    "host_pack_ms",
+    "host_unpack_ms",
+    "host_components_ms",
+    "submit_to_wait_ms",
+    "pure_wait_ms",
+    "total_cost_ms",
+    "stream_wall_ms",
+    "stream_wall_available",
+    "device_peak_bytes",
+    "device_local_peak_bytes",
+    "external_full_frame_bytes",
+    "external_full_frame_measured",
+    "total_device_plus_external_peak_bytes",
+    "budget_bytes"
+  ],
+  "api": [
+    "instrument(version, text)",
+    "validate_breakdown(version, stats)",
+    "model_512()",
+    "fair_compare_512(stats_by_version)",
+    "unpack_analysis(stats_by_version)",
+    "source_evidence()",
+    "qualification_checks()",
+    "reference_equivalence()",
+    "interface_list()"
+  ],
+  "unpack_conclusion": "Within the named reviewed research hosts iir18/19/20 and the named product IIR files, for the searched tile staging pack/unpack symbols, no product IIR tile staging pack/unpack was found; named product local_grade/RAW unpack_ms/pack_ms are unrelated paths. This is source-evidence scoped to those files and symbols, not a broader device or product claim.",
+  "hard_protections_preserved": true,
+  "qualification_37x341_preserved": true,
+  "streaming_4mib_versions": [
+    "19",
+    "20"
+  ],
+  "fp32_seam_tail_byte_equality": true,
+  "normal_counterexamples_separate": true,
+  "disconnected_negative_controls_separate": true,
+  "sync_transfer_total_cost_included": true,
+  "coordinator_gate": "experiment_gate.py double-lock owns all dynamic runs",
+  "static_synthetic_only": true,
+  "dynamic_execution": false,
+  "network": false,
+  "device": false,
+  "model_only": true,
+  "measured": false
+}

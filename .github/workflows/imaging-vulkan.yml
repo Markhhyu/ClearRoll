@@ -93,6 +93,7 @@ jobs:
           src=scripts/vulkan-study
           ruff check --config "$TOOLCHAIN/pyproject.toml" "$src"
           ruff format --check --config "$TOOLCHAIN/pyproject.toml" "$src"
+          python -B "$src/main_sync/test_main_sync.py" -v
           python -B "$src/test_measure.py" -v
           python -B "$src/test_raw_overlay.py" -v
           python -B "$src/test_raw_study.py" -v
@@ -158,6 +159,19 @@ jobs:
           python -B "$src/dir_overlay.py" "$root/chart" chart --candidate
           cp -r "$root/chart/engine/." "$root/src/engine/"
           cmake --build "$root/build" --target dir_smoke --parallel 4
+      - name: Check out the frozen M counterexample for the single-file test
+        uses: actions/checkout@v7
+        with:
+          ref: 824f5f5e1537ef818a9e60650aadca6e0f5cb97d
+          path: build/m-fill-source
+          persist-credentials: false
+      - name: Verify the transfer fill hazard and both clean dispatch controls
+        shell: bash
+        run: |
+          source "$UV_PROJECT_ENVIRONMENT/bin/activate"
+          python -B -u scripts/vulkan-study/main_sync/validate.py --main build/m-fill-source \
+            --headers "$RUNNER_TEMP/headers/include" --glslang "$(command -v glslangValidator)" \
+            --out "$RUNNER_TEMP/m-fill"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -167,5 +181,13 @@ jobs:
             ${{ runner.temp }}/b1/baseline/tests.xml
             ${{ runner.temp }}/b1/baseline/loss.xml
             ${{ runner.temp }}/study/report.json
+            ${{ runner.temp }}/m-fill/*.json
+            ${{ runner.temp }}/m-fill/*/*.json
+            ${{ runner.temp }}/m-fill/*/commands.log
+            ${{ runner.temp }}/m-fill/*/build/compile_commands.json
+            ${{ runner.temp }}/m-fill/*/stdout
+            ${{ runner.temp }}/m-fill/*/stderr
+            ${{ runner.temp }}/m-fill/*/validation.log
+            ${{ runner.temp }}/m-fill/*/vk_layer_settings.txt
           if-no-files-found: warn
           retention-days: 14

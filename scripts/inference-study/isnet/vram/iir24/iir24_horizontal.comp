@@ -1,0 +1,161 @@
+#version 450
+// DIR-24 V24 band-fused horizontal IIR pass over one row chunk.
+// One invocation owns one (row-in-chunk, channel) line and runs forward and
+// backward horizontal recurrences over the full width in one dispatch.
+// x-tile boundaries define reset-x seams; the chunk frame rows were uploaded
+// into the band section and are processed in place.  No global horizontal
+// carry is needed because state stays in registers.
+layout(local_size_x = 64) in;
+
+layout(constant_id = 0) const bool SPK_FUSED_FMA = true;
+
+vec2 spk_split_product(float a, float b) {
+    precise float p = a * b;
+    precise float ca = 4097.0 * a;
+    precise float ahi = ca - (ca - a);
+    precise float alo = a - ahi;
+    precise float cb = 4097.0 * b;
+    precise float bhi = cb - (cb - b);
+    precise float blo = b - bhi;
+    precise float e = ((ahi * bhi - p) + ahi * blo + alo * bhi) + alo * blo;
+    return vec2(p, e);
+}
+
+vec2 two_sum(float a, float b) {
+    precise float s = a + b;
+    precise float bb = s - a;
+    precise float e = (a - (s - bb)) + (b - bb);
+    return vec2(s, e);
+}
+
+vec2 quick_two_sum(float a, float b) {
+    precise float s = a + b;
+    precise float e = b - (s - a);
+    return vec2(s, e);
+}
+
+vec2 two_prod(float a, float b) {
+    precise float p = a * b;
+    if (SPK_FUSED_FMA) {
+        precise float e = fma(a, b, -p);
+        return vec2(p, e);
+    }
+    return spk_split_product(a, b);
+}
+
+vec2 df_add(vec2 a, vec2 b) {
+    vec2 s = two_sum(a.x, b.x);
+    vec2 t = two_sum(a.y, b.y);
+    precise float lo = s.y + t.x;
+    s = quick_two_sum(s.x, lo);
+    precise float final_lo = s.y + t.y;
+    return quick_two_sum(s.x, final_lo);
+}
+
+vec2 df_mul(vec2 a, vec2 b) {
+    vec2 p = two_prod(a.x, b.x);
+    precise float cross_terms = a.x * b.y + a.y * b.x;
+    precise float lo = p.y + cross_terms;
+    return quick_two_sum(p.x, lo);
+}
+
+vec2 df_mul_f(vec2 a, float b) {
+    vec2 p = two_prod(a.x, b);
+    precise float lo = p.y + a.y * b;
+    return quick_two_sum(p.x, lo);
+}
+
+layout(set = 0, binding = 0, std430) readonly buffer Coefficients {
+    float value[];
+} coefficients;
+layout(set = 0, binding = 1, std430) buffer BandAcc {
+    float value[];
+} band_acc;
+
+layout(push_constant) uniform PC {
+    uint width;
+    uint height;
+    uint y0;
+    uint y1;
+    uint tile_x;
+    uint active_mask;
+    uint reset_x;
+} pc;
+
+void main() {
+    uint line = gl_GlobalInvocationID.x;
+    uint rows = pc.y1 - pc.y0;
+    uint lines = rows * 3u;
+    if (line >= lines || pc.width == 0u || pc.height == 0u ||
+        pc.y0 >= pc.y1 || pc.y1 > pc.height || pc.tile_x == 0u) {
+        return;
+    }
+    uint ly = line / 3u;
+    uint c = line % 3u;
+    uint row_base = ly * pc.width * 3u;
+    bool enabled = (pc.active_mask & (1u << c)) != 0u;
+    if (!enabled) {
+        return;
+    }
+    uint cbase = 8u * c;
+    vec2 B = vec2(coefficients.value[cbase + 0u],
+                  coefficients.value[cbase + 1u]);
+    vec2 B1 = vec2(coefficients.value[cbase + 2u],
+                   coefficients.value[cbase + 3u]);
+    vec2 B2 = vec2(coefficients.value[cbase + 4u],
+                   coefficients.value[cbase + 5u]);
+    vec2 B3 = vec2(coefficients.value[cbase + 6u],
+                   coefficients.value[cbase + 7u]);
+    uint x_tiles = (pc.width + pc.tile_x - 1u) / pc.tile_x;
+    vec2 w1;
+    vec2 w2;
+    vec2 w3;
+    for (uint ti = 0u; ti < x_tiles; ++ti) {
+        uint x0 = ti * pc.tile_x;
+        uint x1 = min(pc.width, x0 + pc.tile_x);
+        if (ti == 0u || pc.reset_x != 0u) {
+            uint idx0 = row_base + x0 * 3u + c;
+            float v0 = band_acc.value[idx0];
+            w1 = vec2(v0, 0.0);
+            w2 = w1;
+            w3 = w1;
+        }
+        for (uint x = x0; x < x1; ++x) {
+            uint idx = row_base + x * 3u + c;
+            vec2 v = df_mul_f(B, band_acc.value[idx]);
+            v = df_add(v, df_mul(B1, w1));
+            v = df_add(v, df_mul(B2, w2));
+            v = df_add(v, df_mul(B3, w3));
+            band_acc.value[idx] = v.x;
+            w3 = w2;
+            w2 = w1;
+            w1 = v;
+        }
+    }
+    vec2 y1v;
+    vec2 y2v;
+    vec2 y3v;
+    for (int tii = int(x_tiles) - 1; tii >= 0; --tii) {
+        uint ti = uint(tii);
+        uint x0 = ti * pc.tile_x;
+        uint x1 = min(pc.width, x0 + pc.tile_x);
+        if (ti == x_tiles - 1u || pc.reset_x != 0u) {
+            float vn = band_acc.value[row_base + (x1 - 1u) * 3u + c];
+            y1v = vec2(vn, 0.0);
+            y2v = y1v;
+            y3v = y1v;
+        }
+        for (int xxi = int(x1) - 1; xxi >= int(x0); --xxi) {
+            uint x = uint(xxi);
+            uint idx = row_base + x * 3u + c;
+            vec2 v = df_mul_f(B, band_acc.value[idx]);
+            v = df_add(v, df_mul(B1, y1v));
+            v = df_add(v, df_mul(B2, y2v));
+            v = df_add(v, df_mul(B3, y3v));
+            band_acc.value[idx] = v.x;
+            y3v = y2v;
+            y2v = y1v;
+            y1v = v;
+        }
+    }
+}

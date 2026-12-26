@@ -1,0 +1,133 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="722" viewBox="0 0 1120 722" role="img" aria-labelledby="title description">
+<title id="title">RAW-02K　灰阶顺序与实拍的变化</title>
+<desc id="description">三个曝光设置下，五个暗灰块的扫描亮度随阶数增加。三张已见实拍与光学印相的全幅亮度误差均降低，但两处低亮度框内的横向梯度减弱。</desc>
+<style>text{font:16px "Microsoft YaHei UI","Noto Sans CJK SC",sans-serif;fill:#203948;font-variant-numeric:tabular-nums}.h{font-size:27px;font-weight:700}.h2{font-size:20px;font-weight:650}.s{font-size:14px;fill:#526576}.b{font-weight:650}.g{fill:#006957;font-weight:600}.w{fill:#994119;font-weight:600}.top{font-size:14px;font-weight:650;fill:#08745e;letter-spacing:1px}</style>
+<rect width="1120" height="722" rx="14" fill="#f7f9fa"/>
+<text x="40" y="38" class="top" text-anchor="start">CLEARROLL    /    RAW-02K</text>
+<text x="1080" y="38" class="w" text-anchor="end">实拍纸面精度严档新增 3 处超限，暂不采用</text>
+<text x="40" y="80" class="h" text-anchor="start">暗灰阶恢复顺序，实拍暗部整体更接近光学参考</text>
+<text x="40" y="114" class="s" text-anchor="start">Vulkan 真机 · 五个灰阶块的扫描亮度 Y × 1,000。三组使用同一纵轴。</text>
+<path d="M 812 108 L 852 108" fill="none" stroke="#b75a28" stroke-width="3" stroke-dasharray="7 4"/>
+<text x="865" y="114" class="w" text-anchor="start">原表 H</text>
+<path d="M 946 108 L 986 108" fill="none" stroke="#057c63" stroke-width="3" />
+<text x="999" y="114" class="g" text-anchor="start">候选 K</text>
+<text x="213" y="158" class="h2" text-anchor="middle">0 EV</text>
+<path d="M 84 341 L 342 341" fill="none" stroke="#d7e0e5" stroke-width="1" />
+<text x="75" y="346" class="s" text-anchor="end">4.0</text>
+<path d="M 84 304 L 342 304" fill="none" stroke="#d7e0e5" stroke-width="1" />
+<text x="75" y="309" class="s" text-anchor="end">4.5</text>
+<path d="M 84 267 L 342 267" fill="none" stroke="#d7e0e5" stroke-width="1" />
+<text x="75" y="272" class="s" text-anchor="end">5.0</text>
+<path d="M 84 230 L 342 230" fill="none" stroke="#d7e0e5" stroke-width="1" />
+<text x="75" y="235" class="s" text-anchor="end">5.5</text>
+<path d="M 84 193 L 342 193" fill="none" stroke="#d7e0e5" stroke-width="1" />
+<text x="75" y="198" class="s" text-anchor="end">6.0</text>
+<text x="88" y="366" class="s" text-anchor="middle">−8</text>
+<text x="150.5" y="366" class="s" text-anchor="middle">−7</text>
+<text x="213" y="366" class="s" text-anchor="middle">−6</text>
+<text x="275.5" y="366" class="s" text-anchor="middle">−5</text>
+<text x="338" y="366" class="s" text-anchor="middle">−4</text>
+<polyline fill="none" stroke="#b75a28" stroke-width="3" stroke-linejoin="round" stroke-dasharray="7 4" points="88,294.53 150.5,286.15 213,228.56 275.5,271.25 338,246.07"/>
+<circle cx="88" cy="294.53" r="4" stroke="#b75a28" stroke-width="2.4" fill="white"/>
+<circle cx="150.5" cy="286.15" r="4" stroke="#b75a28" stroke-width="2.4" fill="white"/>
+<circle cx="213" cy="228.56" r="4" stroke="#b75a28" stroke-width="2.4" fill="white"/>
+<circle cx="275.5" cy="271.25" r="4" stroke="#b75a28" stroke-width="2.4" fill="white"/>
+<circle cx="338" cy="246.07" r="4" stroke="#b75a28" stroke-width="2.4" fill="white"/>
+<polyline fill="none" stroke="#057c63" stroke-width="3" stroke-linejoin="round"  points="88,323.13 150.5,322.85 213,319.68 275.5,305.3 338,250.14"/>
+<circle cx="88" cy="323.13" r="4" stroke="#057c63" stroke-width="2.4" fill="#057c63"/>
+<circle cx="150.5" cy="322.85" r="4" stroke="#057c63" stroke-width="2.4" fill="#057c63"/>
+<circle cx="213" cy="319.68" r="4" stroke="#057c63" stroke-width="2.4" fill="#057c63"/>
+<circle cx="275.5" cy="305.3" r="4" stroke="#057c63" stroke-width="2.4" fill="#057c63"/>
+<circle cx="338" cy="250.14" r="4" stroke="#057c63" stroke-width="2.4" fill="#057c63"/>
+<text x="213" y="398" class="b" text-anchor="middle">原反转步　−576.8 → +194.4</text>
+<text x="563" y="158" class="h2" text-anchor="middle">+0.5 EV</text>
+<path d="M 434 341 L 692 341" fill="none" stroke="#d7e0e5" stroke-width="1" />
+<text x="425" y="346" class="s" text-anchor="end">4.0</text>
+<path d="M 434 304 L 692 304" fill="none" stroke="#d7e0e5" stroke-width="1" />
+<text x="425" y="309" class="s" text-anchor="end">4.5</text>
+<path d="M 434 267 L 692 267" fill="none" stroke="#d7e0e5" stroke-width="1" />
+<text x="425" y="272" class="s" text-anchor="end">5.0</text>
+<path d="M 434 230 L 692 230" fill="none" stroke="#d7e0e5" stroke-width="1" />
+<text x="425" y="235" class="s" text-anchor="end">5.5</text>
+<path d="M 434 193 L 692 193" fill="none" stroke="#d7e0e5" stroke-width="1" />
+<text x="425" y="198" class="s" text-anchor="end">6.0</text>
+<text x="438" y="366" class="s" text-anchor="middle">−8</text>
+<text x="500.5" y="366" class="s" text-anchor="middle">−7</text>
+<text x="563" y="366" class="s" text-anchor="middle">−6</text>
+<text x="625.5" y="366" class="s" text-anchor="middle">−5</text>
+<text x="688" y="366" class="s" text-anchor="middle">−4</text>
+<polyline fill="none" stroke="#b75a28" stroke-width="3" stroke-linejoin="round" stroke-dasharray="7 4" points="438,296.93 500.5,259.65 563,290.73 625.5,277.31 688,185.28"/>
+<circle cx="438" cy="296.93" r="4" stroke="#b75a28" stroke-width="2.4" fill="white"/>
+<circle cx="500.5" cy="259.65" r="4" stroke="#b75a28" stroke-width="2.4" fill="white"/>
+<circle cx="563" cy="290.73" r="4" stroke="#b75a28" stroke-width="2.4" fill="white"/>
+<circle cx="625.5" cy="277.31" r="4" stroke="#b75a28" stroke-width="2.4" fill="white"/>
+<circle cx="688" cy="185.28" r="4" stroke="#b75a28" stroke-width="2.4" fill="white"/>
+<polyline fill="none" stroke="#057c63" stroke-width="3" stroke-linejoin="round"  points="438,323.18 500.5,321.86 563,315.05 625.5,287.2 688,185.26"/>
+<circle cx="438" cy="323.18" r="4" stroke="#057c63" stroke-width="2.4" fill="#057c63"/>
+<circle cx="500.5" cy="321.86" r="4" stroke="#057c63" stroke-width="2.4" fill="#057c63"/>
+<circle cx="563" cy="315.05" r="4" stroke="#057c63" stroke-width="2.4" fill="#057c63"/>
+<circle cx="625.5" cy="287.2" r="4" stroke="#057c63" stroke-width="2.4" fill="#057c63"/>
+<circle cx="688" cy="185.26" r="4" stroke="#057c63" stroke-width="2.4" fill="#057c63"/>
+<text x="563" y="398" class="b" text-anchor="middle">原反转步　−420.0 → +92.1</text>
+<text x="913" y="158" class="h2" text-anchor="middle">−0.5 EV</text>
+<path d="M 784 341 L 1042 341" fill="none" stroke="#d7e0e5" stroke-width="1" />
+<text x="775" y="346" class="s" text-anchor="end">4.0</text>
+<path d="M 784 304 L 1042 304" fill="none" stroke="#d7e0e5" stroke-width="1" />
+<text x="775" y="309" class="s" text-anchor="end">4.5</text>
+<path d="M 784 267 L 1042 267" fill="none" stroke="#d7e0e5" stroke-width="1" />
+<text x="775" y="272" class="s" text-anchor="end">5.0</text>
+<path d="M 784 230 L 1042 230" fill="none" stroke="#d7e0e5" stroke-width="1" />
+<text x="775" y="235" class="s" text-anchor="end">5.5</text>
+<path d="M 784 193 L 1042 193" fill="none" stroke="#d7e0e5" stroke-width="1" />
+<text x="775" y="198" class="s" text-anchor="end">6.0</text>
+<text x="788" y="366" class="s" text-anchor="middle">−8</text>
+<text x="850.5" y="366" class="s" text-anchor="middle">−7</text>
+<text x="913" y="366" class="s" text-anchor="middle">−6</text>
+<text x="975.5" y="366" class="s" text-anchor="middle">−5</text>
+<text x="1038" y="366" class="s" text-anchor="middle">−4</text>
+<polyline fill="none" stroke="#b75a28" stroke-width="3" stroke-linejoin="round" stroke-dasharray="7 4" points="788,301 850.5,296.99 913,259.65 975.5,290.8 1038,277.32"/>
+<circle cx="788" cy="301" r="4" stroke="#b75a28" stroke-width="2.4" fill="white"/>
+<circle cx="850.5" cy="296.99" r="4" stroke="#b75a28" stroke-width="2.4" fill="white"/>
+<circle cx="913" cy="259.65" r="4" stroke="#b75a28" stroke-width="2.4" fill="white"/>
+<circle cx="975.5" cy="290.8" r="4" stroke="#b75a28" stroke-width="2.4" fill="white"/>
+<circle cx="1038" cy="277.32" r="4" stroke="#b75a28" stroke-width="2.4" fill="white"/>
+<polyline fill="none" stroke="#057c63" stroke-width="3" stroke-linejoin="round"  points="788,323.42 850.5,323.19 913,321.86 975.5,315.05 1038,287.21"/>
+<circle cx="788" cy="323.42" r="4" stroke="#057c63" stroke-width="2.4" fill="#057c63"/>
+<circle cx="850.5" cy="323.19" r="4" stroke="#057c63" stroke-width="2.4" fill="#057c63"/>
+<circle cx="913" cy="321.86" r="4" stroke="#057c63" stroke-width="2.4" fill="#057c63"/>
+<circle cx="975.5" cy="315.05" r="4" stroke="#057c63" stroke-width="2.4" fill="#057c63"/>
+<circle cx="1038" cy="287.21" r="4" stroke="#057c63" stroke-width="2.4" fill="#057c63"/>
+<text x="913" y="398" class="b" text-anchor="middle">原反转步　−421.0 → +92.1</text>
+<text x="40" y="428" class="s" text-anchor="start">横轴为灰阶块编号。下方步进用 ΔY × 1,000,000 表示。五点相邻步进均为正，不能据此推定整个 LUT 严格单调。</text>
+<path d="M 40 450 L 1080 450" fill="none" stroke="#c5d3db" stroke-width="1.3" />
+<text x="40" y="488" class="h2" text-anchor="start">三张全幅实拍</text>
+<text x="208" y="487" class="s" text-anchor="start">同底片光学印相仅作参考。每张约 3,295 万像素，均为已见样本。</text>
+<text x="40" y="527" class="s" text-anchor="start">样本</text>
+<text x="165" y="527" class="s" text-anchor="middle">像素变化占比</text>
+<text x="375" y="527" class="s" text-anchor="middle">全幅误差 H → K</text>
+<text x="585" y="527" class="s" text-anchor="middle">误差下降</text>
+<text x="780" y="527" class="s" text-anchor="middle">纹理框梯度保留</text>
+<text x="980" y="527" class="s" text-anchor="middle">低亮框梯度保留</text>
+<path d="M 40 539 L 1080 539" fill="none" stroke="#d7e0e5" stroke-width="1" />
+<text x="40" y="566" class="b" text-anchor="start">S01</text>
+<text x="165" y="566" class="" text-anchor="middle">1.7%</text>
+<text x="375" y="566" class="" text-anchor="middle">0.699 → 0.653</text>
+<text x="585" y="566" class="g" text-anchor="middle">6.5%</text>
+<text x="780" y="566" class="" text-anchor="middle">100.0%</text>
+<text x="980" y="566" class="" text-anchor="middle">101.1%</text>
+<path d="M 40 581 L 1080 581" fill="none" stroke="#d7e0e5" stroke-width="1" />
+<text x="40" y="608" class="b" text-anchor="start">S09</text>
+<text x="165" y="608" class="" text-anchor="middle">11.5%</text>
+<text x="375" y="608" class="" text-anchor="middle">1.970 → 1.380</text>
+<text x="585" y="608" class="g" text-anchor="middle">29.9%</text>
+<text x="780" y="608" class="" text-anchor="middle">100.4%</text>
+<text x="980" y="608" class="w" text-anchor="middle">92.3%</text>
+<path d="M 40 623 L 1080 623" fill="none" stroke="#d7e0e5" stroke-width="1" />
+<text x="40" y="650" class="b" text-anchor="start">S07</text>
+<text x="165" y="650" class="" text-anchor="middle">20.1%</text>
+<text x="375" y="650" class="" text-anchor="middle">2.807 → 1.969</text>
+<text x="585" y="650" class="g" text-anchor="middle">29.9%</text>
+<text x="780" y="650" class="" text-anchor="middle">99.9%</text>
+<text x="980" y="650" class="w" text-anchor="middle">87.9%</text>
+<text x="40" y="691" class="s" text-anchor="start">全幅误差为 sRGB 编码亮度与参考之差的绝对值均值 × 1,000。梯度比较同一原生框的横向一步亮度差绝对值均值。</text>
+</svg>
