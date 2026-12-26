@@ -86,6 +86,12 @@ def _item_rows(items, evidence, tag, support, table_name, i_changed, i_frozen):
             "active_I_frozen_incl_diagonal": _s([list(v) for v in active if v in i_frozen]),
             "boundary_shared_pairs": b.get("shared_pair_count", 0),
             "boundary_exterior_faces": b.get("exterior_faces", 0),
+            "boundary_outer_wall_faces": b.get("outer_wall_faces", 0),
+            "boundary_outside_region_adjacent_faces": b.get(
+                "outside_region_adjacent_faces", 0),
+            "boundary_total_boundary_faces": b.get("total_boundary_faces", 0),
+            "boundary_exterior_faces_semantics": b.get("exterior_faces_semantics", ""),
+            "sample_key": _s(item.get("sample_key")),
             "value": _s(item.get("value")), "threshold": _s(item.get("threshold")),
         }
         row.update({k: _s(v) for k, v in c.items()})
@@ -138,6 +144,7 @@ def _support_affected_cells(report, support):
         outer_wall = sum(
             1 for axis in range(3) for step in (-1, 1)
             if c[axis] + step < 0 or c[axis] + step >= 64)
+        outside_adjacent = len(exterior_neigh)
         nr = near_rows.get(str(c), {})
         rows.append({
             "i": c[0], "j": c[1], "k": c[2],
@@ -151,6 +158,12 @@ def _support_affected_cells(report, support):
             "shared_neighbor_cells": _s([list(n) for n in sorted(shared)]),
             "exterior_boundary_neighbors": _s([list(n) for n in sorted(exterior_neigh)]),
             "outer_wall_faces": outer_wall,
+            "outside_region_adjacent_faces": outside_adjacent,
+            "total_boundary_faces": outer_wall + outside_adjacent,
+            "legacy_exterior_faces": outer_wall,
+            "legacy_exterior_faces_semantics": (
+                "legacy field counts table outer-wall faces only; see "
+                "outside_region_adjacent_faces for in-volume faces to unaffected cells"),
             "old_fail_points_27": nr.get("old_fail", 0),
             "I_new_fail_points_27": nr.get("new_fail", 0),
             "old_only": nr.get("old_only", 0),

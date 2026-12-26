@@ -13,6 +13,8 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import raw02j_constraints as cons  # noqa: E402
 import raw02j_joint as joint  # noqa: E402
+import raw02j_scope as scope  # noqa: E402
+import raw02j_tables as tables  # noqa: E402
 
 
 class JointChecks(unittest.TestCase):
@@ -154,7 +156,7 @@ class JointChecks(unittest.TestCase):
         self.assertFalse(full["projection_feasible"])
         self.assertIn("refresh peaks", full["note"])
         self.assertIn("unknown/not tested", lin["new_candidate_actual_feasibility"])
-        self.assertIn("necessary first-order", lin["note"])
+        self.assertIn("neither necessary nor sufficient", lin["note"])
 
     def test_curves_offsets_trajectories_and_prefix_falls(self):
         curves = self.result["curves"]
@@ -267,9 +269,34 @@ class JointChecks(unittest.TestCase):
         self.assertEqual(gate["rules_preserved"]["c3_hue_deg_max"], 20.0)
         conflicts = {c["id"]: c for c in self.result["hard_conflicts"]}
         self.assertEqual(len(conflicts), 4)
-        self.assertTrue(conflicts["G4-high-chroma-protection-missing"]["blocks_candidate"])
-        self.assertTrue(conflicts["G2-diagonal-freeze-must-relax-for-support"]["blocks_candidate"])
-        self.assertIsNone(conflicts["nonlinear-joint-feasibility-unknown"]["blocks_candidate"])
+        self.assertTrue(conflicts["R2_C_26point_set_falsified"]["blocks_candidate"])
+        self.assertIn("(8,8,7)", conflicts["R2_C_26point_set_falsified"]["detail"])
+        self.assertIn("888", conflicts["R2_C_26point_set_falsified"]["detail"])
+        self.assertIn("9:1", conflicts["R2_C_26point_set_falsified"]["detail"])
+        self.assertIn("-5e-6", conflicts["R2_C_26point_set_falsified"]["detail"])
+        self.assertIn("generation, tuning and set replacement are forbidden",
+                      conflicts["R2_C_26point_set_falsified"]["detail"])
+        self.assertTrue(conflicts["G4-high-chroma-gap-N/A"]["blocks_candidate"])
+        self.assertIn("N/A", conflicts["G4-high-chroma-gap-N/A"]["detail"])
+        self.assertIn("no user authorization is requested",
+                      conflicts["G4-high-chroma-gap-N/A"]["detail"])
+        self.assertNotIn("G2-diagonal-freeze-must-relax-for-support", conflicts)
+        self.assertIsNone(conflicts["precheck-alone-cannot-infer-nonlinearity"]["blocks_candidate"])
+        self.assertIn("RAW02J.md", conflicts["precheck-alone-cannot-infer-nonlinearity"]["detail"])
+        old_cmp = self.result["old_constraint_comparison"]
+        self.assertIn("I-specific", old_cmp["I_diagonal_freeze"])
+        self.assertIn("main coordinator allows", old_cmp["J_precheck_allows_diagonal"])
+        self.assertIn("not a user authorization hard gate",
+                      old_cmp["J_precheck_allows_diagonal"])
+        self.assertIn([4, 4, 4], old_cmp["support_diagonal_vertices"])
+        self.assertEqual(old_cmp["support_non_diagonal_count"], 18)
+        self.assertIn("old I constraint retained", old_cmp["note"])
+        self.assertIn("(8,8,7)", self.result["falsification_note"])
+        self.assertIn("9:1", self.result["falsification_note"])
+        self.assertIn("RAW02J.md", self.result["nonlinear_inference_limit"])
+        self.assertEqual(self.result["high_chroma_gap"], "N/A")
+        self.assertIn("old I", self.result["grid_color_data_role"])
+        self.assertIn("not a new candidate result", self.result["grid_color_data_role"])
         budget = self.result["solver_budget"]
         self.assertEqual(budget["variables_cm3"], 78)
         self.assertEqual(budget["variables_common"], 26)
@@ -286,6 +313,84 @@ class JointChecks(unittest.TestCase):
         self.assertEqual(budget["color_samples"], 808)
         self.assertFalse(budget["budget"]["gpu"])
         json.dumps(self.result)
+
+    def test_classification_by_family_and_actual_sample(self):
+        cls = self.result["linear_relaxation_vs_actual"][
+            "original_support_covers_I_full_prefix"]["classification"]
+        fam = cls["classification_by_family"]
+        self.assertEqual(sum(v["old_fail_persistent"] for v in fam.values()), 601)
+        self.assertEqual(sum(v["I_new_only_regression"] for v in fam.values()), 127)
+        self.assertEqual(fam["gray_step"]["total"], 1)
+        self.assertEqual(fam["gray_step"]["I_new_only_regression"], 1)
+        self.assertEqual(fam["profile_step"]["old_fail_persistent"], 36)
+        self.assertEqual(fam["profile_fall"]["old_fail_persistent"], 55)
+        self.assertEqual(fam["offset_step"]["old_fail_persistent"], 64)
+        self.assertEqual(fam["offset_step"]["I_new_only_regression"], 37)
+        self.assertEqual(fam["offset_fall"]["old_fail_persistent"], 199)
+        self.assertEqual(fam["near_neutral"]["total"], 336)
+        self.assertEqual(fam["near_neutral"]["old_fail_persistent"], 247)
+        self.assertEqual(fam["near_neutral"]["I_new_only_regression"], 89)
+
+    def test_active_for_interval_exact_and_boundary_semantics_and_csv(self):
+        cells, verts = scope.active_for_interval(
+            np.array([0.0, 0.0, 0.0]), np.array([64.0, 0.0, 0.0]))
+        self.assertEqual(len(cells), 64)
+        self.assertIn((0, 0, 0), cells)
+        self.assertIn((31, 0, 0), cells)
+        self.assertIn((63, 0, 0), cells)
+        diag, _ = scope.active_for_interval([0.9, 0.9, 0.9], [1.1, 1.1, 1.1])
+        self.assertEqual(set(diag), {(0, 0, 0), (1, 1, 1)})
+        rev, _ = scope.active_for_interval([1.1, 1.1, 1.1], [0.9, 0.9, 0.9])
+        self.assertEqual(set(rev), {(0, 0, 0), (1, 1, 1)})
+        one, _ = scope.active_for_interval([1.0, 2.0, 3.0], [1.0, 2.0, 3.0])
+        self.assertEqual(set(one), {(1, 2, 3)})
+        narrow, _ = scope.active_for_interval([0.9999, 0.5, 0.5], [1.0001, 0.5, 0.5])
+        self.assertEqual(set(narrow), {(0, 0, 0), (1, 0, 0)})
+        qa = np.array([[0.0, 0.0, 0.0], [10.0, 0.0, 0.0]])
+        qb = np.array([[2.0, 0.0, 0.0], [12.0, 0.0, 0.0]])
+        nx3, _ = scope.active_for_interval(qa, qb)
+        for cell in ((0, 0, 0), (2, 0, 0), (10, 0, 0), (12, 0, 0)):
+            self.assertIn(cell, nx3)
+        with self.assertRaises(ValueError):
+            scope.active_for_interval(qa, qb[:1])
+        b = scope.boundary_info([(0, 0, 0)])
+        self.assertEqual(b["outer_wall_faces"], 3)
+        self.assertEqual(b["outside_region_adjacent_faces"], 3)
+        self.assertEqual(b["total_boundary_faces"], 6)
+        self.assertEqual(b["exterior_faces"], 3)
+        self.assertIn("outer-wall", b["exterior_faces_semantics"])
+        b2 = scope.boundary_info([(0, 0, 0), (1, 0, 0)])
+        self.assertEqual(b2["shared_pair_count"], 1)
+        self.assertEqual(b2["outer_wall_faces"], 5)
+        self.assertEqual(b2["outside_region_adjacent_faces"], 5)
+        self.assertEqual(b2["total_boundary_faces"], 10)
+        ev = scope.load_evidence()
+        report = self.result
+        support = report["original_support"]["capacity_support"]
+        ac = tables._support_affected_cells(report, support)
+        self.assertEqual(len(ac), 101)
+        for key in ("outer_wall_faces", "outside_region_adjacent_faces",
+                    "total_boundary_faces", "legacy_exterior_faces",
+                    "legacy_exterior_faces_semantics"):
+            self.assertIn(key, ac[0])
+        q0 = np.array([0.25, 0.25, 0.25], np.float32)
+        q1 = q0 + np.float32(0.005) * 64 * ev["constants"]["inv_span"]
+        item = joint._make_item(
+            "test", "near_neutral", "near", q0, q1, -1e-5, -5e-6,
+            {"cell": [0, 0, 0], "offset": [0.25, 0.25, 0.25],
+             "sample_key": ("near", (0, 0, 0), (0.25, 0.25, 0.25))})
+        rows = tables._item_rows(
+            [item], ev, "old", support, "H_old",
+            {tuple(v) for v in ev["changed"]}, set(scope.d.REGION))
+        for key in ("boundary_outer_wall_faces",
+                    "boundary_outside_region_adjacent_faces",
+                    "boundary_total_boundary_faces",
+                    "boundary_exterior_faces_semantics", "sample_key"):
+            self.assertIn(key, rows[0])
+        self.assertEqual(int(rows[0]["boundary_outer_wall_faces"]), 3)
+        self.assertEqual(int(rows[0]["boundary_outside_region_adjacent_faces"]), 3)
+        self.assertEqual(int(rows[0]["boundary_total_boundary_faces"]), 6)
+        self.assertEqual(int(rows[0]["boundary_exterior_faces"]), 3)
 
     def test_signed_margins_zero_gradient_gray_snapshot_and_boundaries(self):
         # Zero-gradient positive demand must never return feasible.

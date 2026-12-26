@@ -184,7 +184,8 @@ def curve_failure_items(evidence, specs, tag):
         for i in np.flatnonzero(step < spec["step_threshold"]):
             items.append(_make_item(
                 f"{spec['name']}/step/{i}", f"{spec['kind']}_step", "step",
-                q[i], q[i + 1], step[i], spec["step_threshold"]))
+                q[i], q[i + 1], step[i], spec["step_threshold"],
+                {"sample_key": ("curve_step", spec["name"], int(i))}))
         pref = np.maximum.accumulate(y)
         peak_idx = 0
         for i in range(1, len(y)):
@@ -195,7 +196,8 @@ def curve_failure_items(evidence, specs, tag):
                 items.append(_make_item(
                     f"{spec['name']}/prefix_fall/{i}@{float(q[i, 0])}",
                     f"{spec['kind']}_fall", "fall", q[peak_idx], q[i],
-                    drop, spec["fall_threshold"]))
+                    drop, spec["fall_threshold"],
+                    {"sample_key": ("curve_prefix_fall", spec["name"], int(i))}))
         # Retain the single worst prefix fall as a summary item only when it is
         # not already represented by the per-sample rows above.
         ti = int(np.argmax(pref - y))
@@ -204,7 +206,8 @@ def curve_failure_items(evidence, specs, tag):
             items.append(_make_item(
                 f"{spec['name']}/fall/{float(q[pi, 0])}->{float(q[ti, 0])}",
                 f"{spec['kind']}_fall", "fall", q[pi], q[ti],
-                pref[ti] - y[ti], spec["fall_threshold"]))
+                pref[ti] - y[ti], spec["fall_threshold"],
+                {"sample_key": ("curve_prefix_fall", spec["name"], int(ti))}))
     return items
 
 
@@ -249,7 +252,8 @@ def gray_report(evidence):
                     f"gray/{mode}/old/{i - 8}->{i - 7}", "gray_step", "gray",
                     qa, qb, ys["old"][i + 1] - ys["old"][i], 1e-6,
                     {"blocks": [f"gray_{i - 8}", f"gray_{i - 7}"],
-                     "sample_cells": [list(c) for c in sorted(cells)]})
+                     "sample_cells": [list(c) for c in sorted(cells)],
+                     "sample_key": ("gray", mode, int(i))})
                 item["active_vertices"] = [list(v) for v in sorted(active)]
                 old_items.append(item)
             if ys["new"][i + 1] - ys["new"][i] < 1e-6:
@@ -265,7 +269,8 @@ def gray_report(evidence):
                     f"gray/{mode}/new/{i - 8}->{i - 7}", "gray_step", "gray",
                     qa, qb, ys["new"][i + 1] - ys["new"][i], 1e-6,
                     {"blocks": [f"gray_{i - 8}", f"gray_{i - 7}"],
-                     "sample_cells": [list(c) for c in sorted(cells)]})
+                     "sample_cells": [list(c) for c in sorted(cells)],
+                     "sample_key": ("gray", mode, int(i))})
                 item["active_vertices"] = [list(v) for v in sorted(active)]
                 new_items.append(item)
     # G4 dark contrast (old k middle < 1e-4).
@@ -282,7 +287,8 @@ def gray_report(evidence):
         item = _make_item("gray/k/old/dark-contrast", "dark_contrast", "dark_contrast",
                           qa, qb, out["middle"]["k"]["old"], 1e-4,
                           {"blocks": ["gray_-7", "gray_-5"],
-                           "sample_cells": [list(c) for c in sorted(cells)]})
+                           "sample_cells": [list(c) for c in sorted(cells)],
+                           "sample_key": ("dark_contrast", "k")})
         item["active_vertices"] = [list(v) for v in sorted(active)]
         old_items.append(item)
     out["old_failed_items"] = old_items
@@ -344,6 +350,8 @@ def near_all_report(evidence):
                 "near_neutral", "near", q0, q1, deltas["old"][idx], -5e-6,
                 {"cell": list(map(int, cell)),
                  "offset": [float(x) for x in offset],
+                 "sample_key": ("near", tuple(map(int, cell)),
+                                tuple(float(x) for x in offset)),
                  "direction": {"log_positive_delta": [0.005, 0.005, 0.005],
                                "q_delta": (np.float32(.005) * 64 * k["inv_span"]).astype(float).tolist()}})
             old_items.append(item)
@@ -357,6 +365,8 @@ def near_all_report(evidence):
                 "near_neutral", "near", q0, q1, deltas["new"][idx], -5e-6,
                 {"cell": list(map(int, cell)),
                  "offset": [float(x) for x in offset],
+                 "sample_key": ("near", tuple(map(int, cell)),
+                                tuple(float(x) for x in offset)),
                  "direction": {"log_positive_delta": [0.005, 0.005, 0.005],
                                "q_delta": (np.float32(.005) * 64 * k["inv_span"]).astype(float).tolist()}})
             new_items.append(item)
@@ -800,15 +810,10 @@ def joint_analysis(sample_step=2):
     new_sparse = _item_gradients(new_items_full, evidence, "new")
     i_full_structural = 0
     i_full_capacity = 0
-    old_ids = {item["id"] for item in old_items}
+    old_sample_keys = {item.get("sample_key") for item in old_items}
     def _is_old_failure(item):
-        if item["id"] in old_ids:
-            return True
-        if item["id"].startswith("near_new/"):
-            return item["id"].replace("near_new/", "near_old/", 1) in old_ids
-        if "/new/" in item["id"]:
-            return item["id"].replace("/new/", "/old/", 1) in old_ids
-        return False
+        # Classification uses family + actual sample key, never a peak coordinate.
+        return item.get("sample_key") in old_sample_keys
     i_full_classes = {
         "total": len(new_items_full),
         "old_fail_persistent": 0,
@@ -818,6 +823,7 @@ def joint_analysis(sample_step=2):
         "I_new_only_regression_structural": 0,
         "I_new_only_regression_capacity": 0,
         "I_new_only_regression_cells": set(),
+        "classification_by_family": {},
     }
     for item, (net, need) in zip(new_items_full, new_sparse):
         active = {tuple(v) for v in item["active_vertices"]}
@@ -828,14 +834,29 @@ def joint_analysis(sample_step=2):
         capacity = bool(cap >= need - 1e-15)
         if capacity:
             i_full_capacity += 1
-        if _is_old_failure(item):
+        persistent = _is_old_failure(item)
+        fam = i_full_classes["classification_by_family"].setdefault(
+            item["family"], {"total": 0, "old_fail_persistent": 0,
+                             "I_new_only_regression": 0,
+                             "old_fail_persistent_structural": 0,
+                             "old_fail_persistent_capacity": 0,
+                             "I_new_only_regression_structural": 0,
+                             "I_new_only_regression_capacity": 0})
+        fam["total"] += 1
+        if persistent:
             i_full_classes["old_fail_persistent"] += 1
             i_full_classes["old_fail_persistent_structural"] += int(structural)
             i_full_classes["old_fail_persistent_capacity"] += int(capacity)
+            fam["old_fail_persistent"] += 1
+            fam["old_fail_persistent_structural"] += int(structural)
+            fam["old_fail_persistent_capacity"] += int(capacity)
         else:
             i_full_classes["I_new_only_regression"] += 1
             i_full_classes["I_new_only_regression_structural"] += int(structural)
             i_full_classes["I_new_only_regression_capacity"] += int(capacity)
+            fam["I_new_only_regression"] += 1
+            fam["I_new_only_regression_structural"] += int(structural)
+            fam["I_new_only_regression_capacity"] += int(capacity)
             if item.get("cell") is not None:
                 i_full_classes["I_new_only_regression_cells"].add(tuple(item["cell"]))
     i_full_classes["I_new_only_regression_cells"] = sorted(
@@ -991,7 +1012,8 @@ def joint_analysis(sample_step=2):
         "new_candidate_actual_feasibility": (
             "unknown/not tested: no candidate generated in phase 1; linear relaxation "
             "is not claimed as true feasibility"),
-        "note": "linear relaxation is a necessary first-order precheck only",
+        "note": ("linear relaxation is a fixed-peak first-order snapshot only; neither "
+                 "necessary nor sufficient for true nonlinear/G4/G5 feasibility"),
     }
     color = cons.color_region_evidence(
         evidence, original["capacity_support"], affected_cells, sample_step=sample_step)
@@ -1005,33 +1027,46 @@ def joint_analysis(sample_step=2):
             "density_change_max": 0.45,
         },
         "c3_sample_count": color["c3_count"],
+        "high_chroma_gap": "N/A",
         "high_chroma_protection_missing": color["c3_count"] == 0,
         "blocks_candidate_release": color["c3_count"] == 0,
         "support_expanded_for_color": False,
-        "reason": ("G4 requires C*>=3 pointwise retention and hue evidence; zero "
-                   "C*>=3 samples in the affected region means key high-chroma "
-                   "protection evidence is missing, so candidate release is blocked. "
-                   "Support is not expanded to manufacture samples."),
+        "reason": ("High-chroma gap is N/A: zero C*>=3 samples in the affected region; "
+                   "G4 key high-chroma protection evidence is missing, so candidate "
+                   "release is blocked by G4 logic. No support expansion for samples "
+                   "and no user authorization is requested."),
     }
     hard_conflicts = [
-        {"id": "G4-high-chroma-protection-missing",
+        {"id": "R2_C_26point_set_falsified",
+         "blocks_candidate": True,
+         "detail": ("R2 and C independently falsified the current 26-point set at cell "
+                    "(8,8,7): only 888 is movable, and two .005 directions 9:1 weighted "
+                    "dY upper bound cannot reach -5e-6; generation, tuning and set "
+                    "replacement are forbidden. The 26-point set is retained unchanged.")},
+        {"id": "G4-high-chroma-gap-N/A",
          "blocks_candidate": bool(color["c3_count"] == 0),
          "detail": color_gate["reason"]},
-        {"id": "G2-diagonal-freeze-must-relax-for-support",
-         "blocks_candidate": True,
-         "detail": ("The original support contains diagonal vertices "
-                    f"{[list(v) for v in support_diag]}; I froze all diagonal vertices. "
-                    "Coordinator must authorize relaxing that extra freeze within G2.")},
         {"id": "G2-out-of-scope-high-index-near-neutral-H-failures",
          "blocks_candidate": False,
          "detail": (f"{near['old_fail_points_out_g2']} pre-existing H near-neutral "
                     f"failures in cells >12 cannot be affected under G2 outer limit; "
                     "reported separately.")},
-        {"id": "nonlinear-joint-feasibility-unknown",
+        {"id": "precheck-alone-cannot-infer-nonlinearity",
          "blocks_candidate": None,
-         "detail": ("Capacity full rank is not joint feasibility; bounded linear "
-                    "relaxation did not converge; no candidate generated.")},
+         "detail": ("This precheck report alone cannot infer nonlinear feasibility; "
+                    "integrated review in RAW02J.md shows the 26-point combination is "
+                    "falsified; no candidate generated.")},
     ]
+    old_constraint_comparison = {
+        "I_diagonal_freeze": (
+            "I-specific constraint: I froze all diagonal vertices including (4,4,4)"),
+        "J_precheck_allows_diagonal": (
+            "main coordinator allows precheck to count diagonal vertices; this is not "
+            "a user authorization hard gate and does not block J precheck"),
+        "support_diagonal_vertices": [list(v) for v in support_diag],
+        "support_non_diagonal_count": len(original["capacity_support"]) - len(support_diag),
+        "note": "old I constraint retained for comparison only; it does not block J precheck",
+    }
     budget = {
         "variables_cm3": 3 * len(original["capacity_support"]),
         "variables_common": len(original["capacity_support"]),
@@ -1069,6 +1104,14 @@ def joint_analysis(sample_step=2):
             "C proved its nonlinear capacity insufficient. Full prefix-max revision "
             "yields the current 26-point set; the 24-point set is not used and this is "
             "not a revert to the old single-peak version."),
+        "falsification_note": (
+            "R2 and C independently falsified the current 26-point set at cell (8,8,7): "
+            "only 888 is movable and two .005 directions 9:1 weighted dY upper bound "
+            "cannot reach -5e-6; generation, tuning and set replacement are forbidden; "
+            "the 26-point set and math are retained unchanged."),
+        "nonlinear_inference_limit": (
+            "This precheck report alone cannot infer nonlinear feasibility; integrated "
+            "review in RAW02J.md shows the 26-point combination is falsified."),
         "historical_nominal_note": (
             "Nominal 2240 offset points / old 3970-row figures are historical placeholders, "
             "not actual acceptance counts; actual filtered counts are reported here."),
@@ -1084,7 +1127,13 @@ def joint_analysis(sample_step=2):
             "reference is fabricated for uniform fields or arbitrary affected points"),
         "color_sampling_boundary": (
             "Color evidence is reported on the closed original-support affected region; "
-            "support is not expanded to manufacture high-chroma samples"),
+            "support is not expanded to manufacture high-chroma samples; grid color data "
+            "is old I vs original H at J positions, diagnostic and not a new candidate result"),
+        "grid_color_data_role": (
+            "old I table vs original H at J-support positions; diagnostic, not a new "
+            "candidate result"),
+        "high_chroma_gap": "N/A",
+        "old_constraint_comparison": old_constraint_comparison,
         "identity_audit": audit,
         "not_claimed_global_optimum": True,
         "support_lower_bound_original": original["packing_lower_bound"],

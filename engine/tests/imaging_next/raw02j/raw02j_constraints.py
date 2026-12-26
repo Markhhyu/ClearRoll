@@ -526,11 +526,17 @@ def color_region_evidence(evidence, support, affected_cells=None, sample_step=8)
         "max_old_c": float(ca.max()) if len(ca) else None,
         "high_chroma_status": ("N/A: 0 samples with original C* >= 3"
                                if not c3.any() else "sampled"),
+        "high_chroma_gap": "N/A" if c3_missing else "sampled",
         "high_chroma_protection_missing": c3_missing,
         "candidate_blocked_by_color": c3_missing,
         "color_gate_status": (
-            "blocked: C*>=3 sample count is 0; high-chroma protection evidence missing"
+            "N/A: C*>=3 sample count is 0; high-chroma protection evidence missing; "
+            "candidate release blocked by G4 logic; no user authorization requested"
             if c3_missing else "sampled"),
+        "data_role": (
+            "old I table vs original H at J-support positions; diagnostic, not a new "
+            "candidate result"),
+        "is_new_candidate_result": False,
         "mean_chroma_retention_c15": float(retention[c15].mean()) if c15.any() else None,
         "min_chroma_retention_c15": float(retention[c15].min()) if c15.any() else None,
         "min_chroma_retention_c3": float(retention[c3].min()) if c3.any() else None,

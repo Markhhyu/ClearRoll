@@ -186,11 +186,52 @@ def weights_at(q):
 
 
 def active_for_interval(q_a, q_b):
-    q_a = np.asarray(q_a, np.float32)
-    q_b = np.asarray(q_b, np.float32)
-    cells = cells_crossed(q_a) | cells_crossed(q_b)
-    for t in np.linspace(0.0, 1.0, 33, dtype=np.float32):
-        cells |= cells_crossed((q_a + t * (q_b - q_a))[None, :])
+    """Path diagnostics: exact grid-plane crossings and interval midpoints.
+
+    Accepts (3,) endpoints or paired (N,3) arrays (e.g. gray blocks).  This is
+    used only for path_cells/path_vertices/boundary metadata; endpoint weights
+    and active vertex sets are unchanged.
+    """
+    qa = np.asarray(q_a, np.float64)
+    qb = np.asarray(q_b, np.float64)
+    if qa.ndim == 1 and qb.ndim == 1:
+        segments = [(qa, qb)]
+    elif qa.ndim == 2 and qb.ndim == 2:
+        if qa.shape != qb.shape:
+            raise ValueError("paired interval arrays must have equal shape")
+        segments = list(zip(qa, qb))
+    elif qa.ndim == 2 and qb.ndim == 1:
+        segments = [(row, qb) for row in qa]
+    elif qa.ndim == 1 and qb.ndim == 2:
+        segments = [(qa, row) for row in qb]
+    else:
+        raise ValueError("interval endpoints must be (3,) or paired (N,3)")
+    cells = set()
+    for a, b in segments:
+        if a.shape != (3,) or b.shape != (3,):
+            raise ValueError("each interval endpoint must have 3 axes")
+        cells.update(cells_crossed(a[None, :]))
+        cells.update(cells_crossed(b[None, :]))
+        delta = b - a
+        ts = {0.0, 1.0}
+        for axis in range(3):
+            if delta[axis] == 0.0:
+                continue
+            lo = max(0.0, min(float(a[axis]), float(b[axis])))
+            hi = min(64.0, max(float(a[axis]), float(b[axis])))
+            for plane in range(int(np.ceil(lo)), int(np.floor(hi)) + 1):
+                t = (plane - float(a[axis])) / float(delta[axis])
+                if 0.0 < t < 1.0:
+                    ts.add(float(t))
+        ordered = []
+        for t in sorted(ts):
+            if not ordered or t - ordered[-1] > 1e-12:
+                ordered.append(t)
+        for t0, t1 in zip(ordered, ordered[1:]):
+            if t1 <= t0:
+                continue
+            qm = a + (0.5 * (t0 + t1)) * delta
+            cells.update(cells_crossed(qm[None, :]))
     verts = set()
     for c in cells:
         verts.update(cell_vertices(c))
@@ -203,7 +244,8 @@ def nonzero_vertices(verts, weights):
 
 def boundary_info(cells):
     cells = {tuple(c) for c in cells}
-    exterior = 0
+    outer_wall = 0
+    outside_adjacent = 0
     shared = set()
     neighbors = {}
     for c in sorted(cells):
@@ -214,11 +256,13 @@ def boundary_info(cells):
                 n[axis] += step
                 n = tuple(n)
                 if min(n) < 0 or max(n) >= 64:
-                    exterior += 1
+                    outer_wall += 1
                     continue
                 ns.append(n)
                 if n in cells:
                     shared.add(tuple(sorted((c, n))))
+                else:
+                    outside_adjacent += 1
         neighbors[str(c)] = [list(n) for n in sorted(ns)]
     return {
         "cells": [list(c) for c in sorted(cells)],
@@ -226,7 +270,16 @@ def boundary_info(cells):
         "neighbors": neighbors,
         "shared_pairs": [list(p) for p in sorted(shared)],
         "shared_pair_count": len(shared),
-        "exterior_faces": exterior,
+        "outer_wall_faces": outer_wall,
+        "outside_region_adjacent_faces": outside_adjacent,
+        "total_boundary_faces": outer_wall + outside_adjacent,
+        # Compatibility field retained with explicit legacy semantics:
+        # it counts only faces on the whole-volume outer wall.
+        "exterior_faces": outer_wall,
+        "exterior_faces_semantics": (
+            "legacy compatibility: table outer-wall faces only (neighbor outside "
+            "0..63 volume); does not include in-volume faces adjacent to unaffected "
+            "cells; use outer_wall_faces and outside_region_adjacent_faces"),
     }
 
 
