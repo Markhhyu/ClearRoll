@@ -1,0 +1,59 @@
+# RAW-02I 操作协议 · 暗端局部可回退候选（D）
+
+## 范围与边界
+
+仅研究、仅合成与公开资源；限 `kodak_portra_400__kodak_portra_endura_pp.lut3d`（Portra 400 → Portra Endura，ProPhoto RGB，65³）暗端局部，一个可回退候选，先冻结后验证；不改产品、默认、原表文件、实测资料或光学参考；不跑 GPU、不访问私人照片、真实路径映射、旧实验目录或原始日志。旧 H 原 `l/gray_-8` 7 点 q FAIL 与 `k/gray_-8`、`l/gray_-8`、`l/gray_-7`、`l/gray_-5` 四块纸面严档例外保留，q 门槛 `1e-5`、纸面 `1e-5`（严档 `2e-6`）等阈值不变，不增加或放宽。正式生成/验证（连续等分量剖面、实际恢复、边界与彩色光学保护）由 C/A 独立执行，且待 A 独立先验冻结、C 确认后才进行；本轮仅冻结设计、静态工具与合成正反例，不查看保护结果、不调参、不试第二个候选；算法不通过则原样收口。
+
+本文件与 `engine/tests/imaging_next/raw02i/{candidate.py,test_candidate.py}` 为 D 独占文件；冻结书与合成/分析输出仅写 D 隔离目录 `%LOCALAPPDATA%\CR-RAW02I-80D7\D`。
+
+## 问题核查与参考边界
+
+公开 `RAW02H.md`/`RAW02H-OPS.md` 与 `RAW02H-CORNERS.csv`、`RAW02H-PATH.csv`、`RAW02H-SECTION.csv` 表明：暗端第一格 `(0,0,0)` 混合角点 010/100/110 的扫描 Y 约 0.00707–0.00730，高于已知暗端全部光学参考 Y（`RAW02G-PATCHES.csv` 中 `o/t/v` 模式最大 `t/gray_-4` 0.006104609）；000/001/111 近已知 `v/gray_-8/-5`，中心 Y 0.005481916，无同坐标实测光学参考。
+
+**未知参考不杜撰**：光学参考只在已测 patch 输入上存在；问题格 8 个角点与中心的网格坐标没有对应实测光学参考，不把最近邻、插值或包络伪造成参考值，也不用其作为候选目标。已知 `o/t/v` 暗端灰阶参考 Y 单调上升，仅用于确认方向与边界。问题格混合角点偏亮导致三线性纸面密度出现格内亮峰；公开等分量暗端剖面 q0∈[0,4] 有 148 个负步进，实际 r/k/l 灰阶 -8..-4 的回落对为 `r/gray_-6→-5`、`k/gray_-7→-6`、`l/gray_-6→-5`。
+
+## 冻结最小必要邻域
+
+取等分量暗端剖面 q0∈[0,4] 出现负 Y 步进的所有格与实际回落对线段穿过的所有格之并集，共 11 格、48 顶点：
+
+- 冻结格：`(0,0,0),(1,0,0),(1,0,1),(1,1,1),(2,1,1),(2,1,2),(2,2,2),(3,2,2),(3,2,3),(3,3,3),(4,3,3)`。
+- 冻结顶点为上述格的全部 8 角点并集（48 个，按 `(i,j,k)` 升序）；具体清单见冻结书及 `candidate.frozen_vertices()`。
+- 冻结区外所有字节（含 28 字节头与全部未列顶点）逐位不变；冻结区内对角顶点 `(t,t,t), t=0..4` 保留原字节不变；仅冻结区内非对角顶点可改写。
+
+## 唯一算法（冻结，不调参）
+
+算法身份：`RAW02I-D-dark-end-diagonal-envelope-clamp-v1`。
+
+1. 输入 `source: bytes`：必须为 `28 + 65³×3×4` 字节，头 28 字节等于公开 `RAW02H-ID.json` 的 side/lo/hi 域头，payload 为有限小端 FP32 `(65,65,65,3)`；不修改输入。
+2. 公开常量从仓库读：`docs/imaging-next/RAW02H-CONSTANTS.csv` 的 `inv_span`、`lo`、`scan_chd`、`scan_base`、`scan_ixs`、`scan_ep`；域与表身份取 `docs/imaging-next/RAW02H-ID.json`；扫描 Y 按 RAW-02H 的 81 波长 FP32 顺序累加（与 `raw02h_evidence.scan` 相同），不使用 GPU 或旧实验数据。
+3. 以原表自身中性暗对角顶点 `D_t = source_lut[t,t,t]`（`t=0..5`）为包络锚点。对冻结区非对角顶点 `v=(i,j,k)`：
+   - `r1 = float32(inv_span[1]/inv_span[0])`、`r2 = float32(inv_span[2]/inv_span[0])`；
+   - `u = (i + j/r1 + k/r2) / (1 + 1/r1 + 1/r2)`；
+   - `t0=floor(u)` 夹取到 0..4，`w=u-t0`，`D_u = (1-w)D_t0 + w D_t1`（FP32）；
+   - `Y_target = scan_y(D_u)`，`Y_orig = scan_y(P_orig)`。
+4. 若 `Y_orig <= Y_target`：该顶点保持原字节。若 `Y_orig > Y_target`：对三通道相同的纸面密度偏移 `δ>=0` 做确定性二分（保留通道差，不直接中性化）：
+   - `low=0.0`、`high=1.0`；若 `scan_y((P_orig+high).astype(float32)) > Y_target` 则 `high*=2.0`，上限 `64.0`；仍不可达则 `ValueError`；
+   - 固定 64 次二分：`mid=(low+high)/2`，若 `scan_y((P_orig+mid).astype(float32)) > Y_target` 则 `low=mid`，否则 `high=mid`；
+   - 取 `δ=high`，`P_new = (P_orig.astype(float64)+δ).astype(float32)`，仅写回该顶点 12 字节。
+5. 输出复制输入全部字节，仅覆盖实际改变的冻结非对角顶点 12 字节；头、冻结区外、冻结对角顶点逐位保持；确定性、无随机、无外部状态。
+6. 旧 H 验收边界、阈值与例外保持不动；候选不声称修复旧 H 例外。
+
+## 接口与工具
+
+- 最小接口：`generate(source: bytes) -> bytes`（公开常量从仓库读；不修改原表）。
+- `frozen_cells() -> tuple`、`frozen_vertices() -> tuple`：冻结格与 48 顶点清单。
+- `public_header() -> bytes`：公开 28 字节域头（供合成源构造与校验）。
+- `changes(source, candidate) -> list[dict]`：按 `(i,j,k)` 升序返回实际修改点，含旧/新 FP32 值与 12 字节十六进制；若候选改了冻结区外或冻结对角顶点则拒绝。
+- `identity(source, candidate=None) -> dict`：确定性身份（算法名、公开表名/文件摘要、头/源/输出摘要、冻结区/修改清单摘要、修改数、冻结格列表）；未给 candidate 时生成。
+- `apply(source, destination) -> dict`：非覆盖应用；目标已存在直接 `FileExistsError` 且不改原文件；写入后回读核对，返回身份与写入字节数。
+- `verify(source, candidate) -> dict`：校验长度/头/有限性/仅冻结顶点/对角保持/确定性重生成一致/回退还原；不通过抛 `ValueError`。
+- `rollback(source, candidate) -> bytes`：从 source 恢复全部冻结顶点并校验逐字节还原 source；篡改冻结区外或头时拒绝。
+
+## 合成自测与边界
+
+`test_candidate.py` 仅用公开头/常量与合成 65³ payload，不读私人图、原日志、旧实验目录或 GPU；可执行正反例覆盖：
+
+- 正例：合成亮混合角点被统一密度偏移压到原表对角包络；通道差保持；头、冻结区外、冻结对角顶点逐位不变；修改点清单与输出字节一致；重复生成逐字节相同；身份确定性；`verify`/`rollback` 通过。
+- 反例/边界：已等于包络或比包络更暗的合成源生成结果逐字节不变（零修改）；非覆盖应用拒绝已存在目标且保留原内容；冻结区外/头/对角篡改被 `changes`/`verify` 拒绝；冻结非对角篡改被确定性 `verify` 拒绝但可由 `rollback` 还原 source；错误类型/长度/头/非有限源与输出拒绝。
+
+统一门禁合成测试 `run_4c3bf7b875aa-I-D-06`：5/5 通过（exit 0）。本轮未对公开原表运行正式生成，未做连续剖面/实际恢复/边界/彩色光学保护验证，未查看保护结果、未调参；冻结书已落盘 D 隔离目录；正式生成与独立验证待 A 独立先验冻结且 C 确认后执行。实际 GPU 与归因见集成 RAW02H.md。
