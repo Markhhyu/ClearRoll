@@ -66,6 +66,19 @@ def effects(data):
             yield k, high, low, grouped(diffs), sum(v > 0 for v in diffs.values())
 
 
+def check_film_input(source, film_input, *, ev):
+    """Bound the observed headroom transform. This cannot verify the source mask."""
+    if (source.shape != film_input.shape or source.ndim != 2 or source.shape[1] != 3
+            or source.dtype != np.float32 or film_input.dtype != np.float32 or not source.size
+            or ev != 4 or not np.isfinite(source).all() or not np.isfinite(film_input).all()):
+        raise ValueError("headroom inputs")
+    same = np.all(source == film_input, axis=1)
+    boosted = np.all(source * 16 == film_input, axis=1)
+    if not np.all(same | boosted):
+        raise ValueError("unexpected film input")
+    return dict(samples=len(same), same=int(same.sum()), gain16=int((~same).sum()), unexplained=0)
+
+
 def linear_summary(grid, domain):
     """Linear RGB luma only. Densities and XYZ intentionally have no RGB weights."""
     weights = {"ProPhoto": [.288, .7119, .0001], "sRGB": [.2126, .7152, .0722]}

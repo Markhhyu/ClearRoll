@@ -11,6 +11,17 @@ import trace_default as probe
 
 
 class Metrics(unittest.TestCase):
+    def test_headroom_is_per_triplet(self):
+        rgb = np.array([[0, 0, 0], [.6, 1, .5], [1, 1, .25]], dtype='f4')
+        out = rgb.copy()
+        out[1] *= 16
+        self.assertEqual(dm.check_film_input(rgb, out, ev=4)['gain16'], 1)
+        with self.assertRaises(ValueError):
+            dm.check_film_input(rgb, out, ev=3)
+        out[1, 0] = rgb[1, 0]
+        with self.assertRaises(ValueError):
+            dm.check_film_input(rgb, out, ev=4)
+
     def table(self, fault=None):
         s = io.StringIO()
         writer = csv.writer(s)
