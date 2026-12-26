@@ -54,12 +54,12 @@ class CandidateTests(unittest.TestCase):
 
     def test_positive_bright_corners_clamped_and_bytes_preserved(self):
         source = make_source(offdiag=0.5)
-        cand = candidate.generate(source)
+        cand, _ = candidate._generate_detail(source, require_public_hash=False)
         self.assertIsInstance(cand, bytes)
         self.assertEqual(len(cand), len(source))
         self.assertEqual(cand[:28], source[:28])
         self.assertNotEqual(cand, source)
-        changes = candidate.changes(source, cand)
+        changes = candidate._changes(source, cand, require_public_hash=False)
         self.assertTrue(changes)
         self.assertEqual([tuple(c["index"]) for c in changes],
                          sorted(tuple(c["index"]) for c in changes))
@@ -85,10 +85,10 @@ class CandidateTests(unittest.TestCase):
             if i == j == k:
                 np.testing.assert_array_equal(src_lut[i, j, k], cand_lut[i, j, k])
         # Repeated generation is byte-identical; identity is deterministic.
-        cand2 = candidate.generate(source)
+        cand2, _ = candidate._generate_detail(source, require_public_hash=False)
         self.assertEqual(cand2, cand)
-        ident = candidate.identity(source, cand)
-        self.assertEqual(ident, candidate.identity(source, cand2))
+        ident = candidate._identity(source, cand, require_public_hash=False)
+        self.assertEqual(ident, candidate._identity(source, cand2, require_public_hash=False))
         self.assertEqual(ident["algorithm"], candidate.ALGORITHM)
         self.assertEqual(ident["changes_count"], len(changes))
         self.assertEqual(ident["source_sha256"],
@@ -96,40 +96,40 @@ class CandidateTests(unittest.TestCase):
         self.assertEqual(ident["candidate_sha256"],
                          hashlib.sha256(cand).hexdigest())
         self.assertEqual(ident["changes"], changes)
-        report = candidate.verify(source, cand)
+        report = candidate._verify(source, cand, require_public_hash=False)
         self.assertTrue(report["ok"])
         self.assertTrue(report["rollback_exact"])
         self.assertEqual(report["changes_count"], len(changes))
-        self.assertEqual(candidate.rollback(source, cand), source)
+        self.assertEqual(candidate._rollback(source, cand, require_public_hash=False), source)
 
     def test_negative_no_change_when_not_brighter(self):
         equal = make_source(diagonal_base=2.0, diagonal_step=0.0,
                             offdiag=2.0, outside=2.0)
-        cand = candidate.generate(equal)
+        cand, _ = candidate._generate_detail(equal, require_public_hash=False)
         self.assertEqual(cand, equal)
-        self.assertEqual(candidate.changes(equal, cand), [])
-        ident = candidate.identity(equal, cand)
+        self.assertEqual(candidate._changes(equal, cand, require_public_hash=False), [])
+        ident = candidate._identity(equal, cand, require_public_hash=False)
         self.assertEqual(ident["changes_count"], 0)
-        report = candidate.verify(equal, cand)
+        report = candidate._verify(equal, cand, require_public_hash=False)
         self.assertTrue(report["ok"])
         self.assertEqual(report["changes_count"], 0)
-        self.assertEqual(candidate.rollback(equal, cand), equal)
+        self.assertEqual(candidate._rollback(equal, cand, require_public_hash=False), equal)
         darker = make_source(diagonal_base=2.0, diagonal_step=0.0,
                              offdiag=4.0, outside=1.0)
-        cand_dark = candidate.generate(darker)
+        cand_dark, _ = candidate._generate_detail(darker, require_public_hash=False)
         self.assertEqual(cand_dark, darker)
-        self.assertEqual(candidate.changes(darker, cand_dark), [])
+        self.assertEqual(candidate._changes(darker, cand_dark, require_public_hash=False), [])
 
     def test_apply_non_overwrite_and_tamper_checks(self):
         source = make_source(offdiag=0.5)
-        cand = candidate.generate(source)
+        cand, _ = candidate._generate_detail(source, require_public_hash=False)
         temp_root = (Path(os.environ.get("LOCALAPPDATA", tempfile.gettempdir()))
                      / "CR-RAW02I-80D7" / "D")
         temp_root.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="raw02i-test-", dir=temp_root) as tmp:
             root = Path(tmp)
             dest = root / "candidate.lut3d"
-            result = candidate.apply(source, dest)
+            result = candidate._apply(source, dest, require_public_hash=False)
             self.assertTrue(result["applied"])
             self.assertEqual(result["bytes_written"], len(cand))
             self.assertEqual(dest.read_bytes(), cand)
@@ -138,40 +138,41 @@ class CandidateTests(unittest.TestCase):
             existing = root / "existing.lut3d"
             existing.write_bytes(b"keep-me")
             with self.assertRaises(FileExistsError):
-                candidate.apply(source, existing)
+                candidate._apply(source, existing, require_public_hash=False)
             self.assertEqual(existing.read_bytes(), b"keep-me")
             with self.assertRaises(FileExistsError):
-                candidate.apply(source, dest)
+                candidate._apply(source, dest, require_public_hash=False)
             self.assertEqual(dest.read_bytes(), cand)
         # Tampering outside the frozen neighborhood or header is rejected.
         outside_tamper = bytearray(cand)
         outside_tamper[vertex_offset(64, 64, 64)] ^= 1
         with self.assertRaises(ValueError):
-            candidate.changes(source, bytes(outside_tamper))
+            candidate._changes(source, bytes(outside_tamper), require_public_hash=False)
         with self.assertRaises(ValueError):
-            candidate.verify(source, bytes(outside_tamper))
+            candidate._verify(source, bytes(outside_tamper), require_public_hash=False)
         with self.assertRaises(ValueError):
-            candidate.rollback(source, bytes(outside_tamper))
+            candidate._rollback(source, bytes(outside_tamper), require_public_hash=False)
         header_tamper = bytearray(cand)
         header_tamper[0] ^= 1
         with self.assertRaises(ValueError):
-            candidate.verify(source, bytes(header_tamper))
+            candidate._verify(source, bytes(header_tamper), require_public_hash=False)
         diagonal_tamper = bytearray(cand)
         off = vertex_offset(1, 1, 1)
         diagonal_tamper[off:off + 12] = np.array([1.0, 1.0, 1.0], "<f4").tobytes()
         with self.assertRaises(ValueError):
-            candidate.changes(source, bytes(diagonal_tamper))
+            candidate._changes(source, bytes(diagonal_tamper), require_public_hash=False)
         with self.assertRaises(ValueError):
-            candidate.verify(source, bytes(diagonal_tamper))
+            candidate._verify(source, bytes(diagonal_tamper), require_public_hash=False)
         # A modified frozen non-diagonal byte fails deterministic verify but can
         # still be rolled back to the exact source bytes.
         frozen_tamper = bytearray(cand)
-        idx = tuple(candidate.changes(source, cand)[0]["index"])
+        idx = tuple(candidate._changes(source, cand, require_public_hash=False)[0]["index"])
         off = vertex_offset(*idx)
         frozen_tamper[off:off + 12] = np.array([9.0, 9.0, 9.0], "<f4").tobytes()
         with self.assertRaises(ValueError):
-            candidate.verify(source, bytes(frozen_tamper))
-        self.assertEqual(candidate.rollback(source, bytes(frozen_tamper)), source)
+            candidate._verify(source, bytes(frozen_tamper), require_public_hash=False)
+        self.assertEqual(candidate._rollback(source, bytes(frozen_tamper),
+                                             require_public_hash=False), source)
 
     def test_invalid_sources_and_outputs(self):
         source = make_source()
@@ -184,20 +185,44 @@ class CandidateTests(unittest.TestCase):
         bad_payload = bytearray(source)
         bad_payload[28:32] = np.array([np.nan], "<f4").tobytes()
         with self.assertRaises(ValueError):
-            candidate.generate(bytes(bad_payload))
-        cand = candidate.generate(source)
+            candidate._generate_detail(bytes(bad_payload), require_public_hash=False)
+        cand, _ = candidate._generate_detail(source, require_public_hash=False)
         with self.assertRaises(ValueError):
-            candidate.verify(source, cand[:-1])
+            candidate._verify(source, cand[:-1], require_public_hash=False)
         with self.assertRaises(ValueError):
-            candidate.verify(source, b"x" + cand[1:])
+            candidate._verify(source, b"x" + cand[1:], require_public_hash=False)
         bad_cand = bytearray(cand)
         bad_cand[28:32] = np.array([np.inf], "<f4").tobytes()
         with self.assertRaises(ValueError):
-            candidate.changes(source, bytes(bad_cand))
+            candidate._changes(source, bytes(bad_cand), require_public_hash=False)
         with self.assertRaises(ValueError):
-            candidate.verify(source, bytes(bad_cand))
+            candidate._verify(source, bytes(bad_cand), require_public_hash=False)
         with self.assertRaises(ValueError):
-            candidate.rollback(source, bytes(bad_cand))
+            candidate._rollback(source, bytes(bad_cand), require_public_hash=False)
+
+    def test_public_api_requires_h_file_sha256_identity(self):
+        source = make_source(offdiag=0.5)
+        cand, _ = candidate._generate_detail(source, require_public_hash=False)
+        self.assertNotEqual(cand, source)
+        # Synthetic payload has the public header but not the public H-file SHA-256.
+        with self.assertRaisesRegex(ValueError, "SHA-256"):
+            candidate.generate(source)
+        with self.assertRaisesRegex(ValueError, "SHA-256"):
+            candidate.changes(source, cand)
+        with self.assertRaisesRegex(ValueError, "SHA-256"):
+            candidate.identity(source, cand)
+        with self.assertRaisesRegex(ValueError, "SHA-256"):
+            candidate.verify(source, cand)
+        with self.assertRaisesRegex(ValueError, "SHA-256"):
+            candidate.rollback(source, cand)
+        temp_root = (Path(os.environ.get("LOCALAPPDATA", tempfile.gettempdir()))
+                     / "CR-RAW02I-80D7" / "D")
+        temp_root.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="raw02i-hash-", dir=temp_root) as tmp:
+            dest = Path(tmp) / "candidate.lut3d"
+            with self.assertRaisesRegex(ValueError, "SHA-256"):
+                candidate.apply(source, dest)
+            self.assertFalse(dest.exists())
 
 
 if __name__ == "__main__":

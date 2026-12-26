@@ -118,7 +118,7 @@ def public_header() -> bytes:
     return _load_public()["header"]
 
 
-def _validate_source(source):
+def _validate_source(source, *, require_public_hash=True):
     if not isinstance(source, (bytes, bytearray, memoryview)):
         raise TypeError("source must be bytes-like")
     data = bytes(source)
@@ -127,6 +127,10 @@ def _validate_source(source):
     public = _load_public()
     if data[:HEADER_BYTES] != public["header"]:
         raise ValueError("source header does not match public RAW02H domain")
+    if require_public_hash:
+        expected = public["identity"]["file_sha256"]
+        if hashlib.sha256(data).hexdigest() != expected:
+            raise ValueError("source SHA-256 does not match public RAW02H H-file identity")
     lut = np.frombuffer(data, dtype="<f4", offset=HEADER_BYTES).reshape(SIDE, SIDE, SIDE, 3)
     if not np.isfinite(lut).all():
         raise ValueError("source payload contains non-finite values")
@@ -177,8 +181,8 @@ def _diagonal_envelope(u, lut):
     return ((1.0 - w) * p0 + w * p1).astype(np.float32)
 
 
-def _generate_detail(source):
-    data, lut, public = _validate_source(source)
+def _generate_detail(source, *, require_public_hash=True):
+    data, lut, public = _validate_source(source, require_public_hash=require_public_hash)
     r1, r2 = _ratios(public)
     denom = 1.0 + 1.0 / r1 + 1.0 / r2
     out = bytearray(data)
@@ -230,12 +234,13 @@ def _generate_detail(source):
 
 def generate(source: bytes) -> bytes:
     """Return the frozen local candidate LUT bytes without modifying source."""
-    candidate, _ = _generate_detail(source)
+    candidate, _ = _generate_detail(source, require_public_hash=True)
     return candidate
 
 
-def _validate_pair(source, candidate):
-    source_bytes, source_lut, public = _validate_source(source)
+def _validate_pair(source, candidate, *, require_public_hash=True):
+    source_bytes, source_lut, public = _validate_source(
+        source, require_public_hash=require_public_hash)
     if not isinstance(candidate, (bytes, bytearray, memoryview)):
         raise TypeError("candidate must be bytes-like")
     candidate_bytes = bytes(candidate)
@@ -262,9 +267,10 @@ def _validate_pair(source, candidate):
     return source_bytes, source_lut, candidate_bytes, cand_lut, public
 
 
-def changes(source: bytes, candidate: bytes) -> list[dict]:
+def _changes(source: bytes, candidate: bytes, *, require_public_hash=True) -> list[dict]:
     """List actual modified frozen vertices in sorted (i,j,k) order."""
-    source_bytes, source_lut, candidate_bytes, cand_lut, _ = _validate_pair(source, candidate)
+    source_bytes, source_lut, candidate_bytes, cand_lut, _ = _validate_pair(
+        source, candidate, require_public_hash=require_public_hash)
     result = []
     for i, j, k in FROZEN_VERTICES:
         off = _vertex_offset(i, j, k)
@@ -282,6 +288,11 @@ def changes(source: bytes, candidate: bytes) -> list[dict]:
     return result
 
 
+def changes(source: bytes, candidate: bytes) -> list[dict]:
+    """Public changes list; requires the public H-file SHA-256 identity."""
+    return _changes(source, candidate, require_public_hash=True)
+
+
 def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
@@ -290,12 +301,15 @@ def _canonical(obj) -> bytes:
     return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
 
 
-def identity(source: bytes, candidate: bytes | None = None) -> dict:
+def _identity(source: bytes, candidate: bytes | None = None,
+              *, require_public_hash=True) -> dict:
     """Deterministic identity for a generated candidate (generates if omitted)."""
     if candidate is None:
-        candidate = generate(source)
-    source_bytes, _, candidate_bytes, _, public = _validate_pair(source, candidate)
-    change_list = changes(source_bytes, candidate_bytes)
+        candidate, _ = _generate_detail(source, require_public_hash=require_public_hash)
+    source_bytes, _, candidate_bytes, _, public = _validate_pair(
+        source, candidate, require_public_hash=require_public_hash)
+    change_list = _changes(source_bytes, candidate_bytes,
+                           require_public_hash=require_public_hash)
     frozen_bytes = b"".join(
         source_bytes[_vertex_offset(i, j, k):_vertex_offset(i, j, k) + 12]
         for i, j, k in FROZEN_VERTICES)
@@ -317,16 +331,25 @@ def identity(source: bytes, candidate: bytes | None = None) -> dict:
     }
 
 
-def verify(source: bytes, candidate: bytes) -> dict:
+def identity(source: bytes, candidate: bytes | None = None) -> dict:
+    """Public identity; requires the public H-file SHA-256 identity."""
+    return _identity(source, candidate, require_public_hash=True)
+
+
+def _verify(source: bytes, candidate: bytes, *, require_public_hash=True) -> dict:
     """Validate candidate structure, frozen invariants, determinism and rollback."""
-    source_bytes, _, candidate_bytes, _, _ = _validate_pair(source, candidate)
-    regenerated, expected_changes = _generate_detail(source_bytes)
+    source_bytes, _, candidate_bytes, _, _ = _validate_pair(
+        source, candidate, require_public_hash=require_public_hash)
+    regenerated, expected_changes = _generate_detail(
+        source_bytes, require_public_hash=require_public_hash)
     if candidate_bytes != regenerated:
         raise ValueError("candidate does not match deterministic frozen algorithm")
-    change_list = changes(source_bytes, candidate_bytes)
+    change_list = _changes(source_bytes, candidate_bytes,
+                           require_public_hash=require_public_hash)
     if len(change_list) != len(expected_changes):
         raise ValueError("candidate change count mismatch")
-    restored = rollback(source_bytes, candidate_bytes)
+    restored = _rollback(source_bytes, candidate_bytes,
+                         require_public_hash=require_public_hash)
     if restored != source_bytes:
         raise ValueError("rollback does not restore source bytes")
     return {
@@ -334,14 +357,20 @@ def verify(source: bytes, candidate: bytes) -> dict:
         "algorithm": ALGORITHM,
         "changes_count": len(change_list),
         "changes": change_list,
-        "identity": identity(source_bytes, candidate_bytes),
+        "identity": _identity(source_bytes, candidate_bytes,
+                              require_public_hash=require_public_hash),
         "rollback_exact": True,
     }
 
 
-def apply(source: bytes, destination) -> dict:
+def verify(source: bytes, candidate: bytes) -> dict:
+    """Public verify; requires the public H-file SHA-256 identity."""
+    return _verify(source, candidate, require_public_hash=True)
+
+
+def _apply(source: bytes, destination, *, require_public_hash=True) -> dict:
     """Generate and write to a new destination; never overwrites existing file."""
-    candidate = generate(source)
+    candidate, _ = _generate_detail(source, require_public_hash=require_public_hash)
     path = Path(destination)
     if path.exists():
         raise FileExistsError(f"refusing to overwrite existing destination: {path}")
@@ -359,15 +388,21 @@ def apply(source: bytes, destination) -> dict:
         raise
     if path.read_bytes() != candidate:
         raise ValueError("written destination bytes differ from candidate")
-    result = identity(source, candidate)
+    result = _identity(source, candidate, require_public_hash=require_public_hash)
     result["applied"] = True
     result["bytes_written"] = len(candidate)
     return result
 
 
-def rollback(source: bytes, candidate: bytes) -> bytes:
+def apply(source: bytes, destination) -> dict:
+    """Public non-overwrite apply; requires the public H-file SHA-256 identity."""
+    return _apply(source, destination, require_public_hash=True)
+
+
+def _rollback(source: bytes, candidate: bytes, *, require_public_hash=True) -> bytes:
     """Restore frozen bytes from source and verify exact source reconstruction."""
-    source_bytes, _, candidate_bytes, _, _ = _validate_pair(source, candidate)
+    source_bytes, _, candidate_bytes, _, _ = _validate_pair(
+        source, candidate, require_public_hash=require_public_hash)
     restored = bytearray(candidate_bytes)
     for i, j, k in FROZEN_VERTICES:
         off = _vertex_offset(i, j, k)
@@ -376,6 +411,11 @@ def rollback(source: bytes, candidate: bytes) -> bytes:
     if result != source_bytes:
         raise ValueError("rollback failed to reconstruct source")
     return result
+
+
+def rollback(source: bytes, candidate: bytes) -> bytes:
+    """Public rollback; requires the public H-file SHA-256 identity."""
+    return _rollback(source, candidate, require_public_hash=True)
 
 
 __all__ = [
