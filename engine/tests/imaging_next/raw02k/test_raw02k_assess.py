@@ -18,8 +18,34 @@ class PublicReplay(unittest.TestCase):
         cls.e = k.scope.load_evidence()
         cls.h, cls.i = [k.assess(cls.e[name]) for name in ("old", "new")]
 
+    def _h_trajectory_failures(self):
+        # RAW-02J D10/D11: only these three H steps can change classification
+        # across platforms. The 4e-9 check locates them, never shifts a limit.
+        old, constants = self.e["old"], self.e["constants"]
+        _, trajectory = k.d.patch_report(self.e["grids"], constants, old, old)
+        paths = dict(k.d.paths(trajectory, constants, 4, 1024))
+        total = 0
+        for mode, critical, stable, prefixes in (("r", 2883, 680, 2009),
+                                                 ("k", 2857, 814, 2269),
+                                                 ("l", 3881, 815, 1619)):
+            row = self.h["profiles"]["traj/"+mode]
+            self.assertEqual((row["step_threshold"], row["fall_threshold"]), (-1e-6, 2e-6))
+            paper = k.sample(paths[mode], k.d.UNITS, old)["paper"]
+            y = k.scan(paper, constants)[:, 1].astype(float)
+            delta = np.diff(y)
+            self.assertEqual(len(delta), 4096)
+            self.assertLessEqual(abs(delta[critical]+1e-6), 4e-9)
+            self.assertEqual(np.count_nonzero(np.delete(delta, critical) < -1e-6), stable)
+            steps = int(np.count_nonzero(delta < -1e-6))
+            falls = int(np.count_nonzero(np.maximum.accumulate(y)-y > 2e-6))
+            self.assertEqual(steps, stable + int(delta[critical] < -1e-6))
+            self.assertEqual(falls, prefixes)
+            self.assertEqual((row["step_fails"], row["fall_fails"]), (steps, falls))
+            total += steps + falls
+        return total
+
     def test_two_rejections_and_exact_denominators(self):
-        for report, count, extra in ((self.h, 2747, 8207), (self.i, 728, 0)):
+        for report, count, extra in ((self.h, 2747, self._h_trajectory_failures()), (self.i, 728, 0)):
             self.assertEqual(report["G3"], dict(n=8465, violations=count,
                                                 trajectory_n=24576, trajectory_violations=extra))
             self.assertIn("G3 near-neutral interiors", report["errors"])
