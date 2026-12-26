@@ -1,7 +1,9 @@
 """RAW02J-D CSV export interface tests (no file writes)."""
 from __future__ import annotations
 
+import csv
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -67,6 +69,13 @@ class TableChecks(unittest.TestCase):
         self.assertEqual(sum(int(r["non_diagonal"]) for r in sv), 18)
         self.assertEqual(sum(int(r["in_structural_support"]) for r in sv), 11)
         self.assertTrue(all(r["capacity_witness"] for r in sv))
+        self.assertNotIn("structural_witnesses", sv[0])
+        self.assertIn("structural_witness_count", sv[0])
+        self.assertIn("structural_witness_example", sv[0])
+        for row in sv:
+            count = int(row["structural_witness_count"])
+            self.assertGreaterEqual(count, 0)
+            self.assertEqual(bool(row["structural_witness_example"]), count > 0)
         cells = self.tables["support_affected_cells"]
         self.assertEqual(len(cells), 101)
         self.assertTrue(all(int(r["support_vertex_count"]) >= 1 for r in cells))
@@ -122,6 +131,34 @@ class TableChecks(unittest.TestCase):
             self.assertEqual(rows[key], True)
         self.assertEqual(rows["I_frozen_diagonal_count"], 5)
         self.assertEqual(rows["I_changed_non_diagonal_count"], 34)
+
+    def test_default_csv_dictreader_reads_all_exported_tables(self):
+        self.assertEqual(csv.field_size_limit(), 131072)
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "csv"
+            counts = tables.write_csvs(out, tables=self.tables)
+            self.assertEqual(csv.field_size_limit(), 131072)
+            expected = {f"RAW02J-{k}.csv": len(v) for k, v in self.tables.items()}
+            validation = tables.validate_csv_dir(out)
+            self.assertEqual(
+                {k: v["rows"] for k, v in validation.items()}, expected)
+            self.assertEqual(counts, {k: len(v) for k, v in self.tables.items()})
+            for path in sorted(out.glob("*.csv")):
+                with path.open(encoding="utf8", newline="") as fp:
+                    reader = csv.DictReader(fp)
+                    self.assertTrue(reader.fieldnames)
+                    for row in reader:
+                        self.assertNotIn(None, row)
+                        for value in row.values():
+                            self.assertIsInstance(value, str)
+                            self.assertLess(len(value), 131072)
+            with (out / "RAW02J-support_vertices.csv").open(
+                    encoding="utf8", newline="") as fp:
+                sv_rows = list(csv.DictReader(fp))
+            self.assertEqual(len(sv_rows), 26)
+            self.assertNotIn("structural_witnesses", sv_rows[0])
+            self.assertIn("structural_witness_count", sv_rows[0])
+            self.assertIn("structural_witness_example", sv_rows[0])
 
 
 if __name__ == "__main__":

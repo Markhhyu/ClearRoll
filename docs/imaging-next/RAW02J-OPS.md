@@ -261,7 +261,7 @@ retention `>=60%`, hue `<=20 deg`; density change `<=0.45`.
 
 ## Verification
 
-- All 26 tests pass under the installed experiment gate; negative tests cover signed
+- All 27 tests pass under the installed experiment gate; negative tests cover signed
   margins, zero-gradient positive infeasibility, tampered identity rejection, CLI
   non-overwriting, exact path crossings (narrow/diagonal/reverse/floor/Nx3), boundary
   semantics and CSV columns, 601/127 classification by family/sample, falsification and
@@ -272,3 +272,17 @@ retention `>=60%`, hue `<=20 deg`; density change `<=0.45`.
   `RAW02J-curves.csv` (15), `RAW02J-prefix_fall_violations.csv` (7805),
   `RAW02J-interfaces.csv` (1128), `RAW02J-identity_audit.csv` (29).
 - No GPU, no candidate/LUT generation, no other session's outputs, no push.
+
+## CSV export field-size compatibility (J-D09)
+
+- `RAW02J-support_vertices.csv` previously emitted the full `structural_witnesses`
+  list in one field; it could exceed Python's default 131072-character CSV field limit
+  and make default `csv.DictReader` raise `_csv.Error`.
+- Export layer now writes `structural_witness_count` plus a single
+  `structural_witness_example` for each support vertex. Full witness lists remain in
+  the joint JSON under `original_support.structural_witnesses`; no witness data or math
+  was changed.
+- `csv.field_size_limit()` is not modified. `write_csvs` calls `validate_csv_dir`,
+  which reads every exported CSV with default `csv.DictReader`; the test suite also
+  reads all exported tables/fields with default `csv.DictReader` and verifies the
+  default field limit remains 131072.

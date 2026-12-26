@@ -112,6 +112,7 @@ def _support_vertices(evidence, report, support, structural_support):
             for b in scope.BITS
             if min(v[i] - b[i] for i in range(3)) >= 0
             and max(v[i] - b[i] for i in range(3)) < 64})
+        witnesses = struct_w.get(str(v), [])
         rows.append({
             "i": v[0], "j": v[1], "k": v[2],
             "diagonal": int(v[0] == v[1] == v[2]),
@@ -120,7 +121,10 @@ def _support_vertices(evidence, report, support, structural_support):
             "affected_cells": _s([list(c) for c in cells]),
             "affected_cell_count": len(cells),
             "capacity_witness": cap_w.get(str(v)),
-            "structural_witnesses": _s(struct_w.get(str(v), [])),
+            # J-D09: keep full witness lists in joint JSON; CSV stores count +
+            # one example so every field stays below default csv field limit.
+            "structural_witness_count": len(witnesses),
+            "structural_witness_example": witnesses[0] if witnesses else "",
         })
     return rows
 
@@ -406,11 +410,34 @@ def export_tables(sample_step=2):
     }
 
 
-def write_csvs(csv_dir, sample_step=2):
+def validate_csv_dir(csv_dir):
+    """Read every exported CSV with default csv.DictReader (no limit override)."""
+    out = Path(csv_dir)
+    results = {}
+    for path in sorted(out.glob("*.csv")):
+        with path.open(encoding="utf8", newline="") as fp:
+            reader = csv.DictReader(fp)
+            fields = list(reader.fieldnames or [])
+            if not fields:
+                raise ValueError(f"empty header: {path.name}")
+            rows = 0
+            max_len = max((len(f) for f in fields), default=0)
+            for row in reader:
+                if None in row or any(v is None for v in row.values()):
+                    raise ValueError(f"ragged row in {path.name}")
+                rows += 1
+                max_len = max(max_len, max(
+                    (len(v) for v in row.values() if isinstance(v, str)), default=0))
+            results[path.name] = {
+                "rows": rows, "fields": fields, "max_field_len": max_len}
+    return results
+
+
+def write_csvs(csv_dir, sample_step=2, tables=None):
     out = Path(csv_dir)
     if out.exists():
         raise FileExistsError(str(out))
-    tables = export_tables(sample_step=sample_step)
+    tables = tables if tables is not None else export_tables(sample_step=sample_step)
     out.mkdir(parents=True, exist_ok=False)
     counts = {}
     for name, rows in tables.items():
@@ -422,6 +449,8 @@ def write_csvs(csv_dir, sample_step=2):
             for row in rows:
                 writer.writerow({k: _s(v) for k, v in row.items()})
         counts[name] = len(rows)
+    # J-D09: verify every exported field is readable with default csv.DictReader.
+    validate_csv_dir(out)
     return counts
 
 
