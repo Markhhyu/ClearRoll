@@ -1,0 +1,140 @@
+#version 450
+// DIR-11 standalone horizontal IIR strip/full pass (final-output stripped build).
+layout(local_size_x = 64) in;
+
+layout(constant_id = 0) const bool SPK_FUSED_FMA = true;
+
+vec2 spk_split_product(float a, float b) {
+    precise float p = a * b;
+    precise float ca = 4097.0 * a;
+    precise float ahi = ca - (ca - a);
+    precise float alo = a - ahi;
+    precise float cb = 4097.0 * b;
+    precise float bhi = cb - (cb - b);
+    precise float blo = b - bhi;
+    precise float e = ((ahi * bhi - p) + ahi * blo + alo * bhi) + alo * blo;
+    return vec2(p, e);
+}
+
+vec2 two_sum(float a, float b) {
+    precise float s = a + b;
+    precise float bb = s - a;
+    precise float e = (a - (s - bb)) + (b - bb);
+    return vec2(s, e);
+}
+
+vec2 quick_two_sum(float a, float b) {
+    precise float s = a + b;
+    precise float e = b - (s - a);
+    return vec2(s, e);
+}
+
+vec2 two_prod(float a, float b) {
+    precise float p = a * b;
+    if (SPK_FUSED_FMA) {
+        precise float e = fma(a, b, -p);
+        return vec2(p, e);
+    }
+    return spk_split_product(a, b);
+}
+
+vec2 df_add(vec2 a, vec2 b) {
+    vec2 s = two_sum(a.x, b.x);
+    vec2 t = two_sum(a.y, b.y);
+    precise float lo = s.y + t.x;
+    s = quick_two_sum(s.x, lo);
+    precise float final_lo = s.y + t.y;
+    return quick_two_sum(s.x, final_lo);
+}
+
+vec2 df_mul(vec2 a, vec2 b) {
+    vec2 p = two_prod(a.x, b.x);
+    precise float cross_terms = a.x * b.y + a.y * b.x;
+    precise float lo = p.y + cross_terms;
+    return quick_two_sum(p.x, lo);
+}
+
+vec2 df_mul_f(vec2 a, float b) {
+    vec2 p = two_prod(a.x, b);
+    precise float lo = p.y + a.y * b;
+    return quick_two_sum(p.x, lo);
+}
+
+layout(set = 0, binding = 0, std430) readonly buffer Coefficients {
+    float value[];
+} coefficients;
+layout(set = 0, binding = 1, std430) readonly buffer Input {
+    float value[];
+} image_data;
+layout(set = 0, binding = 2, std430) buffer Output {
+    float value[];
+} output_data;
+
+layout(push_constant) uniform PC {
+    uint width;
+    uint height;
+    uint y0;
+    uint rows;
+    uint strip_mode;   // 0: full plane output/input, 1: strip-local output
+    uint active_mask;  // bit c enables linear channel c
+} pc;
+
+void main() {
+    uint t = gl_GlobalInvocationID.x;
+    uint row_channels = pc.rows * 3u;
+    if (t >= row_channels || pc.width == 0u) return;
+    uint ry = t / 3u;
+    uint c = t % 3u;
+    uint global_row_base = (pc.y0 + ry) * pc.width * 3u;
+    uint out_row_base = (pc.strip_mode != 0u)
+        ? (ry * pc.width * 3u) : global_row_base;
+    if ((pc.active_mask & (1u << c)) == 0u) {
+        for (uint x = 0u; x < pc.width; ++x) {
+            uint in_idx = global_row_base + x * 3u + c;
+            uint out_idx = out_row_base + x * 3u + c;
+            output_data.value[out_idx] = image_data.value[in_idx];
+        }
+        return;
+    }
+    uint cbase = 8u * c;
+    vec2 B = vec2(coefficients.value[cbase + 0u],
+                  coefficients.value[cbase + 1u]);
+    vec2 B1 = vec2(coefficients.value[cbase + 2u],
+                   coefficients.value[cbase + 3u]);
+    vec2 B2 = vec2(coefficients.value[cbase + 4u],
+                   coefficients.value[cbase + 5u]);
+    vec2 B3 = vec2(coefficients.value[cbase + 6u],
+                   coefficients.value[cbase + 7u]);
+    vec2 w1 = vec2(image_data.value[global_row_base + c], 0.0);
+    vec2 w2 = w1;
+    vec2 w3 = w1;
+    for (uint x = 0u; x < pc.width; ++x) {
+        uint in_idx = global_row_base + x * 3u + c;
+        uint out_idx = out_row_base + x * 3u + c;
+        vec2 v = df_mul_f(B, image_data.value[in_idx]);
+        v = df_add(v, df_mul(B1, w1));
+        v = df_add(v, df_mul(B2, w2));
+        v = df_add(v, df_mul(B3, w3));
+        output_data.value[out_idx] = v.x;
+        w3 = w2;
+        w2 = w1;
+        w1 = v;
+    }
+    uint last_out = out_row_base + (pc.width - 1u) * 3u + c;
+    float xn = output_data.value[last_out];
+    vec2 y1 = vec2(xn, 0.0);
+    vec2 y2 = y1;
+    vec2 y3 = y1;
+    for (int xi = int(pc.width) - 1; xi >= 0; --xi) {
+        uint x = uint(xi);
+        uint out_idx = out_row_base + x * 3u + c;
+        vec2 v = df_mul_f(B, output_data.value[out_idx]);
+        v = df_add(v, df_mul(B1, y1));
+        v = df_add(v, df_mul(B2, y2));
+        v = df_add(v, df_mul(B3, y3));
+        output_data.value[out_idx] = v.x;
+        y3 = y2;
+        y2 = y1;
+        y1 = v;
+    }
+}

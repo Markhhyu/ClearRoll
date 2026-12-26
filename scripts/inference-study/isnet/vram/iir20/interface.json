@@ -1,0 +1,135 @@
+{
+  "schema": "iir20-interface-v1",
+  "host": "iir20_vulkan.cpp",
+  "shaders": [
+    "iir20_horizontal_tile.comp",
+    "iir20_vertical_tile.comp"
+  ],
+  "spv": [
+    "iir20_horizontal_tile.spv",
+    "iir20_vertical_tile.spv"
+  ],
+  "cli": "iir20_vulkan <exact|reset-x|reset-y> --input <in.bin> --output <out.bin> [--spv-dir <dir>] --stats <stats.json>",
+  "stats_required": true,
+  "stats_optional": false,
+  "stats_nonempty": true,
+  "stats_independent": true,
+  "modes": [
+    "exact",
+    "reset-x",
+    "reset-y"
+  ],
+  "handshake": [
+    "DIR10_READY",
+    "G",
+    "DIR10_DRAINED",
+    "X"
+  ],
+  "input_format": "IIR10IN1",
+  "output_format": "raw_f32_le",
+  "flags_required": 15,
+  "capability_tiers": [
+    {
+      "width": 37,
+      "height": 341,
+      "strip_rows": 85
+    },
+    {
+      "width": 512,
+      "height": 512,
+      "strip_rows": 85
+    }
+  ],
+  "primary_plan": {
+    "width": 37,
+    "height": 341,
+    "tile_x": 12,
+    "tile_y": 85,
+    "x_tiles": 4,
+    "y_tiles": 5,
+    "x_tail": 1,
+    "y_tail": 1,
+    "submissions": 12,
+    "barriers": 72
+  },
+  "large_plan": {
+    "width": 512,
+    "height": 512,
+    "tile_x": 105,
+    "tile_y": 105,
+    "x_tiles": 5,
+    "y_tiles": 5,
+    "x_tail": 92,
+    "y_tail": 92,
+    "submissions": 14,
+    "barriers": 80
+  },
+  "fixed_vram_budget": true,
+  "budget_bytes": 4194304,
+  "budget_safety_margin_bytes": 262144,
+  "max_buffers": 7,
+  "buffer_order": [
+    "coeffs",
+    "tile_a",
+    "tile_b",
+    "carry_slot_reused",
+    "staging_upload",
+    "staging_readback"
+  ],
+  "dynamic_tiling": true,
+  "max_batch_tiles": 2,
+  "persistent_staging_mapping": true,
+  "external_full_frame": true,
+  "external_arrays": [
+    "frame",
+    "old_acc",
+    "plane"
+  ],
+  "external_streaming_logical_bytes_formula": "3P",
+  "external_full_frame_is_process_peak": false,
+  "write_final_output_serialization_bytes_formula": "P",
+  "write_final_output_serialization_excluded": true,
+  "external_excludes": [
+    "write_final_output P-byte serialization vector",
+    "input parsing temporaries",
+    "Vulkan driver/runtime/allocator overhead",
+    "heap fragmentation/metadata",
+    "other process memory"
+  ],
+  "external_scope_note": "external_full_frame_bytes/external_streaming_logical_bytes are the 3P streaming logical arrays frame+old_acc+plane; this is not a full-process host peak and excludes write_final_output's separate P-byte serialization vector, input parsing temporaries, Vulkan driver/runtime/allocator overhead, heap fragmentation/metadata and other process memory",
+  "multi_submission": true,
+  "submission_policy": "up to 2 tiles per vkQueueSubmit/vkWaitForFences; vertical backward 1 tile per submit",
+  "barriers_per_tile": 4,
+  "barrier_breakdown": [
+    "upload_transfer_to_compute",
+    "carry_compute_to_compute_global",
+    "compute_to_transfer",
+    "transfer_to_host"
+  ],
+  "coeffs_first_upload": true,
+  "coeffs_upload_bytes": 96,
+  "timing_boundary": "host steady_clock per submission from immediately before vkQueueSubmit to immediately after vkWaitForFences, summed over all batched submissions; includes the submitted upload copies, barriers, compute dispatches, readback copies and fence wait; excludes host persistent map/unmap, staging packing/unpacking, DIR10_READY/G and DIR10_DRAINED/X handshake waits, final output/stats writes, CPU finite validation and vkQueueWaitIdle drain; it is submit-to-wait elapsed time, not pure fence wait",
+  "timing_is_pure_wait": false,
+  "fence_wait_reported_separately": true,
+  "stream_wall_reported": true,
+  "timing_components": [
+    "map_ms_total",
+    "unmap_ms_total",
+    "host_pack_ms_total",
+    "host_unpack_ms_total"
+  ],
+  "timing_components_note": "map/unmap and host pack/unpack durations are separately measured actual host steady_clock milliseconds; host_pack includes first-batch coefficient loading; map+unmap+pack+unpack+elapsed must not exceed stream_wall_ms (1e-6 ms precision tolerance)",
+  "timing_components_precision_ms": 1e-06,
+  "host_pack_includes_first_coeff_load": true,
+  "memory_type_candidate_scope": "top-level memory_type_candidates are first flags matches; actual per-buffer memory_type_index in allocs is authoritative",
+  "timeouts": {
+    "handshake_seconds": 30,
+    "fence_seconds": 30,
+    "total_stream_seconds": 100
+  },
+  "protected_entry": true,
+  "bare_execution_entry": false,
+  "logical_traffic_model_only": true,
+  "cost_model_only": true,
+  "host_stats_measured": true
+}

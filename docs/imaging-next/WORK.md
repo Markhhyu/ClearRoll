@@ -64,6 +64,20 @@
 
 **6.5F · CR-65F-VRAM2-80D7。** 沿用 #367 的 `8a6d0c1`，目标研究线 `5f9e67d`。按[新批计划](../../scripts/inference-study/isnet/vram/PLAN2.md)分别验证原生单开、全幅导出、同宿主无元数据预览换片。Codex 负责研究脚本、隔离采集、脱敏回放和交付，Antigravity 独立设计并执行合成验收。仅更新本 PR 的研究目录、离线推理 CI 与[报告](ISNET-VRAM2.md)，保留旧快照。
 
+**6.5F · CR-65F-FULL-80D7。** 从 #367 合入点 `ed9d5f2` 建立 `research/dml-fullexport-65f-80d7`，只回研究线。按[全幅计划](../../scripts/inference-study/isnet/vram/PLAN3.md)独立登记 full-01。Codex 独占采集、研究工具、[报告](ISNET-FULL.md)和交付，Antigravity 独立冻结反例并在同一会话复验。CI 只增加离线回放，禁止把模拟或准入观察计入实拍。
+
+同一分支在 `5311194` 继续[单臂预算普查](ISNET-A-BUDGET.md)。主控只读核对显存并验证合成文件，独立预登记受配额阻塞。封存 full-01，未降门槛，未启动 A 或配对。
+
+原验收者恢复后独立补充[分级条件](../../scripts/inference-study/isnet/vram/PLAN-STAGED.md)。沿用同一分支，主控独占 GPU 和采集，仅传递脱敏计数。见[分级结果](ISNET-STAGED.md)。
+
+在 `55c1d18` 整合 #370 后另登记 [png-a-02](../../scripts/inference-study/isnet/vram/PLAN-TARGET.md)。Codex 负责设备与集成，DeepSeek Harness 只读追踪分配，原 Antigravity 独立审查安全线、反例及估算。见[高分辨率分配分析](ISNET-ALLOCATION.md)。
+
+在 `c2c7d7a` 整合 #371 后冻结 [phase12 / phase24 / png-a-03](../../scripts/inference-study/isnet/vram/PLAN-PHASE.md)。原主控负责独占串行测量与交付，原 DeepSeek Harness 追踪两轮 DIR 与队列复用，原 Antigravity 负责事先判据及脱敏复算。见[阶段测量与否决条件](ISNET-PHASE.md)。
+
+在 `e539109` 登记 [DIR-06](../../scripts/inference-study/isnet/vram/PLAN-DIR06.md)。Codex 负责节点观测、独立研究构建、设备和集成，原 DeepSeek Harness 负责单变量源码变换与合成测试，原 Antigravity 负责独立判据、准入复核与验收。见[计量停止与候选边界](ISNET-DIR06.md)。
+
+在 8f410ba 登记 [DIR-07](../../scripts/inference-study/isnet/vram/PLAN-DIR07.md)。Codex 负责计量和集成，原 DeepSeek Harness 负责高分辨率 IIR 模型与合成测试，原 Antigravity 负责独立冻结、预算和复验。见[采样周期与 IIR 预算](ISNET-DIR07.md)。
+
 **6.5B · CR-65-RAW-REOPEN-80D7。** 从 `3b86105` 起步，基线快进至 `3921f3b`。Antigravity 完成首阶段验收预登记，DeepSeek 完成只读评估。后续由 Codex 直接接手[默认宿主功能回归](RAW-REOPEN.md#默认宿主功能回归)，扩充合成用例并独占本地实拍。未进行第二阶段独立复审。限研究 PR，不更改产品行为。
 
 **6.5F · CR-65F-AI-FALLBACK-80D7。** 从 #362 合入点 `ec1158d` 建立三个独立工作树。Antigravity 先冻结[合成反例](../../scripts/inference-study/isnet/fallback/oracle/PREREGISTRATION.md)再独立复验，DeepSeek 负责主体结果、缓存事务及故障测试和返修。Codex 负责协议、桌面、跨端测试、独占离线实拍、CI 和研究 PR。保留模型、推理顺序和默认释放，不进入 C 或 7A。

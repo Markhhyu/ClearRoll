@@ -1,0 +1,78 @@
+[
+  [
+    {
+      "label": "control1",
+      "hosts": 0,
+      "receipt": [
+        0,
+        103000,
+        24479268000,
+        0
+      ],
+      "sameVersion": true,
+      "sameAdapter": true,
+      "protected": true,
+      "closed": true,
+      "complete": true,
+      "released": true,
+      "clean": true,
+      "reviewed": true
+    },
+    {
+      "label": "control2",
+      "hosts": 0,
+      "receipt": [
+        27275776000,
+        27275882000,
+        51708464000,
+        0
+      ],
+      "sameVersion": true,
+      "sameAdapter": true,
+      "protected": true,
+      "closed": true,
+      "complete": true,
+      "released": true,
+      "clean": true,
+      "reviewed": true
+    }
+  ],
+  [
+    {
+      "label": "full1",
+      "hosts": 0,
+      "receipt": [
+        143330378000,
+        143330486000,
+        219936015000,
+        0
+      ],
+      "sameVersion": true,
+      "sameAdapter": true,
+      "protected": true,
+      "closed": true,
+      "complete": true,
+      "released": true,
+      "clean": true,
+      "reviewed": true
+    },
+    {
+      "label": "full2",
+      "hosts": 0,
+      "receipt": [
+        223162982000,
+        223163085000,
+        299830176000,
+        0
+      ],
+      "sameVersion": true,
+      "sameAdapter": true,
+      "protected": true,
+      "closed": true,
+      "complete": true,
+      "released": true,
+      "clean": true,
+      "reviewed": true
+    }
+  ]
+]

@@ -1,0 +1,270 @@
+{
+  "schema": "iir17-interface-v1",
+  "compatible_schema": "iir16-interface-v1",
+  "tree": "dd3fbab",
+  "tool": "iir17/iir17_gpu.py",
+  "docs": "iir17/README.md",
+  "test": "iir17/test_iir17.py",
+  "ref_source": "iir15/iir15_ref.cpp",
+  "ref_origin": "iir15/iir15_ref.cpp",
+  "ref_reuse": "compile reused iir15/iir15_ref.cpp as <OUT>/bin/iir17_ref.exe; gen/ref support arbitrary width/height within original kMaxWords/strip guards (static read verified); no iir17_ref copy; no C++ compare (strict Python streaming_compare compatible)",
+  "host_source": "host/iir17_vulkan.cpp",
+  "host_origin": "iir12/iir12_vulkan.cpp",
+  "host_derivation": "prepare reuses iir16_gpu.derive_host_source (which reuses iir15/iir12 strict anchors) then strict-anchors the square guard to allow single-axis 1023/1024/1025/1031 width or height variation around 1024; no full old-host copy is kept in iir17/",
+  "caps_source": "iir14/iir14_caps.cpp",
+  "cli": {
+    "prepare": "python -B iir17/iir17_gpu.py prepare --out <OUT>",
+    "interface": "python -B iir17/iir17_gpu.py interface",
+    "tier": "python -B iir17/iir17_gpu.py tier --width W --height H [--out <OUT>]",
+    "tiers": "python -B iir17/iir17_gpu.py tiers"
+  },
+  "build_commands": "iir17_gpu.build_commands(manifest_path, vulkan_include, vram_root=None, glslang='glslangValidator', gxx='g++', tiers=None, include_static=True) -> list[list[str]]; per-tier filter via tiers=['1023x1024'] and include_static=False",
+  "generation_commands": "iir17_gpu.generation_commands(manifest_path, ref_exe=None, tiers=None) -> list[list[str]] for reused iir15_ref gen per tier",
+  "tier_gpu_interface": "iir17_gpu.tier_gpu_interface(width_or_tier, height=None, out_dir=None, caps=None) -> per-tier GPU interface with processes/argv/expected/endpoint specs/validation; tier_gpu_interfaces() returns all 7",
+  "offline_functions": [
+    "tier_id",
+    "derive_host_source",
+    "arm_definition",
+    "arm_definitions",
+    "size_definition",
+    "tier_definition",
+    "preregistration_payload",
+    "analysis_contract_payload",
+    "highres_prototype_payload",
+    "explicit_allocations",
+    "shared_memory_headroom",
+    "recompute_shared_headroom",
+    "full_card_headroom_from_stats",
+    "heap_budget_snapshot_from_stats",
+    "recompute_card_headroom",
+    "recompute_memory_samples",
+    "recompute_peak_deltas",
+    "recompute_fence_drain_cost",
+    "recompute_tier_summary",
+    "validate_arm_stats",
+    "tier_gpu_interface",
+    "tier_gpu_interfaces",
+    "streaming_compare",
+    "compare_files",
+    "compare",
+    "endpoint_tail_seam_report_files",
+    "prepare",
+    "build_commands",
+    "generation_commands",
+    "file_sha256",
+    "interface_payload"
+  ],
+  "review_helper": "iir17/test_iir17._fake_stats",
+  "preregistration": {
+    "schema": "iir17-preregistration-v1",
+    "tree": "dd3fbab",
+    "synthetic_only": true,
+    "axis_values": [1023, 1024, 1025, 1031],
+    "tier_count": 7,
+    "tier_ids": [
+      "1024x1024",
+      "1023x1024", "1025x1024", "1031x1024",
+      "1024x1023", "1024x1025", "1024x1031"
+    ],
+    "width_variation_tier_ids": [
+      "1024x1024", "1023x1024", "1025x1024", "1031x1024"
+    ],
+    "height_variation_tier_ids": [
+      "1024x1024", "1024x1023", "1024x1025", "1024x1031"
+    ],
+    "square_tier_ids": [
+      "1024x1024"
+    ],
+    "arms": ["S128", "H128", "P128", "P167"],
+    "orders": ["forward", "reverse"],
+    "process_order": [
+      "S128", "H128", "P128", "P167",
+      "P167", "P128", "H128", "S128"
+    ],
+    "records_per_tier": 8,
+    "expected_total_records": 56,
+    "single_axis_only": true,
+    "width_height_independent": false,
+    "fp32_full_frame_endpoint_tail_seam": true,
+    "promotion_rule": "coordinator drives per-tier GPU order and independent review enforces promotion after each complete 8-process tier; this tool records preregistration metadata and recomputes by key only, does not perform or enforce promotion; no skip/mix/backfill/partial promotion",
+    "order_enforcement": "coordinator driver and independent review; tool recomputes by key only",
+    "tool_promotion_role": "none",
+    "stop_on_first_error": true,
+    "no_mixing_or_backfill": true,
+    "independent_review_required": true,
+    "execution_owner": "coordinator experiment_gate original double locks; D17-* per-tier independent release; tool static only",
+    "static_only_tool": true,
+    "reused_reference": "compile reused iir15/iir15_ref.cpp as <OUT>/bin/iir17_ref.exe; gen/ref support arbitrary width/height within original kMaxWords/strip guards (static read verified); no iir17_ref copy; no C++ compare (strict Python streaming_compare compatible)",
+    "reused_host_derivation": "prepare reuses iir16_gpu.derive_host_source (which reuses iir15/iir12 strict anchors) then strict-anchors the square guard to allow single-axis 1023/1024/1025/1031 width or height variation around 1024; no full old-host copy is kept in iir17/",
+    "no_spill_or_bandwidth_claim": true
+  },
+  "axis_values": [1023, 1024, 1025, 1031],
+  "tier_order": [
+    [1024, 1024],
+    [1023, 1024], [1025, 1024], [1031, 1024],
+    [1024, 1023], [1024, 1025], [1024, 1031]
+  ],
+  "tier_ids": [
+    "1024x1024",
+    "1023x1024", "1025x1024", "1031x1024",
+    "1024x1023", "1024x1025", "1024x1031"
+  ],
+  "width_variation_tiers": [
+    [1024, 1024], [1023, 1024], [1025, 1024], [1031, 1024]
+  ],
+  "height_variation_tiers": [
+    [1024, 1024], [1024, 1023], [1024, 1025], [1024, 1031]
+  ],
+  "square_tiers": [
+    [1024, 1024]
+  ],
+  "arms": ["S128", "H128", "P128", "P167"],
+  "single_axis_only": true,
+  "width_height_independent": false,
+  "process_order": [
+    "S128", "H128", "P128", "P167",
+    "P167", "P128", "H128", "S128"
+  ],
+  "arm_specs": [
+    {"name": "S128", "mode": "stream", "strip_rows": 128,
+     "storage": "none", "required_shared_bytes": 0},
+    {"name": "H128", "mode": "fused", "strip_rows": 128,
+     "storage": "shared", "required_shared_bytes": 32768},
+    {"name": "P128", "mode": "fused", "strip_rows": 128,
+     "storage": "private", "required_shared_bytes": 0},
+    {"name": "P167", "mode": "fused", "strip_rows": 167,
+     "storage": "private", "required_shared_bytes": 0}
+  ],
+  "orders": ["forward", "reverse"],
+  "records_per_tier": 8,
+  "tiers": [
+    {"tier_id": "1024x1024", "width": 1024, "height": 1024,
+     "pixels": 1048576, "tier_index": 1, "width_variation": true,
+     "height_variation": true, "square": true, "rectangular": false},
+    {"tier_id": "1023x1024", "width": 1023, "height": 1024,
+     "pixels": 1047552, "tier_index": 2, "width_variation": true,
+     "height_variation": false, "square": false, "rectangular": true},
+    {"tier_id": "1025x1024", "width": 1025, "height": 1024,
+     "pixels": 1049600, "tier_index": 3, "width_variation": true,
+     "height_variation": false, "square": false, "rectangular": true},
+    {"tier_id": "1031x1024", "width": 1031, "height": 1024,
+     "pixels": 1055744, "tier_index": 4, "width_variation": true,
+     "height_variation": false, "square": false, "rectangular": true},
+    {"tier_id": "1024x1023", "width": 1024, "height": 1023,
+     "pixels": 1047552, "tier_index": 5, "width_variation": false,
+     "height_variation": true, "square": false, "rectangular": true},
+    {"tier_id": "1024x1025", "width": 1024, "height": 1025,
+     "pixels": 1049600, "tier_index": 6, "width_variation": false,
+     "height_variation": true, "square": false, "rectangular": true},
+    {"tier_id": "1024x1031", "width": 1024, "height": 1031,
+     "pixels": 1055744, "tier_index": 7, "width_variation": false,
+     "height_variation": true, "square": false, "rectangular": true}
+  ],
+  "host_limits": {
+    "max_dim": 4096,
+    "max_pixels": 4194304,
+    "max_input_file_bytes": 134217728,
+    "max_allocation_bytes": 268435456,
+    "max_total_requested_bytes": 268435456,
+    "max_fused_rows": 167,
+    "max_compute_shared_memory_bytes": 49152
+  },
+  "reused_host": {
+    "source": "host/iir17_vulkan.cpp",
+    "origin": "iir12/iir12_vulkan.cpp",
+    "derived_by": "strict anchor replacement reusing iir16_gpu.derive_host_source",
+    "derivation": "prepare reuses iir16_gpu.derive_host_source (which reuses iir15/iir12 strict anchors) then strict-anchors the square guard to allow single-axis 1023/1024/1025/1031 width or height variation around 1024; no full old-host copy is kept in iir17/",
+    "only_limit_change": "kMaxPixels=4194304ULL and single-axis 1023/1024/1025/1031 width or height variation around 1024 (7 tiers); IIR10IN1 wire, DIR10_READY/G/DIR10_DRAINED/X handshake, shader loading, barriers and stats unchanged",
+    "host_limits": {
+      "max_dim": 4096,
+      "max_pixels": 4194304,
+      "max_input_file_bytes": 134217728,
+      "max_allocation_bytes": 268435456,
+      "max_total_requested_bytes": 268435456,
+      "max_fused_rows": 167,
+      "max_compute_shared_memory_bytes": 49152
+    }
+  },
+  "analysis_contract": {
+    "schema": "iir17-analysis-contract-v1",
+    "compatible_with": "iir16 analysis_contract",
+    "axis_values": [1023, 1024, 1025, 1031],
+    "single_axis_only": true,
+    "width_height_independent": false,
+    "process_order": [
+      "S128", "H128", "P128", "P167",
+      "P167", "P128", "H128", "S128"
+    ],
+    "tier_count": 7,
+    "arms": ["S128", "H128", "P128", "P167"],
+    "orders": ["forward", "reverse"],
+    "records_per_tier": 8,
+    "record_batch": "per tier exactly 8 unique records: 4 arms x forward/reverse in process order S128,H128,P128,P167,P167,P128,H128,S128, each record carries width and height; empty/incomplete/duplicate/wrong-label/missing-height/non-finite rejected",
+    "streaming_compare": "same strict iir15/iir16 streaming_compare: rejects empty, non-word-multiple, size mismatch, short or incomplete reads, mismatch and non-finite words in either file; requires all words read",
+    "endpoint_tail_seam": "full-frame FP32 first/last row, first/last column, tail strip and every strip seam exact report for single-axis rectangular width/height tiers around 1024",
+    "caps_checks_when_provided": [
+      "max_compute_shared_memory_size >= required_shared_bytes (real device limit)",
+      "max_compute_work_group_invocations >= 64 and max_workgroup_size_x >= 64",
+      "max_workgroup_count_x >= horizontal strip/tail/full and vertical dispatch group bounds"
+    ],
+    "caps_storage_range_note": "max_storage_buffer_range is checked by the coordinator, not this tool",
+    "shared_headroom": "caps max_compute_shared_memory_size - required_shared_bytes per arm; no spill/occupancy inference",
+    "full_card_headroom": "minimum sample.free MiB/bytes only; dedicated/shared peaks and heap budget snapshot are separate; never heap budget/size minus PID peak; no spill/occupancy/bandwidth inference",
+    "heap_budget_snapshot": "device-local heap size/budget/usage snapshot separately reported; snapshot occupancy only, not full-card headroom, no qualification/promotion use",
+    "memory_samples": "sample.peak dedicated peak, sample.shared process shared peak and sample.free full-card headroom minimum; sample.peak + sample.shared is only an upper bound because sampling times differ; no spill/occupancy/bandwidth inference",
+    "full_run_peak_headroom": "recompute_tier_summary reports full_run (total elapsed/submit/G->D/outside and optional wallMs/elapsedSec sums), peak (dedicated/shared/host peaks and shared+dedicated upper bound) and headroom (sample.free minimum) separately per tier and overall; no promotion role",
+    "dedicated_peak": "sample.peak MiB per arm/order; recompute_peak_deltas by tier/order/pair",
+    "explicit_allocations": "allocation_model entries and totals per arm; measured allocs via validate_arm_stats",
+    "fence_renamed_field": "g_to_drained_minus_submit_ms includes pre-submit overhead plus post-fence drain/ack; not pure post-fence drain",
+    "fence_time_guard": "rejects g_to_drained + drained_to_exit > total_elapsed_ms",
+    "synonym_consistency": "all synonymous timing and peak fields must be finite positive, unit-consistent and equal; host peaks require local <= total; conflicts are rejected instead of priority-selected; shared+dedicated is only an upper bound because sampling times differ",
+    "order_enforcement": "coordinator driver and independent review; tool recomputes by key only and does not perform promotion",
+    "promotion_role": "none",
+    "highres_prototype": "iir17/iir17_budget.py executable offline explicit-buffer budget + tile/chunk planner within original limits/protections; rejects empty/duplicate/invalid arms, invalid targets and non-integer tile inputs; separates compiled vs hypothetical tiled shared bytes; all tile plans are offline_planning_only; no GPU/subprocess/network; no spill/occupancy/bandwidth inference",
+    "no_spill_or_bandwidth_claim": true,
+    "cpp_ref_subcommands": ["gen", "ref"],
+    "cpp_ref_source": "iir15/iir15_ref.cpp reused; no copy; no C++ compare (strict Python streaming_compare compatible)"
+  },
+  "highres_prototype": {
+    "module": "iir17/iir17_budget.py",
+    "schema": "iir17-highres-budget-prototype-v1",
+    "cli": [
+      "python -B iir17/iir17_budget.py limits",
+      "python -B iir17/iir17_budget.py full --width W --height H",
+      "python -B iir17/iir17_budget.py plan --width W --height H [--arm P167] [--target-mib 64] [--tile-width TW --tile-height TH]",
+      "python -B iir17/iir17_budget.py optimize --width W --height H [--arm P167] [--target-mib 64]",
+      "python -B iir17/iir17_budget.py matrix [--target-mib 64]"
+    ],
+    "original_limits": {
+      "max_dim": 4096,
+      "max_pixels": 4194304,
+      "max_input_file_bytes": 134217728,
+      "max_allocation_bytes": 268435456,
+      "max_total_requested_bytes": 268435456,
+      "max_fused_rows": 167,
+      "max_compute_shared_memory_bytes": 49152,
+      "workgroup_size": 64,
+      "alignment_bytes": 16
+    },
+    "candidates": [
+      [2048, 2048], [2048, 1024], [1024, 2048],
+      [4096, 1024], [1024, 4096],
+      [2047, 2048], [2048, 2047],
+      [3072, 1024], [1024, 3072],
+      [4096, 4096], [8192, 512]
+    ],
+    "scope": "offline explicit-buffer high-resolution budget and chunk/tile memory optimization prototype within original kMaxDim=4096/kMaxPixels=4194304/input 128MiB/allocation 256MiB/total 256MiB/fused rows 167/shared 49152/alignment 16; no GPU/subprocess/network; no spill/occupancy/bandwidth inference",
+    "host_guard_note": "DIR-17 GPU host guard allows only single-axis 1023/1024/1025/1031 width or height variation around 1024 (7 tiers); high-resolution dims outside that set are offline planning only and require a future explicit host guard/release; this prototype does not bypass guards",
+    "no_spill_or_bandwidth_claim": true
+  },
+  "limits": [
+    "synthetic FP32 single-axis rectangular/square widths/heights variation around 1024 in 1023/1024/1025/1031 only; no product/private evidence",
+    "reuses iir16 helpers/host derivation and iir15/iir15_ref.cpp gen/ref without copying big files; no iir17_ref.cpp or full old-host copy in iir17/",
+    "pre-registered 7-tier single-axis order metadata; coordinator drives per-tier GPU order and independent review enforces promotion; tool recomputes by key only, no promotion role; stop on first error, no mixing/backfill",
+    "full-frame FP32 endpoints/tail/seams for S128/H128/P128/P167 forward/reverse; 8 independent processes per tier",
+    "no subprocess/bare GPU run/build/verify CLI/device/network in tools; coordinator experiment_gate/capture_vk10 owns all dynamic work",
+    "full-card headroom uses sample.free minimum only; dedicated/shared peaks and heap budget snapshot are separate; never heap budget/size minus PID peak; no speculative register spill/occupancy/DRAM bandwidth/overflow claims",
+    "highres prototype is offline explicit-buffer budget/tiling planner within original limits/protections; host guard only single-axis 1023/1024/1025/1031 around 1024; outside dims are offline planning only and need future explicit host guard/release",
+    "max_storage_buffer_range checked by coordinator, not this tool"
+  ]
+}
