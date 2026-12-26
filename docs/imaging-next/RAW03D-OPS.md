@@ -55,7 +55,7 @@ python -B engine/tests/imaging_next/raw03d/raw03d_instrument.py <fresh_tree> --b
 - 每阶段写 `<prefix>_<stage>.f32`（或 `out16` 的 `.u16`）及同名 `.json` 元数据；元数据含 `stage,width,height,channels,dtype,chunk_rows,chunks,bytes`，`convert/out16` 另含 `target_cctf_mode`，`out16` 含 `bits`。元数据不写路径、哈希或摘要；驱动按元数据自身路径核验数据文件，支持 `RAW03D_RUN` 前缀。
 - 按行分块读写，逐块写同一文件；不分配整幅 CPU 平面。`gpu->read` 的偏移与字节数按 4 字节对齐；`out16` 奇数宽 RGB16 在块行数小于高度时自动取偶，块行数不超过图像高度并处理末尾填充字。
 - **proof 8 位不阻断正常串**：`out16` 在非 16 位输出时跳过而非报错；`RAW03D_FIRST_ONLY=1` 时 proof/preview/export 只写兼容收据，不写阶段文件；像素路径不受影响。
-- 同进程序列 `preview -> proof -> preview -> export -> export` 已由驱动支持并校验：重复 preview 必须逐字节相同，export RGB16 必须等于首个 preview RGB16，proof RGB8 必须等于 export 的 8 位量化。
+- 同进程序列 `preview -> proof -> preview -> export -> export` 已由驱动支持并校验：PV2 重复 preview 必须逐字节相同、export RGB16 必须等于首个 preview RGB16、proof RGB8 必须等于 export 的 8 位量化；PV1 的 preview 与 export 为不同编码路径（不要求两者相等），PV1 A 隔离以 control 与 probe A 的对应输出逐像素精确比较。
 
 ### 2.3 驱动与实拍复用
 
@@ -71,7 +71,7 @@ python -B engine/tests/imaging_next/raw03d/raw03d_instrument.py <fresh_tree> --b
 - fixtures：`lowlight_ramp.dng`（3:2，16×16 灰块，raw 0..32 密集 + 对数步进至 2048）；`nearzero_patches.dng`（中性、单通道 R/G/B、RGB 全零、近零组合与固定低照色块）。均为 RGGB、单位色矩阵、黑 0、白 65535 的合成 16 位 DNG。
 - recipes：`zero`（无胶片零调色）；`restore4`（无胶片，曝光 +0.18、对比度 +4、亮度 +13、高光 −45、阴影 +1）；`pure15`（无胶片，对比度 +15）；`film50d2383`（Vision3 50D + 2383，种子 211，自动曝光/颗粒/光晕/眩光/扫描锐化关，零调色）。
 - 正式计划共 **41 项**：2 fixtures × 4 recipes × 3 hosts/arms（control 原版、probe A、probe D2）共 24 项，均用 `preview,proof,preview,export,export` 序列；probe 主组 `RAW03D_FIRST_ONLY=1`，control 不回读；另含 `FIRST_ONLY=0` 多表面项、阶段关闭兼容收据项、默认操作臂项、PV1 A 隔离 2 项、12 项显式拒绝项（空/`C`/`D`/`D3`/小写、PV1 D2、D2 `k<0`、非法/空阶段、零块行、PV1 转储、非法 `RAW03D_FIRST_ONLY`）。
-- `zero_pairs` 4 对（两 fixture 的 zero 配方，control vs probe A 与 control vs probe D2）；`exact_pairs` 1 对（阶段回读 vs 阶段关闭）。
+- `zero_pairs` 4 对（两 fixture 的 zero 配方，control vs probe A 与 control vs probe D2）；`exact_pairs` 2 对（阶段回读 vs 阶段关闭、PV1 A 隔离 control vs probe A）。
 - **最小码覆盖声明**：合成 16 位 Bayer DNG 的最小正原始码为 `1/65535 ≈ 1.526e-5`，高于零调色 sRGB 量化门限 `5.905194e-7`（约 `25.8×`）；零调色低于 `1.5e-5` 的直探由 CPU 线性 FP32 探针覆盖。`raw 0..32` 密集加对数步进至 `2048` 完整跨越 `restore4`（D2 约 raw 42、A 约 raw 543）与 `pure15`（D2 约 raw 90、A 约 raw 1806）的负截断与纯量化塌缩跃迁区；不改变 DNG 格式。
 - 离树 control/probe 已构建且绑定校验通过；**未运行 GPU**。GPU 待独立放行后按正式计划执行，仅合成/脱敏，不接触私图、真实路径、哈希或原日志。
 

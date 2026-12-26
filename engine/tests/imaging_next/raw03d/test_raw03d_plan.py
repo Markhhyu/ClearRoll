@@ -63,6 +63,7 @@ class PlanTest(unittest.TestCase):
         for pair in p["zero_pairs"]:
             self.assertTrue(pair["expect_exact"])
         self.assertTrue(p["exact_pairs"])
+        self.assertTrue(any(pair.get("kind") == "pv1_a_isolation" for pair in p["exact_pairs"]))
         self.assertIn("probe_A_zero_lowlight_ramp_first_only_off", [r["label"] for r in p["runs"]])
         self.assertIn("probe_A_zero_lowlight_ramp_nostage", [r["label"] for r in p["runs"]])
         errors = [r for r in p["runs"] if r["expect_error"]]

@@ -1188,7 +1188,10 @@ def run_one(run: dict, hosts: dict, out_dir: Path, gate_run: str, timeout: float
                 for call in calls:
                     if call.get("method") == "render_view" and call.get("identical_to_first") is False:
                         consistency_problems.append("repeated preview differs from first preview")
-                    if call.get("method") == "export_frame" and call.get("matches_first_view_rgb16") is False:
+                    # PV1 preview and export use different encoded paths by
+                    # design; only PV2 requires export RGB16 == first preview.
+                    if (process_version == 2 and call.get("method") == "export_frame"
+                            and call.get("matches_first_view_rgb16") is False):
                         consistency_problems.append("export RGB16 differs from first preview")
                     if call.get("method") == "render_proof" and call.get("matches_export_rgb8") is False:
                         consistency_problems.append("proof RGB8 differs from export")

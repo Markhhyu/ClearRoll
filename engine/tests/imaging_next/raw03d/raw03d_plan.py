@@ -171,6 +171,14 @@ def synthetic_plan() -> dict:
         "right": "probe_A_zero_lowlight_ramp_nostage",
         "expect_exact": True,
     })
+    exact_pairs.append({
+        "kind": "pv1_a_isolation",
+        "control": "control_orig_zero_lowlight_pv1",
+        "probe": "probe_A_zero_lowlight_pv1",
+        "fixture": "lowlight_ramp.dng",
+        "recipe": "zero",
+        "expect_exact": True,
+    })
     # 4) Default op unset (A) with first-only sequence.
     runs.append(_run("probe_default_zero_lowlight_ramp", "probe", "default",
                      "lowlight_ramp.dng", "zero", first_only=True, stage=True))
