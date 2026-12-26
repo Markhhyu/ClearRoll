@@ -507,6 +507,10 @@ def scope_report():
     return {
         "schema": "raw02j-scope-v1",
         "source": "RAW02I published old/new reconstruction; H identity not re-redone",
+        "fall_mapping_note": (
+            "failed_falls here are the legacy distinct-peak diagnostic pairs for the "
+            "historical 349-row I residual; full precheck in raw02j_joint uses "
+            "prefix-maximum checking of every violating sample"),
         "changed_vertices": [list(v) for v in ev["changed"]],
         "affected_cells_I": [list(c) for c in ev["cells"]],
         "near_neutral": near,

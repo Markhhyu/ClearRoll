@@ -20,30 +20,55 @@ class JointChecks(unittest.TestCase):
         cls.orig = cls.result["original_support"]
         cls.iinc = cls.result["I_incremental"]
 
+    def test_identity_audit_and_inheritance(self):
+        audit = self.result["identity_audit"]
+        self.assertTrue(audit["all_ok"])
+        for name, ok in audit["checks"].items():
+            self.assertTrue(ok, name)
+        self.assertEqual(audit["I_changed_count"], 34)
+        self.assertEqual(audit["I_changed_non_diagonal_count"], 34)
+        self.assertEqual(audit["I_changed_diagonal_count"], 0)
+        self.assertEqual(audit["I_frozen_count"], 48)
+        self.assertEqual(audit["I_frozen_diagonal_count"], 5)
+        self.assertEqual(audit["I_frozen_non_diagonal_count"], 43)
+        self.assertEqual(audit["H_coordinate_exceptions"], {"l/gray_-8": 7})
+        self.assertEqual(audit["H_strict_paper_exceptions"],
+                         ["k/gray_-8", "l/gray_-8", "l/gray_-7", "l/gray_-5"])
+        self.assertEqual(audit["I_prior_extra_q_fail"], 65)
+        self.assertFalse(audit["I_candidate_gpu_measured"])
+        inh = self.result["I_inheritance"]
+        self.assertEqual(inh["I_changed_count"], 34)
+        self.assertEqual(inh["I_frozen_diagonal_count"], 5)
+        self.assertTrue(inh["inheriting_I_must_merge_34_changed"])
+        self.assertEqual(inh["union_count"], 39)
+        self.assertEqual(self.result["support_diagonal_vertices"],
+                         [[1, 1, 1], [2, 2, 2], [3, 3, 3], [4, 4, 4],
+                          [5, 5, 5], [6, 6, 6], [7, 7, 7], [8, 8, 8]])
+        self.assertEqual(self.result["support_non_diagonal_count"], 18)
+
     def test_actual_original_support_and_i_incremental_distinction(self):
         o = self.orig
         self.assertEqual(o["structural_size"], 11)
-        self.assertEqual(o["capacity_size"], 24)
+        self.assertEqual(o["capacity_size"], 26)
         self.assertEqual(o["packing_lower_bound"], 10)
         self.assertLessEqual(o["packing_lower_bound"], o["capacity_size"])
-        self.assertEqual(o["capacity_ok"], 3419)
+        self.assertEqual(o["capacity_ok"], 10955)
         self.assertEqual(o["capacity_fail"], 0)
         self.assertTrue(o["structural_inclusion_minimal"])
         self.assertTrue(o["capacity_inclusion_minimal"])
         self.assertTrue(all(bool(w) for w in o["structural_witnesses"].values()))
         self.assertTrue(all(w is not None for w in o["capacity_witnesses"].values()))
-        self.assertTrue(o["deleted_from_capacity"])
-        self.assertEqual(o["affected_cells_count"], 100)
+        self.assertEqual(o["affected_cells_count"], 101)
         self.assertTrue(o["affected_cells_closed"])
         self.assertEqual(o["support_max_vertex_index"], 8)
         self.assertEqual(o["affected_max_vertex_index"], 9)
         self.assertTrue(o["outer_limit_ok"])
         self.assertTrue(o["full_column_rank"])
-        self.assertEqual(o["rank"], 72)
+        self.assertEqual(o["rank"], 78)
         self.assertTrue(cons.validate_support(o["capacity_support"]))
-        # Distinct from the hypothetical I-incremental hitting set.
         self.assertEqual(self.iinc["capacity_size"], 12)
         self.assertEqual(self.iinc["structural_size"], 11)
+        self.assertTrue(self.iinc["legacy_fixed_peak_pairs"])
         self.assertNotEqual(o["capacity_support"], self.iinc["capacity_support"])
         self.assertIn((1, 0, 0), [tuple(v) for v in o["capacity_support"]])
         self.assertIn((2, 1, 0), [tuple(v) for v in self.iinc["capacity_support"]])
@@ -52,14 +77,31 @@ class JointChecks(unittest.TestCase):
         self.assertEqual(self.result["support_lower_bound_original"], 10)
         self.assertTrue(self.result["no_candidate_generated"])
 
-    def test_original_covers_i_residual_and_recovery_accounting(self):
+    def test_original_covers_i_residual_and_full_prefix_classification(self):
         cov = self.result["original_support_covers_I_residual"]
-        self.assertEqual(cov["structural_reachable"], 349)
+        self.assertEqual(cov["structural_reachable"], 347)
         self.assertEqual(cov["structural_total"], 349)
-        self.assertEqual(cov["capacity_ok"], 348)
+        self.assertEqual(cov["capacity_ok"], 342)
         self.assertEqual(cov["capacity_total"], 349)
-        self.assertEqual(cov["capacity_fail_ids"], ["near/(1, 2, 2)/(0.75, 0.75, 0.75)"])
-        self.assertEqual(cov["I_residual_unreachable_by_original"], [])
+        self.assertEqual(len(cov["capacity_fail_ids"]), 7)
+        self.assertEqual(cov["I_residual_unreachable_by_original"],
+                         ["offset/1(0.025, -0.01, -0.015)/step/35",
+                          "offset/1(0.01, 0.02, -0.02)/step/35"])
+        full = self.result["linear_relaxation_vs_actual"][
+            "original_support_covers_I_full_prefix"]
+        self.assertEqual(full["structural_reachable"], 726)
+        self.assertEqual(full["structural_total"], 728)
+        self.assertEqual(full["capacity_ok"], 720)
+        self.assertEqual(full["capacity_total"], 728)
+        cls = full["classification"]
+        self.assertEqual(cls["total"], 728)
+        self.assertEqual(cls["old_fail_persistent"], 601)
+        self.assertEqual(cls["I_new_only_regression"], 127)
+        self.assertEqual(cls["old_fail_persistent_structural"], 601)
+        self.assertEqual(cls["old_fail_persistent_capacity"], 597)
+        self.assertEqual(cls["I_new_only_regression_structural"], 125)
+        self.assertEqual(cls["I_new_only_regression_capacity"], 123)
+        self.assertEqual(len(cls["I_new_only_regression_cells"]), 7)
         rec = self.result["actual_feasibility"]["recovery"]
         self.assertEqual(rec["old_failing_curves_total"], 15)
         self.assertEqual(rec["old_failing_curves_recovered_by_I"], 7)
@@ -68,6 +110,10 @@ class JointChecks(unittest.TestCase):
         self.assertEqual(rec["near_persistent_in_g2"], 247)
         self.assertEqual(rec["near_old_fail_outside_I30_in_g2"], 155)
         self.assertEqual(rec["I_scope_residual_rows"], 349)
+        self.assertTrue(rec["I_scope_residual_is_legacy_fixed_peak_pairs"])
+        self.assertEqual(rec["I_full_prefix_failure_rows"], 728)
+        self.assertEqual(rec["old_prefix_violating_samples"], 7551)
+        self.assertEqual(rec["I_new_prefix_violating_samples"], 254)
 
     def test_actual_feasibility_separate_from_linear_relaxation(self):
         act = self.result["actual_feasibility"]
@@ -75,34 +121,40 @@ class JointChecks(unittest.TestCase):
         self.assertFalse(act["new_I"]["actual_feasible"])
         self.assertEqual(act["old_H"]["gray_failed_steps"], 3)
         self.assertTrue(act["old_H"]["dark_contrast_fail"])
-        self.assertEqual(act["old_H"]["joint_failure_rows"], 3419)
+        self.assertEqual(act["old_H"]["joint_failure_rows"], 10955)
+        self.assertEqual(act["old_H"]["curve_failure_rows"], 10383)
         self.assertEqual(act["old_H"]["near_neutral_old_fail_in_g2"], 568)
         self.assertEqual(act["old_H"]["near_neutral_old_fail_out_g2"], 35)
         self.assertEqual(act["old_H"]["trajectory_old_failing_curves"], 3)
         self.assertEqual(act["new_I"]["gray_failed_steps"], 1)
         self.assertFalse(act["new_I"]["dark_contrast_fail"])
-        self.assertEqual(act["new_I"]["joint_failure_rows"], 482)
+        self.assertEqual(act["new_I"]["joint_failure_rows"], 728)
+        self.assertEqual(act["new_I"]["curve_failure_rows"], 391)
         self.assertEqual(act["new_I"]["near_neutral_new_fail_in_g2"], 336)
         self.assertEqual(act["new_I"]["trajectory_new_failing_curves"], 0)
         lin = self.result["linear_relaxation_vs_actual"]
         self.assertFalse(lin["original_support_linear"]["projection_feasible"])
-        self.assertEqual(lin["original_support_linear"]["capacity_ok"], 3419)
-        self.assertEqual(lin["original_support_linear"]["variables_cm3"], 72)
+        self.assertEqual(lin["original_support_linear"]["capacity_ok"], 10955)
+        self.assertEqual(lin["original_support_linear"]["failed_rows"], 10955)
+        self.assertEqual(lin["original_support_linear"]["variables_cm3"], 78)
         self.assertTrue(lin["original_support_linear"]["full_column_rank"])
         self.assertFalse(lin["I_incremental_linear"]["projection_feasible"])
         self.assertFalse(lin["I_incremental_linear"]["hildreth_feasible"])
+        self.assertTrue(lin["I_incremental_linear"]["legacy_fixed_peak_pairs"])
         self.assertEqual(lin["I_incremental_linear"]["variables_cm3"], 36)
         full = lin["full_joint_linear"]
-        self.assertEqual(full["rows_total"], 16934)
-        self.assertEqual(full["old_failing_rows"], 3419)
-        self.assertEqual(full["old_passing_rows"], 13515)
+        self.assertEqual(full["rows_total"], 33042)
+        self.assertEqual(full["old_failing_rows"], 10955)
+        self.assertEqual(full["old_passing_rows"], 22087)
+        self.assertEqual(full["prefix_fall_rows"], 15367)
         self.assertEqual(full["rows_zero_gradient_need_positive"], 0)
-        self.assertEqual(full["variables_cm3"], 72)
+        self.assertEqual(full["variables_cm3"], 78)
         self.assertFalse(full["projection_feasible"])
+        self.assertIn("refresh peaks", full["note"])
         self.assertIn("unknown/not tested", lin["new_candidate_actual_feasibility"])
         self.assertIn("necessary first-order", lin["note"])
 
-    def test_curves_offsets_trajectories_and_peak_falls(self):
+    def test_curves_offsets_trajectories_and_prefix_falls(self):
         curves = self.result["curves"]
         self.assertEqual(len(curves), 15)
         self.assertEqual(len([n for n in curves if n.startswith("offset/")]), 10)
@@ -110,36 +162,48 @@ class JointChecks(unittest.TestCase):
         for name in ("equal", "index", "traj/r", "traj/k", "traj/l"):
             self.assertEqual(curves[name]["old"]["n"], 449 if name in ("equal", "index") else 4097)
         self.assertEqual(curves["equal"]["old"]["failed_steps"], 71)
+        self.assertEqual(curves["equal"]["old"]["prefix_violating_samples"], 223)
         self.assertAlmostEqual(curves["equal"]["old"]["fall"], 1.003e-3, delta=2e-6)
         self.assertFalse(curves["equal"]["new"]["step_fail"])
-        self.assertFalse(curves["equal"]["new"]["fall_fail"])
+        self.assertFalse(curves["equal"]["new"]["prefix_fall_fail"])
         self.assertEqual(curves["index"]["old"]["failed_steps"], 90)
+        self.assertEqual(curves["index"]["old"]["prefix_violating_samples"], 207)
         self.assertAlmostEqual(curves["index"]["old"]["fall"], 1.120e-3, delta=2e-6)
         self.assertEqual(curves["index"]["new"]["failed_steps"], 36)
+        self.assertEqual(curves["index"]["new"]["prefix_violating_samples"], 55)
         self.assertAlmostEqual(curves["index"]["new"]["fall"], 2.091e-4, delta=2e-7)
         self.assertTrue(curves["index"]["new"]["step_fail"])
-        self.assertTrue(curves["index"]["new"]["fall_fail"])
+        self.assertTrue(curves["index"]["new"]["prefix_fall_fail"])
         for name in curves:
             if name.startswith("offset/"):
                 self.assertTrue(curves[name]["old"]["step_fail"])
-                self.assertTrue(curves[name]["old"]["fall_fail"])
+                self.assertTrue(curves[name]["old"]["prefix_fall_fail"])
         self.assertEqual(sum(1 for n in curves if n.startswith("offset/")
-                             and (curves[n]["new"]["step_fail"] or curves[n]["new"]["fall_fail"])), 7)
+                             and (curves[n]["new"]["step_fail"]
+                                  or curves[n]["new"]["prefix_fall_fail"])), 7)
         for mode in ("r", "k", "l"):
             c = curves[f"traj/{mode}"]
             self.assertGreater(c["old"]["failed_steps"], 600)
+            self.assertGreater(c["old"]["prefix_violating_samples"], 1000)
             self.assertGreater(c["old"]["fall"], 1e-3)
             self.assertFalse(c["new"]["step_fail"])
-            self.assertFalse(c["new"]["fall_fail"])
+            self.assertFalse(c["new"]["prefix_fall_fail"])
             self.assertLessEqual(c["new"]["fall"], 4.2e-9 + 1e-12)
         self.assertEqual(curves["traj/r"]["old"]["failed_steps"], 680)
         self.assertEqual(curves["traj/k"]["old"]["failed_steps"], 815)
         self.assertEqual(curves["traj/l"]["old"]["failed_steps"], 815)
+        self.assertEqual(curves["traj/r"]["old"]["prefix_violating_samples"], 2009)
+        self.assertEqual(curves["traj/k"]["old"]["prefix_violating_samples"], 2269)
+        self.assertEqual(curves["traj/l"]["old"]["prefix_violating_samples"], 1619)
+        self.assertEqual(sum(c["old"]["prefix_violating_samples"] for c in curves.values()), 7551)
+        self.assertEqual(sum(c["new"]["prefix_violating_samples"] for c in curves.values()), 254)
 
     def test_near_neutral_full_and_expanded_cells(self):
         near = self.result["near_neutral_all"]
         self.assertEqual(near["total_cells"], 442)
         self.assertEqual(near["g2_scope_cells"], 85)
+        self.assertEqual(len(near["g2_near_cells"]), 85)
+        self.assertEqual(near["g2_near_points"], 2295)
         self.assertEqual(near["old_fail_points_all"], 603)
         self.assertEqual(near["new_fail_points_all"], 371)
         self.assertEqual(near["old_fail_points_in_g2"], 568)
@@ -152,6 +216,7 @@ class JointChecks(unittest.TestCase):
         self.assertTrue(all(max(c) > 12 for c in near["cells_with_old_fail_outside_g2"]))
         exp = self.result["near_cells_of_original_support"]
         self.assertEqual(exp["affected_near_cells"], 57)
+        self.assertEqual(len(exp["I30_near_cells"]), 30)
         self.assertEqual(len(exp["newly_affected_near_cells_vs_I30"]), 27)
         self.assertIn([4, 4, 5], exp["newly_affected_near_cells_vs_I30"])
         self.assertEqual(exp["old_fail_points_in_affected_near_cells"], 568)
@@ -159,8 +224,12 @@ class JointChecks(unittest.TestCase):
         self.assertEqual(exp["old_fail_points_in_newly_affected"], 155)
         self.assertEqual(exp["I_new_fail_points_in_newly_affected"], 155)
         self.assertEqual(exp["full_points_in_affected_near_cells"], 1539)
+        self.assertEqual(exp["conservative_g2_near_cells"], 85)
+        self.assertEqual(exp["conservative_g2_near_points"], 2295)
+        self.assertEqual(exp["conservative_g2_old_fail_points"], 568)
+        self.assertEqual(exp["conservative_g2_I_new_fail_points"], 336)
 
-    def test_interfaces_gray_color_and_budget(self):
+    def test_interfaces_gray_color_gate_and_budget(self):
         gray = self.result["gray"]
         self.assertEqual(gray["steps"]["r"]["old"]["failed"], [2])
         self.assertEqual(gray["steps"]["k"]["old"]["failed"], [1])
@@ -174,25 +243,45 @@ class JointChecks(unittest.TestCase):
         self.assertEqual(iface["I_cells"]["seams_I_counterexample"]["points_per_face"], 81)
         self.assertEqual(iface["I_cells"]["seams_I_counterexample"]["max_density_gap"], 0.0)
         orig_if = iface["original_support_cells"]
-        self.assertEqual(orig_if["seams_old_baseline"]["shared"], 200)
-        self.assertEqual(orig_if["seams_old_baseline"]["exterior"], 177)
+        self.assertEqual(orig_if["seams_old_baseline"]["shared"], 201)
+        self.assertEqual(orig_if["seams_old_baseline"]["exterior"], 175)
         self.assertEqual(orig_if["seams_old_baseline"]["max_density_gap"], 0.0)
         self.assertGreater(orig_if["seams_I_counterexample"]["max_density_gap"], 0.2)
         color = self.result["color_evidence_original_support_region"]
-        self.assertEqual(color["affected_cells"], 100)
-        self.assertEqual(color["samples"], 800)
+        self.assertEqual(color["affected_cells"], 101)
+        self.assertEqual(color["samples"], 808)
         self.assertEqual(color["optical_reference_used"], False)
         self.assertEqual(color["c3_count"], 0)
+        self.assertTrue(color["high_chroma_protection_missing"])
+        self.assertTrue(color["candidate_blocked_by_color"])
+        self.assertIn("blocked", color["color_gate_status"])
         self.assertTrue(color["high_chroma_status"].startswith("N/A"))
         self.assertLess(color["max_old_c"], 3.0)
+        gate = self.result["color_gate"]
+        self.assertTrue(gate["high_chroma_protection_missing"])
+        self.assertTrue(gate["blocks_candidate_release"])
+        self.assertFalse(gate["support_expanded_for_color"])
+        self.assertEqual(gate["rules_preserved"]["c3_point_retention_min"], 0.60)
+        self.assertEqual(gate["rules_preserved"]["c3_hue_deg_max"], 20.0)
+        conflicts = {c["id"]: c for c in self.result["hard_conflicts"]}
+        self.assertEqual(len(conflicts), 4)
+        self.assertTrue(conflicts["G4-high-chroma-protection-missing"]["blocks_candidate"])
+        self.assertTrue(conflicts["G2-diagonal-freeze-must-relax-for-support"]["blocks_candidate"])
+        self.assertIsNone(conflicts["nonlinear-joint-feasibility-unknown"]["blocks_candidate"])
         budget = self.result["solver_budget"]
-        self.assertEqual(budget["variables_cm3"], 72)
-        self.assertEqual(budget["variables_common"], 24)
-        self.assertEqual(budget["full_g3_rows"], 16933)
-        self.assertEqual(budget["failed_rows_old"], 3419)
+        self.assertEqual(budget["variables_cm3"], 78)
+        self.assertEqual(budget["variables_common"], 26)
+        self.assertEqual(budget["full_g3_rows"], 33041)
+        self.assertEqual(budget["failed_rows_old"], 10955)
+        self.assertEqual(budget["failed_rows_I_full_prefix"], 728)
+        self.assertEqual(budget["prefix_fall_checks"], 15367)
+        self.assertEqual(budget["old_prefix_violating_samples"], 7551)
+        self.assertEqual(budget["I_new_prefix_violating_samples"], 254)
+        self.assertEqual(budget["conservative_g2_near_cells"], 85)
+        self.assertEqual(budget["conservative_g2_near_points"], 2295)
         self.assertEqual(budget["near_cells_affected"], 57)
-        self.assertEqual(budget["interface_cells"], 100)
-        self.assertEqual(budget["color_samples"], 800)
+        self.assertEqual(budget["interface_cells"], 101)
+        self.assertEqual(budget["color_samples"], 808)
         self.assertFalse(budget["budget"]["gpu"])
         json.dumps(self.result)
 

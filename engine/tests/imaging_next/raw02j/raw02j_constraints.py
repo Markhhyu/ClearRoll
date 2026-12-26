@@ -26,13 +26,14 @@ MAX_OUTER_VERTEX = 12
 G3_COUNTS = {
     "gray_steps": 12,
     "equal_profile_steps": 448,
-    "equal_profile_fall": 1,
+    "equal_profile_prefix_fall_checks": 448,
     "index_profile_steps": 448,
-    "index_profile_fall": 1,
-    "offset_profile_steps": 10 * 14 * 16,
-    "offset_profile_fall": 10,
+    "index_profile_prefix_fall_checks": 448,
+    # Actual filtered offset-line domain (not the nominal 10*224=2240).
+    "offset_profile_steps": 2183,
+    "offset_profile_prefix_fall_checks": 2183,
     "trajectory_steps": 3 * 4096,
-    "trajectory_falls": 3,
+    "trajectory_prefix_fall_checks": 3 * 4096,
     "near_neutral_interiors": 85 * 27,
 }
 G3_TOTAL = sum(G3_COUNTS.values())
@@ -424,8 +425,9 @@ def constraint_catalog():
         },
         "g3": {
             "gray_steps": "3 exposures x 4 dark steps (-8..-4), each dY >= 1e-6",
-            "equal_profile": "equal log-positive and equal grid-index profiles, q0 0..14 step 1/32: each step >= -1e-6, peak-to-trough fall <= 2e-6",
-            "offset_profiles": "10 near-neutral offset lines, step 1/16: each step >= -5e-6, fall <= 1e-5",
+            "equal_profile": "equal log-positive and equal grid-index profiles, q0 0..14 step 1/32: each step >= -1e-6, prefix-max peak-to-trough fall checked at every sample <= 2e-6; solver must refresh prefix peaks each iteration",
+            "offset_profiles": "10 near-neutral offset lines, step 1/16, actual filtered domain 2193 points (2183 steps + 2183 prefix-fall sample checks; not nominal 2240): each step >= -5e-6, fall <= 1e-5",
+            "trajectories": "3 actual trajectories, 4097 points each: 12288 steps + 12288 prefix-fall sample checks; step >= -1e-6, fall <= 2e-6",
             "near_neutral_interiors": "G2 range<=1 cells (85 max in cells 0..12; support-specific subset) x 27 offsets, all three log-positive components +0.005: dY >= -5e-6",
             "full_domain_counts": G3_COUNTS,
             "full_domain_total": G3_TOTAL,
@@ -453,6 +455,7 @@ def constraint_catalog():
                     "hue_shift_deg_max": 20.0,
                 },
                 "colored_old_c_ge_3": {"point_chroma_retention_min": 0.60, "hue_shift_deg_max": 20.0},
+                "high_chroma_gate": "if C*>=3 sample count is 0 in the affected region, key high-chroma protection evidence is missing and candidate release is blocked; do not expand support to manufacture samples",
             },
         },
         "g5": {
@@ -511,6 +514,7 @@ def color_region_evidence(evidence, support, affected_cells=None, sample_step=8)
     c15, c3 = ca >= 1.5, ca >= 3.0
     retention = cb / np.maximum(ca, 1e-30)
     near = ca < 1.5
+    c3_missing = not bool(c3.any())
     return {
         "affected_cells": len(affected_cells),
         "samples_per_cell": (step + 1) ** 3,
@@ -521,6 +525,11 @@ def color_region_evidence(evidence, support, affected_cells=None, sample_step=8)
         "max_old_c": float(ca.max()) if len(ca) else None,
         "high_chroma_status": ("N/A: 0 samples with original C* >= 3"
                                if not c3.any() else "sampled"),
+        "high_chroma_protection_missing": c3_missing,
+        "candidate_blocked_by_color": c3_missing,
+        "color_gate_status": (
+            "blocked: C*>=3 sample count is 0; high-chroma protection evidence missing"
+            if c3_missing else "sampled"),
         "mean_chroma_retention_c15": float(retention[c15].mean()) if c15.any() else None,
         "min_chroma_retention_c15": float(retention[c15].min()) if c15.any() else None,
         "min_chroma_retention_c3": float(retention[c3].min()) if c3.any() else None,
@@ -590,6 +599,7 @@ def classification_summary(report, structural, capacity, mapping, color_ev, budg
             "nonlinear joint feasibility is not solved; first-order bounded projections "
             "did not converge within fixed test sweeps; no global optimality claim"),
         "provably_infeasible_global": None,
+        "candidate_blocked_by_color": color_ev.get("candidate_blocked_by_color"),
         "support_lower_bound_structural": structural["packing_lower_bound"],
         "support_proposed_size": capacity["size"],
         "not_claimed_global_optimum": True,

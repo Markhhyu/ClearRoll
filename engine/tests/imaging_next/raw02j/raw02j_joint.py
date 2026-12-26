@@ -10,6 +10,7 @@ the original-table support set.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 from itertools import product
@@ -22,12 +23,85 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import raw02j_constraints as cons  # noqa: E402
 import raw02j_scope as scope  # noqa: E402
+import synthetic_grid  # noqa: E402
 
 MAX_OUTER_VERTEX = 12
 BOUND = 0.45
 TRAJ_STEP = -1e-6
 TRAJ_FALL = 2e-6
 G2_NEAR_CELLS = 85  # range<=1 cells with cell indices 0..12 inclusive
+
+
+def _sha256(blob):
+    return hashlib.sha256(blob).hexdigest()
+
+
+def identity_audit(evidence):
+    """Verify full H table, reconstructed I identity, constants and exceptions."""
+    source, data = evidence["source"], evidence["data"]
+    identity, result = evidence["identity"], evidence["result"]
+    old, new = evidence["old"], evidence["new"]
+    changed, cells = evidence["changed"], evidence["cells"]
+    frozen = set(scope.d.REGION)
+    diagonal = {v for v in frozen if v[0] == v[1] == v[2]}
+    changed_diagonal = [v for v in changed if v[0] == v[1] == v[2]]
+    grid_bytes = synthetic_grid.GRID.read_bytes().replace(b"\r\n", b"\n")
+    seams = scope.d.seams(cells, old, new)
+    checks = {
+        "H_sha256_matches_RAW02H_ID": _sha256(source) == identity["file_sha256"],
+        "H_sha256_matches_RAW02I_source": _sha256(source) == result["source"],
+        "I_reconstructed_sha256_matches_RAW02I_derived": _sha256(data) == result["derived"],
+        "RAW02I_restored_equals_source": result["restored"] == result["source"] == _sha256(source),
+        "header_28_bytes_unchanged": source[:28] == data[:28],
+        "length_65cube_fp32": len(source) == len(data) == 28 + 65 ** 3 * 12,
+        "volume_finite_range": bool(
+            np.isfinite(old).all() and np.isfinite(new).all()
+            and old.min() >= 0 and old.max() <= 5
+            and new.min() >= 0 and new.max() <= 5),
+        "changed_count_34_and_cells_87": (
+            len(changed) == result["changed"] == 34 and len(cells) == result["cells"] == 87),
+        "I_changed_vertices_all_non_diagonal": len(changed_diagonal) == 0,
+        "I_frozen_48_includes_diagonal": (
+            len(frozen) == 48 and len(diagonal) == 5),
+        "grid_pin_matches_RAW02I_inputs": _sha256(grid_bytes) == result["inputs"],
+        "constants_match_ID_and_result": (
+            identity["constants"] == result["constants"]),
+        "H_coordinate_exceptions_match": (
+            identity["coordinate_exceptions"] == result["prior_core_q_fail"]
+            == {"l/gray_-8": 7}),
+        "H_strict_paper_exceptions_match": (
+            identity["strict_paper_exceptions"] == result["prior_paper_strict_fail"]
+            == ["k/gray_-8", "l/gray_-8", "l/gray_-7", "l/gray_-5"]),
+        "I_prior_extra_q_fail_65": result["prior_extra_q_fail"] == 65,
+        "I_candidate_gpu_not_measured": result["candidate_gpu_measured"] is False,
+        "I_faces_192_shared_102_exterior_gap0": (
+            seams["shared"] == result["faces"]["shared"] == 192
+            and seams["exterior"] == result["faces"]["exterior"] == 102
+            and seams["max_density_gap"] == 0.0),
+        "I_max_density_change_matches": (
+            float(np.max(np.abs(new.astype(float) - old.astype(float))))
+            == result["max_density_change"]),
+    }
+    if not all(checks.values()):
+        bad = [k for k, ok in checks.items() if not ok]
+        raise ValueError("identity audit failed: " + ",".join(bad))
+    return {
+        "all_ok": True,
+        "checks": checks,
+        "H_sha256": _sha256(source),
+        "I_reconstructed_sha256": _sha256(data),
+        "I_changed_count": len(changed),
+        "I_changed_non_diagonal_count": len(changed) - len(changed_diagonal),
+        "I_changed_diagonal_count": len(changed_diagonal),
+        "I_frozen_count": len(frozen),
+        "I_frozen_diagonal_count": len(diagonal),
+        "I_frozen_non_diagonal_count": len(frozen) - len(diagonal),
+        "H_coordinate_exceptions": identity["coordinate_exceptions"],
+        "H_strict_paper_exceptions": identity["strict_paper_exceptions"],
+        "I_prior_extra_q_fail": result["prior_extra_q_fail"],
+        "I_candidate_gpu_measured": result["candidate_gpu_measured"],
+        "grid_pin": result["inputs"],
+    }
 
 
 def _batch_grads(q, k, vol):
@@ -59,6 +133,16 @@ def _endpoint(q):
     return cell, verts, weights, nz
 
 
+_BOUNDARY_CACHE = {}
+
+
+def _boundary_cached(cells):
+    key = tuple(tuple(c) for c in cells)
+    if key not in _BOUNDARY_CACHE:
+        _BOUNDARY_CACHE[key] = scope.boundary_info(cells)
+    return _BOUNDARY_CACHE[key]
+
+
 def _make_item(item_id, family, kind, q_a, q_b, value, threshold, extra=None):
     ca, va, wa, nza = _endpoint(q_a)
     cb, vb, wb, nzb = _endpoint(q_b)
@@ -81,7 +165,7 @@ def _make_item(item_id, family, kind, q_a, q_b, value, threshold, extra=None):
         "nonzero_end": [list(v) for v in nzb],
         "active_vertices": [list(v) for v in active],
         "value": float(value), "threshold": float(threshold),
-        "boundary": scope.boundary_info(path_cells),
+        "boundary": _boundary_cached(path_cells),
     }
     if extra:
         item.update(extra)
@@ -128,6 +212,9 @@ def evaluate_curves(evidence):
             step = np.diff(y)
             si = int(np.argmin(step))
             failed = np.flatnonzero(step < spec["step_threshold"])
+            pref = np.maximum.accumulate(y)
+            drop = pref - y
+            bad_fall = np.flatnonzero(drop > spec["fall_threshold"])
             entry[tag] = {
                 "n": len(q),
                 "fall": float(drop[ti]),
@@ -141,6 +228,12 @@ def evaluate_curves(evidence):
                                     if len(failed) else None),
                 "step_fail": bool(len(failed)),
                 "fall_fail": bool(drop[ti] > spec["fall_threshold"]),
+                "prefix_violating_samples": int(len(bad_fall)),
+                "prefix_fall_fail": bool(len(bad_fall)),
+                "prefix_first_violating_q": (
+                    q[bad_fall[0]].astype(float).tolist() if len(bad_fall) else None),
+                "prefix_last_violating_q": (
+                    q[bad_fall[-1]].astype(float).tolist() if len(bad_fall) else None),
                 "step_threshold": spec["step_threshold"],
                 "fall_threshold": spec["fall_threshold"],
             }
@@ -159,14 +252,26 @@ def curve_failure_items(evidence, specs, tag):
             items.append(_make_item(
                 f"{spec['name']}/step/{i}", f"{spec['kind']}_step", "step",
                 q[i], q[i + 1], step[i], spec["step_threshold"]))
-        drop = np.maximum.accumulate(y) - y
-        ti = int(np.argmax(drop))
-        if drop[ti] > spec["fall_threshold"]:
+        pref = np.maximum.accumulate(y)
+        peak_idx = 0
+        for i in range(1, len(y)):
+            if y[i] > y[peak_idx]:
+                peak_idx = i
+            drop = float(y[peak_idx] - y[i])
+            if drop > spec["fall_threshold"]:
+                items.append(_make_item(
+                    f"{spec['name']}/prefix_fall/{i}@{float(q[i, 0])}",
+                    f"{spec['kind']}_fall", "fall", q[peak_idx], q[i],
+                    drop, spec["fall_threshold"]))
+        # Retain the single worst prefix fall as a summary item only when it is
+        # not already represented by the per-sample rows above.
+        ti = int(np.argmax(pref - y))
+        if ti == 0 and (pref[ti] - y[ti]) > spec["fall_threshold"]:
             pi = int(np.argmax(y[:ti + 1]))
             items.append(_make_item(
                 f"{spec['name']}/fall/{float(q[pi, 0])}->{float(q[ti, 0])}",
                 f"{spec['kind']}_fall", "fall", q[pi], q[ti],
-                drop[ti], spec["fall_threshold"]))
+                pref[ti] - y[ti], spec["fall_threshold"]))
     return items
 
 
@@ -175,6 +280,7 @@ def gray_report(evidence):
     grids = evidence["grids"]
     out = {"steps": {}, "spans": {}, "middle": {}}
     old_items = []
+    new_items = []
     for mode in ("r", "k", "l"):
         blocks = [grids[(mode, f"gray_{i}")] for i in range(-8, -3)]
         ys = {}
@@ -210,6 +316,22 @@ def gray_report(evidence):
                      "sample_cells": [list(c) for c in sorted(cells)]})
                 item["active_vertices"] = [list(v) for v in sorted(active)]
                 old_items.append(item)
+            if ys["new"][i + 1] - ys["new"][i] < 1e-6:
+                qa = np.median(blocks[i]["trace_q"], axis=0)
+                qb = np.median(blocks[i + 1]["trace_q"], axis=0)
+                active, cells = set(), set()
+                for b in (blocks[i], blocks[i + 1]):
+                    for qq in b["trace_q"]:
+                        c, vv, ww = scope.weights_at(qq)
+                        cells.add(tuple(c))
+                        active.update(scope.nonzero_vertices(vv, ww))
+                item = _make_item(
+                    f"gray/{mode}/new/{i - 8}->{i - 7}", "gray_step", "gray",
+                    qa, qb, ys["new"][i + 1] - ys["new"][i], 1e-6,
+                    {"blocks": [f"gray_{i - 8}", f"gray_{i - 7}"],
+                     "sample_cells": [list(c) for c in sorted(cells)]})
+                item["active_vertices"] = [list(v) for v in sorted(active)]
+                new_items.append(item)
     # G4 dark contrast (old k middle < 1e-4).
     if out["middle"]["k"]["old"] < 1e-4:
         blocks = [grids[("k", f"gray_{i}")] for i in (-7, -5)]
@@ -228,6 +350,7 @@ def gray_report(evidence):
         item["active_vertices"] = [list(v) for v in sorted(active)]
         old_items.append(item)
     out["old_failed_items"] = old_items
+    out["new_failed_items"] = new_items
     return out
 
 
@@ -266,6 +389,7 @@ def near_all_report(evidence):
     in_scope = [c for c in cells if max(c) <= MAX_OUTER_VERTEX]
     out_scope = [c for c in cells if max(c) > MAX_OUTER_VERTEX]
     old_items = []
+    new_items = []
     # Old failed points in G2 allowed affected cells (cell index <= 12).
     for ci, cell in enumerate(cells):
         if max(cell) > MAX_OUTER_VERTEX:
@@ -284,6 +408,19 @@ def near_all_report(evidence):
                  "direction": {"log_positive_delta": [0.005, 0.005, 0.005],
                                "q_delta": (np.float32(.005) * 64 * k["inv_span"]).astype(float).tolist()}})
             old_items.append(item)
+        for local in np.flatnonzero(new_fail[sl]):
+            idx = ci * 27 + int(local)
+            offset = offsets[int(local)]
+            q0 = coords[idx]
+            q1 = q0 + np.float32(.005) * 64 * k["inv_span"]
+            item = _make_item(
+                f"near_new/{tuple(int(x) for x in cell)}/{tuple(float(x) for x in offset)}",
+                "near_neutral", "near", q0, q1, deltas["new"][idx], -5e-6,
+                {"cell": list(map(int, cell)),
+                 "offset": [float(x) for x in offset],
+                 "direction": {"log_positive_delta": [0.005, 0.005, 0.005],
+                               "q_delta": (np.float32(.005) * 64 * k["inv_span"]).astype(float).tolist()}})
+            new_items.append(item)
     summary = {
         "total_cells": len(cells), "g2_scope_cells": len(in_scope),
         "out_of_g2_cells": len(out_scope),
@@ -316,7 +453,10 @@ def near_all_report(evidence):
         "rows": rows,
         "old_failed_items": old_items,
         "cells": cells,
+        "g2_near_cells": [list(c) for c in in_scope],
+        "g2_near_points": len(in_scope) * 27,
     }
+    summary["new_failed_items"] = new_items
     return summary
 
 
@@ -560,11 +700,13 @@ def full_linear_precheck(evidence, support, near_cells, iters=300):
         for i in range(len(step)):
             rows.append((spec["step_threshold"] - step[i],
                          [(q[i + 1], 1.0), (q[i], -1.0)]))
-        drop = np.maximum.accumulate(y) - y
-        ti = int(np.argmax(drop))
-        pi = int(np.argmax(y[:ti + 1]))
-        rows.append((drop[ti] - spec["fall_threshold"],
-                     [(q[ti], 1.0), (q[pi], -1.0)]))
+        peak_idx = 0
+        for i in range(1, len(y)):
+            if y[i] > y[peak_idx]:
+                peak_idx = i
+            drop = float(y[peak_idx] - y[i])
+            rows.append((drop - spec["fall_threshold"],
+                         [(q[i], 1.0), (q[peak_idx], -1.0)]))
     offsets = np.array(list(product((.25, .5, .75), repeat=3)), "f")
     for cell in near_cells:
         coords = np.array(cell, "f")[None, :] + offsets
@@ -631,11 +773,14 @@ def full_linear_precheck(evidence, support, near_cells, iters=300):
         "rows_zero_gradient_need_positive": zero_positive,
         "old_failing_rows": int((b > 1e-15).sum()),
         "old_passing_rows": int((b <= 1e-15).sum()),
+        "prefix_fall_rows": int(sum(len(spec["q"]) - 1 for spec in specs)),
         "variables_cm3": 3 * len(support),
         "projection_feasible": feasible,
         "projection_max_violation": max_viol,
         "projection_iterations": used,
-        "note": "full-domain bounded linear relaxation over original-table rows; not true nonlinear feasibility",
+        "note": ("full-domain bounded linear relaxation over original-table rows; "
+                 "prefix-fall rows are linearized at current prefix peaks and the "
+                 "solver must refresh peaks each iteration; not true nonlinear feasibility"),
     }
 
 
@@ -649,10 +794,14 @@ def _curve_summary(curves):
 def joint_analysis(sample_step=2):
     evidence = scope.load_evidence()
     old, new, k = evidence["old"], evidence["new"], evidence["constants"]
+    audit = identity_audit(evidence)
     curves, specs = evaluate_curves(evidence)
     gray = gray_report(evidence)
     near = near_all_report(evidence)
     old_items = list(gray["old_failed_items"]) + curve_failure_items(evidence, specs, "old") + near["old_failed_items"]
+    new_items_full = (list(gray["new_failed_items"])
+                      + curve_failure_items(evidence, specs, "new")
+                      + near["new_failed_items"])
     original = _support_from_items(old_items, evidence, "old")
     # I-incremental support from the already-mapped I residual failures.
     i_report = scope.scope_report()
@@ -670,14 +819,86 @@ def joint_analysis(sample_step=2):
     i_cap_fail_ids = [
         item["id"] for item, ok in zip(i_report["failure_items"], i_cap_ok_vec)
         if not ok]
+    # Coverage of the full prefix-max I failure rows by the original support.
+    orig_support_set = set(tuple(v) for v in original["capacity_support"])
+    new_sparse = _item_gradients(new_items_full, evidence, "new")
+    i_full_structural = 0
+    i_full_capacity = 0
+    old_ids = {item["id"] for item in old_items}
+    def _is_old_failure(item):
+        if item["id"] in old_ids:
+            return True
+        if item["id"].startswith("near_new/"):
+            return item["id"].replace("near_new/", "near_old/", 1) in old_ids
+        if "/new/" in item["id"]:
+            return item["id"].replace("/new/", "/old/", 1) in old_ids
+        return False
+    i_full_classes = {
+        "total": len(new_items_full),
+        "old_fail_persistent": 0,
+        "I_new_only_regression": 0,
+        "old_fail_persistent_structural": 0,
+        "old_fail_persistent_capacity": 0,
+        "I_new_only_regression_structural": 0,
+        "I_new_only_regression_capacity": 0,
+        "I_new_only_regression_cells": set(),
+    }
+    for item, (net, need) in zip(new_items_full, new_sparse):
+        active = {tuple(v) for v in item["active_vertices"]}
+        structural = bool(active & orig_support_set)
+        if structural:
+            i_full_structural += 1
+        cap = BOUND * sum(np.abs(net[v]).sum() for v in orig_support_set if v in net)
+        capacity = bool(cap >= need - 1e-15)
+        if capacity:
+            i_full_capacity += 1
+        if _is_old_failure(item):
+            i_full_classes["old_fail_persistent"] += 1
+            i_full_classes["old_fail_persistent_structural"] += int(structural)
+            i_full_classes["old_fail_persistent_capacity"] += int(capacity)
+        else:
+            i_full_classes["I_new_only_regression"] += 1
+            i_full_classes["I_new_only_regression_structural"] += int(structural)
+            i_full_classes["I_new_only_regression_capacity"] += int(capacity)
+            if item.get("cell") is not None:
+                i_full_classes["I_new_only_regression_cells"].add(tuple(item["cell"]))
+    i_full_classes["I_new_only_regression_cells"] = sorted(
+        [list(c) for c in i_full_classes["I_new_only_regression_cells"]])
+    i_changed = sorted(tuple(v) for v in i_report["changed_vertices"])
+    i_frozen = sorted(tuple(v) for v in scope.d.REGION)
+    frozen_diag = [v for v in i_frozen if v[0] == v[1] == v[2]]
+    changed_diag = [v for v in i_changed if v[0] == v[1] == v[2]]
+    union_i = sorted(set(tuple(v) for v in i_support) | set(i_changed))
+    support_diag = [tuple(v) for v in original["capacity_support"]
+                    if v[0] == v[1] == v[2]]
+    i_inheritance = {
+        "I_changed_vertices": [list(v) for v in i_changed],
+        "I_changed_count": len(i_changed),
+        "I_changed_non_diagonal_count": len(i_changed) - len(changed_diag),
+        "I_changed_diagonal_count": len(changed_diag),
+        "I_frozen_vertices": [list(v) for v in i_frozen],
+        "I_frozen_count": len(i_frozen),
+        "I_frozen_diagonal_count": len(frozen_diag),
+        "I_frozen_non_diagonal_count": len(i_frozen) - len(frozen_diag),
+        "I_incremental_support_12": i_support,
+        "inheriting_I_must_merge_34_changed": True,
+        "union_I_incremental_plus_I_changed": [list(v) for v in union_i],
+        "union_count": len(union_i),
+        "note": ("The 12-vertex set is only a delta from I; inheriting I requires the "
+                 "34 previously changed non-diagonal vertices as well. I frozen 48 "
+                 "includes 5 diagonal vertices; actual I mutable vertices are the 34 "
+                 "changed non-diagonal vertices."),
+    }
     # Expanded near-neutral cells of the original-table support.
     affected_cells = [tuple(c) for c in original["affected_cells"]]
     near_cells = [c for c in affected_cells if max(c) - min(c) <= 1]
+    g2_near_cells = [tuple(c) for c in near["g2_near_cells"]]
     i30 = {tuple(b) for b in scope.near_neutral(evidence)["bases"]}
     newly_affected = [list(c) for c in sorted(set(near_cells) - i30)]
     near_rows = near["rows"]
     near_cell_report = {
         "affected_near_cells": len(near_cells),
+        "I30_near_cells": [list(c) for c in sorted(i30)],
         "newly_affected_near_cells_vs_I30": newly_affected,
         "old_fail_points_in_affected_near_cells": int(sum(
             near_rows.get(str(c), {}).get("old_fail", 0) for c in near_cells)),
@@ -688,19 +909,23 @@ def joint_analysis(sample_step=2):
         "I_new_fail_points_in_newly_affected": int(sum(
             near_rows.get(str(c), {}).get("new_fail", 0) for c in near_cells if c not in i30)),
         "full_points_in_affected_near_cells": len(near_cells) * 27,
+        "conservative_g2_near_cells": len(g2_near_cells),
+        "conservative_g2_near_points": len(g2_near_cells) * 27,
+        "conservative_g2_old_fail_points": near["old_fail_points_in_g2"],
+        "conservative_g2_I_new_fail_points": near["new_fail_points_in_g2"],
     }
     # Interface coverage.
     iface_i = interface_report(evidence, i_report["affected_cells_I"])
     iface_orig = interface_report(evidence, affected_cells)
     # Full actual table feasibility on original and I tables.
     old_curve_fail = sum(
-        (c["old"]["failed_steps"] > 0) + int(c["old"]["fall_fail"]) for c in curves.values())
+        c["old"]["failed_steps"] + c["old"]["prefix_violating_samples"]
+        for c in curves.values())
     new_curve_fail = sum(
-        (c["new"]["failed_steps"] > 0) + int(c["new"]["fall_fail"]) for c in curves.values())
-    new_items = list(curve_failure_items(evidence, specs, "new"))
-    gray_new_failed = sum(len(v["new"]["failed"]) for v in gray["steps"].values())
+        c["new"]["failed_steps"] + c["new"]["prefix_violating_samples"]
+        for c in curves.values())
     old_failure_rows = len(old_items)
-    new_failure_rows = len(new_items) + gray_new_failed + near["new_fail_points_in_g2"]
+    new_failure_rows = len(new_items_full)
     old_recovered_curves = sum(
         1 for c in curves.values()
         if (c["old"]["step_fail"] or c["old"]["fall_fail"])
@@ -740,13 +965,19 @@ def joint_analysis(sample_step=2):
             "near_persistent_in_g2": near["both_all"] - near["old_fail_points_out_g2"],
             "near_old_fail_outside_I30_in_g2": near["old_fail_outside_I30_in_g2"],
             "I_scope_residual_rows": len(i_report["failure_items"]),
+            "I_scope_residual_is_legacy_fixed_peak_pairs": True,
+            "I_full_prefix_failure_rows": len(new_items_full),
+            "old_prefix_violating_samples": sum(
+                c["old"]["prefix_violating_samples"] for c in curves.values()),
+            "I_new_prefix_violating_samples": sum(
+                c["new"]["prefix_violating_samples"] for c in curves.values()),
         },
     }
     # Bounded joint constraint precheck: linear relaxation separate from exact tables.
-    full_g3_rows = (12 + sum(len(spec["q"]) for spec in specs)
-                    + len(near_cells) * 27)
+    full_g3_rows = (12 + sum(2 * (len(spec["q"]) - 1) for spec in specs)
+                    + len(g2_near_cells) * 27)
     full_linear = full_linear_precheck(
-        evidence, original["capacity_support"], near_cells, iters=300)
+        evidence, original["capacity_support"], g2_near_cells, iters=300)
     linear = {
         "original_support_linear": {
             "variables_cm3": 3 * len(original["capacity_support"]),
@@ -767,6 +998,14 @@ def joint_analysis(sample_step=2):
             "full_column_rank": i_capacity["full_column_rank"],
             "projection_feasible": i_capacity["linear_projection"]["feasible"],
             "hildreth_feasible": i_capacity["linear_hildreth"]["feasible"],
+            "legacy_fixed_peak_pairs": True,
+        },
+        "original_support_covers_I_full_prefix": {
+            "structural_reachable": i_full_structural,
+            "structural_total": len(new_items_full),
+            "capacity_ok": i_full_capacity,
+            "capacity_total": len(new_items_full),
+            "classification": i_full_classes,
         },
         "exact_existing_tables": actual,
         "full_joint_linear": full_linear,
@@ -777,12 +1016,57 @@ def joint_analysis(sample_step=2):
     }
     color = cons.color_region_evidence(
         evidence, original["capacity_support"], affected_cells, sample_step=sample_step)
+    color_gate = {
+        "rules_preserved": {
+            "dark_gray_lab_c_max": 2.2,
+            "dark_gray_delta_e_max": 2.5,
+            "c15_mean_retention_min": 0.80,
+            "c3_point_retention_min": 0.60,
+            "c3_hue_deg_max": 20.0,
+            "density_change_max": 0.45,
+        },
+        "c3_sample_count": color["c3_count"],
+        "high_chroma_protection_missing": color["c3_count"] == 0,
+        "blocks_candidate_release": color["c3_count"] == 0,
+        "support_expanded_for_color": False,
+        "reason": ("G4 requires C*>=3 pointwise retention and hue evidence; zero "
+                   "C*>=3 samples in the affected region means key high-chroma "
+                   "protection evidence is missing, so candidate release is blocked. "
+                   "Support is not expanded to manufacture samples."),
+    }
+    hard_conflicts = [
+        {"id": "G4-high-chroma-protection-missing",
+         "blocks_candidate": bool(color["c3_count"] == 0),
+         "detail": color_gate["reason"]},
+        {"id": "G2-diagonal-freeze-must-relax-for-support",
+         "blocks_candidate": True,
+         "detail": ("The original support contains diagonal vertices "
+                    f"{[list(v) for v in support_diag]}; I froze all diagonal vertices. "
+                    "Coordinator must authorize relaxing that extra freeze within G2.")},
+        {"id": "G2-out-of-scope-high-index-near-neutral-H-failures",
+         "blocks_candidate": False,
+         "detail": (f"{near['old_fail_points_out_g2']} pre-existing H near-neutral "
+                    f"failures in cells >12 cannot be affected under G2 outer limit; "
+                    "reported separately.")},
+        {"id": "nonlinear-joint-feasibility-unknown",
+         "blocks_candidate": None,
+         "detail": ("Capacity full rank is not joint feasibility; bounded linear "
+                    "relaxation did not converge; no candidate generated.")},
+    ]
     budget = {
         "variables_cm3": 3 * len(original["capacity_support"]),
         "variables_common": len(original["capacity_support"]),
         "bounds_abs_density": BOUND,
         "full_g3_rows": full_g3_rows,
         "failed_rows_old": len(old_items),
+        "failed_rows_I_full_prefix": len(new_items_full),
+        "prefix_fall_checks": sum(len(spec["q"]) - 1 for spec in specs),
+        "old_prefix_violating_samples": sum(
+            c["old"]["prefix_violating_samples"] for c in curves.values()),
+        "I_new_prefix_violating_samples": sum(
+            c["new"]["prefix_violating_samples"] for c in curves.values()),
+        "conservative_g2_near_cells": len(g2_near_cells),
+        "conservative_g2_near_points": len(g2_near_cells) * 27,
         "near_cells_affected": len(near_cells),
         "color_samples": color["samples"],
         "interface_cells": len(affected_cells),
@@ -795,11 +1079,15 @@ def joint_analysis(sample_step=2):
         "schema": "raw02j-joint-v1",
         "scope_clarification": "product original table as base; RAW02I as old counterexample; distinguish I-incremental hitting set from original-table support",
         "support_set_role": {
-            "actual_original_table_support": "original_support.capacity_support (24 vertices)",
+            "actual_original_table_support": (
+                f"original_support.capacity_support ({len(original['capacity_support'])} vertices)"),
             "hypothetical_I_incremental_hitting_set": "I_incremental.capacity_support (12 vertices)",
         },
+        "identity_audit": audit,
         "not_claimed_global_optimum": True,
         "support_lower_bound_original": original["packing_lower_bound"],
+        "support_diagonal_vertices": [list(v) for v in support_diag],
+        "support_non_diagonal_count": len(original["capacity_support"]) - len(support_diag),
         "original_support": original,
         "I_incremental": {
             "structural_support": i_structural["support"],
@@ -809,7 +1097,9 @@ def joint_analysis(sample_step=2):
             "capacity_size": i_capacity["size"],
             "capacity_ok": i_capacity["capacity_ok"],
             "affected_cells": i_capacity["affected_cells_count"],
+            "legacy_fixed_peak_pairs": True,
         },
+        "I_inheritance": i_inheritance,
         "original_support_covers_I_residual": {
             "structural_reachable": i_map_original["counts"]["under_proposed_reachable"],
             "structural_total": i_map_original["counts"]["total"],
@@ -821,7 +1111,8 @@ def joint_analysis(sample_step=2):
                 if not r["structural_reachable_proposed"]],
         },
         "curves": curves,
-        "gray": {k2: v for k2, v in gray.items() if k2 != "old_failed_items"},
+        "gray": {k2: v for k2, v in gray.items()
+                 if k2 not in ("old_failed_items", "new_failed_items")},
         "near_neutral_all": {
             k2: near[k2] for k2 in (
                 "total_cells", "g2_scope_cells", "out_of_g2_cells",
@@ -830,12 +1121,15 @@ def joint_analysis(sample_step=2):
                 "old_fail_points_in_g2", "new_fail_points_in_g2",
                 "old_fail_points_out_g2", "new_fail_points_out_g2",
                 "old_fail_outside_I30_in_g2", "cells_with_old_fail_outside_I30_in_g2",
-                "cells_with_old_fail_outside_g2", "rows")},
+                "cells_with_old_fail_outside_g2", "g2_near_cells", "g2_near_points",
+                "rows")},
         "near_cells_of_original_support": near_cell_report,
         "interfaces": {"I_cells": iface_i, "original_support_cells": iface_orig},
         "actual_feasibility": actual,
         "linear_relaxation_vs_actual": linear,
         "color_evidence_original_support_region": color,
+        "color_gate": color_gate,
+        "hard_conflicts": hard_conflicts,
         "solver_budget": budget,
         "no_candidate_generated": True,
     }
