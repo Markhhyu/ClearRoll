@@ -281,6 +281,107 @@ class ReplayTests(unittest.TestCase):
         got2 = replay_mod.epilogue(neg2, constants2)
         self.assertAlmostEqual(float(got2["v"][0, 0]), -10.0, delta=2e-5)
 
+    def test_epilogue_overflow_masking_rejected_and_legal_cases(self):
+        zero = np.array([[0.0, 0.0, 0.0]], np.float32)
+        # Legal finite negative response still clamps to 0 + 1e-10.
+        legal_neg = {
+            "chd": np.array([1.0, 0.0, 0.0], np.float32),
+            "ixs": np.ones(3, np.float32),
+            "base": np.array([0.0], np.float32),
+            "ep": np.array([-1.0, 1.0, 1.0, 0.0, 0.0, 0.0], np.float32),
+        }
+        got = replay_mod.epilogue(zero, legal_neg)
+        self.assertTrue(np.isfinite(got["a"]).all() and np.isfinite(got["v"]).all())
+        self.assertAlmostEqual(float(got["v"][0, 0]), -10.0, delta=2e-5)
+        # Legal underflow of exp2 (finite exponent -> t=0) is not an error.
+        legal_underflow = {
+            "chd": np.array([1.0, 0.0, 0.0], np.float32),
+            "ixs": np.ones(3, np.float32),
+            "base": np.array([100.0], np.float32),
+            "ep": np.array([1.0, 1.0, 1.0, 0.0, 0.0, 0.0], np.float32),
+        }
+        got = replay_mod.epilogue(zero, legal_underflow)
+        np.testing.assert_array_equal(got["a"], np.zeros((1, 3), np.float32))
+        self.assertAlmostEqual(float(got["v"][0, 0]), -10.0, delta=2e-5)
+        # Legal large finite a and response remain accepted.
+        legal_large = {
+            "chd": np.array([1.0, 0.0, 0.0], np.float32),
+            "ixs": np.ones(3, np.float32),
+            "base": np.array([-37.0], np.float32),
+            "ep": np.array([1.0, 1.0, 1.0, 0.0, 0.0, 0.0], np.float32),
+        }
+        got = replay_mod.epilogue(zero, legal_large)
+        self.assertTrue(np.isfinite(got["a"]).all() and np.isfinite(got["v"]).all())
+        self.assertGreater(float(got["a"][0, 0]), 1e36)
+        # Full replay also accepts these legal finite epilogue paths.
+        base_constants, lut = make_constants()
+        legal_full = {k: v.copy() for k, v in base_constants.items()}
+        legal_full["chd"] = np.zeros(9, np.float32)
+        legal_full["chd"][0] = 1.0
+        legal_full["base"] = np.zeros(3, np.float32)
+        legal_full["ixs"] = np.ones(9, np.float32)
+        legal_full["ep"] = np.array([-1.0, 1.0, 1.0, 0.0, 0.0, 0.0], np.float32)
+        got_full = replay_mod.replay(zero, legal_full, lut)
+        self.assertTrue(np.isfinite(got_full["paper"]).all())
+
+        def assert_both_reject(mutate, neg):
+            bad = {k: v.copy() for k, v in base_constants.items()}
+            mutate(bad)
+            with self.assertRaises(ValueError):
+                replay_mod.replay(neg, bad, lut)
+            with self.assertRaises(ValueError):
+                replay_mod.epilogue(neg, bad)
+
+        # c*chd positive overflow -> d=+inf must not be swallowed by exp2(-inf)=0.
+        def pos_product(c):
+            c["chd"] = np.zeros(9, np.float32)
+            c["chd"][0] = 3.0e38
+            c["base"] = np.zeros(3, np.float32)
+            c["ixs"] = np.ones(9, np.float32)
+            c["ep"] = np.array([1.0, 1.0, 1.0, 0.0, 0.0, 0.0], np.float32)
+        assert_both_reject(pos_product, np.array([[3.0e38, 0.0, 0.0]], np.float32))
+
+        # Finite d but -d*log2(10) overflow to -inf/+inf must be rejected.
+        for base_value in (1.1e38, -1.1e38):
+            def exponent_overflow(c, bv=base_value):
+                c["chd"] = np.zeros(9, np.float32)
+                c["chd"][0] = 1.0
+                c["base"] = np.zeros(3, np.float32)
+                c["base"][0] = bv
+                c["ixs"] = np.ones(9, np.float32)
+                c["ep"] = np.array([1.0, 1.0, 1.0, 0.0, 0.0, 0.0], np.float32)
+            assert_both_reject(exponent_overflow, zero)
+
+        # exp2 overflow to +inf must be rejected before a accumulation.
+        def exp2_overflow(c):
+            c["chd"] = np.zeros(9, np.float32)
+            c["chd"][0] = 1.0
+            c["base"] = np.zeros(3, np.float32)
+            c["base"][0] = -40.0
+            c["ixs"] = np.ones(9, np.float32)
+            c["ep"] = np.array([1.0, 1.0, 1.0, 0.0, 0.0, 0.0], np.float32)
+        assert_both_reject(exp2_overflow, zero)
+
+        # a*gain+offset = -inf must be rejected before maximum(-inf, 0)=0.
+        def response_neg_inf(c):
+            c["chd"] = np.zeros(9, np.float32)
+            c["chd"][0] = 1.0
+            c["base"] = np.zeros(3, np.float32)
+            c["base"][0] = -37.0
+            c["ixs"] = np.ones(9, np.float32)
+            c["ep"] = np.array([-3.0e38, 1.0, 1.0, 0.0, 0.0, 0.0], np.float32)
+        assert_both_reject(response_neg_inf, zero)
+
+        # Positive response overflow is likewise rejected explicitly.
+        def response_pos_inf(c):
+            c["chd"] = np.zeros(9, np.float32)
+            c["chd"][0] = 1.0
+            c["base"] = np.zeros(3, np.float32)
+            c["base"][0] = -37.0
+            c["ixs"] = np.ones(9, np.float32)
+            c["ep"] = np.array([3.0e38, 1.0, 1.0, 0.0, 0.0, 0.0], np.float32)
+        assert_both_reject(response_pos_inf, zero)
+
     def test_neutral_axis_analytic_table(self):
         s = 5
         x = np.array([[-1.0, -1.0, -1.0], [0.0, 0.0, 0.0], [1.0, 1.0, 1.0],

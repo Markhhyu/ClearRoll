@@ -138,7 +138,14 @@ def _epilogue_arrays(negative: np.ndarray, parsed: dict) -> tuple[np.ndarray, np
     with np.errstate(over="ignore", invalid="ignore", divide="ignore", under="ignore"):
         for l in range(int(parsed["NL"])):
             d = c0 * chd[l, 0] + c1 * chd[l, 1] + c2 * chd[l, 2] + base[l]
-            t = np.exp2((-d) * _LOG2_10)
+            if not np.isfinite(d).all():
+                raise ValueError("d: non-finite intermediate")
+            exponent = (-d) * _LOG2_10
+            if not np.isfinite(exponent).all():
+                raise ValueError("epilogue exponent: non-finite intermediate")
+            t = np.exp2(exponent)
+            if not np.isfinite(t).all():
+                raise ValueError("t: non-finite intermediate")
             a0 = a0 + t * ixs[l, 0]
             a1 = a1 + t * ixs[l, 1]
             a2 = a2 + t * ixs[l, 2]
@@ -149,7 +156,11 @@ def _epilogue_arrays(negative: np.ndarray, parsed: dict) -> tuple[np.ndarray, np
         cols = []
         for ch in range(3):
             x = a[:, ch] * ep[ch] + ep[3 + ch]
+            if not np.isfinite(x).all():
+                raise ValueError("epilogue response: non-finite intermediate")
             x = np.maximum(x, _ZERO) + _EPS10
+            if not np.isfinite(x).all():
+                raise ValueError("epilogue response: non-finite intermediate")
             v = np.log(x) / _LOG_10
             cols.append(v.astype(np.float32, copy=False))
         v = np.stack(cols, axis=1).astype(np.float32, copy=False)
