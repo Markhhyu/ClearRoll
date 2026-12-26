@@ -1,0 +1,186 @@
+"""CPU tests for RAW-03D chunked stage analyzer and desensitized summaries."""
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+import raw03d_analyze as analyze
+import raw03d_ops as ops
+
+
+def write_stage(run_dir: Path, stage: str, arr: np.ndarray, *, dtype: str,
+                chunk_rows: int = 1, extra: dict | None = None):
+    run_dir.mkdir(parents=True, exist_ok=True)
+    arr = np.asarray(arr)
+    h, w, c = arr.shape
+    if dtype == "float32":
+        data = arr.astype("<f4").tobytes()
+        ext = "f32"
+        meta_dtype = "float32"
+    else:
+        data = arr.astype("<u2").tobytes()
+        ext = "u16"
+        meta_dtype = "uint16"
+    (run_dir / f"{stage}.{ext}").write_bytes(data)
+    meta = {
+        "stage": stage, "width": w, "height": h, "channels": c,
+        "dtype": meta_dtype, "chunk_rows": chunk_rows,
+        "chunks": (h + chunk_rows - 1) // chunk_rows,
+        "bytes": len(data),
+    }
+    if extra:
+        meta.update(extra)
+    (run_dir / f"{stage}.json").write_text(json.dumps(meta), encoding="utf-8")
+
+
+class AnalyzeTest(unittest.TestCase):
+    def test_import_without_windows_ctypes(self):
+        code = (
+            "import ctypes, sys\n"
+            "for name in ('WinDLL', 'windll'):\n"
+            "    if hasattr(ctypes, name): delattr(ctypes, name)\n"
+            f"sys.path.insert(0, {str(Path(__file__).resolve().parent)!r})\n"
+            "import raw03d_ops, raw03d_probes, raw03d_analyze, raw03d_instrument, raw03d_synth\n"
+            "print('ok')\n"
+        )
+        proc = subprocess.run([sys.executable, "-B", "-c", code],
+                              capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", timeout=60)
+        self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
+
+    def test_stage_stats_and_chunked_rows(self):
+        with tempfile.TemporaryDirectory(prefix="raw03d-analyze-") as tmp:
+            run = Path(tmp) / "run"
+            arr = np.array([[[0.0, 1e-6, -1e-6], [0.0, 0.0, 0.0]],
+                            [[0.5, 0.0, 0.0], [1e-7, 2e-7, 3e-7]]], dtype=np.float32)
+            write_stage(run, "linear_in", arr, dtype="float32", chunk_rows=1)
+            rows = list(analyze.iter_rows(run / "linear_in.json", rows_per_chunk=1))
+            self.assertEqual(len(rows), 2)
+            stats = analyze.stage_stats(run / "linear_in.json")
+            self.assertEqual(stats["width"], 2)
+            self.assertEqual(stats["height"], 2)
+            self.assertEqual(stats["channels"], 3)
+            self.assertEqual(stats["negative_elements"], 1)
+            self.assertEqual(stats["zero_elements"], 6)
+            self.assertEqual(stats["all_zero_pixels"], 1)
+            self.assertEqual(stats["single_channel_zero_pixels"], 1)
+            self.assertAlmostEqual(stats["min_value"], -1e-6, delta=1e-12)
+            self.assertAlmostEqual(stats["min_positive"], 1e-7, delta=1e-12)
+            self.assertIsNone(stats["min_nonzero_code"])
+
+    def test_trace_zero_origins_and_min_input(self):
+        with tempfile.TemporaryDirectory(prefix="raw03d-analyze-") as tmp:
+            run = Path(tmp) / "run"
+            # 8 pixels x 1 row x 3 channels; each pixel exercises one origin.
+            thr = ops.min_resolvable_input(0)
+            lin = np.zeros((1, 8, 3), dtype=np.float32)
+            grd = np.zeros((1, 8, 3), dtype=np.float32)
+            cnv = np.zeros((1, 8, 3), dtype=np.float32)
+            code = np.zeros((1, 8, 3), dtype=np.uint16)
+            # pixel 0: nonzero (all channels)
+            lin[0, 0] = [1e-3, 2e-3, 3e-3]
+            grd[0, 0] = lin[0, 0]; cnv[0, 0] = lin[0, 0]; code[0, 0] = [100, 200, 300]
+            # pixel 1: negative at linear_in
+            lin[0, 1] = [-1e-4, 1e-4, 1e-4]
+            grd[0, 1] = lin[0, 1]; cnv[0, 1] = lin[0, 1]; code[0, 1] = [0, 100, 100]
+            # pixel 2: negative at grade
+            lin[0, 2] = [1e-4, 1e-4, 1e-4]
+            grd[0, 2] = [1e-4, -1e-4, 1e-4]
+            cnv[0, 2] = [1e-4, -1e-4, 1e-4]; code[0, 2] = [100, 0, 100]
+            # pixel 3: negative at convert
+            lin[0, 3] = [1e-4, 1e-4, 1e-4]
+            grd[0, 3] = [1e-4, 1e-4, 1e-4]
+            cnv[0, 3] = [1e-4, 1e-4, -1e-4]; code[0, 3] = [100, 100, 0]
+            # pixel 4: quantization zero (positive below threshold)
+            lin[0, 4] = [thr * 0.5, 1e-4, 1e-4]
+            grd[0, 4] = lin[0, 4]; cnv[0, 4] = lin[0, 4]
+            code[0, 4] = [0, 100, 100]
+            # pixel 5: true zero (all zero)
+            # pixel 6: all-zero RGB pixel
+            # pixel 7: single-channel zero (only R nonzero)
+            lin[0, 7] = [1e-4, 0.0, 0.0]
+            grd[0, 7] = lin[0, 7]; cnv[0, 7] = lin[0, 7]; code[0, 7] = [100, 0, 0]
+            write_stage(run, "linear_in", lin, dtype="float32", chunk_rows=1)
+            write_stage(run, "grade", grd, dtype="float32", chunk_rows=1)
+            write_stage(run, "convert", cnv, dtype="float32", chunk_rows=1)
+            write_stage(run, "out16", code, dtype="uint16", chunk_rows=1,
+                        extra={"bits": 16, "target_cctf_mode": 0})
+            summary = analyze.trace_run(run)
+            self.assertEqual(summary["schema"], "raw03d-stage-trace-v1")
+            self.assertEqual(summary["width"], 8)
+            self.assertEqual(summary["height"], 1)
+            self.assertEqual(summary["out16"]["all_zero_pixels"], 2)
+            self.assertEqual(summary["out16"]["single_channel_zero_pixels"], 1)
+            origins = summary["zero_origins"]
+            self.assertGreater(origins.get("nonzero", 0), 0)
+            self.assertEqual(origins.get("negative_clip_linear_in"), 1)
+            self.assertEqual(origins.get("negative_clip_grade"), 1)
+            self.assertEqual(origins.get("negative_clip_convert"), 1)
+            self.assertEqual(origins.get("quantization_zero"), 1)
+            self.assertEqual(origins.get("true_zero"), 8)
+            self.assertAlmostEqual(summary["min_positive_linear_in_nonzero_out16"],
+                                   1e-4, delta=1e-9)
+            self.assertEqual(summary["out16"]["min_nonzero_code"], 100)
+            text = json.dumps(summary)
+            self.assertIsNone(re.search(r"\b[0-9a-fA-F]{64}\b", text))
+            self.assertNotIn(str(run), text)
+            self.assertNotIn("C:\\", text)
+            self.assertNotIn("E:\\", text)
+
+    def test_missing_out16_and_probe_summary(self):
+        with tempfile.TemporaryDirectory(prefix="raw03d-analyze-") as tmp:
+            run = Path(tmp) / "run"
+            run.mkdir()
+            with self.assertRaises(ValueError):
+                analyze.trace_run(run)
+        summary = analyze.probe_summary(0)
+        self.assertTrue(summary["checks"]["ok"], summary["checks"]["failures"])
+        self.assertEqual(summary["cctf"], "sRGB")
+        self.assertIn("identity_selftest", summary)
+        cleaned = analyze.strip_forbidden({"path": "x", "hash_sha256": "y", "ok": 1})
+        self.assertEqual(cleaned, {"ok": 1})
+
+    def test_film_stage_zero_origin_trace(self):
+        with tempfile.TemporaryDirectory(prefix="raw03d-analyze-film-") as tmp:
+            run = Path(tmp) / "film"
+            lin = np.array([[[1e-4, 1e-4, 1e-4], [1e-4, 1e-4, 1e-4]]],
+                           dtype=np.float32)
+            grd = lin.copy()
+            cnv = lin.copy()
+            fin = np.array([[[1e-4, 1e-4, 1e-4], [1e-4, 1e-4, 1e-4]]],
+                           dtype=np.float32)
+            fneg = np.array([[[1e-4, 1e-4, 1e-4], [1e-4, -1e-4, 1e-4]]],
+                            dtype=np.float32)
+            code = np.array([[[100, 100, 100], [100, 0, 100]]],
+                            dtype=np.uint16)
+            write_stage(run, "film_in", fin, dtype="float32", chunk_rows=1)
+            write_stage(run, "film_negative", fneg, dtype="float32", chunk_rows=1)
+            write_stage(run, "linear_in", lin, dtype="float32", chunk_rows=1)
+            write_stage(run, "grade", grd, dtype="float32", chunk_rows=1)
+            write_stage(run, "convert", cnv, dtype="float32", chunk_rows=1)
+            write_stage(run, "out16", code, dtype="uint16", chunk_rows=1,
+                        extra={"bits": 16, "target_cctf_mode": 0})
+            summary = analyze.trace_run(run)
+            self.assertIn("film_in", summary["stages_present"])
+            self.assertIn("film_negative", summary["stages_present"])
+            self.assertEqual(summary["zero_origins"].get("negative_clip_film_negative"), 1)
+            self.assertGreater(summary["zero_origins"].get("nonzero", 0), 0)
+
+    def test_strip_forbidden_no_digest_or_path_keys(self):
+        summary = analyze.probe_summary(0)
+        cleaned = analyze.strip_forbidden(summary)
+        text = json.dumps(cleaned)
+        self.assertNotIn("path", text.lower())
+        self.assertNotIn("sha256", text.lower())
+        self.assertNotIn("digest", text.lower())
+
+
+if __name__ == "__main__":
+    unittest.main()
