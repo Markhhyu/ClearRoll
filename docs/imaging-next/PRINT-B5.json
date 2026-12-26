@@ -1,0 +1,34 @@
+{
+  "schema": 1,
+  "routes": [
+    {
+      "task": "P1",
+      "author": "Codex 集成",
+      "reviewer": "独立复核 A",
+      "scope": "限 50D 与 2383、登记 PNG 与 sRGB、普通笔画、节点计时环境的合成 P1 定位",
+      "checks": [
+        {
+          "gate": "B1",
+          "state": "verified",
+          "evidence": "PRINT-B1.md §1–3。预览打样导出分别 14 对冷热零差，恢复及真实光学路径可重放"
+        },
+        {
+          "gate": "B2",
+          "state": "verified",
+          "evidence": "PRINT-B1.md §2。错网格、旧几何、诊断和进度反例。保留材料、滤色头、扫描光源与镜头限制"
+        },
+        {
+          "gate": "B3",
+          "state": "verified",
+          "evidence": "PRINT-B1.md §1。获准的自建合成输入与同源笔画，仅探索"
+        },
+        {
+          "gate": "B4",
+          "state": "na",
+          "evidence": "PRINT-B1.md §3。压力保护与进程排空已验",
+          "reason": "合成判别无性能、噪声或真实素材主张"
+        }
+      ]
+    }
+  ]
+}
