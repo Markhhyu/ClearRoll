@@ -1,6 +1,8 @@
 # 下一代成像引擎 · 并行研发看板
 
-更新于 2026-12-25。研究分支 `research/imaging-next`，第二版规划对照 [61776a8](https://github.com/Markhhyu/ClearRoll/commit/61776a8c2049288d97e30441e7193a42d06b73d8)。早期实验基线 [00f0923](https://github.com/Markhhyu/ClearRoll/commit/00f09234d802324111c38c8bd91f4b61dc4c76d6)。[工作包定义、文件范围和依赖](WORK.md)与[验收判据](VALIDATION.md)仍然有效。这里记录任务进度、派单及交接。编号中的 R 表示实验轮次，与[长期规划](README.md)的期数分开计。
+更新于 2026-12-26。研究分支 `research/imaging-next`，第二版规划对照 [61776a8](https://github.com/Markhhyu/ClearRoll/commit/61776a8c2049288d97e30441e7193a42d06b73d8)。早期实验基线 [00f0923](https://github.com/Markhhyu/ClearRoll/commit/00f09234d802324111c38c8bd91f4b61dc4c76d6)。[工作包定义、文件范围和依赖](WORK.md)与[验收判据](VALIDATION.md)仍然有效。这里记录任务进度、派单及交接。编号中的 R 表示实验轮次，与[长期规划](README.md)的期数分开计。
+
+**第三版 C 前置 · 2026-12-26 · bf752a2a。** [文件身份与关闭路径](CAMERA-B1.md)及[逐项预检](CAMERA-B5.json)。集成人 Codex，反例实现 D，独立复核 A。限一组合成 DNG 和一组合成线性输入。B1 文件原样回读失败，三臂 21 份线性成片逐位相同。B2 七例判别器已验，待审别名与降级反例未齐。B3 限合成探索。B4 的性能比较仅在此次无性能主张的合成诊断中不适用。C1 暂缓，不放行自动选型或校色。集成人须先登记可解析文件与空提示各自的输入契约，D 补齐降级反例，再由 A 复核。最早复查日 2026-12-27，证据未到不重开。
 
 **RAW-02C / RAW-03A · 71e3088。** [正常桌面对标](RAW02C.md)与[阶段统计](RAW03A.md)分列。S01 原生输出复现关胶片的高光触顶差与分版恢复后的压黑。商业软件尚未完成合成准入，五方缺测，不排名，不改变产品默认。
 
