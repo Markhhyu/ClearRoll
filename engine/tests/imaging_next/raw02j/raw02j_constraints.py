@@ -31,7 +31,9 @@ G3_COUNTS = {
     "index_profile_fall": 1,
     "offset_profile_steps": 10 * 14 * 16,
     "offset_profile_fall": 10,
-    "near_neutral_interiors": 30 * 27,
+    "trajectory_steps": 3 * 4096,
+    "trajectory_falls": 3,
+    "near_neutral_interiors": 85 * 27,
 }
 G3_TOTAL = sum(G3_COUNTS.values())
 
@@ -424,7 +426,7 @@ def constraint_catalog():
             "gray_steps": "3 exposures x 4 dark steps (-8..-4), each dY >= 1e-6",
             "equal_profile": "equal log-positive and equal grid-index profiles, q0 0..14 step 1/32: each step >= -1e-6, peak-to-trough fall <= 2e-6",
             "offset_profiles": "10 near-neutral offset lines, step 1/16: each step >= -5e-6, fall <= 1e-5",
-            "near_neutral_interiors": "30 affected cells x 27 offsets, all three log-positive components +0.005: dY >= -5e-6",
+            "near_neutral_interiors": "G2 range<=1 cells (85 max in cells 0..12; support-specific subset) x 27 offsets, all three log-positive components +0.005: dY >= -5e-6",
             "full_domain_counts": G3_COUNTS,
             "full_domain_total": G3_TOTAL,
         },

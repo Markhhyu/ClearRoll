@@ -109,14 +109,16 @@ class ConstraintChecks(unittest.TestCase):
         for key in ("g1", "g2", "g3", "g4", "g5", "optical_reference_policy"):
             self.assertIn(key, c)
         g3 = c["g3"]
-        self.assertEqual(g3["full_domain_total"], 3970)
+        self.assertEqual(g3["full_domain_total"], 17746)
         self.assertEqual(g3["full_domain_counts"]["gray_steps"], 12)
         self.assertEqual(g3["full_domain_counts"]["equal_profile_steps"], 448)
         self.assertEqual(g3["full_domain_counts"]["equal_profile_fall"], 1)
         self.assertEqual(g3["full_domain_counts"]["index_profile_steps"], 448)
         self.assertEqual(g3["full_domain_counts"]["offset_profile_steps"], 2240)
         self.assertEqual(g3["full_domain_counts"]["offset_profile_fall"], 10)
-        self.assertEqual(g3["full_domain_counts"]["near_neutral_interiors"], 810)
+        self.assertEqual(g3["full_domain_counts"]["near_neutral_interiors"], 2295)
+        self.assertEqual(g3["full_domain_counts"]["trajectory_steps"], 12288)
+        self.assertEqual(g3["full_domain_counts"]["trajectory_falls"], 3)
         g4 = c["g4"]
         self.assertEqual(g4["black_anchor_abs"], 1.5e-4)
         self.assertEqual(g4["toe_shift_abs"], 4e-4)
@@ -139,7 +141,7 @@ class ConstraintChecks(unittest.TestCase):
         self.assertEqual(b["variables_cm3"], 36)
         self.assertEqual(b["variables_common"], 12)
         self.assertEqual(b["bounds_abs_density"], 0.45)
-        self.assertEqual(b["constraints_g3_full_domain"], 3970)
+        self.assertEqual(b["constraints_g3_full_domain"], 17746)
         self.assertFalse(b["budget"]["gpu"])
         self.assertEqual(b["budget"]["outer_iterations_max"], 40)
         cl = self.classification
