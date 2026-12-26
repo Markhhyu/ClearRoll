@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -235,6 +236,36 @@ class AnalyzeTest(unittest.TestCase):
             missing = analyze.compare_work_outputs(left, right)
             self.assertFalse(missing["exact"])
             self.assertTrue(missing["surfaces"]["view.u16"]["missing"])
+
+    def test_vectorized_trace_run_64x64(self):
+        with tempfile.TemporaryDirectory(prefix="raw03d-vector-") as tmp:
+            run_dir = Path(tmp) / "run"
+            h = w = 64
+            rng = np.random.default_rng(1234)
+            lin = rng.uniform(0.0, 0.002, size=(h, w, 3)).astype(np.float32)
+            lin[0, 0] = 0.0
+            lin[1, 1] = -1e-6
+            grd = lin.copy()
+            cnv = lin.copy()
+            cnv[2, 2] = -1e-4
+            code = np.where(cnv > 5.905194e-7, 100, 0).astype(np.uint16)
+            write_stage(run_dir, "linear_in", lin, dtype="float32", chunk_rows=16)
+            write_stage(run_dir, "grade", grd, dtype="float32", chunk_rows=16)
+            write_stage(run_dir, "convert", cnv, dtype="float32", chunk_rows=16)
+            write_stage(run_dir, "out16", code, dtype="uint16", chunk_rows=16,
+                        extra={"bits": 16, "target_cctf_mode": 0})
+            started = time.monotonic()
+            summary = analyze.trace_run(run_dir)
+            elapsed = time.monotonic() - started
+            self.assertLess(elapsed, 1.0)
+            self.assertEqual(summary["width"], w)
+            self.assertEqual(summary["height"], h)
+            self.assertEqual(summary["out16"]["nonzero_pixels"], int(np.sum(np.any(code > 0, axis=-1))))
+            self.assertEqual(summary["out16"]["all_zero_pixels"], int(np.sum(np.all(code == 0, axis=-1))))
+            self.assertEqual(sum(summary["zero_origins"].values()), h * w * 3)
+            self.assertEqual(sum(sum(v.values()) for v in summary["per_channel_origins"].values()),
+                             h * w * 3)
+            self.assertIn("rows_per_chunk=64", Path(analyze.__file__).read_text(encoding="utf-8"))
 
     def test_strip_forbidden_no_digest_or_path_keys(self):
         summary = analyze.probe_summary(0)

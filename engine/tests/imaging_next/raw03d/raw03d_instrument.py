@@ -553,13 +553,23 @@ ENGINE_FILM_NEG_BEFORE = "        if (!negative_for(session, *tier, &session->pr
 ENGINE_FILM_NEG_AFTER = """        if (!negative_for(session, *tier, &session->progress, negative, error)) return false;
         if (!raw03d::dump_f32_image(gpu, negative, "film_negative", "\\"role\\":\\"film_negative\\"", error)) return false;
 """
+ENGINE_FULL_BEFORE = "    if (!tier_image(session, *tier, source, error)) return false;\n"
+ENGINE_FULL_AFTER = """    if (!tier_image(session, *tier, source, error)) return false;
+    if (!raw03d::dump_dir().empty() && raw03d::call_first_preview() &&
+        (request.tier != "full" || request.long_edge != 0 ||
+         source.w != session->source.w || source.h != session->source.h)) {
+        error = "RAW03D_FIRST_ONLY first preview requires full frame (tier=full, long_edge=0, full source size)";
+        return false;
+    }
+"""
 
 
 def instrument_engine(text: str) -> str:
     text = once(text, ENGINE_INCLUDE_BEFORE, ENGINE_INCLUDE_AFTER)
     text = once(text, ENGINE_BEGIN_BEFORE, ENGINE_BEGIN_AFTER)
     text = once(text, ENGINE_FILM_IN_BEFORE, ENGINE_FILM_IN_AFTER)
-    return once(text, ENGINE_FILM_NEG_BEFORE, ENGINE_FILM_NEG_AFTER)
+    text = once(text, ENGINE_FILM_NEG_BEFORE, ENGINE_FILM_NEG_AFTER)
+    return once(text, ENGINE_FULL_BEFORE, ENGINE_FULL_AFTER)
 
 
 def instrument_sources(sources: dict[str, str], *, rheap: bool = True) -> dict[str, str]:

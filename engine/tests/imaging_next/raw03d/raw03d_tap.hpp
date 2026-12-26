@@ -354,7 +354,7 @@ inline bool dump_packed16(spk::gpu::Gpu* gpu, spk::gpu::Buffer* buffer,
         return false;
     }
     int rows_per = std::min(requested, int(height));
-    if ((row_bytes % 4u) != 0u && (rows_per % 2) != 0) rows_per += 1;
+    if ((row_bytes % 4u) != 0u && (rows_per % 2) != 0 && rows_per < int(height)) rows_per += 1;
     const std::string path = file_path(stage, "u16");
     std::FILE* file = std::fopen(path.c_str(), "wb");
     if (!file) {

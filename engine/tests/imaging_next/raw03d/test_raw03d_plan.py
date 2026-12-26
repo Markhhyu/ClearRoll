@@ -39,6 +39,11 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(p["run_count"], len(p["runs"]))
         self.assertEqual(p["schedule"], "synchronous-1M")
         self.assertEqual(p["cpu_window_ms"], 50)
+        cov = p["coverage"]
+        self.assertAlmostEqual(cov["dng_min_positive_raw_linear"], 1.0 / 65535.0, delta=1e-15)
+        self.assertAlmostEqual(cov["ratio_raw_min_to_zero_grade_threshold"], 25.83, delta=0.1)
+        self.assertEqual(cov["raw_transition_coverage"]["restore4"]["d2_raw_approx"], 42)
+        self.assertEqual(cov["raw_transition_coverage"]["pure15"]["a_raw_approx"], 1806)
         self.assertEqual(tuple(p["sequence"]), ("preview", "proof", "preview", "export", "export"))
         self.assertEqual(set(p["recipes"]), {"zero", "restore4", "pure15", "film50d2383"})
         self.assertEqual(set(p["arms"]), {"A", "D2"})

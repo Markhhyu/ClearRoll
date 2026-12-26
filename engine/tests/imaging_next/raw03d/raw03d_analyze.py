@@ -161,7 +161,7 @@ def _meta_map(run_dir: Path) -> dict:
 
 
 def trace_run(run_dir: Path, mode: int | None = None) -> dict:
-    """Stream paired stage files: per-channel zero/reversal/threshold trace."""
+    """Stream paired stage files in 64-row NumPy chunks (vectorized trace)."""
     metas = _meta_map(run_dir)
     if "out16" not in metas:
         raise ValueError("run_dir missing out16 stage")
@@ -173,10 +173,8 @@ def trace_run(run_dir: Path, mode: int | None = None) -> dict:
         raise ValueError("out16 requires 16 bits")
     if mode is None:
         mode = int(out_meta.get("target_cctf_mode", 0))
-    required = [s for s in ("linear_in", "grade", "convert") if s in metas]
-    film_present = [s for s in ("film_in", "film_negative") if s in metas]
     linear_stages = [s for s in STAGE_ORDER if s in metas]
-    for s in required + film_present:
+    for s in linear_stages:
         m = load_meta(metas[s])
         if (int(m["width"]), int(m["height"])) != (width, height):
             raise ValueError(f"stage shape mismatch: {s}")
@@ -220,136 +218,157 @@ def trace_run(run_dir: Path, mode: int | None = None) -> dict:
                "max_code": None}
         for name in channel_names
     }
-    # Read paired streams row by row using iter_rows with small chunks.
-    streams = {s: iter_rows(metas[s], rows_per_chunk=64) for s in required}
+    streams = {s: iter_rows(metas[s], rows_per_chunk=64) for s in linear_stages}
     out_stream = iter_rows(metas["out16"], rows_per_chunk=64)
-    film_streams = {s: iter_rows(metas[s], rows_per_chunk=64) for s in film_present}
     for (_, out_arr) in out_stream:
-        row_arrays = {s: next(streams[s])[1] for s in required}
-        film_arrays = {s: next(film_streams[s])[1] for s in film_streams}
-        all_arrays = {**film_arrays, **row_arrays}
+        arrays = {s: next(streams[s])[1] for s in linear_stages}
         code = out_arr[..., :3].astype(np.int64) if out_arr.shape[-1] >= 3 else out_arr.astype(np.int64)
         if code.shape[-1] != 3:
             code = np.repeat(code, 3, axis=-1)[..., :3]
-        lin = row_arrays.get("linear_in")
-        grd = row_arrays.get("grade")
-        cnv = row_arrays.get("convert")
-        rows = code.shape[0]
-        for r in range(rows):
-            for x in range(code.shape[1]):
-                if np.all(code[r, x] == 0):
-                    all_zero_out += 1
-                if int(np.sum(code[r, x] == 0)) == 2:
-                    single_channel_zero_out += 1
-                if np.any(code[r, x] > 0):
-                    nonzero_out += 1
-                    nz = code[r, x][code[r, x] > 0]
-                    cmin = int(np.min(nz)); cmax = int(np.max(code[r, x]))
-                    min_code = cmin if min_code is None else min(min_code, cmin)
-                    max_code = cmax if max_code is None else max(max_code, cmax)
-                    if lin is not None:
-                        vals = lin[r, x].astype(np.float64)
-                        pos = vals[(code[r, x] > 0) & (vals > 0)]
-                        if pos.size:
-                            p = float(np.min(pos))
-                            min_linear_nonzero = p if min_linear_nonzero is None else min(min_linear_nonzero, p)
+        all_zero_out += int(np.sum(np.all(code == 0, axis=-1)))
+        single_channel_zero_out += int(np.sum(np.sum(code == 0, axis=-1) == 2))
+        nonzero_out += int(np.sum(np.any(code > 0, axis=-1)))
+        nz_all = code[code > 0]
+        if nz_all.size:
+            cmin = int(np.min(nz_all)); cmax = int(np.max(code))
+            min_code = cmin if min_code is None else min(min_code, cmin)
+            max_code = cmax if max_code is None else max(max_code, cmax)
+        lin_all = arrays.get("linear_in")
+        grd_all = arrays.get("grade")
+        cnv_all = arrays.get("convert")
+        for ch, ch_name in enumerate(channel_names):
+            cv = code[..., ch]
+            zero_mask = cv == 0
+            nonzero_mask = ~zero_mask
+            oc = out16_per_channel[ch_name]
+            oc["zero_codes"] += int(np.sum(zero_mask))
+            oc["nonzero_codes"] += int(np.sum(nonzero_mask))
+            if np.any(nonzero_mask):
+                nz = cv[nonzero_mask]
+                cmin = int(np.min(nz)); cmax = int(np.max(cv))
+                oc["min_nonzero_code"] = cmin if oc["min_nonzero_code"] is None else min(oc["min_nonzero_code"], cmin)
+                oc["max_code"] = cmax if oc["max_code"] is None else max(oc["max_code"], cmax)
+            n_nonzero = int(np.sum(nonzero_mask))
+            if n_nonzero:
+                origin["nonzero"] += n_nonzero
+                per_channel_origins[ch_name]["nonzero"] += n_nonzero
+                first_zero_by_channel[ch_name]["nonzero"] += n_nonzero
+            lin = lin_all[..., ch] if lin_all is not None else None
+            grd = grd_all[..., ch] if grd_all is not None else None
+            cnv = cnv_all[..., ch] if cnv_all is not None else None
+            rem = zero_mask.copy()
+
+            def assign(mask, label):
+                nonlocal rem
+                m = rem & mask
+                n = int(np.sum(m))
+                if n:
+                    origin[label] += n
+                    per_channel_origins[ch_name][label] += n
+                rem &= ~m
+
+            if lin is not None:
+                assign(lin < 0.0, "negative_clip_linear_in")
+            if grd is not None:
+                assign(grd < 0.0, "negative_clip_grade")
+            if cnv is not None:
+                assign(cnv < 0.0, "negative_clip_convert")
+            for fs in ("film_in", "film_negative"):
+                if fs in arrays:
+                    assign(arrays[fs][..., ch] < 0.0, f"negative_clip_{fs}")
+            tz = np.zeros_like(zero_mask)
+            for name in ("linear_in", "grade", "convert"):
+                if name in arrays:
+                    tz |= (arrays[name][..., ch] == 0.0)
+            assign(tz, "true_zero")
+            if cnv is not None:
+                assign(np.isnan(cnv), "negative_clip_convert")
+            assign(np.ones_like(zero_mask), "quantization_zero")
+
+            fz_rem = zero_mask.copy()
+            stage_vals = [(name, arrays[name][..., ch]) for name in linear_stages]
+            for name, v in stage_vals:
+                m = fz_rem & (v < 0.0)
+                n = int(np.sum(m))
+                if n:
+                    first_zero_by_channel[ch_name][name] += n
+                fz_rem &= ~m
+            if stage_vals:
+                allzero = np.ones_like(zero_mask)
+                for _name, v in stage_vals:
+                    allzero &= (v == 0.0)
+                m = fz_rem & allzero
+                n = int(np.sum(m))
+                if n:
+                    first_zero_by_channel[ch_name]["true_zero"] += n
+                fz_rem &= ~m
+            for name, v in stage_vals:
+                m = fz_rem & (v == 0.0)
+                n = int(np.sum(m))
+                if n:
+                    first_zero_by_channel[ch_name][name] += n
+                fz_rem &= ~m
+            m = fz_rem
+            n = int(np.sum(m))
+            if n:
+                first_zero_by_channel[ch_name]["quantize"] += n
+
+            for (n0, v0), (n1, v1) in zip(stage_vals, stage_vals[1:]):
+                m = (v0 != 0.0) & (v1 != 0.0) & ((v0 > 0.0) != (v1 > 0.0))
+                n = int(np.sum(m))
+                if n:
+                    pair = f"{n0}->{n1}"
+                    reversals[pair] += n
+                    reversal_by_channel[ch_name][pair] += n
+
+            for label, v in (("linear_in", lin), ("convert", cnv)):
+                if v is None:
+                    continue
+                if label == "linear_in":
+                    elig = np.ones_like(zero_mask)
+                    if grd is not None:
+                        elig &= (grd >= 0.0)
                     if cnv is not None:
-                        vals = cnv[r, x].astype(np.float64)
-                        pos = vals[(code[r, x] > 0) & (vals > 0)]
-                        if pos.size:
-                            p = float(np.min(pos))
-                            min_convert_nonzero = p if min_convert_nonzero is None else min(min_convert_nonzero, p)
-                for ch in range(3):
-                    ch_name = channel_names[ch]
-                    cv = int(code[r, x, ch])
-                    if cv != 0:
-                        origin["nonzero"] += 1
-                        per_channel_origins[ch_name]["nonzero"] += 1
-                        first_zero_by_channel[ch_name]["nonzero"] += 1
-                        oc = out16_per_channel[ch_name]
-                        oc["nonzero_codes"] += 1
-                        oc["min_nonzero_code"] = cv if oc["min_nonzero_code"] is None else min(oc["min_nonzero_code"], cv)
-                        oc["max_code"] = cv if oc["max_code"] is None else max(oc["max_code"], cv)
-                    else:
-                        out16_per_channel[ch_name]["zero_codes"] += 1
-                        first = "quantization_zero"
-                        if lin is not None and lin[r, x, ch] < 0:
-                            first = "negative_clip_linear_in"
-                        elif grd is not None and grd[r, x, ch] < 0:
-                            first = "negative_clip_grade"
-                        elif cnv is not None and cnv[r, x, ch] < 0:
-                            first = "negative_clip_convert"
-                        else:
-                            for fs in ("film_in", "film_negative"):
-                                if fs in film_arrays and film_arrays[fs][r, x, ch] < 0:
-                                    first = f"negative_clip_{fs}"
-                                    break
-                            if first == "quantization_zero":
-                                for name in ("linear_in", "grade", "convert"):
-                                    if name in row_arrays and row_arrays[name][r, x, ch] == 0:
-                                        first = "true_zero"
-                                        break
-                                if first == "quantization_zero":
-                                    if cnv is not None:
-                                        cls = ops.classify_zero(float(cnv[r, x, ch]), mode)
-                                        if cls in ("negative_clip", "nan_clip"):
-                                            first = "negative_clip_convert"
-                                        elif cls == "true_zero":
-                                            first = "true_zero"
-                                        elif cls == "quantization_zero":
-                                            first = "quantization_zero"
-                        origin[first] += 1
-                        per_channel_origins[ch_name][first] += 1
-                        # First zero stage in pipeline order.
-                        stage_vals = [(name, float(all_arrays[name][r, x, ch]))
-                                      for name in linear_stages if name in all_arrays]
-                        neg = [name for name, v in stage_vals if v < 0.0]
-                        zeros = [name for name, v in stage_vals if v == 0.0]
-                        if neg:
-                            first_zero_by_channel[ch_name][neg[0]] += 1
-                        elif stage_vals and len(zeros) == len(stage_vals):
-                            first_zero_by_channel[ch_name]["true_zero"] += 1
-                        elif zeros:
-                            first_zero_by_channel[ch_name][zeros[0]] += 1
-                        else:
-                            first_zero_by_channel[ch_name]["quantize"] += 1
-                    # Sign reversal across consecutive present linear stages.
-                    stage_vals_all = [(name, float(all_arrays[name][r, x, ch]))
-                                      for name in linear_stages if name in all_arrays]
-                    for (n0, v0), (n1, v1) in zip(stage_vals_all, stage_vals_all[1:]):
-                        if v0 != 0.0 and v1 != 0.0 and (v0 > 0.0) != (v1 > 0.0):
-                            pair = f"{n0}->{n1}"
-                            reversals[pair] += 1
-                            reversal_by_channel[ch_name][pair] += 1
-                    # Threshold left/right and side counts for convert/linear_in.
-                    for label, arr in (("linear_in", lin), ("convert", cnv)):
-                        if arr is None:
-                            continue
-                        v = float(arr[r, x, ch])
-                        if label == "linear_in":
-                            if grd is not None and grd[r, x, ch] < 0.0:
-                                continue
-                            if cnv is not None and cnv[r, x, ch] <= 0.0:
-                                continue
-                        if v > 0.0:
-                            entry = threshold[label]
-                            pce = entry["per_channel"][ch_name]
-                            if v < threshold_analytical:
-                                entry["below_threshold"] += 1; pce["below_threshold"] += 1
-                            elif v > threshold_analytical:
-                                entry["above_threshold"] += 1; pce["above_threshold"] += 1
-                            else:
-                                entry["at_threshold"] += 1; pce["at_threshold"] += 1
-                            if cv == 0:
-                                if entry["max_positive_zero_code"] is None or v > entry["max_positive_zero_code"]:
-                                    entry["max_positive_zero_code"] = v
-                                if pce["max_positive_zero_code"] is None or v > pce["max_positive_zero_code"]:
-                                    pce["max_positive_zero_code"] = v
-                            else:
-                                if entry["min_positive_nonzero_code"] is None or v < entry["min_positive_nonzero_code"]:
-                                    entry["min_positive_nonzero_code"] = v
-                                if pce["min_positive_nonzero_code"] is None or v < pce["min_positive_nonzero_code"]:
-                                    pce["min_positive_nonzero_code"] = v
+                        elig &= (cnv > 0.0)
+                    pos = (v > 0.0) & elig
+                else:
+                    pos = v > 0.0
+                z = pos & (cv == 0)
+                nz = pos & (cv != 0)
+                pce = threshold[label]["per_channel"][ch_name]
+                pce["below_threshold"] += int(np.sum(pos & (v < threshold_analytical)))
+                pce["above_threshold"] += int(np.sum(pos & (v > threshold_analytical)))
+                pce["at_threshold"] += int(np.sum(pos & (v == threshold_analytical)))
+                if np.any(z):
+                    val = float(np.max(v[z]))
+                    pce["max_positive_zero_code"] = (val if pce["max_positive_zero_code"] is None
+                                                     else max(pce["max_positive_zero_code"], val))
+                if np.any(nz):
+                    val = float(np.min(v[nz]))
+                    pce["min_positive_nonzero_code"] = (val if pce["min_positive_nonzero_code"] is None
+                                                        else min(pce["min_positive_nonzero_code"], val))
+            if lin is not None:
+                m = (cv > 0) & (lin > 0.0)
+                if np.any(m):
+                    val = float(np.min(lin[m]))
+                    min_linear_nonzero = val if min_linear_nonzero is None else min(min_linear_nonzero, val)
+            if cnv is not None:
+                m = (cv > 0) & (cnv > 0.0)
+                if np.any(m):
+                    val = float(np.min(cnv[m]))
+                    min_convert_nonzero = val if min_convert_nonzero is None else min(min_convert_nonzero, val)
+    for label in ("linear_in", "convert"):
+        entry = threshold[label]
+        per = entry["per_channel"]
+        entry["below_threshold"] = sum(per[n]["below_threshold"] for n in channel_names)
+        entry["above_threshold"] = sum(per[n]["above_threshold"] for n in channel_names)
+        entry["at_threshold"] = sum(per[n]["at_threshold"] for n in channel_names)
+        zeros = [per[n]["max_positive_zero_code"] for n in channel_names
+                 if per[n]["max_positive_zero_code"] is not None]
+        nonzeros = [per[n]["min_positive_nonzero_code"] for n in channel_names
+                    if per[n]["min_positive_nonzero_code"] is not None]
+        entry["max_positive_zero_code"] = max(zeros) if zeros else None
+        entry["min_positive_nonzero_code"] = min(nonzeros) if nonzeros else None
     return {
         "schema": "raw03d-stage-trace-v2",
         "mode": mode, "width": width, "height": height,

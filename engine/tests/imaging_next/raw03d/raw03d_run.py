@@ -31,6 +31,9 @@ CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 FORBIDDEN_PROCESSES = ("clearroll-host.exe", "spk_raw_render.exe", "ctest.exe")
 CPU_WINDOW_MS = 50
 SYNC_SCHEDULE = "synchronous-1M"
+STAGES_DEFAULT = ("linear_in", "grade", "convert", "out16")
+SYNC_DISPATCH_ENV = "1"
+BATCH_BUDGET_PX = "1000000"
 ADJUSTMENT_KEYS = (
     "enabled", "exposure", "contrast", "brightness", "highlights", "shadows",
     "blackPoint", "whitePoint", "saturation", "temperature", "tint",
@@ -91,6 +94,11 @@ def _cpu_load_window() -> float:
     if total1 <= total0 or idle1 < idle0:
         raise OSError("cpu sensor")
     return 100.0 * (1.0 - (idle1 - idle0) / (total1 - total0))
+
+
+def has_sync_dispatch_marker(stderr) -> bool:
+    data = stderr.encode("utf-8", "replace") if isinstance(stderr, str) else bytes(stderr)
+    return b"vulkan dispatch: sync" in data
 
 
 def sha256_file(path: Path) -> str:
@@ -605,19 +613,23 @@ def child_env(work: Path, *, gate_run: str, op: str | None, stage: Path | None,
         "TEMP": str(tmp), "TMP": str(tmp), "APPDATA": str(appdata),
         "LOCALAPPDATA": str(localappdata),
         "CLEARROLL_TEST_DATA_DIR": str(testdata),
+        "SPEKTRAFILM_VULKAN_SYNC_DISPATCH": SYNC_DISPATCH_ENV,
+        "SPEKTRAFILM_VULKAN_BATCH_BUDGET_PX": BATCH_BUDGET_PX,
     })
     if op is not None:
         env["RAW03D_OP"] = op
     if stage is not None:
         env["RAW03D_DUMP_DIR"] = str(stage)
-        if stages is not None:
-            env["RAW03D_STAGES"] = ",".join(str(s) for s in stages)
-        if chunk_rows is not None:
-            env["RAW03D_CHUNK_ROWS"] = str(chunk_rows)
         if run_label:
             env["RAW03D_RUN"] = str(run_label)
         if first_only:
             env["RAW03D_FIRST_ONLY"] = "1"
+    # Invalid stage/chunk env must reach the host even for stage=False error
+    # cases; validation happens before any dump directory is used.
+    if stages is not None:
+        env["RAW03D_STAGES"] = ",".join(str(s) for s in stages)
+    if chunk_rows is not None:
+        env["RAW03D_CHUNK_ROWS"] = str(chunk_rows)
     if receipt is not None:
         env["RAW03A_RECEIPT"] = str(receipt)
     if heaps is not None:
@@ -767,9 +779,14 @@ def validate_stage_files(stage_dir: Path, stages: list[str], width: int,
                 raise RuntimeError(f"{stage}: missing metadata {key}")
         if (int(meta["width"]), int(meta["height"])) != (int(width), int(height)):
             raise RuntimeError(f"{stage}: shape mismatch")
-        if int(meta["chunk_rows"]) != int(min(chunk_rows, height)):
+        expected_rows = min(int(chunk_rows), int(height))
+        if stage == "out16":
+            row_bytes = int(width) * int(meta["channels"]) * 2
+            if row_bytes % 4 != 0 and expected_rows % 2 != 0 and expected_rows < int(height):
+                expected_rows += 1
+        if int(meta["chunk_rows"]) != expected_rows:
             raise RuntimeError(f"{stage}: chunk_rows mismatch")
-        expected_chunks = (int(height) + int(meta["chunk_rows"]) - 1) // int(meta["chunk_rows"])
+        expected_chunks = (int(height) + expected_rows - 1) // expected_rows
         if int(meta["chunks"]) != expected_chunks:
             raise RuntimeError(f"{stage}: chunk count mismatch")
         if stage == "out16":
@@ -782,7 +799,7 @@ def validate_stage_files(stage_dir: Path, stages: list[str], width: int,
             if meta["dtype"] != "float32" or int(meta["channels"]) != 3:
                 raise RuntimeError(f"{stage}: dtype/channels mismatch")
             ext = "f32"
-        data = stage_dir / f"{meta['stage']}.{ext}"
+        data = path.with_suffix("." + ext)
         if not data.is_file():
             raise RuntimeError(f"{stage}: data file missing")
         if data.stat().st_size != int(meta["bytes"]):
@@ -807,7 +824,7 @@ def validate_stage_files(stage_dir: Path, stages: list[str], width: int,
 def validate_receipt_lines(lines: list[dict], *, expected_op: str, sequence: list[dict],
                            process_version: int, adjustments: dict, first_view: dict,
                            stage_enabled: bool, first_only: bool, stages: list[str],
-                           chunk_rows: int) -> list[str]:
+                           chunk_rows: int, expected_print: dict | None = None) -> list[str]:
     """Check every receipt line is compatible; later calls keep full receipts."""
     problems = []
     expected_kernel = "spk_view_grade_linear" if process_version == 2 else "spk_view_grade_float"
@@ -821,8 +838,9 @@ def validate_receipt_lines(lines: list[dict], *, expected_op: str, sequence: lis
         else:
             first_previews.append(False)
     expected_first_only = bool(first_only and stage_enabled)
-    expected_stages = list(stages) if stage_enabled else list(stages)
-    expected_chunk = int(chunk_rows) if stage_enabled else 256
+    expected_stages = list(stages) if stage_enabled else list(STAGES_DEFAULT)
+    expected_chunk = int(chunk_rows)
+    print_dims = expected_print or first_view
     for line_no, path_meta in enumerate(lines, 1):
         if path_meta.get("probe") != "raw03d":
             problems.append(f"line {line_no}: probe marker missing")
@@ -850,7 +868,7 @@ def validate_receipt_lines(lines: list[dict], *, expected_op: str, sequence: lis
             if abs(float(path_meta.get("adjustments", {}).get(key, 0.0))
                    - float(adjustments[key])) > 1e-6:
                 problems.append(f"line {line_no}: adjustment {key} mismatch")
-        if path_meta.get("print_w") != first_view["width"] or path_meta.get("print_h") != first_view["height"]:
+        if path_meta.get("print_w") != print_dims["width"] or path_meta.get("print_h") != print_dims["height"]:
             problems.append(f"line {line_no}: print size mismatch")
         if bool(path_meta.get("stage_dump")) != bool(stage_enabled):
             problems.append(f"line {line_no}: stage_dump mismatch")
@@ -971,6 +989,11 @@ def run_one(run: dict, hosts: dict, out_dir: Path, gate_run: str, timeout: float
                 "source_width", "source_height") if k in opened}
             if opened.get("process_version") != process_version:
                 raise RuntimeError(f"unexpected process_version: {opened.get('process_version')}")
+            full_print = None
+            if opened.get("width") and opened.get("height"):
+                full_print = {"width": int(opened["width"]), "height": int(opened["height"])}
+            record["first_request_full"] = None
+            record["surface_checks"] = []
             generation = 0
             for index, item in enumerate(sequence, 1):
                 generation += 1
@@ -983,6 +1006,8 @@ def run_one(run: dict, hosts: dict, out_dir: Path, gate_run: str, timeout: float
                 call_record = {"index": index, "method": method, "generation": generation}
                 if method == "render_view":
                     state["stage"] = "preview"
+                    if first_view is None and int(item.get("long_edge", 0)) != 0:
+                        raise RuntimeError("first preview must use full frame (long_edge=0)")
                     request.update({"format": item.get("format", "rgba16"), "long_edge": item.get("long_edge", 0)})
                     header, payload = host.call("render_view", request, timeout=timeout)
                     if expect_error:
@@ -995,6 +1020,22 @@ def run_one(run: dict, hosts: dict, out_dir: Path, gate_run: str, timeout: float
                     result = header["result"]
                     image = result["image"]
                     w, h = int(image["width"]), int(image["height"])
+                    if first_view is None:
+                        if full_print is None:
+                            full_print = {"width": w, "height": h}
+                        if (w, h) != (full_print["width"], full_print["height"]):
+                            raise RuntimeError("first preview is not full frame")
+                        record["first_request_full"] = {
+                            "tier": "full", "long_edge": 0,
+                            "width": w, "height": h,
+                            "open_width": full_print["width"],
+                            "open_height": full_print["height"],
+                            "matches_open": True,
+                        }
+                    record["surface_checks"].append({
+                        "index": index, "method": method, "width": w, "height": h,
+                        "full": bool(full_print and (w, h) == (full_print["width"], full_print["height"])),
+                    })
                     call_record.update({
                         "width": w, "height": h, "format": image.get("format"),
                         "color_space": image.get("color_space"),
@@ -1051,6 +1092,12 @@ def run_one(run: dict, hosts: dict, out_dir: Path, gate_run: str, timeout: float
                         "payload_bytes": len(payload),
                         "payload_sha256": hashlib.sha256(payload).hexdigest(),
                     })
+                    record["surface_checks"].append({
+                        "index": index, "method": method, "width": fw, "height": fh,
+                        "proof_long_edge": proof_edge,
+                        "print_width": full_print["width"] if full_print else None,
+                        "print_height": full_print["height"] if full_print else None,
+                    })
                     calls.append(call_record)
                 else:  # export_frame
                     state["stage"] = "export"
@@ -1082,6 +1129,13 @@ def run_one(run: dict, hosts: dict, out_dir: Path, gate_run: str, timeout: float
                         "icc_sha256": hashlib.sha256(info["icc"]).hexdigest(),
                         "icc_bytes": len(info["icc"]),
                         "rgb_sha256": hashlib.sha256(info["raw"]).hexdigest(),
+                    })
+                    record["surface_checks"].append({
+                        "index": index, "method": method,
+                        "width": result.get("width"), "height": result.get("height"),
+                        "long_edge": item.get("long_edge", 0),
+                        "full": bool(full_print and (result.get("width"), result.get("height"))
+                                     == (full_print["width"], full_print["height"])),
                     })
                     if (tiff_ok and fmt == "tiff16" and first_view is not None
                             and first_view["width"] == info["width"]
@@ -1205,7 +1259,8 @@ def run_one(run: dict, hosts: dict, out_dir: Path, gate_run: str, timeout: float
                         lines, expected_op=expected_op, sequence=sequence,
                         process_version=process_version, adjustments=adjustments,
                         first_view=first_view, stage_enabled=stage_enabled,
-                        first_only=first_only, stages=stages, chunk_rows=chunk_rows)
+                        first_only=first_only, stages=stages, chunk_rows=chunk_rows,
+                        expected_print=full_print)
                     if problems:
                         raise RuntimeError("probe receipt check failed: " + "; ".join(problems))
                     record["receipt_ok"] = True
@@ -1222,27 +1277,6 @@ def run_one(run: dict, hosts: dict, out_dir: Path, gate_run: str, timeout: float
                         record["stage_files"] = validate_stage_files(
                             stage, expected_stages, first_view["width"],
                             first_view["height"], chunk_rows)
-                        import raw03d_analyze as analyze
-                        analysis = analyze.trace_run(stage)
-                        (work / "stage_analysis.json").write_text(
-                            json.dumps(analysis, indent=2), encoding="utf-8")
-                        record["stage_analysis"] = {
-                            "schema": analysis.get("schema"),
-                            "mode": analysis.get("mode"),
-                            "width": analysis.get("width"),
-                            "height": analysis.get("height"),
-                            "out16": analysis.get("out16"),
-                            "out16_per_channel": analysis.get("out16_per_channel"),
-                            "zero_origins": analysis.get("zero_origins"),
-                            "per_channel_origins": analysis.get("per_channel_origins"),
-                            "first_zero_stage": analysis.get("first_zero_stage"),
-                            "reversals": analysis.get("reversals"),
-                            "reversal_by_channel": analysis.get("reversal_by_channel"),
-                            "threshold": analysis.get("threshold"),
-                            "min_positive_linear_in_nonzero_out16": analysis.get("min_positive_linear_in_nonzero_out16"),
-                            "min_positive_convert_nonzero_out16": analysis.get("min_positive_convert_nonzero_out16"),
-                            "analytical_min_resolvable_input": analysis.get("analytical_min_resolvable_input"),
-                        }
                     if record.get("heaps", {}).get("present") is False and process_version == 2:
                         record["heaps_missing"] = True
                     mr = record.get("memory_report", {})
@@ -1258,7 +1292,10 @@ def run_one(run: dict, hosts: dict, out_dir: Path, gate_run: str, timeout: float
             if host is not None:
                 host.close(session)
                 record["host_exit"] = host.proc.returncode
+                record["vulkan_dispatch_sync"] = has_sync_dispatch_marker(host.stderr)
                 record["stderr_tail"] = host.stderr.decode("utf-8", "replace")[-4000:]
+            else:
+                record["vulkan_dispatch_sync"] = False
             record["elapsed_s"] = round(time.monotonic() - started, 3)
             if calls and "calls" not in record:
                 record["calls"] = calls
@@ -1321,6 +1358,39 @@ def run_one(run: dict, hosts: dict, out_dir: Path, gate_run: str, timeout: float
     if not watch_ok or not watch_summary.get("ok"):
         record["status"] = "error"
         record["error"] = record.get("watch_error") or f"QualityWatch not complete: {watch_summary}"
+    if not record.get("vulkan_dispatch_sync"):
+        record["status"] = "error"
+        record["error"] = "missing vulkan dispatch: sync in host stderr"
+    # Stage analysis runs only after the host is closed and watch.finish()
+    # completed, so it never consumes the 89 s host watchdog budget.
+    if probe and not expect_error and stage_enabled and record.get("status") == "ok":
+        import raw03d_analyze as analyze
+        analysis_started = time.monotonic()
+        try:
+            analysis = analyze.trace_run(stage)
+            (work / "stage_analysis.json").write_text(
+                json.dumps(analysis, indent=2), encoding="utf-8")
+            record["stage_analysis"] = {
+                "schema": analysis.get("schema"),
+                "mode": analysis.get("mode"),
+                "width": analysis.get("width"),
+                "height": analysis.get("height"),
+                "out16": analysis.get("out16"),
+                "out16_per_channel": analysis.get("out16_per_channel"),
+                "zero_origins": analysis.get("zero_origins"),
+                "per_channel_origins": analysis.get("per_channel_origins"),
+                "first_zero_stage": analysis.get("first_zero_stage"),
+                "reversals": analysis.get("reversals"),
+                "reversal_by_channel": analysis.get("reversal_by_channel"),
+                "threshold": analysis.get("threshold"),
+                "min_positive_linear_in_nonzero_out16": analysis.get("min_positive_linear_in_nonzero_out16"),
+                "min_positive_convert_nonzero_out16": analysis.get("min_positive_convert_nonzero_out16"),
+                "analytical_min_resolvable_input": analysis.get("analytical_min_resolvable_input"),
+            }
+            record["stage_analysis_ms"] = round((time.monotonic() - analysis_started) * 1000.0, 2)
+        except Exception as exc:
+            record["status"] = "error"
+            record["error"] = f"stage analysis failed: {type(exc).__name__}: {exc}"
     (work / "run.json").write_text(json.dumps(record, indent=2), encoding="utf-8")
     return record
 
@@ -1433,12 +1503,17 @@ def main():
                       "watch_ok": (r.get("watch") or {}).get("ok"),
                       "watch_flags": (r.get("watch") or {}).get("flags"),
                       "idle_points": (r.get("admission") or {}).get("idle_points"),
+                      "vulkan_dispatch_sync": r.get("vulkan_dispatch_sync"),
+                      "first_request_full": r.get("first_request_full"),
+                      "stage_analysis_ms": r.get("stage_analysis_ms"),
                       "stage_analysis": r.get("stage_analysis"),
                       "stage_files": r.get("stage_files")}
                      for r in results],
             "pairs": pairs,
             "zero_arm_exact": pairs["ok"],
-            "ok": (not aborted) and pairs["ok"] and all(
+            "vulkan_dispatch_sync_all": all(r.get("vulkan_dispatch_sync") is True for r in results),
+            "ok": (not aborted) and pairs["ok"] and
+                  all(r.get("vulkan_dispatch_sync") is True for r in results) and all(
                 r["status"] in ("ok", "expected_error") for r in results),
         }
         (out_dir / "batch.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")

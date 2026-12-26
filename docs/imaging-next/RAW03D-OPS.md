@@ -14,7 +14,7 @@
 | `raw03d_analyze.py` | 分块阶段文件流式分析、分通道归零/反转/阈值、脱敏摘要、零臂逐像素比较 |
 | `raw03d_run.py` | 离树宿主驱动、绑定校验、同进程多表面序列、阶段文件/收据校验、零臂比较、单次实拍接口 |
 | `raw03d_plan.py` | 合成计划规格与分块峰值空间估算（不执行 GPU） |
-| `test_raw03d_*.py` | 37 项 CPU 测试，含原身份恒等、FIRST_ONLY 收据、分块元数据与零臂比较 |
+| `test_raw03d_*.py` | 42 项 CPU 测试，含原身份恒等、FIRST_ONLY 收据、前缀/奇数边界、错误环境注入、首请求全幅与零臂比较 |
 
 ## 2. 实拍最小离树插桩接口
 
@@ -39,7 +39,7 @@ python -B engine/tests/imaging_next/raw03d/raw03d_instrument.py <fresh_tree> --b
 | `RAW03D_STAGES` | 逗号分隔阶段子集，允许 `linear_in,grade,convert,out16,film_in,film_negative`；默认 `linear_in,grade,convert,out16`。空或未知项显式拒绝。 |
 | `RAW03D_CHUNK_ROWS` | 正整数，默认 `256`；按行分块读写，块行数自动不超过图像高度；非法值显式拒绝。 |
 | `RAW03D_RUN` | 可选 ASCII 前缀（回退 `RAW03A_RUN`），仅保留字母数字 `_ - .`，用于输出文件名。 |
-| `RAW03D_FIRST_ONLY` | 可选 `1`：每个宿主进程只有**首个普通 PV2 preview**（非 proof、非 export、非 32 位线性输出）回读完整阶段；后续 preview/proof/export 保留完整兼容收据，`stage_readback:false`、`first_preview:false`。未设/`0` 时每次调用均可回读；其他值显式拒绝。 |
+| `RAW03D_FIRST_ONLY` | 可选 `1`：每个宿主进程只有**首个普通 PV2 preview**（非 proof、非 export、非 32 位线性输出，且必须 `tier=full`、`long_edge=0`、`source` 尺寸等于全幅源，否则显式报错）回读完整阶段；后续 preview/proof/export 保留完整兼容收据，`stage_readback:false`、`first_preview:false`。未设/`0` 时每次调用均可回读；其他值显式拒绝。 |
 
 ### 2.2 阶段语义与分块输出
 
@@ -52,8 +52,8 @@ python -B engine/tests/imaging_next/raw03d/raw03d_instrument.py <fresh_tree> --b
 | `film_in` | 胶片前源线性 FP32（胶片路径） | 3ch FP32 |
 | `film_negative` | 胶片负片后 FP32（胶片路径） | 3ch FP32 |
 
-- 每阶段写 `<prefix>_<stage>.f32`（或 `out16` 的 `.u16`）及同名 `.json` 元数据；元数据含 `stage,width,height,channels,dtype,chunk_rows,chunks,bytes`，`convert/out16` 另含 `target_cctf_mode`，`out16` 含 `bits`。元数据不写路径、哈希或摘要。
-- 按行分块读写，逐块写同一文件；不分配整幅 CPU 平面。`gpu->read` 的偏移与字节数按 4 字节对齐；`out16` 奇数宽 RGB16 自动取偶块行数并处理末尾填充字。
+- 每阶段写 `<prefix>_<stage>.f32`（或 `out16` 的 `.u16`）及同名 `.json` 元数据；元数据含 `stage,width,height,channels,dtype,chunk_rows,chunks,bytes`，`convert/out16` 另含 `target_cctf_mode`，`out16` 含 `bits`。元数据不写路径、哈希或摘要；驱动按元数据自身路径核验数据文件，支持 `RAW03D_RUN` 前缀。
+- 按行分块读写，逐块写同一文件；不分配整幅 CPU 平面。`gpu->read` 的偏移与字节数按 4 字节对齐；`out16` 奇数宽 RGB16 在块行数小于高度时自动取偶，块行数不超过图像高度并处理末尾填充字。
 - **proof 8 位不阻断正常串**：`out16` 在非 16 位输出时跳过而非报错；`RAW03D_FIRST_ONLY=1` 时 proof/preview/export 只写兼容收据，不写阶段文件；像素路径不受影响。
 - 同进程序列 `preview -> proof -> preview -> export -> export` 已由驱动支持并校验：重复 preview 必须逐字节相同，export RGB16 必须等于首个 preview RGB16，proof RGB8 必须等于 export 的 8 位量化。
 
@@ -61,7 +61,9 @@ python -B engine/tests/imaging_next/raw03d/raw03d_instrument.py <fresh_tree> --b
 
 - 绑定：`raw03d_run.py --bind-out <json> --exe <exe> --resources <resources> [--source-tree <probe_tree>]`；绑定 schema `raw03d-binding-v1`，核 exe、`spk_view_grade_linear.spv`、资源清单与探针源文件。
 - 单次实拍：`--exe --resources --binding --out --label --dng [--op A|D2] [--adjustments <json>] [--sequence preview,proof,preview,export,export] [--first-only] [--stages <csv>] [--chunk-rows N] [--film] [--open-params <json>] [--process-version 2]`。
-- 批量：`--plan <json>` 逐项执行并校验绑定前后一致、收据兼容、阶段分块元数据/大小、逐像素一致性、零臂比较与阶段分析；失败即停批。
+- 首请求与表面：首个 `render_view` 强制 `tier=full`、`long_edge=0`，响应尺寸必须等于打开的全幅尺寸；preview/export 按全幅、proof 按 `proof_long_edge` 独立核验表面尺寸，收据 `print_w/h` 按全幅打印尺寸核验而非按缩放后的 proof 表面。
+- 批量：`--plan <json>` 逐项执行并校验绑定前后一致、收据兼容、阶段分块元数据/大小、逐像素一致性、零臂比较与阶段分析；失败即停批。驱动固定 `SPEKTRAFILM_VULKAN_SYNC_DISPATCH=1` 与 `SPEKTRAFILM_VULKAN_BATCH_BUDGET_PX=1000000`，并核对宿主 stderr 含 `vulkan dispatch: sync`；`RAW03D_STAGES`/`RAW03D_CHUNK_ROWS` 即使阶段回读关闭也会注入，供拒绝用例真实送达宿主。
+- 阶段分析：`trace_run()` 按 64 行 NumPy 向量化分块，并在宿主关闭与 `watch.finish()` 之后运行，不占用宿主看门狗时间；分析输出写入独立 `stage_analysis.json`。CPU 基准：64×64 约 0.078 s、768×512（6 阶段）约 0.302 s。
 - 独立零臂：plan 的 `zero_pairs` 对 control 与 probe A（以及 D2）的 zero 配方按输出文件逐像素/逐通道精确比较；`exact_pairs` 可比较阶段回读开/关的像素一致性。任一通道差 1 即失败。
 
 ## 3. 合成计划
@@ -70,6 +72,7 @@ python -B engine/tests/imaging_next/raw03d/raw03d_instrument.py <fresh_tree> --b
 - recipes：`zero`（无胶片零调色）；`restore4`（无胶片，曝光 +0.18、对比度 +4、亮度 +13、高光 −45、阴影 +1）；`pure15`（无胶片，对比度 +15）；`film50d2383`（Vision3 50D + 2383，种子 211，自动曝光/颗粒/光晕/眩光/扫描锐化关，零调色）。
 - 正式计划共 **41 项**：2 fixtures × 4 recipes × 3 hosts/arms（control 原版、probe A、probe D2）共 24 项，均用 `preview,proof,preview,export,export` 序列；probe 主组 `RAW03D_FIRST_ONLY=1`，control 不回读；另含 `FIRST_ONLY=0` 多表面项、阶段关闭兼容收据项、默认操作臂项、PV1 A 隔离 2 项、12 项显式拒绝项（空/`C`/`D`/`D3`/小写、PV1 D2、D2 `k<0`、非法/空阶段、零块行、PV1 转储、非法 `RAW03D_FIRST_ONLY`）。
 - `zero_pairs` 4 对（两 fixture 的 zero 配方，control vs probe A 与 control vs probe D2）；`exact_pairs` 1 对（阶段回读 vs 阶段关闭）。
+- **最小码覆盖声明**：合成 16 位 Bayer DNG 的最小正原始码为 `1/65535 ≈ 1.526e-5`，高于零调色 sRGB 量化门限 `5.905194e-7`（约 `25.8×`）；零调色低于 `1.5e-5` 的直探由 CPU 线性 FP32 探针覆盖。`raw 0..32` 密集加对数步进至 `2048` 完整跨越 `restore4`（D2 约 raw 42、A 约 raw 543）与 `pure15`（D2 约 raw 90、A 约 raw 1806）的负截断与纯量化塌缩跃迁区；不改变 DNG 格式。
 - 离树 control/probe 已构建且绑定校验通过；**未运行 GPU**。GPU 待独立放行后按正式计划执行，仅合成/脱敏，不接触私图、真实路径、哈希或原日志。
 
 ## 4. 预计峰值空间（分块输出）
@@ -107,7 +110,7 @@ python -B engine/tests/imaging_next/raw03d/raw03d_instrument.py <fresh_tree> --b
 
 ### 5.3 CPU 探针与原身份自测
 
-37 项 CPU 测试全部通过；`identity_selftest.ok=true`：零调色 A/D2 精确恒等、RGB 全零与单通道零保持、负值只在输出量化处截断。探针摘要（脱敏、无路径/哈希）要点：
+42 项 CPU 测试全部通过；`identity_selftest.ok=true`：零调色 A/D2 精确恒等、RGB 全零与单通道零保持、负值只在输出量化处截断。探针摘要（脱敏、无路径/哈希）要点：
 
 | recipe:arm | grade 负值元素 | 零来源计数（线性负/色域负/量化/真零/非零） | 最小正线性输入（非零 out16） |
 | --- | ---: | --- | ---: |
@@ -131,6 +134,6 @@ python -B engine/tests/imaging_next/raw03d/raw03d_instrument.py <fresh_tree> --b
 
 ## 6. 验证与待办
 
-- 已执行：37 项 CPU 测试通过；CPU 探针摘要与原身份自测通过；静态插桩生成器测试（拒绝仓库工作树、硬链接、已插桩树，无固定 slangc 回退，FIRST_ONLY 钩子/收据字段/冻结 D2 校验）；离树 control/probe 构建与绑定校验通过；正式合成计划与合成 DNG 已生成。
+- 已执行：42 项 CPU 测试通过；CPU 探针摘要与原身份自测通过；静态插桩生成器测试（拒绝仓库工作树、硬链接、已插桩树，无固定 slangc 回退，FIRST_ONLY 钩子/全幅守卫/收据字段/冻结 D2 校验）；离树 control/probe 构建与绑定校验通过；正式合成计划与合成 DNG 已生成。
 - 未执行：GPU 合成批次、真实色域/胶片阶段追踪、实拍运行。原因：GPU 待独立放行。
 - 下一步：独立放行后按正式计划执行 GPU 合成批次，核对绑定、收据、分块阶段、像素一致性与零臂逐像素相等；实拍侧按第 2 节接口进行分块追踪。

@@ -53,6 +53,19 @@ ADJUSTMENTS = {
     "pure15": {**BASE_ADJUSTMENTS, "contrast": 15.0},
     "film50d2383": dict(BASE_ADJUSTMENTS),
 }
+DNG_MIN_POSITIVE_RAW_LINEAR = 1.0 / 65535.0
+ZERO_GRADE_SRGB_QUANT_THRESHOLD = 5.905194232467655e-07
+COVERAGE = {
+    "dng_min_positive_raw_linear": DNG_MIN_POSITIVE_RAW_LINEAR,
+    "zero_grade_srgb_quant_threshold": ZERO_GRADE_SRGB_QUANT_THRESHOLD,
+    "ratio_raw_min_to_zero_grade_threshold": DNG_MIN_POSITIVE_RAW_LINEAR / ZERO_GRADE_SRGB_QUANT_THRESHOLD,
+    "zero_grade_below_raw_lsb": "covered by CPU linear FP32 probes; 16-bit Bayer DNG minimum positive raw code is 1/65535",
+    "raw_transition_coverage": {
+        "restore4": {"d2_raw_approx": 42, "a_raw_approx": 543},
+        "pure15": {"d2_raw_approx": 90, "a_raw_approx": 1806},
+    },
+    "raw_code_range": "0..32 dense plus logarithmic steps to 2048",
+}
 
 
 def stage_bytes(width: int, height: int, stage: str, out16_channels: int = 3) -> int:
@@ -218,6 +231,7 @@ def synthetic_plan() -> dict:
         "sequence": list(SEQUENCE),
         "cpu_window_ms": 50,
         "schedule": "synchronous-1M",
+        "coverage": COVERAGE,
         "error_cases": list(ERROR_CASES),
         "zero_pairs": zero_pairs,
         "exact_pairs": exact_pairs,
