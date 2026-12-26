@@ -65,6 +65,22 @@ def _read_csv_rows(path: Path):
         return list(csv.DictReader(fp))
 
 
+def _validate_public_constant_digests(ident, constants):
+    """Require every loaded public FP32 constant to match RAW02H-ID bytes."""
+    expected = ident.get("constants")
+    if not isinstance(expected, dict):
+        raise ValueError("public RAW02H-ID constants map is missing")
+    for key in sorted(constants):
+        id_key = "base_di" if key == "base" else key
+        if id_key not in expected:
+            raise ValueError(f"public constant {key} has no RAW02H-ID digest")
+        actual = hashlib.sha256(
+            np.asarray(constants[key], dtype="<f4").tobytes()).hexdigest()
+        if actual != expected[id_key]:
+            raise ValueError(
+                f"public constant {key} SHA-256 does not match RAW02H-ID")
+
+
 @lru_cache(maxsize=1)
 def _load_public():
     ident = json.loads((DOCS / "RAW02H-ID.json").read_text(encoding="utf-8"))
@@ -95,6 +111,10 @@ def _load_public():
     for key in required:
         if not np.isfinite(constants[key]).all():
             raise ValueError(f"public constant {key} is non-finite")
+    for key in sorted(constants):
+        if not np.isfinite(constants[key]).all():
+            raise ValueError(f"public constant {key} is non-finite")
+    _validate_public_constant_digests(ident, constants)
     lo = np.array(ident["lo"], dtype=np.float32)
     hi = np.array(ident["hi"], dtype=np.float32)
     header = (struct.pack("<I", SIDE) + lo.astype("<f4").tobytes()
@@ -110,6 +130,7 @@ def _load_public():
         "scan_base": constants["scan_base"],
         "scan_ixs": constants["scan_ixs"].reshape(81, 3),
         "scan_ep": constants["scan_ep"],
+        "constants": constants,
     }
 
 

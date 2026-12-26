@@ -6,6 +6,8 @@ payloads; no private images, raw logs, old experiment directories or GPU.
 from __future__ import annotations
 
 import hashlib
+import csv
+import io
 import os
 import tempfile
 import unittest
@@ -223,6 +225,55 @@ class CandidateTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "SHA-256"):
                 candidate.apply(source, dest)
             self.assertFalse(dest.exists())
+
+    def test_public_constants_digest_mismatch_rejected(self):
+        public = candidate._load_public()
+        ident = public["identity"]
+        constants = public["constants"]
+        # Every loaded public FP32 constant is checked by little-endian digest.
+        for key in sorted(constants):
+            tampered = {k: v.copy() for k, v in constants.items()}
+            arr = tampered[key].copy()
+            arr[0] = np.nextafter(arr[0], np.float32(np.inf))
+            self.assertEqual(arr.shape, constants[key].shape)
+            self.assertTrue(np.isfinite(arr).all())
+            tampered[key] = arr
+            with self.assertRaisesRegex(ValueError, "SHA-256", msg=key):
+                candidate._validate_public_constant_digests(ident, tampered)
+        # _load_public itself rejects a same-shape finite scan constant edit.
+        temp_root = (Path(os.environ.get("LOCALAPPDATA", tempfile.gettempdir()))
+                     / "CR-RAW02I-80D7" / "D")
+        temp_root.mkdir(parents=True, exist_ok=True)
+        original_docs = candidate.DOCS
+        try:
+            with tempfile.TemporaryDirectory(prefix="raw02i-digest-", dir=temp_root) as tmp:
+                docs = Path(tmp)
+                (docs / "RAW02H-ID.json").write_text(
+                    (original_docs / "RAW02H-ID.json").read_text(encoding="utf-8"),
+                    encoding="utf-8")
+                with (original_docs / "RAW02H-CONSTANTS.csv").open(
+                        encoding="utf-8", newline="") as fp:
+                    rows = list(csv.DictReader(fp))
+                found = False
+                for row in rows:
+                    if row["key"] == "scan_chd" and row["index"] == "0":
+                        row["fp32"] = repr(float(np.nextafter(
+                            np.float32(float(row["fp32"])), np.float32(np.inf))))
+                        found = True
+                self.assertTrue(found)
+                buf = io.StringIO()
+                writer = csv.DictWriter(buf, fieldnames=["key", "index", "fp32"],
+                                        lineterminator="\n")
+                writer.writeheader()
+                writer.writerows(rows)
+                (docs / "RAW02H-CONSTANTS.csv").write_text(buf.getvalue(), encoding="utf-8")
+                candidate.DOCS = docs
+                candidate._load_public.cache_clear()
+                with self.assertRaisesRegex(ValueError, "SHA-256"):
+                    candidate._load_public()
+        finally:
+            candidate.DOCS = original_docs
+            candidate._load_public.cache_clear()
 
 
 if __name__ == "__main__":
