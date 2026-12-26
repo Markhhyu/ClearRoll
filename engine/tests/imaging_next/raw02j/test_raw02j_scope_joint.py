@@ -193,9 +193,11 @@ class JointChecks(unittest.TestCase):
             self.assertFalse(c["new"]["step_fail"])
             self.assertFalse(c["new"]["prefix_fall_fail"])
             self.assertLessEqual(c["new"]["fall"], 4.2e-9 + 1e-12)
-        # J-D10: independent local-platform count directly from d.paths + scan +
-        # np.diff.  Same-platform report must match exactly; cross-platform counts
-        # use tight finite bounds around the Windows nominal values.
+        # J-D10/J-D11: independent local-platform count directly from d.paths +
+        # scan + np.diff.  Same-platform report must match exactly.  There is no
+        # conservation law across the three critical samples; exclude the three
+        # pre-specified critical indices for stable counts and measure them with
+        # the original threshold locally.
         ev = scope.load_evidence()
         k = ev["constants"]
         grids = ev["grids"]
@@ -204,7 +206,7 @@ class JointChecks(unittest.TestCase):
         traj_paths = {name: q for name, q in scope.d.paths(trajectory, k, 4, 1024)}
         specs, _, _ = joint.curve_specs(ev)
         direct = {}
-        sensitive = {}
+        traj_diff = {}
         for spec in specs:
             name = spec["name"]
             q = (traj_paths[name.split("/")[1]]
@@ -218,30 +220,42 @@ class JointChecks(unittest.TestCase):
                     int(np.count_nonzero(diff < spec["step_threshold"])),
                     int(np.count_nonzero(pref - y > spec["fall_threshold"])))
                 if name.startswith("traj/") and tag == "old":
-                    sensitive[name] = [
-                        int(i) for i in np.flatnonzero(np.abs(diff + 1e-6) < 2e-9)]
+                    traj_diff[name] = diff
         for name in curves:
             for tag in ("old", "new"):
                 self.assertEqual(curves[name][tag]["failed_steps"],
                                  direct[name, tag][0])
                 self.assertEqual(curves[name][tag]["prefix_violating_samples"],
                                  direct[name, tag][1])
-        nominal_failed = {"r": 680, "k": 815, "l": 815}
         nominal_prefix = {"r": 2009, "k": 2269, "l": 1619}
-        expected_sensitive = {"r": 2883, "k": 2857, "l": 3881}
+        critical_index = {"r": 2883, "k": 2857, "l": 3881}
+        stable_expected = {"r": 680, "k": 814, "l": 815}
+        critical_fail = {}
         for mode in ("r", "k", "l"):
             lf, lp = direct[f"traj/{mode}", "old"]
-            self.assertLessEqual(abs(lf - nominal_failed[mode]), 1)
             self.assertEqual(lp, nominal_prefix[mode])
-            self.assertLessEqual(len(sensitive[f"traj/{mode}"]), 1)
-            if sensitive[f"traj/{mode}"]:
-                self.assertEqual(sensitive[f"traj/{mode}"][0], expected_sensitive[mode])
+            diff = traj_diff[f"traj/{mode}"]
+            idx = critical_index[mode]
+            self.assertLess(idx, len(diff))
+            step = float(diff[idx])
+            # Critical sample must stay in the numerical critical neighbourhood
+            # of the original -1e-6 threshold (4e-9 allowed cross-platform).
+            self.assertLessEqual(abs(step + 1e-6), 4e-9)
+            is_fail = int(step < -1e-6)
+            critical_fail[mode] = is_fail
+            stable = lf - is_fail
+            self.assertEqual(stable, stable_expected[mode])
+            self.assertEqual(lf, stable + is_fail)
             self.assertEqual(direct[f"traj/{mode}", "new"], (0, 0))
         traj_failed_total = sum(direct[f"traj/{m}", "old"][0]
                                 for m in ("r", "k", "l"))
         traj_prefix_total = sum(direct[f"traj/{m}", "old"][1]
                                 for m in ("r", "k", "l"))
-        self.assertEqual(traj_failed_total, 2310)
+        stable_total = sum(stable_expected.values())
+        self.assertEqual(stable_total, 2309)
+        self.assertEqual(traj_failed_total, 2309 + sum(critical_fail.values()))
+        self.assertGreaterEqual(traj_failed_total, 2309)
+        self.assertLessEqual(traj_failed_total, 2312)
         self.assertEqual(traj_prefix_total, 5897)
         total_old_prefix = sum(direct[name, "old"][1] for name in curves)
         total_new_prefix = sum(direct[name, "new"][1] for name in curves)

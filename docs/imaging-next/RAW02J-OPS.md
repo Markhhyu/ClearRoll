@@ -287,19 +287,24 @@ retention `>=60%`, hue `<=20 deg`; density change `<=0.45`.
   reads all exported tables/fields with default `csv.DictReader` and verifies the
   default field limit remains 131072.
 
-## Cross-platform CI test alignment (J-D10)
+## Cross-platform CI test alignment (J-D10/J-D11)
 
 - Only test assertions and this OPS note changed; production algorithms, support set
   (26 vertices), capacity identity (10955/10955), thresholds, 601/127 classification,
   counterexamples, outputs and decision logic are unchanged.
 - Trajectory self-check counts are now computed on the local platform directly from
   `d.paths` + `scan` + `np.diff` (independent of the report implementation); the
-  same-platform report counts must equal the local counts exactly. There is at most
-  one threshold-sensitive step per trajectory (`|step+1e-6| < 2e-9`: `r[2883]`,
-  `k[2857]`, `l[3881]`), so each old trajectory failed-step count may differ by at
-  most 1 across platforms and the three-trajectory total must remain exactly 2310
-  (observed Ubuntu 3.14.11 / 3.15.3 `traj/r` 681 vs Windows 680 is inside `+/-1`).
-  All prefix-fall counts and cumulative totals remain exact, with no slack:
+  same-platform report counts must equal the local counts exactly. R4 corrected the
+  earlier assumption of a three-track total conservation law: there is no such
+  conservation law. Excluding the three pre-specified critical positions
+  `r[2883]`, `k[2857]`, `l[3881]`, the stable old exceedance counts must be strictly
+  680 / 814 / 815, sum strictly 2309. Each specified position must lie within 4e-9 of
+  the original -1e-6 threshold, and its actual exceedance is computed locally with
+  `np.diff` and the original threshold; the complete three-track total must equal
+  exactly 2309 plus the measured exceedances of those three critical items (0..3, so
+  2309..2312), not a fixed 2310. Ubuntu only confirmed `traj/r = 681`; no claim is made
+  about measured k/l values or the Ubuntu total. All prefix-fall counts and cumulative
+  totals remain exact, with no slack:
   trajectory prefix counts 2009/2269/1619 and total 5897; all-curve old prefix total
   7551; new prefix total 254.
 - Gray `l` first step is aligned on the same machine directly to
