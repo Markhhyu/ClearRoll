@@ -1,5 +1,7 @@
 # 研发任务台账与并行派单
 
+**RAW-02J · 止于范围预检。** DeepSeek Harness 提交[顶点依赖、邻格与联合约束工具](RAW02J-OPS.md)。Antigravity 先冻结保护判据，再独立核验结构下界和两点冲突。Codex [复算覆盖与光谱上界](RAW02J.md)并集成。仅用公开合成证据，否决限于本次提议范围，不推断其他局部集合无解。
+
 **RAW-02I · 止于合成验收。** DeepSeek Harness 独立提交[单候选与回退工具](RAW02I-OPS.md)。Antigravity 先冻结判据，再独立复算代表点与完整合成组。Codex 集成并复核[暗端剖面、相邻格与保护组](RAW02I.md)。G3 未通过，不进入 GPU 或实拍。产品默认保持不变。
 
 **RAW-02H · 续办。** Codex 核实[运行时 LUT 与合成灰阶](RAW02H.md)，独占设备采集与集成。DeepSeek Harness 在原子工作树实现[离线回放](RAW02H-OPS.md)。Antigravity 先冻结口径与反例，再独立核对绑定、复算与超界归因。限定公开资源和合成输入，未开启产品修复或实拍实验。
