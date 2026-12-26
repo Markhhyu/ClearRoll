@@ -204,6 +204,7 @@ class JointChecks(unittest.TestCase):
         traj_paths = {name: q for name, q in scope.d.paths(trajectory, k, 4, 1024)}
         specs, _, _ = joint.curve_specs(ev)
         direct = {}
+        sensitive = {}
         for spec in specs:
             name = spec["name"]
             q = (traj_paths[name.split("/")[1]]
@@ -216,6 +217,9 @@ class JointChecks(unittest.TestCase):
                 direct[name, tag] = (
                     int(np.count_nonzero(diff < spec["step_threshold"])),
                     int(np.count_nonzero(pref - y > spec["fall_threshold"])))
+                if name.startswith("traj/") and tag == "old":
+                    sensitive[name] = [
+                        int(i) for i in np.flatnonzero(np.abs(diff + 1e-6) < 2e-9)]
         for name in curves:
             for tag in ("old", "new"):
                 self.assertEqual(curves[name][tag]["failed_steps"],
@@ -224,25 +228,29 @@ class JointChecks(unittest.TestCase):
                                  direct[name, tag][1])
         nominal_failed = {"r": 680, "k": 815, "l": 815}
         nominal_prefix = {"r": 2009, "k": 2269, "l": 1619}
+        expected_sensitive = {"r": 2883, "k": 2857, "l": 3881}
         for mode in ("r", "k", "l"):
             lf, lp = direct[f"traj/{mode}", "old"]
-            self.assertLessEqual(abs(lf - nominal_failed[mode]), 2)
-            self.assertLessEqual(abs(lp - nominal_prefix[mode]), 3)
+            self.assertLessEqual(abs(lf - nominal_failed[mode]), 1)
+            self.assertEqual(lp, nominal_prefix[mode])
+            self.assertLessEqual(len(sensitive[f"traj/{mode}"]), 1)
+            if sensitive[f"traj/{mode}"]:
+                self.assertEqual(sensitive[f"traj/{mode}"][0], expected_sensitive[mode])
             self.assertEqual(direct[f"traj/{mode}", "new"], (0, 0))
         traj_failed_total = sum(direct[f"traj/{m}", "old"][0]
                                 for m in ("r", "k", "l"))
         traj_prefix_total = sum(direct[f"traj/{m}", "old"][1]
                                 for m in ("r", "k", "l"))
-        self.assertLessEqual(abs(traj_failed_total - 2310), 4)
-        self.assertLessEqual(abs(traj_prefix_total - 5897), 6)
+        self.assertEqual(traj_failed_total, 2310)
+        self.assertEqual(traj_prefix_total, 5897)
         total_old_prefix = sum(direct[name, "old"][1] for name in curves)
         total_new_prefix = sum(direct[name, "new"][1] for name in curves)
         self.assertEqual(sum(c["old"]["prefix_violating_samples"] for c in curves.values()),
                          total_old_prefix)
         self.assertEqual(sum(c["new"]["prefix_violating_samples"] for c in curves.values()),
                          total_new_prefix)
-        self.assertLessEqual(abs(total_old_prefix - 7551), 12)
-        self.assertLessEqual(abs(total_new_prefix - 254), 6)
+        self.assertEqual(total_old_prefix, 7551)
+        self.assertEqual(total_new_prefix, 254)
 
     def test_near_neutral_full_and_expanded_cells(self):
         near = self.result["near_neutral_all"]
@@ -485,9 +493,9 @@ class JointChecks(unittest.TestCase):
         self.assertGreater(local_step, 0.0)
         self.assertLess(local_step, 1e-6)
         self.assertIn(0, gray["steps"]["l"]["new"]["failed"])
-        ulp = float(np.spacing(np.float32(max(abs(y8), abs(y7)))))
+        ulp = float(np.spacing(np.float32(0.005)))
         self.assertGreater(ulp, 0.0)
-        self.assertLessEqual(abs(local_step - 4.572793841362e-7), 8.0 * ulp)
+        self.assertLessEqual(abs(local_step - 4.572793841362e-7), 4.0 * ulp)
         self.assertIn("patch_report", gray["value_source"])
         self.assertTrue(gray["gradient_approx"])
         self.assertIn("splice", self.result["interfaces"]["original_support_cells"]["note"])
