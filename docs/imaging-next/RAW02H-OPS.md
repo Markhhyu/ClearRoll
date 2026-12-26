@@ -68,6 +68,6 @@
 - 非有限输入/常量/LUT、错误形状/长度/缺键、复数、溢出中间值显式拒绝；正/反测试覆盖大有限 `c*chd` 正溢出、有限 `d` 但 `-d*log2(10)` 溢出、`exp2` 上溢、`a*gain+offset` 为 ±inf（含 `-inf` 在 `maximum` 前拒绝）以及合法负响应钳制、`exp2` 下溢与有限大响应仍接受；
 - 与独立标量参考实现逐样本对照；`sample` 与 `replay` 下游逐键相等；`epilogue`/`interpolate` 阶段一致性；`stage_residuals` 精确/扰动/bool/int/形状不匹配/非有限/空数组；float64 输入转 FP32；空批。
 
-统一门禁合成测试 `run_4c3bf7b875aa-H-D-05`：14/14 通过（exit 0）。未跑 GPU、未读取正式 LUT、未做正式数据回放；待 A 冻结实际 LUT 身份/采集与 C 的主表后，再按同一 `replay`/`sample` 接口运行正式数据并记录逐级残差。
+统一门禁合成测试 `run_4c3bf7b875aa-H-D-05`：14/14 通过（exit 0）。A 冻结且 C 采集完成后，在 D 隔离目录仅使用 C 主树暂存的 `RAW02H-CONSTANTS.csv`、`RAW02H-PATH.csv`、`RAW02H-ID.json` 与 D 树公开 LUT（`kodak_portra_400__kodak_portra_endura_pp.lut3d`，文件摘要与头信息同 ID 一致）调用 `replay`/`sample` 对 16 个实际代表点回放（门禁 `run_4c3bf7b875aa-H-D-06` exit 0）：与 `trace_a/v/positive/raw/q` 及 `gpu_paper` 的逐级最大绝对误差为 a `1.788e-7`、v `6.333e-8`、positive `2.384e-7`、raw `1.007e-7`、q `6.445e-6`、paper `1.907e-6`；`sample` 与 `replay` 下游逐键最大差 0，`outside`/`cell` 不一致 0。边界：以上仅为 16 个代表点（r/k/l 各 `gray_-8..-4` 与 `u/uniform`），不等同全 1920 点或全样本验收；q 门槛保持 `1e-5` 不变；`l/gray_-8` 块全样本已知 7 点超 q `1e-5`（代表点 q 误差 `6.445e-6`，块内最坏 `1.934e-5`），ID `coordinate_exceptions` 为 `l/gray_-8: 7`，`strict_paper_exceptions` 仍列 `k/gray_-8`、`l/gray_-8`、`l/gray_-7`、`l/gray_-5`。本次未跑 GPU、未访问本机采集/原始日志/真实图像/旧目录、未改代码；实际 GPU 执行与归因见集成 RAW02H.md。
 
 术语说明：本文中的“底片光谱积分”“放大机增益偏移和取对数”仅指 D 阶段的 NumPy FP32 离线回放节点命名；实际 GPU 执行与归因见集成 RAW02H.md。
