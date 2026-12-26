@@ -1,6 +1,6 @@
 # RAW-03D · 低照线性追踪、首次归零与最小可分辨输入
 
-仅研究、仅合成与脱敏数据；不改产品、PV1、默认、历史或旧 RAW-03B。禁止 D3 或调参。范围只做：低照连续灰阶、固定色块、近零边界、单通道与 RGB 全零；追踪线性 FP32 经 A/冻结 D2、色域/胶片到 16 位首次归零、负值截断、最小可分辨输入；恢复 +4、纯 +15、50D+2383 与零调色；区分浮点裁剪与量化。**GPU 尚未执行，待独立放行。**
+仅研究、仅合成与脱敏数据；不改产品、PV1、默认、历史或旧 RAW-03B。禁止 D3 或调参。范围只做：低照连续灰阶、固定色块、近零边界、单通道与 RGB 全零；追踪线性 FP32 经 A/冻结 D2、色域/胶片到 16 位首次归零、负值截断、最小可分辨输入；恢复 +4、纯 +15、50D+2383 与零调色；区分浮点裁剪与量化。合成 GPU 验证结果见 [RAW03D-GPU.md](RAW03D-GPU.md)。
 
 ## 1. 交付物
 
@@ -14,7 +14,7 @@
 | `raw03d_analyze.py` | 分块阶段文件流式分析、分通道归零/反转/阈值、脱敏摘要、零臂逐像素比较 |
 | `raw03d_run.py` | 离树宿主驱动、绑定校验、同进程多表面序列、阶段文件/收据校验、零臂比较、单次实拍接口 |
 | `raw03d_plan.py` | 合成计划规格与分块峰值空间估算（不执行 GPU） |
-| `test_raw03d_*.py` | 42 项 CPU 测试，含原身份恒等、FIRST_ONLY 收据、前缀/奇数边界、错误环境注入、首请求全幅与零臂比较 |
+| `test_raw03d_*.py` | 43 项 CPU 测试，含原身份恒等、FIRST_ONLY 收据、前缀/奇数边界、错误环境注入、首请求全幅、多 strip TIFF 与零臂比较 |
 
 ## 2. 实拍最小离树插桩接口
 
@@ -73,7 +73,7 @@ python -B engine/tests/imaging_next/raw03d/raw03d_instrument.py <fresh_tree> --b
 - 正式计划共 **41 项**：2 fixtures × 4 recipes × 3 hosts/arms（control 原版、probe A、probe D2）共 24 项，均用 `preview,proof,preview,export,export` 序列；probe 主组 `RAW03D_FIRST_ONLY=1`，control 不回读；另含 `FIRST_ONLY=0` 多表面项、阶段关闭兼容收据项、默认操作臂项、PV1 A 隔离 2 项、12 项显式拒绝项（空/`C`/`D`/`D3`/小写、PV1 D2、D2 `k<0`、非法/空阶段、零块行、PV1 转储、非法 `RAW03D_FIRST_ONLY`）。
 - `zero_pairs` 4 对（两 fixture 的 zero 配方，control vs probe A 与 control vs probe D2）；`exact_pairs` 2 对（阶段回读 vs 阶段关闭、PV1 A 隔离 control vs probe A）。
 - **最小码覆盖声明**：合成 16 位 Bayer DNG 的最小正原始码为 `1/65535 ≈ 1.526e-5`，高于零调色 sRGB 量化门限 `5.905194e-7`（约 `25.8×`）；零调色低于 `1.5e-5` 的直探由 CPU 线性 FP32 探针覆盖。`raw 0..32` 密集加对数步进至 `2048` 完整跨越 `restore4`（D2 约 raw 42、A 约 raw 543）与 `pure15`（D2 约 raw 90、A 约 raw 1806）的负截断与纯量化塌缩跃迁区；不改变 DNG 格式。
-- 离树 control/probe 已构建且绑定校验通过；**未运行 GPU**。GPU 待独立放行后按正式计划执行，仅合成/脱敏，不接触私图、真实路径、哈希或原日志。
+- 离树 control/probe 已构建且绑定校验通过；合成 GPU 验证结果见 [RAW03D-GPU.md](RAW03D-GPU.md)，仅合成/脱敏，不接触私图、真实路径、哈希或原日志。
 
 ## 4. 预计峰值空间（分块输出）
 
@@ -110,7 +110,7 @@ python -B engine/tests/imaging_next/raw03d/raw03d_instrument.py <fresh_tree> --b
 
 ### 5.3 CPU 探针与原身份自测
 
-42 项 CPU 测试全部通过；`identity_selftest.ok=true`：零调色 A/D2 精确恒等、RGB 全零与单通道零保持、负值只在输出量化处截断。探针摘要（脱敏、无路径/哈希）要点：
+43 项 CPU 测试全部通过；`identity_selftest.ok=true`：零调色 A/D2 精确恒等、RGB 全零与单通道零保持、负值只在输出量化处截断。探针摘要（脱敏、无路径/哈希）要点：
 
 | recipe:arm | grade 负值元素 | 零来源计数（线性负/色域负/量化/真零/非零） | 最小正线性输入（非零 out16） |
 | --- | ---: | --- | ---: |
@@ -134,6 +134,6 @@ python -B engine/tests/imaging_next/raw03d/raw03d_instrument.py <fresh_tree> --b
 
 ## 6. 验证与待办
 
-- 已执行：42 项 CPU 测试通过；CPU 探针摘要与原身份自测通过；静态插桩生成器测试（拒绝仓库工作树、硬链接、已插桩树，无固定 slangc 回退，FIRST_ONLY 钩子/全幅守卫/收据字段/冻结 D2 校验）；离树 control/probe 构建与绑定校验通过；正式合成计划与合成 DNG 已生成。
-- 未执行：GPU 合成批次、真实色域/胶片阶段追踪、实拍运行。原因：GPU 待独立放行。
-- 下一步：独立放行后按正式计划执行 GPU 合成批次，核对绑定、收据、分块阶段、像素一致性与零臂逐像素相等；实拍侧按第 2 节接口进行分块追踪。
+- 已执行：43 项 CPU 测试通过；CPU 探针摘要与原身份自测通过；静态插桩生成器测试（拒绝仓库工作树、硬链接、已插桩树，无固定 slangc 回退，FIRST_ONLY 钩子/全幅守卫/收据字段/冻结 D2 校验）；离树 control/probe 构建与绑定校验通过；正式合成计划与合成 DNG 已生成；41 项合成 GPU 批次全部通过（29 `ok` + 12 `expected_error`），零臂/表面比较 6 对逐像素零差，详见 [RAW03D-GPU.md](RAW03D-GPU.md)。
+- 未执行：真实色域/胶片阶段追踪（仅合成）、实拍运行；实拍 GPU 复用须独立放行。
+- 下一步：实拍侧按第 2 节接口进行分块追踪；本轮未推送。
