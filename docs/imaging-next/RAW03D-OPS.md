@@ -72,7 +72,7 @@ python -B engine/tests/imaging_next/raw03d/raw03d_instrument.py <fresh_tree> --b
 - recipes：`zero`（无胶片零调色）；`restore4`（无胶片，曝光 +0.18、对比度 +4、亮度 +13、高光 −45、阴影 +1）；`pure15`（无胶片，对比度 +15）；`film50d2383`（Vision3 50D + 2383，种子 211，自动曝光/颗粒/光晕/眩光/扫描锐化关，零调色）。
 - 正式计划共 **41 项**：2 fixtures × 4 recipes × 3 hosts/arms（control 原版、probe A、probe D2）共 24 项，均用 `preview,proof,preview,export,export` 序列；probe 主组 `RAW03D_FIRST_ONLY=1`，control 不回读；另含 `FIRST_ONLY=0` 多表面项、阶段关闭兼容收据项、默认操作臂项、PV1 A 隔离 2 项、12 项显式拒绝项（空/`C`/`D`/`D3`/小写、PV1 D2、D2 `k<0`、非法/空阶段、零块行、PV1 转储、非法 `RAW03D_FIRST_ONLY`）。
 - `zero_pairs` 4 对（两 fixture 的 zero 配方，control vs probe A 与 control vs probe D2）；`exact_pairs` 2 对（阶段回读 vs 阶段关闭、PV1 A 隔离 control vs probe A）。
-- **最小码覆盖声明**：合成 16 位 Bayer DNG 的最小正原始码为 `1/65535 ≈ 1.526e-5`，高于零调色 sRGB 量化门限 `5.905194e-7`（约 `25.8×`）；零调色低于 `1.5e-5` 的直探由 CPU 线性 FP32 探针覆盖。`raw 0..32` 密集加对数步进至 `2048` 完整跨越 `restore4`（D2 约 raw 42、A 约 raw 543）与 `pure15`（D2 约 raw 90、A 约 raw 1806）的负截断与纯量化塌缩跃迁区；不改变 DNG 格式。
+- **最小码覆盖声明**：合成 16 位 Bayer DNG 的最小正原始码为 `1/65535 ≈ 1.526e-5`，高于零调色 sRGB 量化门限 `5.905194e-7`（约 `25.8×`）；零调色低于 `1.5e-5` 的直探由 CPU 线性 FP32 探针覆盖。`raw 0..32` 密集加对数步进至 `2048` 覆盖合成批中观测到的 A `restore4` / A `pure15` 负值优先命中与 `pure15` D2 量化归零区域；`restore4` D2 的 out16 全零像素与最终零样本均为 0，不存在归零跃迁，但这不表示其中间阶段没有负值或符号反转。早期覆盖估算中的 raw 42 等 raw 阈值仅作粗略估算、与“全零 0”不同义，现有脱敏统计不支持将其作为零跃迁推断，已删除；不改变 DNG 格式。
 - 离树 control/probe 已构建且绑定校验通过；合成 GPU 验证结果见 [RAW03D-GPU.md](RAW03D-GPU.md)，仅合成/脱敏，不接触私图、真实路径、哈希或原日志。
 
 ## 4. 预计峰值空间（分块输出）
@@ -120,20 +120,20 @@ python -B engine/tests/imaging_next/raw03d/raw03d_instrument.py <fresh_tree> --b
 | pure15:A | 276 | 36 / 2 / 0 / 0 / 54（grade 负 238） | 0.02（灰阶 0.05） |
 | pure15:D2 | 36 | 36 / 56 / 127 / 33 / 78 | 0.002 |
 
-- 分通道/阈值：零调色在 sRGB 的量化左界 `max_positive_zero=5.905188e-7`、右界 `min_positive_nonzero=5.905194e-7`；`pure15:D2` 因 D2 按亮度缩放，单通道高值但亮度极低（如纯蓝通道 0.18）可被压到量化零，故按线性通道值统计的零侧上界可达 0.18，而最小非零正输入为 0.002。分通道、全零、单通道、首次归零阶段与跨阶段符号反转均由探针和分析器输出。
-- 注意：CPU 探针的 `restore4` 全局亮度/高光/阴影步骤是静态结构近似；`restore4:D2` 中 D2 `eps` 平台与阴影抬升可使极小正输入（乃至零输入经阴影抬升）产生非零 16 位码，因此“最小可分辨输入”必须区分配方：零调色等于解析量化门限；有阴影/对比度抬升时由实际阶段值决定。不得把 CPU 近似当作 GPU 实拍结论。
+- 分通道/阈值：**跨通道观测到的正非零最小值**（`min_positive_linear_in_nonzero_out16` / `min_positive_convert_nonzero_out16`）是探针或阶段样本在所有通道/像素中的最小正值，可因 D2 `eps` 平台、阴影/亮度抬升或色域混合远低于解析门限（如 `restore4:D2` 可低至 1e-12）；它不等于单调中性阶跃的阈值界。**单调中性阶跃的阈值界**是 sRGB 16 位量化解析门限 `5.905194e-7`，由 CPU 近零/阈值左右样本（含 0.99、1−1e-6、1、1+1e-6、1.01 倍门限及灰阶）验证：零调色 CPU 近零探针观测到 `max_positive_zero=5.905188e-7`、`min_positive_nonzero=5.905194e-7`。`pure15:D2` 因按亮度缩放，单通道高值但亮度极低（如纯蓝通道 0.18）可被压到量化零，故按线性通道值统计的零侧上界可达 0.18，而最小非零正输入为 0.002；这些均是跨通道观测值，不是单调中性阶跃界。分通道、全零、单通道、首次归零阶段与跨阶段符号反转均由探针和分析器输出。
+- 注意：CPU 探针的 `restore4` 全局亮度/高光/阴影步骤是静态结构近似；`restore4:D2` 中 D2 `eps` 平台与阴影抬升可使极小正输入（乃至零输入经阴影抬升）产生非零 16 位码，因此“最小可分辨输入”必须区分配方：零调色单调中性阶跃等于解析量化门限；有阴影/对比度抬升或跨通道混合时由实际阶段值决定。不得把 CPU 近似当作 GPU 实拍结论。
 
 ### 5.4 负值裁剪 vs 量化归零与反转
 
-分析器对每个通道样本分类：`linear_in<0`、`grade<0`、`convert<0`、`film_in<0`、`film_negative<0` 为相应阶段负值裁剪；若前序均为零或零输入为 `true_zero`；若线性阶段为正但 16 位码为 0（编码低于量化门限）为 `quantization_zero`；其余为 `nonzero`。同时记录每通道首次归零阶段、相邻线性阶段非零符号反转及阈值左右值；分块流式读取，输出不含路径/哈希/摘要键。
+分析器对**最终 out16 为零**的通道样本按固定优先级给出标签：`linear_in<0` → `negative_clip_linear_in`，否则 `grade<0` → `negative_clip_grade`，否则 `convert<0` → `negative_clip_convert`，否则 `film_in<0` → `negative_clip_film_in`，否则 `film_negative<0` → `negative_clip_film_negative`，否则若 `linear_in`/`grade`/`convert` 任一为零或零输入为 `true_zero`，否则为 `quantization_zero`；最终码非零为 `nonzero`。这些 `negative_clip_*` 标签只表示“该最终零样本按优先级最早命中负值”，**不证明该节点实际发生了裁剪，也不证明该负值是最终归零的原因**；早期负值可能在后续阶段被抬升/转换恢复为正。特别地，`film_negative` 是胶片负片的密度（CMY 密度）而非显示线性裁剪信号，其早期负值不表示裁剪且可能恢复；`negative_clip_convert` 也可能来自色域矩阵负值而非最终裁剪。分析器另按管线顺序记录每通道首次归零阶段、相邻线性阶段非零符号反转及阈值左右观测值；分块流式读取，输出不含路径/哈希/摘要键。
 
 ### 5.5 色域与胶片限制
 
 - CPU 色域使用线性 ProPhoto→sRGB 近似矩阵（行归一保持中性/灰阶精确，不含 CAM16 色域压缩）；仅用于静态探针与测试。真实色域/胶片到 16 位首次归零以插桩宿主的 `convert`、`film_in`、`film_negative`、`linear_in`、`grade`、`out16` 阶段文件为准。
-- `film50d2383` 在 CPU 侧不伪造胶片数值；`raw03d_analyze.py` 可直接读取分块阶段文件并按上述规则分类。胶片精确追踪与 GPU 运行均待独立放行后进行。
+- `film50d2383` 在 CPU 侧不伪造胶片数值；`raw03d_analyze.py` 可直接读取分块阶段文件并按上述规则分类。合成 GPU 胶片阶段追踪结果见 [RAW03D-GPU.md](RAW03D-GPU.md)；全幅与实拍追踪仍待独立放行后进行。
 
 ## 6. 验证与待办
 
-- 已执行：43 项 CPU 测试通过；CPU 探针摘要与原身份自测通过；静态插桩生成器测试（拒绝仓库工作树、硬链接、已插桩树，无固定 slangc 回退，FIRST_ONLY 钩子/全幅守卫/收据字段/冻结 D2 校验）；离树 control/probe 构建与绑定校验通过；正式合成计划与合成 DNG 已生成；41 项合成 GPU 批次全部通过（29 `ok` + 12 `expected_error`），零臂/表面比较 6 对逐像素零差，详见 [RAW03D-GPU.md](RAW03D-GPU.md)。
-- 未执行：真实色域/胶片阶段追踪（仅合成）、实拍运行；实拍 GPU 复用须独立放行。
+- 已执行：43 项 CPU 测试通过；CPU 探针摘要与原身份自测通过；静态插桩生成器测试（拒绝仓库工作树、硬链接、已插桩树，无固定 slangc 回退，FIRST_ONLY 钩子/全幅守卫/收据字段/冻结 D2 校验）；离树 control/probe 构建与绑定校验通过；正式合成计划与合成 DNG 已生成；GPU 合成验证经历三次整批弃用（宿主创建期 stale 采样、PV1 预览/导出误校验、多 strip 16 位 TIFF 解析失败）后最终 41 项全部通过（29 `ok` + 12 `expected_error`），零臂/表面比较 6 对逐像素零差，详见 [RAW03D-GPU.md](RAW03D-GPU.md)。
+- 未执行：全幅合成、实拍运行；实拍 GPU 复用须独立放行。
 - 下一步：实拍侧按第 2 节接口进行分块追踪；本轮未推送。
