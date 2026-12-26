@@ -32,7 +32,7 @@ def make_constants():
     x = np.array([[0.0, -1.0, 0.1], [0.5, -0.2, 0.4], [1.2, 0.3, 0.9],
                   [2.5, 1.1, 1.7], [4.0, 2.0, 3.1]], dtype=np.float32)
     y = (0.25 + 0.7 * x + 0.05 * x * x).astype(np.float32)
-    inv = np.zeros_like(x)
+    inv = np.zeros((x.shape[0] - 1, 3), dtype=np.float32)
     for i in range(x.shape[0] - 1):
         inv[i] = np.float32(1.0) / (x[i + 1] - x[i])
     lo = np.array([0.2, 0.1, 0.0], dtype=np.float32)
@@ -64,7 +64,7 @@ def scalar_reference(neg, constants, lut):
         v.append(np.log(z) / log10)
     k = constants["x"].size // 3
     x = constants["x"].reshape(k, 3)
-    inv = constants["inv"].reshape(k, 3)
+    inv = constants["inv"].reshape(k - 1, 3)
     y = constants["y"].reshape(k, 3)
     pos = []
     for ch in range(3):
@@ -221,7 +221,7 @@ class ReplayTests(unittest.TestCase):
                       [2.0, 3.0, 3.0], [4.0, 6.0, 4.0]], dtype=np.float32)
         y = np.array([[1.0, 10.0, 0.0], [3.0, 14.0, 2.0], [7.0, 30.0, 4.0],
                       [11.0, 42.0, 6.0], [19.0, 70.0, 8.0]], dtype=np.float32)
-        inv = np.zeros_like(x)
+        inv = np.zeros((x.shape[0] - 1, 3), dtype=np.float32)
         for i in range(x.shape[0] - 1):
             dx = x[i + 1] - x[i]
             for ch in range(3):
@@ -250,7 +250,7 @@ class ReplayTests(unittest.TestCase):
         self.assertAlmostEqual(float(got[5, 2]), 0.0, delta=1e-5)
         # K=1 always returns the single y value.
         one = {"x": np.array([0.0, 0.0, 0.0], np.float32),
-               "inv": np.array([0.0, 0.0, 0.0], np.float32),
+               "inv": np.array([], np.float32),
                "y": np.array([2.5, -1.0, 0.5], np.float32)}
         got1 = replay_mod.interpolate(
             np.array([[-5.0, 9.0, 0.0], [0.0, 0.0, 0.0], [5.0, -9.0, 1.0]], np.float32),
@@ -286,7 +286,7 @@ class ReplayTests(unittest.TestCase):
         x = np.array([[-1.0, -1.0, -1.0], [0.0, 0.0, 0.0], [1.0, 1.0, 1.0],
                       [2.0, 2.0, 2.0]], dtype=np.float32)
         y = (0.5 + 0.5 * x).astype(np.float32)
-        inv = np.zeros_like(x)
+        inv = np.zeros((x.shape[0] - 1, 3), dtype=np.float32)
         for i in range(x.shape[0] - 1):
             inv[i] = np.float32(1.0) / (x[i + 1] - x[i])
         constants = {
@@ -429,6 +429,81 @@ class ReplayTests(unittest.TestCase):
             replay_mod.sample(np.array([[3.0e38, 0.0, 0.0]], np.float32),
                               {"lo": np.zeros(3, np.float32),
                                "inv_span": np.array([3.0e38, 1.0, 1.0], np.float32)}, lut)
+
+    def test_curve_protocol_inv_length_and_non_decreasing_x(self):
+        # inv is strictly 3*(K-1); x/y are 3*K; K=1 has empty inv.
+        x = np.array([[0.0, 0.0, 0.0], [1.0, 1.0, 1.0], [2.0, 2.0, 2.0]],
+                     dtype=np.float32)
+        y = np.array([[0.0, 1.0, 2.0], [10.0, 11.0, 12.0], [20.0, 21.0, 22.0]],
+                     dtype=np.float32)
+        inv = np.full((2, 3), 1.0, dtype=np.float32)
+        v = np.array([[0.5, 0.5, 0.5]], dtype=np.float32)
+        got = replay_mod.interpolate(
+            v, {"x": x.reshape(-1), "inv": inv.reshape(-1), "y": y.reshape(-1)})
+        np.testing.assert_allclose(got, np.array([[5.0, 6.0, 7.0]], np.float32),
+                                   rtol=0, atol=1e-6)
+        # K*3 inv is the old wrong length and must be rejected.
+        with self.assertRaises(ValueError):
+            replay_mod.interpolate(
+                v, {"x": x.reshape(-1), "inv": np.zeros_like(x).reshape(-1),
+                    "y": y.reshape(-1)})
+        with self.assertRaises(ValueError):
+            replay_mod.interpolate(
+                v, {"x": x.reshape(-1), "inv": np.zeros(3, np.float32),
+                    "y": y.reshape(-1)})
+        one = {"x": np.array([0.0, 0.0, 0.0], np.float32),
+               "inv": np.array([], np.float32),
+               "y": np.array([2.5, -1.0, 0.5], np.float32)}
+        np.testing.assert_allclose(
+            replay_mod.interpolate(np.array([[0.0, 0.0, 0.0]], np.float32), one),
+            np.array([[2.5, -1.0, 0.5]], np.float32))
+        with self.assertRaises(ValueError):
+            replay_mod.interpolate(
+                np.array([[0.0, 0.0, 0.0]], np.float32),
+                {"x": one["x"], "inv": np.zeros(3, np.float32), "y": one["y"]})
+        # Non-decreasing x with duplicates (double 1e-9 step rounded to FP32):
+        # right-biased search chooses the right duplicate.
+        xd = np.array([[0.0, 0.0, 0.0], [1.0, 1.0, 1.0],
+                       [1.0 + 1e-9, 1.0 + 1e-9, 1.0 + 1e-9],
+                       [2.0, 2.0, 2.0]], dtype=np.float64)
+        xf = xd.astype(np.float32)
+        self.assertTrue(np.all(xf[1] == xf[2]))
+        yd = np.array([[0.0, 0.0, 0.0], [10.0, 10.0, 10.0],
+                       [20.0, 20.0, 20.0], [40.0, 40.0, 40.0]], dtype=np.float32)
+        invd = np.zeros((3, 3), dtype=np.float64)
+        for i in range(3):
+            dx = xd[i + 1] - xd[i]
+            invd[i] = 1.0 / dx
+        constants = {"x": xf.reshape(-1), "inv": invd.astype(np.float32).reshape(-1),
+                     "y": yd.reshape(-1)}
+        got_dup = replay_mod.interpolate(
+            np.array([[1.0, 1.0, 1.0], [1.5, 1.5, 1.5]], np.float32), constants)
+        np.testing.assert_allclose(got_dup[0], np.array([20.0, 20.0, 20.0], np.float32),
+                                   rtol=0, atol=1e-6)
+        np.testing.assert_allclose(got_dup[1], np.array([30.0, 30.0, 30.0], np.float32),
+                                   rtol=0, atol=1e-5)
+        # Decreasing x is outside the real non-decreasing protocol.
+        with self.assertRaises(ValueError):
+            replay_mod.interpolate(
+                np.array([[0.5, 0.5, 0.5]], np.float32),
+                {"x": np.array([0.0, 0.0, 0.0, 2.0, 2.0, 2.0, 1.0, 1.0, 1.0],
+                               np.float32),
+                 "inv": np.ones(6, np.float32),
+                 "y": np.ones(9, np.float32)})
+
+    def test_inv_span_must_be_positive(self):
+        constants, lut = make_constants()
+        neg = np.array([[-0.5, 0.2, 0.3]], np.float32)
+        for span in (np.array([0.5, 0.0, 0.4], np.float32),
+                     np.array([0.5, -0.1, 0.4], np.float32),
+                     np.array([0.5, 0.4, -0.0], np.float32)):
+            bad = dict(constants)
+            bad["inv_span"] = span
+            with self.assertRaises(ValueError):
+                replay_mod.replay(neg, bad, lut)
+            with self.assertRaises(ValueError):
+                replay_mod.sample(np.array([[0.2, 0.2, 0.2]], np.float32),
+                                  {"lo": constants["lo"], "inv_span": span}, lut)
 
     def test_stage_residuals(self):
         constants, lut = make_constants()

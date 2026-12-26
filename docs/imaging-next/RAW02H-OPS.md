@@ -16,11 +16,11 @@
 | `ixs` | `IllumSens` | `3*NL` | 长度须等于 `chd` |
 | `base` | `BaseDensity` | `NL` | 长度须等于 NL |
 | `ep` | `Epilogue` | 6（增益 0..2、偏移 3..5） | 固定长度 6 |
-| `x` | `XAxis` | `3*K`（`(K,3)` 交错） | K 由长度/3 推 |
-| `inv` | `InverseSteps` | `3*K` | 长度须等于 `x` |
+| `x` | `XAxis` | `3*K`（`(K,3)` 交错） | K 由长度/3 推；逐通道非降 |
+| `inv` | `InverseSteps` | `3*(K-1)`（`(K-1,3)` 交错） | 严格等于 `3*(K-1)`；K=1 为空 |
 | `y` | `YAxis` | `3*K` | 长度须等于 `x` |
 | `lo` | `Lo` | 3 | 固定长度 3 |
-| `inv_span` | `InvSpan` | 3 | 固定长度 3 |
+| `inv_span` | `InvSpan` | 3 | 固定长度 3，必须严格为正 |
 
 `lut` 形状 `(S,S,S,3)`，`S>=1`；按 shader 行主序 `lut[i,j,k,ch]`，其中 `i=q0` 对应通道 0、`j=q1` 对应通道 1、`k=q2` 对应通道 2。额外未知键忽略。
 
@@ -28,7 +28,7 @@
 
 1. 显影：`d_l = c0*chd[l,0] + c1*chd[l,1] + c2*chd[l,2] + base[l]`，`t_l = exp2(-d_l * 3.321928094887362)`，按 `l` 升序逐项累加 `a_ch += t_l * ixs[l,ch]`（与 shader 循环同序）。
 2. 上光：`v_ch = log(max(a_ch*ep[ch] + ep[3+ch], 0) + 1e-10) / log(10)`（FP32）。
-3. 曲线：逐通道 `interpolate`；先判 `v <= x[0,ch] -> y[0,ch]`，再判 `v >= x[K-1,ch] -> y[K-1,ch]`；内部用右偏二分（`x[mid] <= v` 时 `lo=mid+1`，否则 `hi=mid`），`low=lo-1`，`frac=(v-x[low])*inv[low]`，`positive=y[low]+frac*(y[low+1]-y[low])`。不假设等步长；端点/重复 x 的右偏与 shader 一致；`K=1` 恒返回该通道唯一 y。
+3. 曲线：逐通道 `interpolate`；先判 `v <= x[0,ch] -> y[0,ch]`，再判 `v >= x[K-1,ch] -> y[K-1,ch]`；内部用右偏二分（`x[mid] <= v` 时 `lo=mid+1`，否则 `hi=mid`），`low=lo-1`，`frac=(v-x[low])*inv[low]`，`positive=y[low]+frac*(y[low+1]-y[low])`。`x` 逐通道须非降（允许重复：真实表由 double 1e-9 步距转 FP32 可出现重复），右偏查找选最右重复节点；`inv` 严格为 `(K-1)*3`（对应 K-1 段，K=1 时为空），不是 K*3；不假设等步长；`K=1` 恒返回该通道唯一 y。
 4. 表域：`raw=(positive-lo)*inv_span`（归一化未钳）；`clamped=clamp(raw,0,1)`；`outside=(raw<0)|(raw>1)`（逐通道，端点 0/1 在域内）；`q=clamped*(S-1)`（格单位）；`cell=floor(q)`（int64 底点 `[i0,j0,k0]`）；`frac=q-cell`。
 5. 顶点/权重：`i1=min(i0+1,S-1)`、`j1=min(j0+1,S-1)`、`k1=min(k0+1,S-1)`；`vertices` 按 `000,001,010,011,100,101,110,111`（第一/二/三位分别对应 q0/q1/q2，k 变化最快），`weights` 同序为 `w0*vv0*u0, w0*vv0*u1, w0*vv1*u0, w0*vv1*u1, w1*vv0*u0, w1*vv0*u1, w1*vv1*u0, w1*vv1*u1`（`w0=1-fx,w1=fx` 等）。
 6. `paper` 按 shader 标量展开顺序：先 `u`（q2）混 c000/c001 等，再 `vv`（q1），最后 `w`（q0）；不是先做通用矩阵乘法。
@@ -53,7 +53,7 @@
 
 ### 校验
 
-- 缺键、常量非一维、长度不匹配、`lut` 形状/通道数错误、`negative`/`positive` 非 `(N,3)`、复数、非有限输入或中间值（`a/v/positive/raw/q/paper`）均抛 `ValueError`。
+- 缺键、常量非一维、长度不匹配（含 `inv` 不等于 `3*(K-1)`）、`x` 逐通道下降、`inv_span` 非正、`lut` 形状/通道数错误、`negative`/`positive` 非 `(N,3)`、复数、非有限输入或中间值（`a/v/positive/raw/q/paper`）均抛 `ValueError`。
 - `N=0` 返回对应空形状；不修改输入数组；输出 FP32（`outside` bool、`cell` int64）。
 
 ## 合成自测与证据
@@ -62,10 +62,10 @@
 
 - 输出键/形状/dtype、权重和为 1、`paper` 与顶点权重重建一致；
 - 轴序（不对称 LUT 的 cell、8 顶点顺序、权重顺序与标量 `paper`）；
-- 曲线端点、非均匀步长 `inv`、右偏重复 x、`K=1`、逐通道不串轴；
+- 曲线端点、非均匀步长 `inv`、严格 `3*(K-1)` 长度（拒绝旧 K*3）、`x` 非降/重复右偏、`K=1` 空 `inv`、逐通道不串轴、`inv_span` 非正拒绝；
 - 解析表与中性轴（单调恒等/线性表）；`epilogue` 解析公式与负响应钳制；
 - 域边界：raw 小于/等于/大于 0/1，`outside`、`clamped`、`q`、`cell`、`frac`、角点夹取；
 - 非有限输入/常量/LUT、错误形状/长度/缺键、复数、溢出中间值显式拒绝；
 - 与独立标量参考实现逐样本对照；`sample` 与 `replay` 下游逐键相等；`epilogue`/`interpolate` 阶段一致性；`stage_residuals` 精确/扰动/bool/int/形状不匹配/非有限/空数组；float64 输入转 FP32；空批。
 
-统一门禁合成测试 `run_4c3bf7b875aa-H-D-03`：11/11 通过（exit 0）。未跑 GPU、未读取正式 LUT、未做正式数据回放；待 A 冻结实际 LUT 身份/采集与 C 的主表后，再按同一 `replay`/`sample` 接口运行正式数据并记录逐级残差。
+统一门禁合成测试 `run_4c3bf7b875aa-H-D-04`：13/13 通过（exit 0）。未跑 GPU、未读取正式 LUT、未做正式数据回放；待 A 冻结实际 LUT 身份/采集与 C 的主表后，再按同一 `replay`/`sample` 接口运行正式数据并记录逐级残差。

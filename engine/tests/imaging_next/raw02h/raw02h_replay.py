@@ -90,12 +90,16 @@ def _parse_constants(constants, required: tuple[str, ...]) -> dict:
             raise ValueError("constants.x: length must be 3*K")
         k = parsed["x"].size // 3
         parsed["K"] = k
-        for key in ("inv", "y"):
-            if key in parsed and parsed[key].size != parsed["x"].size:
-                raise ValueError(f"constants.{key}: length must match x")
+        x = parsed["x"].reshape(k, 3)
+        if np.any(np.diff(x, axis=0) < 0):
+            raise ValueError("constants.x: must be non-decreasing per channel")
+        if "y" in parsed and parsed["y"].size != parsed["x"].size:
+            raise ValueError("constants.y: length must match x")
+        if "inv" in parsed and parsed["inv"].size != (k - 1) * 3:
+            raise ValueError("constants.inv: length must be 3*(K-1)")
     if "inv" in parsed and "x" not in parsed:
-        if parsed["inv"].size < 3 or parsed["inv"].size % 3:
-            raise ValueError("constants.inv: length must be 3*K")
+        if parsed["inv"].size % 3:
+            raise ValueError("constants.inv: length must be 3*(K-1)")
     if "y" in parsed and "x" not in parsed:
         if parsed["y"].size < 3 or parsed["y"].size % 3:
             raise ValueError("constants.y: length must be 3*K")
@@ -105,6 +109,8 @@ def _parse_constants(constants, required: tuple[str, ...]) -> dict:
         raise ValueError("constants.lo: length must be 3")
     if "inv_span" in parsed and parsed["inv_span"].size != 3:
         raise ValueError("constants.inv_span: length must be 3")
+    if "inv_span" in parsed and np.any(parsed["inv_span"] <= _ZERO):
+        raise ValueError("constants.inv_span: must be positive")
     return parsed
 
 
@@ -156,7 +162,7 @@ def _interpolate_arrays(v: np.ndarray, parsed: dict) -> np.ndarray:
     n = v.shape[0]
     k = int(parsed["K"])
     x = parsed["x"].reshape(k, 3)
-    inv = parsed["inv"].reshape(k, 3)
+    inv = parsed["inv"].reshape(k - 1, 3)
     y = parsed["y"].reshape(k, 3)
     out = np.empty((n, 3), dtype=np.float32)
     with np.errstate(over="ignore", invalid="ignore", divide="ignore", under="ignore"):
