@@ -1,0 +1,220 @@
+{
+  "schema": "iir24-interface-v1",
+  "module": "iir24",
+  "host": "iir24_vulkan.cpp",
+  "shaders": [
+    "iir24_horizontal.comp",
+    "iir24_vertical.comp"
+  ],
+  "spv": [
+    "iir24_horizontal.spv",
+    "iir24_vertical.spv"
+  ],
+  "cli": "iir24_vulkan <exact|reset-x|reset-y> --input <in.bin> --output <out.bin> [--spv-dir <dir>] --stats <stats.json> [--variant auto|device|host] [--repeat 1..8]",
+  "build": {
+    "shader_compile": "glslangValidator -V --target-env vulkan1.1 -o <spv-dir>/iir24_horizontal.spv iir24_horizontal.comp && glslangValidator -V --target-env vulkan1.1 -o <spv-dir>/iir24_vertical.spv iir24_vertical.comp",
+    "host_compile": "g++ -std=c++20 -O2 -I <Vulkan-Headers/include> iir24_vulkan.cpp -o iir24_vulkan.exe",
+    "no_vulkan_import_library": true
+  },
+  "modes": [
+    "exact",
+    "reset-x",
+    "reset-y"
+  ],
+  "variants": [
+    "auto",
+    "device",
+    "host"
+  ],
+  "checkpoint_stores": [
+    "device",
+    "host"
+  ],
+  "default_variant": "auto",
+  "stats_required": true,
+  "stats_optional": false,
+  "stats_nonempty": true,
+  "stats_independent": true,
+  "handshake": [
+    "DIR10_READY",
+    "G",
+    "DIR10_DRAINED",
+    "X"
+  ],
+  "input_format": "IIR10IN1",
+  "output_format": "raw_f32_le",
+  "flags_required": 15,
+  "capability_tiers": [
+    {
+      "width": 37,
+      "height": 341,
+      "strip_rows": 85
+    },
+    {
+      "width": 512,
+      "height": 512,
+      "strip_rows": 85
+    },
+    {
+      "width": 1024,
+      "height": 1024,
+      "strip_rows": 85
+    },
+    {
+      "width": 2048,
+      "height": 2048,
+      "strip_rows": 85
+    },
+    {
+      "width": 1021,
+      "height": 1031,
+      "strip_rows": 85
+    }
+  ],
+  "primary": {
+    "width": 37,
+    "height": 341,
+    "strip_rows": 85
+  },
+  "comparison_tier": {
+    "width": 512,
+    "height": 512,
+    "strip_rows": 85
+  },
+  "budget_bytes": 4194304,
+  "budget_safety_margin_bytes": 262144,
+  "requested_budget_limit_bytes": 3932160,
+  "cumulative_budget_scope": "cumulative actual Vulkan allocations across all device and staging blocks must stay within the 4 MiB budget with a 256 KiB safety margin; each block is also capped at 4 MiB; external host arrays and the sampled process peak are reported separately",
+  "max_buffers": 8,
+  "max_chunks": 64,
+  "max_repeats": 8,
+  "external_arrays_formula": "2P (device store) or 2P + checkpoints (host store)",
+  "external_full_frame_is_process_peak": false,
+  "write_final_output_serialization_bytes_formula": "P",
+  "write_final_output_serialization_excluded": true,
+  "external_excludes": [
+    "write_final_output P-byte serialization vector",
+    "input parsing temporaries",
+    "Vulkan driver/runtime/allocator overhead",
+    "heap fragmentation/metadata",
+    "other process memory"
+  ],
+  "external_scope_note": "external_arrays_bytes is the sum of the host external arrays listed in external_arrays_breakdown (frame+old_acc, plus checkpoints when checkpoint_store=host); this is not a full-process host peak and excludes write_final_output's separate P-byte serialization vector, input parsing temporaries, Vulkan driver/runtime/allocator overhead, heap fragmentation/metadata and other process memory",
+  "peak_reporting": "cumulative device peak and external host arrays reported separately; sampled process peak is a separate coordinator measurement; cumulative actual allocations stay within the 4 MiB budget",
+  "mib_bytes": 1048576,
+  "mb_bytes": 1000000,
+  "rate_unit": "MiB (1048576 bytes; decimal MB=1000000 bytes is not used)",
+  "primary_plan": {
+    "tile_x": 12,
+    "tile_y": 85,
+    "x_tiles": 4,
+    "y_tiles": 5,
+    "x_tail": 1,
+    "y_tail": 1,
+    "x_seams": [
+      12,
+      24,
+      36
+    ],
+    "y_seams": [
+      85,
+      170,
+      255,
+      340
+    ]
+  },
+  "comparison_plan": {
+    "tile_x": 105,
+    "tile_y": 105,
+    "x_tiles": 5,
+    "y_tiles": 5,
+    "x_tail": 92,
+    "y_tail": 92,
+    "x_seams": [
+      105,
+      210,
+      315,
+      420
+    ],
+    "y_seams": [
+      105,
+      210,
+      315,
+      420
+    ]
+  },
+  "report_sections": [
+    "transfer",
+    "unpack",
+    "sync",
+    "drain",
+    "full_process",
+    "correctness",
+    "candidate_policy",
+    "timing_breakdown",
+    "repeat_verification"
+  ],
+  "report_sections_separate": true,
+  "correctness_verification_surface": "none",
+  "correctness_reference_owner": "offline_coordinator_qa",
+  "balanced_repeat_sequence": [
+    "exact",
+    "reset-x",
+    "reset-y",
+    "reset-y",
+    "reset-x",
+    "exact"
+  ],
+  "normal_counterexamples_separate": true,
+  "disconnected_negative_controls_separate": true,
+  "single_variable_isolation": "checkpoint_store device vs host with fixed chunk rows when device checkpoints fit (auto prefers device when it fits the cumulative 4 MiB budget)",
+  "full_frame_v20_v24_comparison": true,
+  "same_process_fixed_workload_repeats": true,
+  "timing_breakdown_separate": true,
+  "guard_windows_ms": {
+    "ready_after_ms": 6000,
+    "drained_after_ms": 1450,
+    "total_ms": 7450
+  },
+  "original_screening_5pct_reported_separately": true,
+  "candidate_policy": {
+    "per_pair_full_process_reduction_min": 0.05,
+    "noise_judged_separately": true,
+    "measured_here": false,
+    "proves_candidate": false,
+    "owner": "coordinator_qa",
+    "note": "per-pair full-process reduction of at least 5% is required before a candidate is recorded; measurement noise is judged separately; this module only models and never claims the candidate"
+  },
+  "api": [
+    "tile_plan(width, height, strip_rows, variant)",
+    "allocations(width, height, strip_rows, variant)",
+    "transfer_model(width, height, strip_rows, variant)",
+    "unpack_model(width, height, strip_rows, variant)",
+    "sync_model(width, height, strip_rows, variant)",
+    "logical_traffic(width, height, strip_rows, variant, mode)",
+    "peak_model(width, height, strip_rows, variant)",
+    "cost_model(width, height, strip_rows, variant, mode)",
+    "model(width, height, strip_rows, variant, mode)",
+    "reference_mode(mode, width, height)",
+    "reference_seam_checks(exact, reset_x, reset_y, width, height)",
+    "balanced_repeat_plan()",
+    "balanced_repeat_checks(width, height)",
+    "non_divisible_reference_checks(width, height)",
+    "reference_equivalence()",
+    "validate_measured_stats(stats, width, height, strip_rows)",
+    "single_variable_isolations(width, height, strip_rows)",
+    "common_chunking_counterexample(width, height, strip_rows)",
+    "compare_full_v20_v24(width, height, strip_rows)",
+    "timing_breakdown_model(plan)",
+    "repeat_verification_plan()",
+    "batch_plan()",
+    "interface_list()"
+  ],
+  "coordinator_gate": "experiment_gate.py double-lock owns all dynamic runs",
+  "static_synthetic_only": true,
+  "dynamic_execution": false,
+  "network": false,
+  "device": false,
+  "model_only": true,
+  "measured": false
+}

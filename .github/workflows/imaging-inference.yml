@@ -27,7 +27,7 @@ jobs:
   contracts:
     name: Offline assets and rejection cases
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
         with:
@@ -89,6 +89,89 @@ jobs:
           python3 -B -m unittest discover -s . -v
           python3 -B replay.py
           python3 -B replay2.py
+          python3 -B replay3.py
+          python3 -B budget_a.py
+          python3 -B replay_staged.py
+          python3 -B target_screen.py
+          python3 -B allocation_model.py
+          python3 -B replay_phase.py
+          python3 -B dir_model.py
+          python3 -B replay_dir06.py
+          python3 -B iir07.py
+          python3 -B replay07.py
+          python3 -B replay08.py
+          python3 -B replay_cont1.py
+          python3 -B replay_basic.py
+          python3 -B replay_host_cont1.py
+          python3 -B results09.py
+          python3 -B results09c1.py
+          python3 -B results10.py
+          python3 -B audit10.py
+          python3 -B results11.py
+          python3 -B results12.py
+          python3 -B results13.py
+          python3 -B -m unittest -v iir14.test_iir14 iir14.test_oracle14
+          python3 -B results14.py
+          python3 -B -m unittest -v iir15.test_iir15
+          python3 -B results15.py
+          python3 -B -m unittest -v iir16.test_iir16
+          python3 -B results16.py
+          python3 -B -m unittest -v iir17.test_iir17 iir17.test_tiled17
+          python3 -B results17.py
+          python3 -B -m unittest -v iir18.test_iir18
+          python3 -B results18.py
+          python3 -B -m unittest -v iir19.test_iir19
+          python3 -B results19.py
+          python3 -B -m unittest -v iir20.test_iir20
+          python3 -B results20.py
+          python3 -B -m unittest -v iir21.test_iir21
+          python3 -B results21.py
+          python3 -B -m unittest -v iir22.test_iir22
+          python3 -B results22.py
+          python3 -B -m unittest -v diag23.test_diag23
+          python3 -B results23.py
+          python3 -B -m unittest -v iir24.test_iir24
+          python3 -B results24.py
+          python3 -B measurements24.py
+          python3 -B audit25.py
+          python3 -B history25.py
+          python3 -B life25.py
+          python3 -B proof25.py
+          python3 -B measurements25.py
+          python3 -B results26.py
+          engine=../../../../engine
+          python3 -B dual26.py "$RUNNER_TEMP/dual26.inc"
+          g++ -std=c++20 -O2 -I. -I"$RUNNER_TEMP" -DSPK_VULKAN_BACKEND -I"$engine/src" -I"$engine/src/core" -I"$engine/include" \
+            dispatch26.cpp "$engine/src/pipeline/blur.cpp" "$engine/src/core/numeric.cpp" -o "$RUNNER_TEMP/dispatch26"
+          "$RUNNER_TEMP/dispatch26"
+          python3 -B -m unittest -v test_paths27 test_verify27
+          probe="$RUNNER_TEMP/early27"
+          python3 -B fixture27.py "$probe"
+          g++ -std=c++20 -O2 -I"$probe" -I. -DSPK_VULKAN_BACKEND -I"$engine/src" -I"$engine/src/pipeline" \
+            -I"$engine/src/core" -I"$engine/include" fixture27.cpp "$probe/pipeline/blur.cpp" \
+            "$engine/src/core/numeric.cpp" -o "$probe/fixture27"
+          "$probe/fixture27"
+          g++ -std=c++20 -O2 -ffp-contract=off -fno-fast-math -I"$probe" -I. -DSPK_VULKAN_BACKEND \
+            -I"$engine/src" -I"$engine/src/pipeline" -I"$engine/src/core" -I"$engine/include" \
+            scalar27.cpp "$probe/pipeline/blur.cpp" "$engine/src/core/numeric.cpp" -o "$probe/scalar27"
+          "$probe/scalar27"
+          python3 -B results27.py
+          g++ -std=c++20 -O2 -ffp-contract=off -fno-fast-math iir15/iir15_ref.cpp -o "$RUNNER_TEMP/ref17"
+          g++ -std=c++20 -O2 -ffp-contract=off -fno-fast-math iir17/tile_cpu17.cpp -o "$RUNNER_TEMP/tile17"
+          t="$RUNNER_TEMP/cpu17"
+          mkdir "$t"
+          python3 -B -c 'from iir17.iir17_gpu import wire_header_bytes as header; import sys; sys.stdout.buffer.write(header())' > "$t/header"
+          "$RUNNER_TEMP/ref17" gen --width 1024 --height 1025 --out-dir "$t" --wire-header "$t/header" --strip-rows-list 128,167 --seed 2026
+          for b in 128 167; do
+            "$RUNNER_TEMP/tile17" "$t/input_b$b.bin" "$t/result$b" "$b" exact
+            cmp "$t/expected.bin" "$t/result$b"
+            "$RUNNER_TEMP/tile17" "$t/input_b$b.bin" "$t/reset$b" "$b" reset-y
+            if cmp -s "$t/expected.bin" "$t/reset$b"; then exit 1; else test "$?" = 1; fi
+          done
+          python3 -B path10.py > "$RUNNER_TEMP/path10.cpp"
+          g++ -std=c++20 "$RUNNER_TEMP/path10.cpp" -o "$RUNNER_TEMP/path10"
+          "$RUNNER_TEMP/path10"
+          python3 -B iir_joint.py > /dev/null
           python3 -B -c 'import ast, pathlib; [ast.parse(p.read_text(encoding="utf-8")) for p in pathlib.Path(".").glob("*.py")]'
       - name: Validate pinned runtime files and guards without model weights
         working-directory: scripts/inference-study
@@ -127,6 +210,21 @@ jobs:
           msystem: UCRT64
           update: false
           install: mingw-w64-ucrt-x86_64-gcc
+      - name: Check snapshot guards with synthetic Windows records
+        shell: pwsh
+        working-directory: scripts/inference-study/isnet/vram
+        env:
+          MSYS_ROOT: ${{ steps.msys.outputs.msys2-location }}
+        run: |
+          $env:PATH = "$env:MSYS_ROOT/ucrt64/bin;$env:PATH"
+          foreach ($case in "test_census_cont1", "test_basic_cont1") {
+            $exe = "$env:RUNNER_TEMP/$case.exe"
+            g++ "$case.cpp" -std=c++20 -O2 -Wall -Wextra -Werror -static -o $exe
+            if ($LASTEXITCODE) { throw "$case compile failed" }
+            & $exe
+            if ($LASTEXITCODE) { throw "$case failed" }
+            Write-Output "$case passed"
+          }
       - name: Build separate loader and compare both CPU runtimes
         shell: pwsh
         env:

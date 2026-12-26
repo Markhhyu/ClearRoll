@@ -1,0 +1,558 @@
+{
+  "baseline": "e1b521c",
+  "counterexamples": {
+    "fir": {
+      "channels": [
+        [
+          "fir",
+          "fir",
+          "fir"
+        ],
+        [
+          "fir",
+          "fir",
+          "fir"
+        ]
+      ],
+      "dims": [
+        6400,
+        3072
+      ],
+      "floor": 4776,
+      "hosts": 1,
+      "low": 2342,
+      "misses": {
+        "drop": 20971520,
+        "exportDrop": 20971520,
+        "exportPeak": 290562048,
+        "filmRes": 372996528,
+        "heapPeak": 281549824,
+        "output-exportCap": 19005452,
+        "peak": 290562048,
+        "printRes": 372998816
+      },
+      "observed": {
+        "drop": 2681208832,
+        "exportDrop": 2681208832,
+        "exportPeak": 2682363904,
+        "filmCap": 1887441932,
+        "filmReq": 1887437040,
+        "filmRes": 2631629232,
+        "heapPeak": 2673351680,
+        "inferPeak": 1661014016,
+        "maskDrop": 1659895808,
+        "output-exportCap": 491913228,
+        "output-exportReq": 472043532,
+        "output-exportRes": 1488156320,
+        "peak": 2682363904,
+        "printCap": 707788872,
+        "printReq": 707788872,
+        "printRes": 2631631520,
+        "renderDrop": 999292928,
+        "renderPeak": 999800832
+      },
+      "training": 0,
+      "valid": 0
+    },
+    "iir": {
+      "channels": [
+        [
+          "iir",
+          "iir",
+          "iir"
+        ],
+        [
+          "iir",
+          "iir",
+          "iir"
+        ]
+      ],
+      "dims": [
+        6563,
+        3072
+      ],
+      "floor": 4776,
+      "hosts": 1,
+      "low": 2890,
+      "misses": {
+        "exportPeak": 36876288,
+        "filmRes": 118327056,
+        "heapPeak": 27768176,
+        "output-exportCap": 18501644,
+        "peak": 36876288,
+        "printRes": 118329344
+      },
+      "observed": {
+        "drop": 2481979392,
+        "exportDrop": 2481979392,
+        "exportPeak": 2482757632,
+        "filmCap": 1693574216,
+        "filmReq": 1693569144,
+        "filmRes": 2431039248,
+        "heapPeak": 2473649520,
+        "inferPeak": 1662885888,
+        "maskDrop": 1661992960,
+        "output-exportCap": 503427084,
+        "output-exportReq": 484061196,
+        "output-exportRes": 1510545104,
+        "peak": 2482757632,
+        "printCap": 725815368,
+        "printReq": 725815368,
+        "printRes": 2431041536,
+        "renderDrop": 918552576,
+        "renderPeak": 918904832
+      },
+      "training": 0,
+      "valid": 0
+    }
+  },
+  "diagnostic": {
+    "fir": [],
+    "iir": []
+  },
+  "early": {
+    "arm": "B",
+    "comparison": null,
+    "cooldowns": [
+      90.345087,
+      66.797685
+    ],
+    "dims": [
+      6400,
+      3072
+    ],
+    "dispatchObserved": false,
+    "excluded": [
+      {
+        "blocked": {
+          "cpu": 0,
+          "free": 133,
+          "gpu": 0,
+          "spread": 0
+        },
+        "count": 157,
+        "floor": 4776,
+        "free": [
+          4658,
+          4767
+        ],
+        "seconds": 180.7020579,
+        "stage": "quiet",
+        "windows": 133
+      },
+      {
+        "blocked": {
+          "cpu": 0,
+          "free": 132,
+          "gpu": 0,
+          "spread": 22
+        },
+        "count": 156,
+        "floor": 4776,
+        "free": [
+          4643,
+          4805
+        ],
+        "seconds": 180.0532579,
+        "stage": "quiet",
+        "windows": 132
+      }
+    ],
+    "floor": 4776,
+    "hosts": 1,
+    "low": 2231,
+    "misses": {
+      "drop": 20971520,
+      "exportDrop": 20971520,
+      "exportPeak": 290562048,
+      "heapPeak": 281549824,
+      "peak": 290562048
+    },
+    "span": 754.426602,
+    "valid": 0,
+    "values": {
+      "drop": 2681208832,
+      "exportDrop": 2681208832,
+      "exportPeak": 2682363904,
+      "heapPeak": 2673351680,
+      "inferPeak": 1270886400,
+      "maskDrop": 1270874112,
+      "peak": 2682363904,
+      "renderDrop": 926941184,
+      "renderPeak": 928186368
+    }
+  },
+  "formal": [
+    {
+      "dims": [
+        6000,
+        4000
+      ],
+      "floor": 4776,
+      "low": 2274,
+      "order": "DT",
+      "values": {
+        "drop": 2843738112,
+        "exportDrop": 2843738112,
+        "exportPeak": 2844352512,
+        "filmCap": 2304005132,
+        "filmReq": 2304000216,
+        "filmRes": 2712284016,
+        "heapPeak": 2835447744,
+        "inferPeak": 1307549696,
+        "maskDrop": 1306525696,
+        "output-exportCap": 576184332,
+        "output-exportReq": 576184332,
+        "output-exportRes": 1560470624,
+        "peak": 2844352512,
+        "printCap": 864000072,
+        "printReq": 864000072,
+        "printRes": 2712286304,
+        "renderDrop": 1212153856,
+        "renderPeak": 1212755968
+      }
+    },
+    {
+      "dims": [
+        6240,
+        4160
+      ],
+      "floor": 4978,
+      "low": 2147,
+      "order": "TD",
+      "values": {
+        "drop": 3116367872,
+        "exportDrop": 3116367872,
+        "exportPeak": 3056103424,
+        "filmCap": 2492011532,
+        "filmReq": 2492006640,
+        "filmRes": 2923751232,
+        "heapPeak": 3046927760,
+        "inferPeak": 1722544128,
+        "maskDrop": 1720713216,
+        "output-exportCap": 623185932,
+        "output-exportReq": 623185932,
+        "output-exportRes": 1677934640,
+        "peak": 3056103424,
+        "printCap": 934502472,
+        "printReq": 934502472,
+        "printRes": 2923753520,
+        "renderDrop": 1257242624,
+        "renderPeak": 1236021248
+      }
+    }
+  ],
+  "iir": {
+    "hosts": 15,
+    "pairs": 0,
+    "physicalMax": {
+      "18": 75865376,
+      "20": 3860288,
+      "device": 3920864,
+      "host": 2524144
+    },
+    "planCount": 34,
+    "qualification": [
+      {
+        "arm": "18",
+        "changed": 0,
+        "mode": "exact",
+        "words": 3157953,
+        "x": {
+          "minChangedSides": 0,
+          "seams": 85,
+          "tail": 1,
+          "tailChanged": 0,
+          "tailWords": 3093
+        },
+        "y": {
+          "minChangedSides": 0,
+          "seams": 12,
+          "tail": 11,
+          "tailChanged": 0,
+          "tailWords": 33693
+        }
+      },
+      {
+        "arm": "18",
+        "changed": 3157951,
+        "mode": "reset-x",
+        "words": 3157953,
+        "x": {
+          "minChangedSides": 6186,
+          "seams": 85,
+          "tail": 1,
+          "tailChanged": 3093,
+          "tailWords": 3093
+        },
+        "y": {
+          "minChangedSides": 6126,
+          "seams": 12,
+          "tail": 11,
+          "tailChanged": 33693,
+          "tailWords": 33693
+        }
+      },
+      {
+        "arm": "18",
+        "changed": 2833057,
+        "mode": "reset-y",
+        "words": 3157953,
+        "x": {
+          "minChangedSides": 5487,
+          "seams": 85,
+          "tail": 1,
+          "tailChanged": 2791,
+          "tailWords": 3093
+        },
+        "y": {
+          "minChangedSides": 6126,
+          "seams": 12,
+          "tail": 11,
+          "tailChanged": 33692,
+          "tailWords": 33693
+        }
+      },
+      {
+        "arm": "20",
+        "changed": 0,
+        "mode": "exact",
+        "words": 3157953,
+        "x": {
+          "minChangedSides": 0,
+          "seams": 20,
+          "tail": 1,
+          "tailChanged": 0,
+          "tailWords": 3093
+        },
+        "y": {
+          "minChangedSides": 0,
+          "seams": 20,
+          "tail": 11,
+          "tailChanged": 0,
+          "tailWords": 33693
+        }
+      },
+      {
+        "arm": "20",
+        "changed": 3131228,
+        "mode": "reset-x",
+        "words": 3157953,
+        "x": {
+          "minChangedSides": 6186,
+          "seams": 20,
+          "tail": 1,
+          "tailChanged": 3093,
+          "tailWords": 3093
+        },
+        "y": {
+          "minChangedSides": 6059,
+          "seams": 20,
+          "tail": 11,
+          "tailChanged": 33437,
+          "tailWords": 33693
+        }
+      },
+      {
+        "arm": "20",
+        "changed": 3129613,
+        "mode": "reset-y",
+        "words": 3157953,
+        "x": {
+          "minChangedSides": 6102,
+          "seams": 20,
+          "tail": 1,
+          "tailChanged": 3064,
+          "tailWords": 3093
+        },
+        "y": {
+          "minChangedSides": 6126,
+          "seams": 20,
+          "tail": 11,
+          "tailChanged": 33692,
+          "tailWords": 33693
+        }
+      },
+      {
+        "arm": "host",
+        "changed": 0,
+        "mode": "exact",
+        "words": 3157953,
+        "x": {
+          "minChangedSides": 0,
+          "seams": 20,
+          "tail": 1,
+          "tailChanged": 0,
+          "tailWords": 3093
+        },
+        "y": {
+          "minChangedSides": 0,
+          "seams": 20,
+          "tail": 11,
+          "tailChanged": 0,
+          "tailWords": 33693
+        }
+      },
+      {
+        "arm": "host",
+        "changed": 3131228,
+        "mode": "reset-x",
+        "words": 3157953,
+        "x": {
+          "minChangedSides": 6186,
+          "seams": 20,
+          "tail": 1,
+          "tailChanged": 3093,
+          "tailWords": 3093
+        },
+        "y": {
+          "minChangedSides": 6059,
+          "seams": 20,
+          "tail": 11,
+          "tailChanged": 33437,
+          "tailWords": 33693
+        }
+      },
+      {
+        "arm": "host",
+        "changed": 3129613,
+        "mode": "reset-y",
+        "words": 3157953,
+        "x": {
+          "minChangedSides": 6102,
+          "seams": 20,
+          "tail": 1,
+          "tailChanged": 3064,
+          "tailWords": 3093
+        },
+        "y": {
+          "minChangedSides": 6126,
+          "seams": 20,
+          "tail": 11,
+          "tailChanged": 33692,
+          "tailWords": 33693
+        }
+      },
+      {
+        "arm": "device",
+        "changed": 0,
+        "mode": "exact",
+        "words": 3157953,
+        "x": {
+          "minChangedSides": 0,
+          "seams": 20,
+          "tail": 1,
+          "tailChanged": 0,
+          "tailWords": 3093
+        },
+        "y": {
+          "minChangedSides": 0,
+          "seams": 20,
+          "tail": 11,
+          "tailChanged": 0,
+          "tailWords": 33693
+        }
+      },
+      {
+        "arm": "device",
+        "changed": 3131228,
+        "mode": "reset-x",
+        "words": 3157953,
+        "x": {
+          "minChangedSides": 6186,
+          "seams": 20,
+          "tail": 1,
+          "tailChanged": 3093,
+          "tailWords": 3093
+        },
+        "y": {
+          "minChangedSides": 6059,
+          "seams": 20,
+          "tail": 11,
+          "tailChanged": 33437,
+          "tailWords": 33693
+        }
+      },
+      {
+        "arm": "device",
+        "changed": 3129613,
+        "mode": "reset-y",
+        "words": 3157953,
+        "x": {
+          "minChangedSides": 6102,
+          "seams": 20,
+          "tail": 1,
+          "tailChanged": 3064,
+          "tailWords": 3093
+        },
+        "y": {
+          "minChangedSides": 6126,
+          "seams": 20,
+          "tail": 11,
+          "tailChanged": 33692,
+          "tailWords": 33693
+        }
+      }
+    ],
+    "regularSpreadMiB": 327,
+    "valid": 0
+  },
+  "stop": {
+    "blockedFree": 5146,
+    "dims": [
+      6480,
+      4320
+    ],
+    "floor": 5188,
+    "hosts": 1,
+    "low": 1881,
+    "valid": 0,
+    "values": {
+      "drop": 3486515200,
+      "exportDrop": 3486515200,
+      "exportPeak": 3275517952,
+      "heapPeak": 3266756544,
+      "inferPeak": 1746935808,
+      "maskDrop": 1739587584,
+      "peak": 3275517952,
+      "renderDrop": 1351614464,
+      "renderPeak": 1260400640
+    }
+  },
+  "target": {
+    "auxiliaryIncomplete": 7,
+    "baseFloor": 5709,
+    "below": 108,
+    "best": 4943,
+    "completed": 2,
+    "count": 108,
+    "done": 0,
+    "elapsedMs": 600723,
+    "eligible": 0,
+    "excludedDGuard": 5681,
+    "firstMs": 572,
+    "freeMiB": [
+      4446,
+      4642.0,
+      4943
+    ],
+    "gapMs": [
+      5574,
+      5713
+    ],
+    "hosts": 0,
+    "invalidNodes": 38,
+    "longest": 0,
+    "occupied": 0,
+    "rawAccess": false,
+    "reaches": [
+      0,
+      0,
+      0
+    ],
+    "required": 5709,
+    "shortfall": 766,
+    "state": "unadmitted",
+    "unlocked": 0
+  }
+}

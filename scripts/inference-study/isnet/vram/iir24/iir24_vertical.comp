@@ -1,0 +1,275 @@
+#version 450
+// DIR-24 V24 vertical pass over one row chunk (arbitrary contiguous rows).
+// One invocation owns one (column, channel) line and walks the chunk rows.
+// phase 0: vertical forward checkpoint pass (reads horizontal band values,
+//          writes end-of-chunk double-float state to checkpoints[c] for the
+//          device store, or to the single fwd_state buffer for the host store).
+// phase 1: fused vertical forward recompute + vertical backward + old_acc mix.
+//          The band section is overwritten with vf then final output; old_acc
+//          is read from the acc section at band_offset.  reset_y restarts at
+//          y-band boundaries inside and across chunk boundaries.
+layout(local_size_x = 64) in;
+
+layout(constant_id = 0) const bool SPK_FUSED_FMA = true;
+
+vec2 spk_split_product(float a, float b) {
+    precise float p = a * b;
+    precise float ca = 4097.0 * a;
+    precise float ahi = ca - (ca - a);
+    precise float alo = a - ahi;
+    precise float cb = 4097.0 * b;
+    precise float bhi = cb - (cb - b);
+    precise float blo = b - bhi;
+    precise float e = ((ahi * bhi - p) + ahi * blo + alo * bhi) + alo * blo;
+    return vec2(p, e);
+}
+
+vec2 two_sum(float a, float b) {
+    precise float s = a + b;
+    precise float bb = s - a;
+    precise float e = (a - (s - bb)) + (b - bb);
+    return vec2(s, e);
+}
+
+vec2 quick_two_sum(float a, float b) {
+    precise float s = a + b;
+    precise float e = b - (s - a);
+    return vec2(s, e);
+}
+
+vec2 two_prod(float a, float b) {
+    precise float p = a * b;
+    if (SPK_FUSED_FMA) {
+        precise float e = fma(a, b, -p);
+        return vec2(p, e);
+    }
+    return spk_split_product(a, b);
+}
+
+vec2 df_add(vec2 a, vec2 b) {
+    vec2 s = two_sum(a.x, b.x);
+    vec2 t = two_sum(a.y, b.y);
+    precise float lo = s.y + t.x;
+    s = quick_two_sum(s.x, lo);
+    precise float final_lo = s.y + t.y;
+    return quick_two_sum(s.x, final_lo);
+}
+
+vec2 df_mul(vec2 a, vec2 b) {
+    vec2 p = two_prod(a.x, b.x);
+    precise float cross_terms = a.x * b.y + a.y * b.x;
+    precise float lo = p.y + cross_terms;
+    return quick_two_sum(p.x, lo);
+}
+
+vec2 df_mul_f(vec2 a, float b) {
+    vec2 p = two_prod(a.x, b);
+    precise float lo = p.y + a.y * b;
+    return quick_two_sum(p.x, lo);
+}
+
+layout(set = 0, binding = 0, std430) readonly buffer Coefficients {
+    float value[];
+} coefficients;
+layout(set = 0, binding = 1, std430) buffer BandAcc {
+    float value[];
+} band_acc;
+layout(set = 0, binding = 2, std430) buffer StateFwd {
+    float value[];
+} state_fwd;
+layout(set = 0, binding = 3, std430) buffer VCarry {
+    float value[];
+} vcarry;
+
+layout(push_constant) uniform PC {
+    uint width;
+    uint height;
+    uint chunk_index;
+    uint chunk_count;
+    uint y0;
+    uint y1;
+    uint tile_y;
+    uint phase;
+    uint active_mask;
+    uint reset_y;
+    uint checkpoint_store_device;
+    uint band_offset;
+    float weight[3];
+} pc;
+
+void main() {
+    uint line = gl_GlobalInvocationID.x;
+    uint lines = pc.width * 3u;
+    if (line >= lines || pc.width == 0u || pc.height == 0u ||
+        pc.y0 >= pc.y1 || pc.y1 > pc.height || pc.tile_y == 0u) {
+        return;
+    }
+    uint x = line / 3u;
+    uint c = line % 3u;
+    uint stride = pc.width * 3u;
+    uint col = x * 3u + c;
+    uint rows = pc.y1 - pc.y0;
+    bool enabled = (pc.active_mask & (1u << c)) != 0u;
+    float wc = (c == 0u) ? pc.weight[0]
+             : ((c == 1u) ? pc.weight[1] : pc.weight[2]);
+    if (pc.phase == 0u) {
+        if (!enabled) {
+            return;
+        }
+        uint cbase = 8u * c;
+        vec2 B = vec2(coefficients.value[cbase + 0u],
+                      coefficients.value[cbase + 1u]);
+        vec2 B1 = vec2(coefficients.value[cbase + 2u],
+                       coefficients.value[cbase + 3u]);
+        vec2 B2 = vec2(coefficients.value[cbase + 4u],
+                       coefficients.value[cbase + 5u]);
+        vec2 B3 = vec2(coefficients.value[cbase + 6u],
+                       coefficients.value[cbase + 7u]);
+        vec2 w1;
+        vec2 w2;
+        vec2 w3;
+        if (pc.chunk_index == 0u) {
+            float v0 = band_acc.value[col];
+            w1 = vec2(v0, 0.0);
+            w2 = w1;
+            w3 = w1;
+        } else {
+            uint off = (pc.checkpoint_store_device != 0u)
+                ? ((pc.chunk_index - 1u) * (pc.width * 3u * 6u) + line * 6u)
+                : (line * 6u);
+            w1 = vec2(state_fwd.value[off + 0u], state_fwd.value[off + 1u]);
+            w2 = vec2(state_fwd.value[off + 2u], state_fwd.value[off + 3u]);
+            w3 = vec2(state_fwd.value[off + 4u], state_fwd.value[off + 5u]);
+        }
+        for (uint ly = 0u; ly < rows; ++ly) {
+            uint gy = pc.y0 + ly;
+            if (pc.reset_y != 0u && gy > 0u && (gy % pc.tile_y) == 0u) {
+                float hv = band_acc.value[ly * stride + col];
+                w1 = vec2(hv, 0.0);
+                w2 = w1;
+                w3 = w1;
+            }
+            vec2 v = df_mul_f(B, band_acc.value[ly * stride + col]);
+            v = df_add(v, df_mul(B1, w1));
+            v = df_add(v, df_mul(B2, w2));
+            v = df_add(v, df_mul(B3, w3));
+            w3 = w2;
+            w2 = w1;
+            w1 = v;
+        }
+        if (pc.chunk_index + 1u < pc.chunk_count) {
+            uint off = (pc.checkpoint_store_device != 0u)
+                ? (pc.chunk_index * (pc.width * 3u * 6u) + line * 6u)
+                : (line * 6u);
+            state_fwd.value[off + 0u] = w1.x;
+            state_fwd.value[off + 1u] = w1.y;
+            state_fwd.value[off + 2u] = w2.x;
+            state_fwd.value[off + 3u] = w2.y;
+            state_fwd.value[off + 4u] = w3.x;
+            state_fwd.value[off + 5u] = w3.y;
+        }
+        return;
+    }
+    if (!enabled) {
+        for (uint ly = 0u; ly < rows; ++ly) {
+            uint idx = ly * stride + col;
+            precise float h = band_acc.value[idx];
+            precise float old = band_acc.value[pc.band_offset + idx];
+            precise float prod = wc * h;
+            precise float mixed = old + prod;
+            band_acc.value[idx] = mixed;
+        }
+        return;
+    }
+    uint cbase = 8u * c;
+    vec2 B = vec2(coefficients.value[cbase + 0u],
+                  coefficients.value[cbase + 1u]);
+    vec2 B1 = vec2(coefficients.value[cbase + 2u],
+                   coefficients.value[cbase + 3u]);
+    vec2 B2 = vec2(coefficients.value[cbase + 4u],
+                   coefficients.value[cbase + 5u]);
+    vec2 B3 = vec2(coefficients.value[cbase + 6u],
+                   coefficients.value[cbase + 7u]);
+    vec2 w1;
+    vec2 w2;
+    vec2 w3;
+    if (pc.chunk_index == 0u) {
+        float v0 = band_acc.value[col];
+        w1 = vec2(v0, 0.0);
+        w2 = w1;
+        w3 = w1;
+    } else {
+        uint off = (pc.checkpoint_store_device != 0u)
+            ? ((pc.chunk_index - 1u) * (pc.width * 3u * 6u) + line * 6u)
+            : (line * 6u);
+        w1 = vec2(state_fwd.value[off + 0u], state_fwd.value[off + 1u]);
+        w2 = vec2(state_fwd.value[off + 2u], state_fwd.value[off + 3u]);
+        w3 = vec2(state_fwd.value[off + 4u], state_fwd.value[off + 5u]);
+    }
+    for (uint ly = 0u; ly < rows; ++ly) {
+        uint gy = pc.y0 + ly;
+        if (pc.reset_y != 0u && gy > 0u && (gy % pc.tile_y) == 0u) {
+            float hv = band_acc.value[ly * stride + col];
+            w1 = vec2(hv, 0.0);
+            w2 = w1;
+            w3 = w1;
+        }
+        uint idx = ly * stride + col;
+        vec2 v = df_mul_f(B, band_acc.value[idx]);
+        v = df_add(v, df_mul(B1, w1));
+        v = df_add(v, df_mul(B2, w2));
+        v = df_add(v, df_mul(B3, w3));
+        band_acc.value[idx] = v.x;
+        w3 = w2;
+        w2 = w1;
+        w1 = v;
+    }
+    vec2 y1v;
+    vec2 y2v;
+    vec2 y3v;
+    bool bottom_init = (pc.chunk_index + 1u == pc.chunk_count) ||
+        (pc.reset_y != 0u && (pc.y1 % pc.tile_y) == 0u);
+    if (bottom_init) {
+        float yn = band_acc.value[(rows - 1u) * stride + col];
+        y1v = vec2(yn, 0.0);
+        y2v = y1v;
+        y3v = y1v;
+    } else {
+        uint off = line * 6u;
+        y1v = vec2(vcarry.value[off + 0u], vcarry.value[off + 1u]);
+        y2v = vec2(vcarry.value[off + 2u], vcarry.value[off + 3u]);
+        y3v = vec2(vcarry.value[off + 4u], vcarry.value[off + 5u]);
+    }
+    for (int lyi = int(rows) - 1; lyi >= 0; --lyi) {
+        uint ly = uint(lyi);
+        uint gy = pc.y0 + ly;
+        if (pc.reset_y != 0u &&
+            (gy + 1u == pc.height || ((gy + 1u) % pc.tile_y) == 0u)) {
+            float yv = band_acc.value[ly * stride + col];
+            y1v = vec2(yv, 0.0);
+            y2v = y1v;
+            y3v = y1v;
+        }
+        uint idx = ly * stride + col;
+        vec2 v = df_mul_f(B, band_acc.value[idx]);
+        v = df_add(v, df_mul(B1, y1v));
+        v = df_add(v, df_mul(B2, y2v));
+        v = df_add(v, df_mul(B3, y3v));
+        precise float old = band_acc.value[pc.band_offset + idx];
+        precise float prod = wc * v.x;
+        precise float mixed = old + prod;
+        band_acc.value[idx] = mixed;
+        y3v = y2v;
+        y2v = y1v;
+        y1v = v;
+    }
+    if (pc.chunk_index > 0u) {
+        uint off = line * 6u;
+        vcarry.value[off + 0u] = y1v.x;
+        vcarry.value[off + 1u] = y1v.y;
+        vcarry.value[off + 2u] = y2v.x;
+        vcarry.value[off + 3u] = y2v.y;
+        vcarry.value[off + 4u] = y3v.x;
+        vcarry.value[off + 5u] = y3v.y;
+    }
+}

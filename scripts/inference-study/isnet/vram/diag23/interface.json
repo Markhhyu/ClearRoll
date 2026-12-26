@@ -1,0 +1,314 @@
+{
+  "admission_authority": false,
+  "api": [
+    "analyze_telemetry(log, trace=None, control=False)",
+    "same_card_nodes(use, ticks, old, dedicated, shared, adapter, seconds, groups=None)",
+    "window_checks(trace)",
+    "clock_summary(clocks)",
+    "fixed_workload_model()",
+    "fixed_workload_diagnostic(stats_by_version, telemetry, trace=None)",
+    "synthetic_stats()",
+    "synthetic_panel(interference=None)",
+    "interference_counterexample()",
+    "device_part_interface()",
+    "interface_list()",
+    "main()"
+  ],
+  "bounds": {
+    "cpu_low_pct": 30,
+    "event_mib": 256,
+    "floor_mib": 4507,
+    "gap_warn_ms": 250,
+    "gpu_low_pct": 15,
+    "high_floor_mib": 5630,
+    "jump_mib": 128,
+    "low_frequency_mhz": 300,
+    "max_attempts": 1,
+    "max_points": 24,
+    "max_skew_s": 0.1,
+    "max_wall_ms": 250,
+    "paired_interval_s": [
+      0.01,
+      10.0
+    ],
+    "quiet_deadline_s": 180,
+    "quiet_points": 24,
+    "quiet_span_mib": 128,
+    "reserve_mib": 1536,
+    "resident_cap_bytes": 268435456,
+    "sample_sleep_s": 0.55,
+    "settled_min_points": 5,
+    "settled_min_span_s": 0.55,
+    "settled_window_s": 1.0,
+    "streaming_budget_bytes": 4194304,
+    "vote_interval_s": [
+      0.5,
+      2.0
+    ],
+    "workload_units_per_version": 1
+  },
+  "comparison_tier": {
+    "height": 512,
+    "strip_rows": 85,
+    "width": 512
+  },
+  "coordinator_gate": "experiment_gate.py double-lock owns all dynamic runs",
+  "device": false,
+  "device_part": {
+    "admission_authority": false,
+    "arms": {
+      "C": "from idle add fixed light load in the same process; second queue and overlap evidence required",
+      "I": "idle",
+      "N": "natural appearance only after legal admission in the fixed observation segment"
+    },
+    "authorized": false,
+    "contention": {
+      "bounded": true,
+      "changes_existing_versions": false,
+      "default_enabled": false,
+      "disable_flag": "--diag-no-contention",
+      "enable_flag": "--diag-contention",
+      "light_contention": true,
+      "max_extra_queues": 1,
+      "scope": "same_process",
+      "second_queue": true
+    },
+    "coordinator_gate": "experiment_gate.py double-lock owns all dynamic runs",
+    "dynamic_execution": false,
+    "existing_versions_unchanged": true,
+    "fixed_bytes": {
+      "output_bytes": 3145728,
+      "source": "fixed_workload_model() workload_signature"
+    },
+    "foreground_workload": {
+      "fixed_same_workload": true,
+      "mode": "exact",
+      "source": "fixed_workload_model() from iir22.model_512()",
+      "tier": {
+        "height": 512,
+        "strip_rows": 85,
+        "width": 512
+      },
+      "versions": [
+        "18",
+        "19",
+        "20"
+      ],
+      "workload_units_per_version": 1
+    },
+    "hard_protections_relaxed": false,
+    "legal_admission_required": true,
+    "measured": false,
+    "measurement_fields": [
+      "device_timestamp_span",
+      "foreground_launch_to_complete",
+      "throughput",
+      "actual_queue_latency",
+      "submit_to_reclaim",
+      "nested_wait",
+      "exit_full_path"
+    ],
+    "no_fourth_version": true,
+    "nullable_fields": {
+      "gpu_timestamps": null,
+      "policy": "null or blank when unavailable; never estimated",
+      "queue_latency": null
+    },
+    "overlap_rule": {
+      "execution_unit_parallelism_proven": false,
+      "launch_order_not_enough": true,
+      "missing_timestamps_not_counted": true,
+      "no_overlap_not_counted": true,
+      "overlap_fields": [
+        "queue_id",
+        "role",
+        "start",
+        "end",
+        "overlap"
+      ],
+      "requires_actual_overlap": true,
+      "requires_second_queue": true,
+      "scope": "command_window_top_bottom_timestamp_intersection"
+    },
+    "prerequisite_policy": {
+      "aligned_required": true,
+      "enforced_by": "coordinator_block_runner",
+      "measured_here": false,
+      "proves_passed": false,
+      "required_consecutive_same_type_points": 3,
+      "same_type_required": true
+    },
+    "preserved_versions": [
+      "18",
+      "19",
+      "20"
+    ],
+    "private_material": false,
+    "process_or_connection_info": false,
+    "raw_logs": false,
+    "record_schema": {
+      "end": "monotonic timestamp or null",
+      "gpu_end": "nullable",
+      "gpu_start": "nullable",
+      "overlap": "boolean actual overlap only",
+      "queue_id": "anonymous bounded label",
+      "queue_latency": "nullable",
+      "role": "foreground or contention",
+      "start": "monotonic timestamp or null",
+      "version": "18, 19 or 20"
+    },
+    "sampling_policy": {
+      "balanced_required": true,
+      "design_required": "ABBABAAB",
+      "enforced_by": "coordinator_block_runner",
+      "independent_on_off_required": true,
+      "legacy_25ms_required": true,
+      "legacy_5ms_required": true,
+      "legacy_warning_parity_required": true,
+      "measured_here": false,
+      "pair_open_interval_5pct_required": true,
+      "proves_passed": false
+    },
+    "schema": "diag23-device-part-interface-v1",
+    "static_only": true,
+    "stats_verification": {
+      "handshake_verified_in_stats": false,
+      "output_verified_in_stats": false,
+      "owner": "coordinator separate in-place proof"
+    },
+    "three_consecutive_points": {
+      "I": 3,
+      "N": 3
+    },
+    "timestamp_valid_bits": {
+      "ambiguous_half_range_conclusion": false,
+      "foreground_readback_all_arms": true,
+      "half_range_protection": true,
+      "source": "selected VkQueueFamilyProperties.timestampValidBits",
+      "wrap_handled": true
+    },
+    "unmeasurable_policy": "null or blank when unavailable; never estimated"
+  },
+  "device_replay_api": [
+    "synthetic_run_record(launch_ms=100.0, contention=False, gpu_available=True, overlap_ns=500000, period_ns=1.0, tag=None)",
+    "validate_run_record(record, expect_contention=None)",
+    "recompute_diagnostic(sets, work_bytes=3145728, extra_bytes=1048576)",
+    "recompute_sensitivity(pairs)",
+    "device_replay_interface()",
+    "main()"
+  ],
+  "device_replay_module": "diag23.device_replay",
+  "device_source_api": [
+    "generate_iir18_source()",
+    "validate_generated_source(text)",
+    "device_source_interface()",
+    "main()"
+  ],
+  "device_source_module": "diag23.device_diag",
+  "diagnostic_api": [
+    "fixed_workload_model()",
+    "fixed_workload_diagnostic(stats_by_version, telemetry, trace=None)",
+    "synthetic_stats()",
+    "synthetic_panel(interference=None)",
+    "interference_counterexample()"
+  ],
+  "dynamic_execution": false,
+  "expected_group": "study",
+  "fixed_workload_mode": "exact",
+  "fixed_workload_tier": {
+    "height": 512,
+    "strip_rows": 85,
+    "width": 512
+  },
+  "fixed_workload_versions": [
+    "18",
+    "19",
+    "20"
+  ],
+  "fourth_version": false,
+  "hard_protections_preserved": true,
+  "hard_protections_relaxed": false,
+  "measured": false,
+  "model_only": true,
+  "module": "diag23",
+  "network": false,
+  "no_app_attribution": true,
+  "no_causality_claim": true,
+  "no_fourth_version": true,
+  "no_reconstruction": true,
+  "notes": "P0 reuses original same-card node, window, missing/out-of-range, frequency/power and sampling self-interference tools; the fixed-workload diagnostic is minimal, bounded to 24 samples and one synthetic 512x512 exact pass per version, and never grants admission",
+  "output_schema": {
+    "clocks": "diag23-clocks-v1",
+    "device_diagnostic": "diag23-device-diagnostic-v1",
+    "device_run": "diag23-device-run-v1",
+    "device_sensitivity": "diag23-device-sensitivity-v1",
+    "fixed_workload": "diag23-fixed-workload-v1",
+    "fixed_workload_diagnostic": "diag23-fixed-workload-diagnostic-v1",
+    "gpu_reads": "diag23-gpu-reads-v1",
+    "interference_counterexample": "diag23-interference-counterexample-v1",
+    "p0_analysis": "diag23-p0-analysis-v1",
+    "same_card_nodes": "diag23-same-card-nodes-v1",
+    "window_checks": "diag23-window-checks-v1"
+  },
+  "p0_api": [
+    "analyze_telemetry(log, trace=None, control=False)",
+    "same_card_nodes(use, ticks, old, dedicated, shared, adapter, seconds, groups=None)",
+    "window_checks(trace)",
+    "clock_summary(clocks)"
+  ],
+  "primary": {
+    "height": 341,
+    "strip_rows": 85,
+    "width": 37
+  },
+  "private_material": false,
+  "process_or_connection_info": false,
+  "raw_logs": false,
+  "reused_original_protections": [
+    "rates21.diagnostics strict binary64 parent audit",
+    "results19.profile and test_oracle19.summarize/details",
+    "browser22.review/summary same-window splits",
+    "load16.join/admit18.memory same-adapter filter",
+    "probe19.panel alias and paired-interval checks",
+    "admit18.window/quiet_cont1/dir_windows/test_oracle19.coverage windows",
+    "iir22.fair_compare_512 same-condition/no-fourth/copies policy",
+    "iir22.qualification_checks 37x341 and 4 MiB protections"
+  ],
+  "reused_tools": [
+    "load16",
+    "admit18",
+    "probe19",
+    "rates21",
+    "browser22",
+    "results18",
+    "results19",
+    "test_oracle19",
+    "dir_windows",
+    "quiet_cont1",
+    "iir22",
+    "iir21",
+    "iir18",
+    "iir19",
+    "iir20"
+  ],
+  "reused_versions": [
+    "18",
+    "19",
+    "20"
+  ],
+  "schema": "diag23-interface-v1",
+  "static_synthetic_only": true,
+  "tiers": [
+    {
+      "height": 341,
+      "strip_rows": 85,
+      "width": 37
+    },
+    {
+      "height": 512,
+      "strip_rows": 85,
+      "width": 512
+    }
+  ],
+  "usage_peak": "unknown left blank; worker does not infer"
+}

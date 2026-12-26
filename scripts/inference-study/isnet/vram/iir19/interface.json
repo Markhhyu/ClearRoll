@@ -1,0 +1,108 @@
+{
+  "schema": "iir19-interface-v1",
+  "host": "iir19_vulkan.cpp",
+  "shaders": [
+    "iir19_horizontal_tile.comp",
+    "iir19_vertical_tile.comp"
+  ],
+  "spv": [
+    "iir19_horizontal_tile.spv",
+    "iir19_vertical_tile.spv"
+  ],
+  "cli": "iir19_vulkan <exact|reset-x|reset-y> --input <in.bin> --output <out.bin> [--spv-dir <dir>] --stats <stats.json>",
+  "stats_required": true,
+  "stats_optional": false,
+  "stats_nonempty": true,
+  "stats_independent": true,
+  "modes": [
+    "exact",
+    "reset-x",
+    "reset-y"
+  ],
+  "handshake": [
+    "DIR10_READY",
+    "G",
+    "DIR10_DRAINED",
+    "X"
+  ],
+  "input_format": "IIR10IN1",
+  "output_format": "raw_f32_le",
+  "flags_required": 15,
+  "tile_x": 12,
+  "tile_y": 85,
+  "capability_tiers": [
+    {
+      "width": 37,
+      "height": 341,
+      "strip_rows": 85
+    },
+    {
+      "width": 512,
+      "height": 512,
+      "strip_rows": 85
+    }
+  ],
+  "primary": {
+    "width": 37,
+    "height": 341,
+    "strip_rows": 85,
+    "x_tiles": 4,
+    "y_tiles": 5,
+    "x_tail": 1,
+    "y_tail": 1
+  },
+  "fixed_vram_budget": true,
+  "budget_bytes": 4194304,
+  "max_buffers": 7,
+  "buffer_order": [
+    "coeffs",
+    "tile_a",
+    "tile_b",
+    "carry_slot_reused",
+    "staging_upload",
+    "staging_readback"
+  ],
+  "external_full_frame": true,
+  "external_arrays": [
+    "frame",
+    "old_acc",
+    "plane"
+  ],
+  "external_streaming_logical_bytes_formula": "3P",
+  "external_full_frame_is_process_peak": false,
+  "write_final_output_serialization_bytes_formula": "P",
+  "write_final_output_serialization_excluded": true,
+  "external_excludes": [
+    "write_final_output P-byte serialization vector",
+    "input parsing temporaries",
+    "Vulkan driver/runtime/allocator overhead",
+    "heap fragmentation/metadata",
+    "other process memory"
+  ],
+  "external_scope_note": "external_full_frame_bytes/external_streaming_logical_bytes are the 3P streaming logical arrays frame+old_acc+plane; this is not a full-process host peak and excludes write_final_output's separate P-byte serialization vector, input parsing temporaries, Vulkan driver/runtime/allocator overhead, heap fragmentation/metadata and other process memory",
+  "multi_submission": true,
+  "submission_policy": "one tile per vkQueueSubmit/vkWaitForFences",
+  "barriers_per_tile": 4,
+  "barrier_breakdown": [
+    "upload_transfer_to_compute",
+    "carry_compute_to_compute_global",
+    "compute_to_transfer",
+    "transfer_to_host"
+  ],
+  "coeffs_first_upload": true,
+  "coeffs_upload_bytes": 96,
+  "timing_boundary": "host steady_clock per tile from immediately before vkQueueSubmit to immediately after vkWaitForFences, summed over all tile submissions; includes the submitted upload copies, barriers, compute dispatch, readback copy and fence wait; excludes host staging map/pack/unmap, DIR10_READY/G and DIR10_DRAINED/X handshake waits, final output/stats writes, CPU finite validation and vkQueueWaitIdle drain; it is submit-to-wait elapsed time, not pure fence wait",
+  "timing_is_pure_wait": false,
+  "fence_wait_reported_separately": true,
+  "stream_wall_reported": true,
+  "timeouts": {
+    "handshake_seconds": 30,
+    "fence_seconds": 30,
+    "total_stream_seconds": 100
+  },
+  "protected_entry": true,
+  "bare_execution_entry": false,
+  "logical_traffic_model_only": true,
+  "cost_model_only": true,
+  "host_stats_measured": true
+}

@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1060 565" role="img" aria-labelledby="title desc">
+<title id="title">RAW-02J · 旧方案的邻格回归与新范围的两点冲突</title>
+<desc id="desc">旧表局部改动后，14 个相邻格内有 89 个新增和 92 个持续失败。新范围内两处步进按九比一加权后，上界仍比最低要求低 3.46 个百万分点。</desc>
+<style>
+text{font:16px 'Segoe UI','Microsoft YaHei',sans-serif;fill:#163047}
+.h{font-size:22px;font-weight:650}.muted{fill:#506478;font-size:15px}.n{font-variant-numeric:tabular-nums;font-size:15px}
+.bad{fill:#b14022}.old{fill:#315a82}.axis{stroke:#c3d2da;stroke-width:1}
+</style>
+<rect width="1060" height="565" rx="10" fill="#f8fafb"/>
+<path d="M505 25V540" class="axis"/>
+<text x="30" y="44" class="h">旧方案 · 14 个仍有失败的共享格</text>
+<text x="30" y="74" class="muted">每格 27 次步进检查，横条只画未达标的次数</text>
+<text x="32" y="108">格底</text><text x="382" y="108" class="bad">新增</text><text x="443" y="108" class="old">持续</text>
+<g transform="translate(0 120)"><text x="32" y="14" class="n">0·0·1</text><rect x="93" width="270" height="15" fill="#e5ecee"/><rect x="93" width="0" height="15" class="bad"/><rect x="93" width="30" height="15" class="old"/><text x="398" y="14" class="n" text-anchor="middle">0</text><text x="459" y="14" class="n" text-anchor="middle">3</text></g>
+<g transform="translate(0 147)"><text x="32" y="14" class="n">0·1·0</text><rect x="93" width="270" height="15" fill="#e5ecee"/><rect x="93" width="70" height="15" class="bad"/><rect x="163" width="50" height="15" class="old"/><text x="398" y="14" class="n" text-anchor="middle">7</text><text x="459" y="14" class="n" text-anchor="middle">5</text></g>
+<g transform="translate(0 174)"><text x="32" y="14" class="n">0·1·1</text><rect x="93" width="270" height="15" fill="#e5ecee"/><rect x="93" width="160" height="15" class="bad"/><rect x="253" width="70" height="15" class="old"/><text x="398" y="14" class="n" text-anchor="middle">16</text><text x="459" y="14" class="n" text-anchor="middle">7</text></g>
+<g transform="translate(0 201)"><text x="32" y="14" class="n">1·1·0</text><rect x="93" width="270" height="15" fill="#e5ecee"/><rect x="93" width="180" height="15" class="bad"/><rect x="273" width="0" height="15" class="old"/><text x="398" y="14" class="n" text-anchor="middle">18</text><text x="459" y="14" class="n" text-anchor="middle">0</text></g>
+<g transform="translate(0 228)"><text x="32" y="14" class="n">1·1·2</text><rect x="93" width="270" height="15" fill="#e5ecee"/><rect x="93" width="0" height="15" class="bad"/><rect x="93" width="30" height="15" class="old"/><text x="398" y="14" class="n" text-anchor="middle">0</text><text x="459" y="14" class="n" text-anchor="middle">3</text></g>
+<g transform="translate(0 255)"><text x="32" y="14" class="n">1·2·1</text><rect x="93" width="270" height="15" fill="#e5ecee"/><rect x="93" width="60" height="15" class="bad"/><rect x="153" width="50" height="15" class="old"/><text x="398" y="14" class="n" text-anchor="middle">6</text><text x="459" y="14" class="n" text-anchor="middle">5</text></g>
+<g transform="translate(0 282)"><text x="32" y="14" class="n">1·2·2</text><rect x="93" width="270" height="15" fill="#e5ecee"/><rect x="93" width="220" height="15" class="bad"/><rect x="313" width="10" height="15" class="old"/><text x="398" y="14" class="n" text-anchor="middle">22</text><text x="459" y="14" class="n" text-anchor="middle">1</text></g>
+<g transform="translate(0 309)"><text x="32" y="14" class="n">2·2·1</text><rect x="93" width="270" height="15" fill="#e5ecee"/><rect x="93" width="10" height="15" class="bad"/><rect x="103" width="170" height="15" class="old"/><text x="398" y="14" class="n" text-anchor="middle">1</text><text x="459" y="14" class="n" text-anchor="middle">17</text></g>
+<g transform="translate(0 336)"><text x="32" y="14" class="n">2·2·3</text><rect x="93" width="270" height="15" fill="#e5ecee"/><rect x="93" width="0" height="15" class="bad"/><rect x="93" width="10" height="15" class="old"/><text x="398" y="14" class="n" text-anchor="middle">0</text><text x="459" y="14" class="n" text-anchor="middle">1</text></g>
+<g transform="translate(0 363)"><text x="32" y="14" class="n">2·3·2</text><rect x="93" width="270" height="15" fill="#e5ecee"/><rect x="93" width="0" height="15" class="bad"/><rect x="93" width="110" height="15" class="old"/><text x="398" y="14" class="n" text-anchor="middle">0</text><text x="459" y="14" class="n" text-anchor="middle">11</text></g>
+<g transform="translate(0 390)"><text x="32" y="14" class="n">2·3·3</text><rect x="93" width="270" height="15" fill="#e5ecee"/><rect x="93" width="190" height="15" class="bad"/><rect x="283" width="30" height="15" class="old"/><text x="398" y="14" class="n" text-anchor="middle">19</text><text x="459" y="14" class="n" text-anchor="middle">3</text></g>
+<g transform="translate(0 417)"><text x="32" y="14" class="n">3·3·2</text><rect x="93" width="270" height="15" fill="#e5ecee"/><rect x="93" width="0" height="15" class="bad"/><rect x="93" width="180" height="15" class="old"/><text x="398" y="14" class="n" text-anchor="middle">0</text><text x="459" y="14" class="n" text-anchor="middle">18</text></g>
+<g transform="translate(0 444)"><text x="32" y="14" class="n">4·4·3</text><rect x="93" width="270" height="15" fill="#e5ecee"/><rect x="93" width="0" height="15" class="bad"/><rect x="93" width="60" height="15" class="old"/><text x="398" y="14" class="n" text-anchor="middle">0</text><text x="459" y="14" class="n" text-anchor="middle">6</text></g>
+<g transform="translate(0 471)"><text x="32" y="14" class="n">4·4·4</text><rect x="93" width="270" height="15" fill="#e5ecee"/><rect x="93" width="0" height="15" class="bad"/><rect x="93" width="120" height="15" class="old"/><text x="398" y="14" class="n" text-anchor="middle">0</text><text x="459" y="14" class="n" text-anchor="middle">12</text></g>
+<path d="M30 501H479" class="axis"/><text x="32" y="533">合计</text><text x="398" y="533" class="bad" text-anchor="middle">89</text><text x="459" y="533" class="old" text-anchor="middle">92</text>
+<text x="535" y="44" class="h">26 个顶点 · 格 (8,8,7) 的反例</text>
+<text x="535" y="74" class="muted">两处采样只共享一个可动角点 (8,8,8)</text>
+<text x="535" y="130">步进 ΔY × 10⁶</text>
+<text x="1021" y="130" text-anchor="end" class="muted">向右增大 →</text>
+<rect x="883" y="157" width="110" height="219" fill="#d9f0ea"/>
+<path d="M883 155V389" stroke="#08745c" stroke-dasharray="5 3" stroke-width="2"/>
+<text x="938" y="183" text-anchor="middle" style="fill:#075c49">允许区域</text>
+<text x="535" y="188">原表第一处</text><text x="535" y="253">原表第二处</text>
+<text x="535" y="319" class="bad">两处加权后的保守上界</text>
+<path d="M553 208H759.63M553 273H571.4" stroke="#315a82" stroke-width="9"/>
+<circle cx="759.63" cy="208" r="7" class="old"/><circle cx="571.4" cy="273" r="7" class="old"/>
+<text x="775" y="214">−10.61</text><text x="587" y="279">−19.16</text>
+<path d="M553 339H806.8" stroke="#b14022" stroke-width="9"/><path d="M806.8 327V351" stroke="#b14022" stroke-width="3"/>
+<text x="817" y="345" class="bad">−8.46</text>
+<path d="M553 376H993" stroke="#536e82"/>
+<text x="553" y="405" class="n" text-anchor="middle">-20</text><text x="663" y="405" class="n" text-anchor="middle">-15</text><text x="773" y="405" class="n" text-anchor="middle">-10</text><text x="883" y="405" class="n" text-anchor="middle">-5</text><text x="993" y="405" class="n" text-anchor="middle">0</text>
+<text x="535" y="454">两处都需 ≥ −5，所以按 9 比 1 加权也应 ≥ −5。</text>
+<text x="535" y="485">即使放宽到各波长独立取值并计入浮点余量，</text>
+<text x="535" y="516">加权上界仍低于门槛。这个范围无法同时满足两处。</text>
+<text x="535" y="544" class="muted">仅为离线约束分析，未生成新表。</text>
+</svg>

@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="458" viewBox="0 0 1160 458" role="img">
+  <title>三个相邻灰阶对均转为正增量，但候选在等格号 4.59375 至 5 仍有明显回落</title>
+  <desc>左图为三组曝光的原表和候选亮度差。右图为候选的两条连续剖面，等格号曲线的局部回落超出允许值约两个数量级。</desc>
+  <rect x="0" y="0" width="1160" height="458" fill="#ffffff" />
+  <line x1="576" y1="25" x2="576" y2="430" stroke="#d9e2e8" stroke-width="1" />
+  <text x="26" y="45" fill="#152b3c" font-size="24" font-weight="700" text-anchor="start" font-family="Arial, Microsoft YaHei, PingFang SC, sans-serif">三处已知反转均消失</text>
+  <text x="615" y="45" fill="#152b3c" font-size="24" font-weight="700" text-anchor="start" font-family="Arial, Microsoft YaHei, PingFang SC, sans-serif">候选在等格号剖面仍有回落</text>
+  <text x="26" y="79" fill="#4b6072" font-size="16" font-weight="400" text-anchor="start" font-family="Arial, Microsoft YaHei, PingFang SC, sans-serif">相邻灰阶的 ΔY  ×  10⁶</text>
+  <text x="615" y="79" fill="#4b6072" font-size="16" font-weight="400" text-anchor="start" font-family="Arial, Microsoft YaHei, PingFang SC, sans-serif">扫描 Y  ×  10³</text>
+  <line x1="344" y1="73" x2="368" y2="73" stroke="#62758b" stroke-width="4" />
+  <text x="375" y="79" fill="#62758b" font-size="16" font-weight="600" text-anchor="start" font-family="Arial, Microsoft YaHei, PingFang SC, sans-serif">原表</text>
+  <line x1="453" y1="73" x2="477" y2="73" stroke="#006d65" stroke-width="4" />
+  <text x="484" y="79" fill="#006d65" font-size="16" font-weight="600" text-anchor="start" font-family="Arial, Microsoft YaHei, PingFang SC, sans-serif">候选</text>
+  <line x1="798" y1="73" x2="822" y2="73" stroke="#b93e15" stroke-width="4" />
+  <text x="829" y="79" fill="#b93e15" font-size="16" font-weight="600" text-anchor="start" font-family="Arial, Microsoft YaHei, PingFang SC, sans-serif">等格号</text>
+  <line x1="927" y1="73" x2="951" y2="73" stroke="#006d65" stroke-width="4" />
+  <text x="958" y="79" fill="#006d65" font-size="16" font-weight="600" text-anchor="start" font-family="Arial, Microsoft YaHei, PingFang SC, sans-serif">等对数分量</text>
+  <line x1="187.0" y1="111" x2="187.0" y2="364" stroke="#d9e2e8" stroke-width="1" />
+  <text x="187.0" y="387" fill="#4b6072" font-size="15" font-weight="400" text-anchor="middle" font-family="Arial, Microsoft YaHei, PingFang SC, sans-serif">−600</text>
+  <line x1="257.0" y1="111" x2="257.0" y2="364" stroke="#d9e2e8" stroke-width="1" />
+  <text x="257.0" y="387" fill="#4b6072" font-size="15" font-weight="400" text-anchor="middle" font-family="Arial, Microsoft YaHei, PingFang SC, sans-serif">−400</text>
+  <line x1="327.0" y1="111" x2="327.0" y2="364" stroke="#d9e2e8" stroke-width="1" />
+  <text x="327.0" y="387" fill="#4b6072" font-size="15" font-weight="400" text-anchor="middle" font-family="Arial, Microsoft YaHei, PingFang SC, sans-serif">−200</text>
+  <line x1="397.0" y1="111" x2="397.0" y2="364" stroke="#4b6072" stroke-width="1" />
+  <text x="397.0" y="387" fill="#4b6072" font-size="15" font-weight="400" text-anchor="middle" font-family="Arial, Microsoft YaHei, PingFang SC, sans-serif">0</text>
+  <line x1="467.0" y1="111" x2="467.0" y2="364" stroke="#d9e2e8" stroke-width="1" />
+  <text x="467.0" y="387" fill="#4b6072" font-size="15" font-weight="400" text-anchor="middle" font-family="Arial, Microsoft YaHei, PingFang SC, sans-serif">200</text>
+  <text x="26" y="150" fill="#152b3c" font-size="18" font-weight="600" text-anchor="start" font-family="Arial, Microsoft YaHei, PingFang SC, sans-serif">0 EV</text>
+  <text x="26" y="174" fill="#4b6072" font-size="16" font-weight="400" text-anchor="start" font-family="Arial, Microsoft YaHei, PingFang SC, sans-serif">−6 → −5</text>
+  <rect x="195.11153607442975" y="131" width="201.88846392557025" height="18" fill="#62758b" />
+  <text x="188.11153607442975" y="146" fill="#62758b" font-size="16" font-weight="600" text-anchor="end" font-family="Arial, Microsoft YaHei, PingFang SC, sans-serif">−576.8</text>
+  <rect x="397" y="155" width="71.95802172645926" height="18" fill="#006d65" />
+  <text x="475.95802172645926" y="170" fill="#006d65" font-size="16" font-weight="600" text-anchor="start" font-family="Arial, Microsoft YaHei, PingFang SC, sans-serif">+205.6</text>
+  <text x="26" y="235" fill="#152b3c" font-size="18" font-weight="600" text-anchor="start" font-family="Arial, Microsoft YaHei, PingFang SC, sans-serif">+0.5 EV</text>
+  <text x="26" y="259" fill="#4b6072" font-size="16" font-weight="400" text-anchor="start" font-family="Arial, Microsoft YaHei, PingFang SC, sans-serif">−7 → −6</text>
+  <rect x="250.00409607589245" y="216" width="146.99590392410755" height="18" fill="#62758b" />
+  <text x="243.00409607589245" y="231" fill="#62758b" font-size="16" font-weight="600" text-anchor="end" font-family="Arial, Microsoft YaHei, PingFang SC, sans-serif">−420.0</text>
+  <rect x="397" y="240" width="36.47850826382637" height="18" fill="#006d65" />
+  <text x="440.47850826382637" y="255" fill="#006d65" font-size="16" font-weight="600" text-anchor="start" font-family="Arial, Microsoft YaHei, PingFang SC, sans-serif">+104.2</text>
+  <text x="26" y="320" fill="#152b3c" font-size="18" font-weight="600" text-anchor="start" font-family="Arial, Microsoft YaHei, PingFang SC, sans-serif">−0.5 EV</text>
+  <text x="26" y="344" fill="#4b6072" font-size="16" font-weight="400" text-anchor="start" font-family="Arial, Microsoft YaHei, PingFang SC, sans-serif">−6 → −5</text>
+  <rect x="249.6612645946443" y="301" width="147.3387354053557" height="18" fill="#62758b" />
+  <text x="242.6612645946443" y="316" fill="#62758b" font-size="16" font-weight="600" text-anchor="end" font-family="Arial, Microsoft YaHei, PingFang SC, sans-serif">−421.0</text>
+  <rect x="397" y="325" width="36.508007906377316" height="18" fill="#006d65" />
+  <text x="440.5080079063773" y="340" fill="#006d65" font-size="16" font-weight="600" text-anchor="start" font-family="Arial, Microsoft YaHei, PingFang SC, sans-serif">+104.3</text>
+  <text x="26" y="429" fill="#4b6072" font-size="16" font-weight="400" text-anchor="start" font-family="Arial, Microsoft YaHei, PingFang SC, sans-serif">每块取 36 个点的亮度中位数，再求差。</text>
+  <rect x="875.0" y="111" width="52.0" height="253" fill="#fff1e8" />
+  <line x1="671" y1="364.0" x2="1119" y2="364.0" stroke="#d9e2e8" stroke-width="1" />
+  <text x="657" y="369.0" fill="#4b6072" font-size="15" font-weight="400" text-anchor="end" font-family="Arial, Microsoft YaHei, PingFang SC, sans-serif">4.4</text>
+  <line x1="671" y1="301.2000000000001" x2="1119" y2="301.2000000000001" stroke="#d9e2e8" stroke-width="1" />
+  <text x="657" y="306.2000000000001" fill="#4b6072" font-size="15" font-weight="400" text-anchor="end" font-family="Arial, Microsoft YaHei, PingFang SC, sans-serif">4.8</text>
+  <line x1="671" y1="238.40000000000003" x2="1119" y2="238.40000000000003" stroke="#d9e2e8" stroke-width="1" />
+  <text x="657" y="243.40000000000003" fill="#4b6072" font-size="15" font-weight="400" text-anchor="end" font-family="Arial, Microsoft YaHei, PingFang SC, sans-serif">5.2</text>
+  <line x1="671" y1="175.6000000000001" x2="1119" y2="175.6000000000001" stroke="#d9e2e8" stroke-width="1" />
+  <text x="657" y="180.6000000000001" fill="#4b6072" font-size="15" font-weight="400" text-anchor="end" font-family="Arial, Microsoft YaHei, PingFang SC, sans-serif">5.6</text>
+  <line x1="671" y1="112.80000000000007" x2="1119" y2="112.80000000000007" stroke="#d9e2e8" stroke-width="1" />
+  <text x="657" y="117.80000000000007" fill="#4b6072" font-size="15" font-weight="400" text-anchor="end" font-family="Arial, Microsoft YaHei, PingFang SC, sans-serif">6.0</text>
+  <text x="671" y="387" fill="#4b6072" font-size="15" font-weight="400" text-anchor="middle" font-family="Arial, Microsoft YaHei, PingFang SC, sans-serif">3</text>
+  <text x="735.0" y="387" fill="#4b6072" font-size="15" font-weight="400" text-anchor="middle" font-family="Arial, Microsoft YaHei, PingFang SC, sans-serif">3.5</text>
+  <text x="799" y="387" fill="#4b6072" font-size="15" font-weight="400" text-anchor="middle" font-family="Arial, Microsoft YaHei, PingFang SC, sans-serif">4</text>
+  <text x="863.0" y="387" fill="#4b6072" font-size="15" font-weight="400" text-anchor="middle" font-family="Arial, Microsoft YaHei, PingFang SC, sans-serif">4.5</text>
+  <text x="927" y="387" fill="#4b6072" font-size="15" font-weight="400" text-anchor="middle" font-family="Arial, Microsoft YaHei, PingFang SC, sans-serif">5</text>
+  <text x="991.0" y="387" fill="#4b6072" font-size="15" font-weight="400" text-anchor="middle" font-family="Arial, Microsoft YaHei, PingFang SC, sans-serif">5.5</text>
+  <text x="1055" y="387" fill="#4b6072" font-size="15" font-weight="400" text-anchor="middle" font-family="Arial, Microsoft YaHei, PingFang SC, sans-serif">6</text>
+  <text x="1119.0" y="387" fill="#4b6072" font-size="15" font-weight="400" text-anchor="middle" font-family="Arial, Microsoft YaHei, PingFang SC, sans-serif">6.5</text>
+  <polyline points="671.00,333.95 675.00,333.10 679.00,332.23 683.00,331.33 687.00,330.42 691.00,329.48 695.00,328.52 699.00,327.55 703.00,326.56 707.00,325.56 711.00,324.55 715.00,323.53 719.00,322.50 723.00,321.47 727.00,320.43 731.00,319.40 735.00,318.74 739.00,318.24 743.00,317.72 747.00,317.19 751.00,316.64 755.00,316.07 759.00,315.49 763.00,314.89 767.00,314.27 771.00,313.64 775.00,312.99 779.00,312.33 783.00,311.65 787.00,310.95 791.00,310.24 795.00,309.51 799.00,308.76 803.00,307.97 807.00,307.15 811.00,306.31 815.00,305.45 819.00,304.58 823.00,303.68 827.00,302.77 831.00,301.85 835.00,300.91 839.00,299.97 843.00,299.01 847.00,298.04 851.00,297.06 855.00,296.07 859.00,295.08 863.00,294.09 867.00,293.08 871.00,292.08 875.00,291.07 879.00,290.06 883.00,287.93 887.00,284.72 891.00,281.76 895.00,279.06 899.00,276.64 903.00,274.49 907.00,272.61 911.00,271.02 915.00,269.72 919.00,268.70 923.00,267.98 927.00,267.56 931.00,266.47 935.00,265.49 939.00,264.61 943.00,263.82 947.00,263.11 951.00,262.49 955.00,261.93 959.00,261.43 963.00,260.99 967.00,260.59 971.00,260.23 975.00,259.90 979.00,259.60 983.00,259.30 987.00,259.01 991.00,258.72 995.00,258.42 999.00,258.10 1003.00,257.76 1007.00,257.37 1011.00,256.95 1015.00,256.47 1019.00,255.94 1023.00,255.34 1027.00,254.66 1031.00,253.14 1035.00,250.58 1039.00,248.13 1043.00,245.81 1047.00,243.63 1051.00,241.60 1055.00,239.73 1059.00,238.05 1063.00,236.49 1067.00,235.06 1071.00,233.76 1075.00,232.56 1079.00,231.47 1083.00,230.48 1087.00,229.57 1091.00,228.75 1095.00,228.01 1099.00,227.33 1103.00,226.70 1107.00,226.13 1111.00,225.60 1115.00,225.11 1119.00,224.64" stroke="#006d65" stroke-width="3" stroke-linejoin="round" fill="none" />
+  <polyline points="671.00,322.93 675.00,322.42 679.00,321.87 683.00,321.31 687.00,320.72 691.00,320.11 695.00,319.48 699.00,318.83 703.00,318.16 707.00,317.46 711.00,316.74 715.00,316.01 719.00,315.25 723.00,314.47 727.00,313.66 731.00,312.84 735.00,312.00 739.00,311.13 743.00,310.25 747.00,309.34 751.00,308.41 755.00,307.46 759.00,306.48 763.00,305.49 767.00,304.47 771.00,303.43 775.00,302.37 779.00,301.28 783.00,300.17 787.00,299.04 791.00,297.89 795.00,296.71 799.00,295.50 803.00,289.39 807.00,283.53 811.00,277.94 815.00,272.61 819.00,267.57 823.00,262.82 827.00,258.38 831.00,254.25 835.00,250.43 839.00,246.95 843.00,243.80 847.00,240.99 851.00,238.54 855.00,236.44 859.00,234.71 863.00,233.35 867.00,232.36 871.00,231.75 875.00,231.52 879.00,231.69 883.00,232.24 887.00,233.19 891.00,234.53 895.00,236.26 899.00,238.40 903.00,240.93 907.00,243.85 911.00,247.17 915.00,250.89 919.00,254.99 923.00,259.48 927.00,264.35 931.00,260.63 935.00,256.92 939.00,253.22 943.00,249.56 947.00,245.94 951.00,242.40 955.00,238.93 959.00,235.57 963.00,232.32 967.00,229.21 971.00,226.24 975.00,223.44 979.00,220.83 983.00,218.42 987.00,216.23 991.00,214.28 995.00,212.58 999.00,211.15 1003.00,210.01 1007.00,209.18 1011.00,208.67 1015.00,208.50 1019.00,208.68 1023.00,209.24 1027.00,210.17 1031.00,211.51 1035.00,213.26 1039.00,215.44 1043.00,218.05 1047.00,221.12 1051.00,224.64 1055.00,228.63 1059.00,225.98 1063.00,223.24 1067.00,220.42 1071.00,217.54 1075.00,214.62 1079.00,211.67 1083.00,208.72 1087.00,205.78 1091.00,202.87 1095.00,200.01 1099.00,197.21 1103.00,194.51 1107.00,191.91 1111.00,189.44 1115.00,187.11 1119.00,184.95" stroke="#b93e15" stroke-width="3" stroke-linejoin="round" fill="none" />
+  <circle cx="875.0" cy="231.52382062301047" r="5" fill="#b93e15" />
+  <circle cx="927.0" cy="264.3522405579687" r="5" fill="#b93e15" />
+  <text x="689" y="146" fill="#b93e15" font-size="17" font-weight="700" text-anchor="start" font-family="Arial, Microsoft YaHei, PingFang SC, sans-serif">4.59375 → 5.0</text>
+  <text x="689" y="171" fill="#b93e15" font-size="17" font-weight="700" text-anchor="start" font-family="Arial, Microsoft YaHei, PingFang SC, sans-serif">回落 209.1 × 10⁻⁶</text>
+  <line x1="819" y1="177" x2="855" y2="208" stroke="#b93e15" stroke-width="1.5" />
+  <text x="615" y="429" fill="#4b6072" font-size="16" font-weight="400" text-anchor="start" font-family="Arial, Microsoft YaHei, PingFang SC, sans-serif">横轴为第一轴格号，步长 1/32，截取 3 至 6.5。</text>
+</svg>

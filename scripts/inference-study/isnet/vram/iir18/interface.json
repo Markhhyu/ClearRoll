@@ -1,0 +1,88 @@
+{
+  "schema": "iir18-interface-v1",
+  "host": "iir18_vulkan.cpp",
+  "shaders": [
+    "iir18_horizontal_tile.comp",
+    "iir18_vertical_tile.comp"
+  ],
+  "spv": [
+    "iir18_horizontal_tile.spv",
+    "iir18_vertical_tile.spv"
+  ],
+  "cli": "iir18_vulkan <exact|reset-x|reset-y> --input <in.bin> --output <out.bin> [--spv-dir <dir>] --stats <stats.json>",
+  "stats_required": true,
+  "stats_optional": false,
+  "stats_nonempty": true,
+  "stats_independent": true,
+  "modes": [
+    "exact",
+    "reset-x",
+    "reset-y"
+  ],
+  "handshake": [
+    "DIR10_READY",
+    "G",
+    "DIR10_DRAINED",
+    "X"
+  ],
+  "submissions": 1,
+  "input_format": "IIR10IN1",
+  "output_format": "raw_f32_le",
+  "flags_required": 15,
+  "tile_x": 12,
+  "tile_y": "fixed 85 (header strip_rows must be 85)",
+  "max_dim": 512,
+  "max_pixels": 262144,
+  "original_limits": {
+    "max_dim": 4096,
+    "max_pixels": 1000000,
+    "max_input_bytes": 134217728
+  },
+  "primary": {
+    "width": 37,
+    "height": 341,
+    "strip_rows": 85,
+    "x_tiles": 4,
+    "y_tiles": 5,
+    "x_tail": 1,
+    "y_tail": 1
+  },
+  "capability_tiers": [
+    {
+      "width": 37,
+      "height": 341,
+      "strip_rows": 85
+    },
+    {
+      "width": 512,
+      "height": 512,
+      "strip_rows": 85
+    }
+  ],
+  "buffer_order": [
+    "coeffs",
+    "input_frame",
+    "old_acc_inplace",
+    "plane_horiz_vert_inplace",
+    "carry_slot_reused",
+    "staging_upload",
+    "staging_readback"
+  ],
+  "buffer_reuse": {
+    "plane_horizontal_then_vertical_forward": true,
+    "carry_slot_horizontal_vertical_forward_backward": true,
+    "old_acc_inplace_final_output": true
+  },
+  "logical_traffic_modes": [
+    "exact",
+    "reset-x",
+    "reset-y"
+  ],
+  "logical_traffic_exact_main_loops_only": true,
+  "logical_traffic_boundary_initialization_counted": false,
+  "logical_traffic_reset_carry": "non-reset-axis carry only (reset-x: vertical; reset-y: horizontal)",
+  "protected_entry": true,
+  "bare_execution_entry": false,
+  "model_only": true,
+  "measured": false
+}

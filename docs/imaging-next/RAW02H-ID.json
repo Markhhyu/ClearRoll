@@ -1,0 +1,154 @@
+{
+  "name": "kodak_portra_400__kodak_portra_endura_pp.lut3d",
+  "space": "ProPhoto RGB",
+  "side": 65,
+  "dtype": "float32",
+  "lo": [
+    -2.12849760055542,
+    -2.12849760055542,
+    -2.12849760055542
+  ],
+  "hi": [
+    0.23832093179225922,
+    0.6175649762153625,
+    0.6139106154441833
+  ],
+  "inv_span": [
+    0.4225081205368042,
+    0.3641577661037445,
+    0.36464300751686096
+  ],
+  "catalog_pin": "1265306b2f2d821e",
+  "file_sha256": "b62650ec01430f17755467b602f6cf10fb887666dbf358f386e7586bb2225d26",
+  "rgb_sha256": "25008ff962280db2d4710c12a4e42a14a5061eb2a76ea1f734879d1d63c87060",
+  "device_sha256": "1179bc03a92c396d7d59b0b26b192c30c76e39f2a40a72cae0410c5a8bada58d",
+  "bytes_uploaded": 4394000,
+  "sampler": {
+    "name": "spk_minilab_image_push",
+    "sha256": "f7ddf2d25ff5d339fb5d5b6e5534844ec3d88e158f0e6d6b286bc61a7397fe5a"
+  },
+  "scanner": {
+    "name": "spk_spectral_epilogue_push",
+    "sha256": "cc01a7f10348eb1be76c58501a367fb8ada43acdc4e89077c6abcacfbd24106e"
+  },
+  "trace": {
+    "name": "spk_minilab_trace_image_push",
+    "sha256": "531900b9d51581d759d1a2381df81b9ca3003e2b9584a2404b11734676fc2172"
+  },
+  "constants": {
+    "chd": "526aa187fc948d5d715e709895f036ebeee49f7452c9d9525d1c3240c0578c50",
+    "base_di": "7119f314d3837dac54bf984118de657f6f1e6dfd2a2b2a20510454f762dddf11",
+    "ixs": "d7c1d855e30873bd3667ae5f363c23a10110c0013a658d559c39546208aee299",
+    "x": "93c52800458b748b2c974ad4078c2b28d4f9bec85a5fdbd522c94d499dd4c1f9",
+    "inv": "dee0af6b90c8b024e115e7156b02c3a252222b07267bb790f7b84f5567f04354",
+    "y": "efba589705ce677bcd9fa4ed0e59628f4b654451009aecea3b3507712a39a0f3",
+    "ep": "2ad9765cd88ebce594f7e27e0310dbe56068b791fe20b5ac432470567e95d38f",
+    "lo": "4c83a879bd0c0d0739a53801e4afcd1bf8a9640d471531d26deda1a5c9c86274",
+    "inv_span": "57f8e70f33073c43fea5c080c2a4f3a8c3a33308a55fc98ee7f8ae201b60e8c7",
+    "scan_chd": "5756708b5ac3b8de2b47857efce9d592e215d5c03b33aa2bb525d6cdf0faae94",
+    "scan_base": "1461ddb38a7ba96211f1280e438374cb49117f388873c65624489cd627f70989",
+    "scan_ixs": "2af2f6d662800fe09d6cdabeb6d3c79db6ff84dc20eb09c46a9e8502d8dc4e71",
+    "scan_ep": "2ad9765cd88ebce594f7e27e0310dbe56068b791fe20b5ac432470567e95d38f"
+  },
+  "prior_grid_and_export_checked": true,
+  "configs": {
+    "r": {
+      "schema": 1.0,
+      "camera.auto_exposure": false,
+      "camera.exposure_compensation_ev": 0.0,
+      "camera.exposure_baseline_ev": 0.0,
+      "enlarger.print_exposure_compensation": false,
+      "enlarger.normalize_print_exposure": true,
+      "enlarger.print_exposure": 1.0,
+      "minilab_active": true,
+      "dodge_burn_active": false,
+      "minilab_executed": true,
+      "digital_intermediate_active": false,
+      "io.scan_film": false,
+      "meter_center_weighted": true
+    },
+    "k": {
+      "schema": 1.0,
+      "camera.auto_exposure": false,
+      "camera.exposure_compensation_ev": 0.5,
+      "camera.exposure_baseline_ev": 0.0,
+      "enlarger.print_exposure_compensation": false,
+      "enlarger.normalize_print_exposure": true,
+      "enlarger.print_exposure": 1.0,
+      "minilab_active": true,
+      "dodge_burn_active": false,
+      "minilab_executed": true,
+      "digital_intermediate_active": false,
+      "io.scan_film": false,
+      "meter_center_weighted": true
+    },
+    "l": {
+      "schema": 1.0,
+      "camera.auto_exposure": false,
+      "camera.exposure_compensation_ev": -0.5,
+      "camera.exposure_baseline_ev": 0.0,
+      "enlarger.print_exposure_compensation": false,
+      "enlarger.normalize_print_exposure": true,
+      "enlarger.print_exposure": 1.0,
+      "minilab_active": true,
+      "dodge_burn_active": false,
+      "minilab_executed": true,
+      "digital_intermediate_active": false,
+      "io.scan_film": false,
+      "meter_center_weighted": true
+    },
+    "u": {
+      "schema": 1.0,
+      "camera.auto_exposure": false,
+      "camera.exposure_compensation_ev": 0.0,
+      "camera.exposure_baseline_ev": 0.0,
+      "enlarger.print_exposure_compensation": false,
+      "enlarger.normalize_print_exposure": true,
+      "enlarger.print_exposure": 1.0,
+      "minilab_active": true,
+      "dodge_burn_active": false,
+      "minilab_executed": true,
+      "digital_intermediate_active": false,
+      "io.scan_film": false,
+      "meter_center_weighted": true
+    }
+  },
+  "builds": {
+    "X": {
+      "exe_sha256": "87f01aa7007c1c44562bf263be8ee4f8c39535b34bc62baf7a3383a015470290",
+      "resources_files": 338,
+      "resources_manifest_sha256": "a7db9b55d86b8468d64e820882cf2b9bb967a42d37456a7e5227ba6e4cf0a8d3"
+    },
+    "H": {
+      "exe_sha256": "c18c8896748490835177e94f066ae2c8cd8c9f3ad850af369273348a37a05a0f",
+      "resources_files": 344,
+      "resources_manifest_sha256": "ab669ead92224c9faf4fd400f323be8efc5329c8f77330dae4929ca9b9fb2846"
+    }
+  },
+  "residual_max": {
+    "max_negative": 0.0,
+    "max_a": 2.384185791015625e-07,
+    "max_v": 1.043081283569336e-07,
+    "max_positive": 7.152557373046875e-07,
+    "max_raw": 3.022141754627228e-07,
+    "max_clamped": 3.022141754627228e-07,
+    "max_outside": 0.0,
+    "max_q": 1.9341707229614258e-05,
+    "max_cell": 0.0,
+    "max_frac": 1.9341707229614258e-05,
+    "max_paper": 5.9604644775390625e-06,
+    "max_xyz": 4.237517714500427e-08,
+    "max_trace_vs_original": 2.384185791015625e-07,
+    "max_sampling_only": 7.152557373046875e-07,
+    "max_scan_only": 1.4901161193847656e-08
+  },
+  "coordinate_exceptions": {
+    "l/gray_-8": 7
+  },
+  "strict_paper_exceptions": [
+    "k/gray_-8",
+    "l/gray_-8",
+    "l/gray_-7",
+    "l/gray_-5"
+  ]
+}

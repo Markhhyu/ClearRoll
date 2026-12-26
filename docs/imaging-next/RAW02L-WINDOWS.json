@@ -1,0 +1,157 @@
+{
+  "all_native_samples_exact": true,
+  "registered_windows": 3,
+  "side": 512,
+  "windows": [
+    {
+      "RGB16_changed_in_window": 124391,
+      "at_point_changed": true,
+      "horizontal": {
+        "changed": 156146,
+        "delta_mae": [
+          1.2217307887557156,
+          1.3131624654666882
+        ],
+        "max_diff": 6.698639688715949,
+        "steps": 261632,
+        "weaker": 57485,
+        "weaker_closer": 51539,
+        "weaker_further": 5946
+      },
+      "label": "point1",
+      "max_channel_code_change": 1813,
+      "optical": {
+        "changed": 124391,
+        "changed_luma": [
+          0.06857992461324829,
+          0.062086381859441396
+        ],
+        "changed_mae": [
+          0.01114939593596853,
+          0.005572629144959865
+        ],
+        "darker": 114280,
+        "full_mae": [
+          0.009911170593888042,
+          0.007264916634612382
+        ],
+        "h_closer": 23066,
+        "k_closer": 101325,
+        "tied": 0
+      },
+      "texture": {
+        "edges": 496125,
+        "mean_abs_step": {
+          "H": 0.0093393673025519,
+          "K": 0.01060268863952287,
+          "O": 0.007962599271483007
+        },
+        "mean_step_error_to_optical": {
+          "H": 0.004933487428844622,
+          "K": 0.0053285649911418665
+        },
+        "retention": 1.135268406953625
+      }
+    },
+    {
+      "RGB16_changed_in_window": 116425,
+      "at_point_changed": true,
+      "horizontal": {
+        "changed": 129255,
+        "delta_mae": [
+          0.7660798696639638,
+          0.6619173839621232
+        ],
+        "max_diff": 6.773886381322955,
+        "steps": 261632,
+        "weaker": 71333,
+        "weaker_closer": 67648,
+        "weaker_further": 3685
+      },
+      "label": "point2",
+      "max_channel_code_change": 1807,
+      "optical": {
+        "changed": 116425,
+        "changed_luma": [
+          0.0645394786724533,
+          0.05628721158061792
+        ],
+        "changed_mae": [
+          0.009506274861039932,
+          0.0027319833224428085
+        ],
+        "darker": 114382,
+        "full_mae": [
+          0.005807556993596984,
+          0.002798917114823599
+        ],
+        "h_closer": 8597,
+        "k_closer": 107828,
+        "tied": 0
+      },
+      "texture": {
+        "edges": 415223,
+        "mean_abs_step": {
+          "H": 0.010353271540007283,
+          "K": 0.010402199469621405,
+          "O": 0.008847746108458864
+        },
+        "mean_step_error_to_optical": {
+          "H": 0.003422216647237747,
+          "K": 0.0029449475901613636
+        },
+        "retention": 1.004725842399193
+      }
+    },
+    {
+      "RGB16_changed_in_window": 52770,
+      "at_point_changed": true,
+      "horizontal": {
+        "changed": 55886,
+        "delta_mae": [
+          0.2979226584213452,
+          0.3374055323020019
+        ],
+        "max_diff": 6.6651618677042785,
+        "steps": 261632,
+        "weaker": 37020,
+        "weaker_closer": 35551,
+        "weaker_further": 1469
+      },
+      "label": "point3",
+      "max_channel_code_change": 1774,
+      "optical": {
+        "changed": 52770,
+        "changed_luma": [
+          0.07140744891699764,
+          0.05747405035399152
+        ],
+        "changed_mae": [
+          0.016584732736554347,
+          0.0031731968553344813
+        ],
+        "darker": 52122,
+        "full_mae": [
+          0.009142629056816889,
+          0.006442865764687479
+        ],
+        "h_closer": 679,
+        "k_closer": 52091,
+        "tied": 0
+      },
+      "texture": {
+        "edges": 283746,
+        "mean_abs_step": {
+          "H": 0.0021317455621249113,
+          "K": 0.002293398035445216,
+          "O": 0.0022556116718285128
+        },
+        "mean_step_error_to_optical": {
+          "H": 0.0014771944768234698,
+          "K": 0.0016140059276749993
+        },
+        "retention": 1.0758310354633367
+      }
+    }
+  ]
+}

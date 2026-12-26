@@ -1,0 +1,2966 @@
+{
+  "schema": 26,
+  "stop": {
+    "tier": 4,
+    "valid": 0,
+    "hosts": 2,
+    "clean": true,
+    "unknown": false,
+    "arm": "18",
+    "mode": "reset-y",
+    "reason": "jitter",
+    "regular": [
+      5076,
+      5076,
+      4953,
+      4975
+    ],
+    "interimRange": [
+      4832,
+      5262
+    ],
+    "interimCount": 40,
+    "final": [
+      4949,
+      4948
+    ],
+    "spread": 430,
+    "prefix": {
+      "positive": 163,
+      "checks": 195,
+      "before": [
+        0,
+        2
+      ],
+      "maxMs": [
+        469.5519999950193,
+        96.96080000139773,
+        120.94180000713095
+      ],
+      "warn": [
+        2,
+        0,
+        0
+      ],
+      "minWindow": [
+        10,
+        840.5651999928523
+      ]
+    }
+  },
+  "controls": 2,
+  "boot": 3,
+  "startup": {
+    "positive": 307,
+    "before": [
+      9,
+      6
+    ],
+    "checks": 379,
+    "maxMs": [
+      162.81720000552014,
+      97.51560000586323,
+      115.015699993819
+    ],
+    "warn": [
+      0,
+      0,
+      0
+    ],
+    "minWindow": [
+      10,
+      834.0134999889415
+    ]
+  },
+  "default": [
+    {
+      "values": {
+        "peak": 2844352512,
+        "heapPeak": 2835447744,
+        "inferPeak": 1699028992,
+        "renderPeak": 1212493824,
+        "exportPeak": 2844352512,
+        "drop": 2843738112,
+        "maskDrop": 1697644544,
+        "renderDrop": 1212153856,
+        "exportDrop": 2843738112,
+        "filmReq": 2304000216,
+        "filmCap": 2304005132,
+        "filmRes": 2712284016,
+        "printReq": 864000072,
+        "printCap": 864000072,
+        "printRes": 2712286304,
+        "output-exportReq": 576184332,
+        "output-exportCap": 576184332,
+        "output-exportRes": 1560470624
+      },
+      "floor": 4776,
+      "low": 2309,
+      "profile": {
+        "positive": 295,
+        "before": [
+          7,
+          3
+        ],
+        "checks": 357,
+        "maxMs": [
+          163.7726000044495,
+          188.07360000209883,
+          148.23460002662614
+        ],
+        "warn": [
+          0,
+          0,
+          0
+        ],
+        "minWindow": [
+          10,
+          839.0719999733847
+        ]
+      }
+    },
+    {
+      "values": {
+        "peak": 3056103424,
+        "heapPeak": 3046927760,
+        "inferPeak": 1722544128,
+        "renderPeak": 1236283392,
+        "exportPeak": 3056103424,
+        "drop": 3055550464,
+        "maskDrop": 1721761792,
+        "renderDrop": 1235222528,
+        "exportDrop": 3055550464,
+        "filmReq": 2492006640,
+        "filmCap": 2492011532,
+        "filmRes": 2923751232,
+        "printReq": 934502472,
+        "printCap": 934502472,
+        "printRes": 2923753520,
+        "output-exportReq": 623185932,
+        "output-exportCap": 623185932,
+        "output-exportRes": 1677934640
+      },
+      "floor": 4978,
+      "low": 2306,
+      "profile": {
+        "positive": 328,
+        "before": [
+          7,
+          2
+        ],
+        "checks": 395,
+        "maxMs": [
+          164.70309998840094,
+          153.4020000253804,
+          153.4438999951817
+        ],
+        "warn": [
+          0,
+          0,
+          0
+        ],
+        "minWindow": [
+          10,
+          840.0391000031959
+        ]
+      }
+    },
+    {
+      "values": {
+        "peak": 3275517952,
+        "heapPeak": 3266756544,
+        "inferPeak": 1746939904,
+        "renderPeak": 1260400640,
+        "exportPeak": 3275517952,
+        "drop": 3274702848,
+        "maskDrop": 1745879040,
+        "renderDrop": 1259339776,
+        "exportDrop": 3274702848,
+        "filmReq": 2687385840,
+        "filmCap": 2687390732,
+        "filmRes": 3143592816,
+        "printReq": 1007769672,
+        "printCap": 1007769672,
+        "printRes": 3143595104,
+        "output-exportReq": 672030732,
+        "output-exportCap": 672030732,
+        "output-exportRes": 1800086624
+      },
+      "floor": 5188,
+      "low": 2097,
+      "profile": {
+        "positive": 326,
+        "before": [
+          6,
+          4
+        ],
+        "checks": 394,
+        "maxMs": [
+          164.729999989504,
+          118.03230000077747,
+          138.10859998920932
+        ],
+        "warn": [
+          0,
+          0,
+          0
+        ],
+        "minWindow": [
+          10,
+          837.6822999853175
+        ]
+      }
+    }
+  ],
+  "targetFloor": 5709,
+  "modes": {
+    "default": {
+      "quality": {
+        "words": [
+          72000000,
+          72000000
+        ],
+        "profile": {
+          "positive": 558,
+          "before": [
+            11,
+            4
+          ],
+          "checks": 671,
+          "maxMs": [
+            163.0070999963209,
+            171.23929999070242,
+            147.31670002220199
+          ],
+          "warn": [
+            0,
+            0,
+            0
+          ],
+          "minWindow": [
+            10,
+            827.7182999881916
+          ]
+        }
+      },
+      "pair": {
+        "profile": {
+          "positive": 1145,
+          "before": [
+            18,
+            12
+          ],
+          "checks": 1377,
+          "maxMs": [
+            166.01960000116378,
+            203.23100002133287,
+            152.87599997827783
+          ],
+          "warn": [
+            0,
+            0,
+            0
+          ],
+          "minWindow": [
+            10,
+            832.7655000030063
+          ]
+        },
+        "rows": [
+          {
+            "endUs": [
+              16895843,
+              18347593,
+              18348154,
+              18437346,
+              18437777
+            ],
+            "loans": [
+              {
+                "lastRead": 57,
+                "release": 71,
+                "queued": 0,
+                "nextAlloc": null,
+                "reused": false
+              },
+              {
+                "lastRead": 196,
+                "release": 204,
+                "queued": 1,
+                "nextAlloc": null,
+                "reused": false
+              }
+            ],
+            "frame": [
+              275,
+              14,
+              6
+            ],
+            "maxima": [
+              [
+                2304000216,
+                [
+                  2,
+                  5
+                ]
+              ],
+              [
+                2304005132,
+                [
+                  2,
+                  5
+                ]
+              ],
+              [
+                2712286304,
+                [
+                  9
+                ]
+              ],
+              [
+                2835447744,
+                [
+                  0,
+                  2,
+                  3,
+                  4,
+                  5,
+                  6,
+                  7,
+                  9
+                ]
+              ]
+            ],
+            "arm": "B",
+            "mode": "default",
+            "heap": 2835447744,
+            "dedicated": 2844352512,
+            "request": 2304000216,
+            "capacity": 2304005132,
+            "registered": 2712286304,
+            "low": 2508,
+            "pre": 5220,
+            "exportUs": 678488,
+            "totalUs": 18438000,
+            "fences": 41,
+            "trim": 0,
+            "shared": 377.87109375,
+            "working": 754.890625
+          },
+          {
+            "endUs": [
+              16585444,
+              18038031,
+              18038735,
+              18130773,
+              18131419
+            ],
+            "loans": [
+              {
+                "lastRead": 55,
+                "release": 58,
+                "queued": 1,
+                "nextAlloc": 59,
+                "reused": true
+              },
+              {
+                "lastRead": 193,
+                "release": 196,
+                "queued": 1,
+                "nextAlloc": 197,
+                "reused": true
+              }
+            ],
+            "frame": [
+              272,
+              14,
+              6
+            ],
+            "maxima": [
+              [
+                2016000216,
+                [
+                  2,
+                  5
+                ]
+              ],
+              [
+                2016005192,
+                [
+                  3,
+                  6
+                ]
+              ],
+              [
+                2424286304,
+                [
+                  9
+                ]
+              ],
+              [
+                2547447744,
+                [
+                  0,
+                  1,
+                  2,
+                  3,
+                  4,
+                  5,
+                  6,
+                  7,
+                  9
+                ]
+              ]
+            ],
+            "arm": "E",
+            "mode": "default",
+            "heap": 2547447744,
+            "dedicated": 2556317696,
+            "request": 2016000216,
+            "capacity": 2016005192,
+            "registered": 2424286304,
+            "low": 2783,
+            "pre": 5220,
+            "exportUs": 602144,
+            "totalUs": 18132000,
+            "fences": 39,
+            "trim": 0,
+            "shared": 374.73046875,
+            "working": 752.76953125
+          },
+          {
+            "endUs": [
+              16858416,
+              18310282,
+              18310603,
+              18397676,
+              18398695
+            ],
+            "loans": [
+              {
+                "lastRead": 57,
+                "release": 71,
+                "queued": 0,
+                "nextAlloc": null,
+                "reused": false
+              },
+              {
+                "lastRead": 196,
+                "release": 204,
+                "queued": 1,
+                "nextAlloc": null,
+                "reused": false
+              }
+            ],
+            "frame": [
+              278,
+              14,
+              6
+            ],
+            "maxima": [
+              [
+                2304000216,
+                [
+                  2,
+                  5
+                ]
+              ],
+              [
+                2304005132,
+                [
+                  2,
+                  5
+                ]
+              ],
+              [
+                2712284016,
+                [
+                  0,
+                  2,
+                  3,
+                  4,
+                  5,
+                  6,
+                  7
+                ]
+              ],
+              [
+                2835447744,
+                [
+                  0,
+                  2,
+                  3,
+                  4,
+                  5,
+                  6,
+                  7
+                ]
+              ]
+            ],
+            "arm": "T",
+            "mode": "default",
+            "heap": 2835447744,
+            "dedicated": 2844352512,
+            "request": 2304000216,
+            "capacity": 2304005132,
+            "registered": 2712284016,
+            "low": 2508,
+            "pre": 5220,
+            "exportUs": 707661,
+            "totalUs": 18399000,
+            "fences": 41,
+            "trim": 7,
+            "shared": 374.73046875,
+            "working": 765.8359375
+          },
+          {
+            "endUs": [
+              16009590,
+              17460383,
+              17460572,
+              17537025,
+              17537345
+            ],
+            "loans": [
+              {
+                "lastRead": 57,
+                "release": 71,
+                "queued": 0,
+                "nextAlloc": null,
+                "reused": false
+              },
+              {
+                "lastRead": 196,
+                "release": 204,
+                "queued": 1,
+                "nextAlloc": null,
+                "reused": false
+              }
+            ],
+            "frame": [
+              278,
+              14,
+              6
+            ],
+            "maxima": [
+              [
+                2304000216,
+                [
+                  2,
+                  5
+                ]
+              ],
+              [
+                2304005132,
+                [
+                  2,
+                  5
+                ]
+              ],
+              [
+                2712284016,
+                [
+                  0,
+                  2,
+                  3,
+                  4,
+                  5,
+                  6,
+                  7
+                ]
+              ],
+              [
+                2835447744,
+                [
+                  0,
+                  2,
+                  3,
+                  4,
+                  5,
+                  6,
+                  7
+                ]
+              ]
+            ],
+            "arm": "T",
+            "mode": "default",
+            "heap": 2835447744,
+            "dedicated": 2844352512,
+            "request": 2304000216,
+            "capacity": 2304005132,
+            "registered": 2712284016,
+            "low": 2508,
+            "pre": 5220,
+            "exportUs": 505012,
+            "totalUs": 17537000,
+            "fences": 41,
+            "trim": 7,
+            "shared": 380.10546875,
+            "working": 765.81640625
+          },
+          {
+            "endUs": [
+              16614265,
+              18065255,
+              18065466,
+              18140701,
+              18141103
+            ],
+            "loans": [
+              {
+                "lastRead": 55,
+                "release": 58,
+                "queued": 1,
+                "nextAlloc": 59,
+                "reused": true
+              },
+              {
+                "lastRead": 193,
+                "release": 196,
+                "queued": 1,
+                "nextAlloc": 197,
+                "reused": true
+              }
+            ],
+            "frame": [
+              272,
+              14,
+              6
+            ],
+            "maxima": [
+              [
+                2016000216,
+                [
+                  2,
+                  5
+                ]
+              ],
+              [
+                2016005192,
+                [
+                  3,
+                  6
+                ]
+              ],
+              [
+                2424286304,
+                [
+                  9
+                ]
+              ],
+              [
+                2547447744,
+                [
+                  0,
+                  1,
+                  2,
+                  3,
+                  4,
+                  5,
+                  6,
+                  7,
+                  9
+                ]
+              ]
+            ],
+            "arm": "E",
+            "mode": "default",
+            "heap": 2547447744,
+            "dedicated": 2556317696,
+            "request": 2016000216,
+            "capacity": 2016005192,
+            "registered": 2424286304,
+            "low": 2783,
+            "pre": 5220,
+            "exportUs": 641128,
+            "totalUs": 18141000,
+            "fences": 39,
+            "trim": 0,
+            "shared": 374.73046875,
+            "working": 751.1171875
+          },
+          {
+            "endUs": [
+              16431628,
+              17882621,
+              17882817,
+              17962008,
+              17962494
+            ],
+            "loans": [
+              {
+                "lastRead": 57,
+                "release": 71,
+                "queued": 0,
+                "nextAlloc": null,
+                "reused": false
+              },
+              {
+                "lastRead": 196,
+                "release": 204,
+                "queued": 1,
+                "nextAlloc": null,
+                "reused": false
+              }
+            ],
+            "frame": [
+              275,
+              14,
+              6
+            ],
+            "maxima": [
+              [
+                2304000216,
+                [
+                  2,
+                  5
+                ]
+              ],
+              [
+                2304005132,
+                [
+                  2,
+                  5
+                ]
+              ],
+              [
+                2712286304,
+                [
+                  9
+                ]
+              ],
+              [
+                2835447744,
+                [
+                  0,
+                  2,
+                  3,
+                  4,
+                  5,
+                  6,
+                  7,
+                  9
+                ]
+              ]
+            ],
+            "arm": "B",
+            "mode": "default",
+            "heap": 2835447744,
+            "dedicated": 2844352512,
+            "request": 2304000216,
+            "capacity": 2304005132,
+            "registered": 2712286304,
+            "low": 2508,
+            "pre": 5220,
+            "exportUs": 703610,
+            "totalUs": 17963000,
+            "fences": 41,
+            "trim": 0,
+            "shared": 380.10546875,
+            "working": 763.0
+          }
+        ]
+      }
+    },
+    "budget": {
+      "quality": {
+        "words": [
+          72000000,
+          72000000
+        ],
+        "profile": {
+          "positive": 556,
+          "before": [
+            9,
+            6
+          ],
+          "checks": 670,
+          "maxMs": [
+            164.60859999642707,
+            150.07660002447665,
+            133.91629999387078
+          ],
+          "warn": [
+            0,
+            0,
+            0
+          ],
+          "minWindow": [
+            10,
+            837.829199997941
+          ]
+        }
+      },
+      "pair": {
+        "profile": {
+          "positive": 1143,
+          "before": [
+            18,
+            10
+          ],
+          "checks": 1372,
+          "maxMs": [
+            165.45119998045266,
+            213.9409999945201,
+            137.91540000238456
+          ],
+          "warn": [
+            0,
+            0,
+            0
+          ],
+          "minWindow": [
+            10,
+            837.272100005066
+          ]
+        },
+        "rows": [
+          {
+            "endUs": [
+              16443269,
+              17895363,
+              17895921,
+              17976389,
+              17977075
+            ],
+            "loans": [
+              {
+                "lastRead": 67,
+                "release": 81,
+                "queued": 0,
+                "nextAlloc": null,
+                "reused": false
+              },
+              {
+                "lastRead": 213,
+                "release": 227,
+                "queued": 0,
+                "nextAlloc": null,
+                "reused": false
+              }
+            ],
+            "frame": [
+              312,
+              35,
+              6
+            ],
+            "maxima": [
+              [
+                2304000216,
+                [
+                  2,
+                  5
+                ]
+              ],
+              [
+                2304005132,
+                [
+                  2,
+                  5
+                ]
+              ],
+              [
+                2712286304,
+                [
+                  9
+                ]
+              ],
+              [
+                2835447744,
+                [
+                  0,
+                  2,
+                  3,
+                  4,
+                  5,
+                  6,
+                  7,
+                  9
+                ]
+              ]
+            ],
+            "arm": "B",
+            "mode": "budget",
+            "heap": 2835447744,
+            "dedicated": 2844352512,
+            "request": 2304000216,
+            "capacity": 2304005132,
+            "registered": 2712286304,
+            "low": 2508,
+            "pre": 5220,
+            "exportUs": 676702,
+            "totalUs": 17977000,
+            "fences": 78,
+            "trim": 0,
+            "shared": 380.10546875,
+            "working": 766.5234375
+          },
+          {
+            "endUs": [
+              16842093,
+              18294340,
+              18295126,
+              18382480,
+              18382877
+            ],
+            "loans": [
+              {
+                "lastRead": 65,
+                "release": 71,
+                "queued": 0,
+                "nextAlloc": 72,
+                "reused": true
+              },
+              {
+                "lastRead": 211,
+                "release": 217,
+                "queued": 0,
+                "nextAlloc": 218,
+                "reused": true
+              }
+            ],
+            "frame": [
+              311,
+              35,
+              6
+            ],
+            "maxima": [
+              [
+                2016000216,
+                [
+                  2,
+                  5
+                ]
+              ],
+              [
+                2016005192,
+                [
+                  3,
+                  6
+                ]
+              ],
+              [
+                2424286304,
+                [
+                  9
+                ]
+              ],
+              [
+                2547447744,
+                [
+                  0,
+                  1,
+                  2,
+                  3,
+                  4,
+                  5,
+                  6,
+                  7,
+                  9
+                ]
+              ]
+            ],
+            "arm": "E",
+            "mode": "budget",
+            "heap": 2547447744,
+            "dedicated": 2556317696,
+            "request": 2016000216,
+            "capacity": 2016005192,
+            "registered": 2424286304,
+            "low": 2783,
+            "pre": 5220,
+            "exportUs": 694708,
+            "totalUs": 18383000,
+            "fences": 78,
+            "trim": 0,
+            "shared": 380.10546875,
+            "working": 758.078125
+          },
+          {
+            "endUs": [
+              16755823,
+              18207392,
+              18207850,
+              18267069,
+              18267470
+            ],
+            "loans": [
+              {
+                "lastRead": 67,
+                "release": 81,
+                "queued": 0,
+                "nextAlloc": null,
+                "reused": false
+              },
+              {
+                "lastRead": 213,
+                "release": 227,
+                "queued": 0,
+                "nextAlloc": null,
+                "reused": false
+              }
+            ],
+            "frame": [
+              315,
+              35,
+              6
+            ],
+            "maxima": [
+              [
+                2304000216,
+                [
+                  2,
+                  5
+                ]
+              ],
+              [
+                2304005132,
+                [
+                  2,
+                  5
+                ]
+              ],
+              [
+                2712284016,
+                [
+                  0,
+                  2,
+                  3,
+                  4,
+                  5,
+                  6,
+                  7
+                ]
+              ],
+              [
+                2835447744,
+                [
+                  0,
+                  2,
+                  3,
+                  4,
+                  5,
+                  6,
+                  7
+                ]
+              ]
+            ],
+            "arm": "T",
+            "mode": "budget",
+            "heap": 2835447744,
+            "dedicated": 2844352512,
+            "request": 2304000216,
+            "capacity": 2304005132,
+            "registered": 2712284016,
+            "low": 2508,
+            "pre": 5220,
+            "exportUs": 695351,
+            "totalUs": 18268000,
+            "fences": 78,
+            "trim": 7,
+            "shared": 380.10546875,
+            "working": 768.875
+          },
+          {
+            "endUs": [
+              16546173,
+              17999554,
+              18000155,
+              18087666,
+              18088353
+            ],
+            "loans": [
+              {
+                "lastRead": 67,
+                "release": 81,
+                "queued": 0,
+                "nextAlloc": null,
+                "reused": false
+              },
+              {
+                "lastRead": 213,
+                "release": 227,
+                "queued": 0,
+                "nextAlloc": null,
+                "reused": false
+              }
+            ],
+            "frame": [
+              315,
+              35,
+              6
+            ],
+            "maxima": [
+              [
+                2304000216,
+                [
+                  2,
+                  5
+                ]
+              ],
+              [
+                2304005132,
+                [
+                  2,
+                  5
+                ]
+              ],
+              [
+                2712284016,
+                [
+                  0,
+                  2,
+                  3,
+                  4,
+                  5,
+                  6,
+                  7
+                ]
+              ],
+              [
+                2835447744,
+                [
+                  0,
+                  2,
+                  3,
+                  4,
+                  5,
+                  6,
+                  7
+                ]
+              ]
+            ],
+            "arm": "T",
+            "mode": "budget",
+            "heap": 2835447744,
+            "dedicated": 2844352512,
+            "request": 2304000216,
+            "capacity": 2304005132,
+            "registered": 2712284016,
+            "low": 2508,
+            "pre": 5220,
+            "exportUs": 750938,
+            "totalUs": 18089000,
+            "fences": 78,
+            "trim": 7,
+            "shared": 380.10546875,
+            "working": 760.80859375
+          },
+          {
+            "endUs": [
+              16060067,
+              17512995,
+              17513663,
+              17610870,
+              17611305
+            ],
+            "loans": [
+              {
+                "lastRead": 65,
+                "release": 71,
+                "queued": 0,
+                "nextAlloc": 72,
+                "reused": true
+              },
+              {
+                "lastRead": 211,
+                "release": 217,
+                "queued": 0,
+                "nextAlloc": 218,
+                "reused": true
+              }
+            ],
+            "frame": [
+              311,
+              35,
+              6
+            ],
+            "maxima": [
+              [
+                2016000216,
+                [
+                  2,
+                  5
+                ]
+              ],
+              [
+                2016005192,
+                [
+                  3,
+                  6
+                ]
+              ],
+              [
+                2424286304,
+                [
+                  9
+                ]
+              ],
+              [
+                2547447744,
+                [
+                  0,
+                  1,
+                  2,
+                  3,
+                  4,
+                  5,
+                  6,
+                  7,
+                  9
+                ]
+              ]
+            ],
+            "arm": "E",
+            "mode": "budget",
+            "heap": 2547447744,
+            "dedicated": 2556317696,
+            "request": 2016000216,
+            "capacity": 2016005192,
+            "registered": 2424286304,
+            "low": 2783,
+            "pre": 5220,
+            "exportUs": 739827,
+            "totalUs": 17611000,
+            "fences": 78,
+            "trim": 0,
+            "shared": 374.21484375,
+            "working": 744.046875
+          },
+          {
+            "endUs": [
+              16494822,
+              17947006,
+              17947595,
+              18038449,
+              18038874
+            ],
+            "loans": [
+              {
+                "lastRead": 67,
+                "release": 81,
+                "queued": 0,
+                "nextAlloc": null,
+                "reused": false
+              },
+              {
+                "lastRead": 213,
+                "release": 227,
+                "queued": 0,
+                "nextAlloc": null,
+                "reused": false
+              }
+            ],
+            "frame": [
+              312,
+              35,
+              6
+            ],
+            "maxima": [
+              [
+                2304000216,
+                [
+                  2,
+                  5
+                ]
+              ],
+              [
+                2304005132,
+                [
+                  2,
+                  5
+                ]
+              ],
+              [
+                2712286304,
+                [
+                  9
+                ]
+              ],
+              [
+                2835447744,
+                [
+                  0,
+                  2,
+                  3,
+                  4,
+                  5,
+                  6,
+                  7,
+                  9
+                ]
+              ]
+            ],
+            "arm": "B",
+            "mode": "budget",
+            "heap": 2835447744,
+            "dedicated": 2844352512,
+            "request": 2304000216,
+            "capacity": 2304005132,
+            "registered": 2712286304,
+            "low": 2508,
+            "pre": 5220,
+            "exportUs": 728844,
+            "totalUs": 18039000,
+            "fences": 78,
+            "trim": 0,
+            "shared": 374.73046875,
+            "working": 757.81640625
+          }
+        ]
+      }
+    },
+    "sync": {
+      "quality": {
+        "words": [
+          72000000,
+          72000000
+        ],
+        "profile": {
+          "positive": 637,
+          "before": [
+            9,
+            6
+          ],
+          "checks": 763,
+          "maxMs": [
+            165.33930000150576,
+            210.86220000870526,
+            181.59590000868775
+          ],
+          "warn": [
+            0,
+            0,
+            0
+          ],
+          "minWindow": [
+            10,
+            839.3232999951579
+          ]
+        }
+      },
+      "pair": {
+        "profile": {
+          "positive": 1163,
+          "before": [
+            18,
+            10
+          ],
+          "checks": 1396,
+          "maxMs": [
+            167.05019999062642,
+            201.9692999892868,
+            173.4326999867335
+          ],
+          "warn": [
+            0,
+            0,
+            0
+          ],
+          "minWindow": [
+            10,
+            834.6869999950286
+          ]
+        },
+        "rows": [
+          {
+            "endUs": [
+              16674298,
+              18127108,
+              18128221,
+              18219978,
+              18220788
+            ],
+            "loans": [
+              {
+                "lastRead": 66,
+                "release": 80,
+                "queued": 0,
+                "nextAlloc": null,
+                "reused": false
+              },
+              {
+                "lastRead": 229,
+                "release": 243,
+                "queued": 0,
+                "nextAlloc": null,
+                "reused": false
+              }
+            ],
+            "frame": [
+              346,
+              110,
+              6
+            ],
+            "maxima": [
+              [
+                2304000216,
+                [
+                  2,
+                  5
+                ]
+              ],
+              [
+                2304005132,
+                [
+                  2,
+                  5
+                ]
+              ],
+              [
+                2712286304,
+                [
+                  9
+                ]
+              ],
+              [
+                2835447744,
+                [
+                  0,
+                  2,
+                  3,
+                  4,
+                  5,
+                  6,
+                  7,
+                  9
+                ]
+              ]
+            ],
+            "arm": "B",
+            "mode": "sync",
+            "heap": 2835447744,
+            "dedicated": 2844356608,
+            "request": 2304000216,
+            "capacity": 2304005132,
+            "registered": 2712286304,
+            "low": 2508,
+            "pre": 5220,
+            "exportUs": 733978,
+            "totalUs": 18221000,
+            "fences": 116,
+            "trim": 0,
+            "shared": 380.10546875,
+            "working": 750.18359375
+          },
+          {
+            "endUs": [
+              16985565,
+              18436473,
+              18436714,
+              18520424,
+              18521097
+            ],
+            "loans": [
+              {
+                "lastRead": 64,
+                "release": 70,
+                "queued": 0,
+                "nextAlloc": 71,
+                "reused": true
+              },
+              {
+                "lastRead": 227,
+                "release": 233,
+                "queued": 0,
+                "nextAlloc": 234,
+                "reused": true
+              }
+            ],
+            "frame": [
+              345,
+              110,
+              6
+            ],
+            "maxima": [
+              [
+                2016000216,
+                [
+                  2,
+                  5
+                ]
+              ],
+              [
+                2016005192,
+                [
+                  3,
+                  6
+                ]
+              ],
+              [
+                2424286304,
+                [
+                  9
+                ]
+              ],
+              [
+                2547447744,
+                [
+                  0,
+                  1,
+                  2,
+                  3,
+                  4,
+                  5,
+                  6,
+                  7,
+                  9
+                ]
+              ]
+            ],
+            "arm": "E",
+            "mode": "sync",
+            "heap": 2547447744,
+            "dedicated": 2556321792,
+            "request": 2016000216,
+            "capacity": 2016005192,
+            "registered": 2424286304,
+            "low": 2783,
+            "pre": 5220,
+            "exportUs": 698007,
+            "totalUs": 18521000,
+            "fences": 116,
+            "trim": 0,
+            "shared": 374.21484375,
+            "working": 754.3125
+          },
+          {
+            "endUs": [
+              16749056,
+              18200389,
+              18200754,
+              18281777,
+              18282191
+            ],
+            "loans": [
+              {
+                "lastRead": 66,
+                "release": 80,
+                "queued": 0,
+                "nextAlloc": null,
+                "reused": false
+              },
+              {
+                "lastRead": 229,
+                "release": 243,
+                "queued": 0,
+                "nextAlloc": null,
+                "reused": false
+              }
+            ],
+            "frame": [
+              349,
+              110,
+              6
+            ],
+            "maxima": [
+              [
+                2304000216,
+                [
+                  2,
+                  5
+                ]
+              ],
+              [
+                2304005132,
+                [
+                  2,
+                  5
+                ]
+              ],
+              [
+                2712284016,
+                [
+                  0,
+                  2,
+                  3,
+                  4,
+                  5,
+                  6,
+                  7
+                ]
+              ],
+              [
+                2835447744,
+                [
+                  0,
+                  2,
+                  3,
+                  4,
+                  5,
+                  6,
+                  7
+                ]
+              ]
+            ],
+            "arm": "T",
+            "mode": "sync",
+            "heap": 2835447744,
+            "dedicated": 2844356608,
+            "request": 2304000216,
+            "capacity": 2304005132,
+            "registered": 2712284016,
+            "low": 2508,
+            "pre": 5220,
+            "exportUs": 710272,
+            "totalUs": 18282000,
+            "fences": 116,
+            "trim": 7,
+            "shared": 374.73046875,
+            "working": 759.2578125
+          },
+          {
+            "endUs": [
+              16924205,
+              18375720,
+              18376199,
+              18465304,
+              18465657
+            ],
+            "loans": [
+              {
+                "lastRead": 66,
+                "release": 80,
+                "queued": 0,
+                "nextAlloc": null,
+                "reused": false
+              },
+              {
+                "lastRead": 229,
+                "release": 243,
+                "queued": 0,
+                "nextAlloc": null,
+                "reused": false
+              }
+            ],
+            "frame": [
+              349,
+              110,
+              6
+            ],
+            "maxima": [
+              [
+                2304000216,
+                [
+                  2,
+                  5
+                ]
+              ],
+              [
+                2304005132,
+                [
+                  2,
+                  5
+                ]
+              ],
+              [
+                2712284016,
+                [
+                  0,
+                  2,
+                  3,
+                  4,
+                  5,
+                  6,
+                  7
+                ]
+              ],
+              [
+                2835447744,
+                [
+                  0,
+                  2,
+                  3,
+                  4,
+                  5,
+                  6,
+                  7
+                ]
+              ]
+            ],
+            "arm": "T",
+            "mode": "sync",
+            "heap": 2835447744,
+            "dedicated": 2844356608,
+            "request": 2304000216,
+            "capacity": 2304005132,
+            "registered": 2712284016,
+            "low": 2508,
+            "pre": 5220,
+            "exportUs": 702940,
+            "totalUs": 18466000,
+            "fences": 116,
+            "trim": 7,
+            "shared": 378.89453125,
+            "working": 764.07421875
+          },
+          {
+            "endUs": [
+              16653636,
+              18105404,
+              18105814,
+              18185704,
+              18186215
+            ],
+            "loans": [
+              {
+                "lastRead": 64,
+                "release": 70,
+                "queued": 0,
+                "nextAlloc": 71,
+                "reused": true
+              },
+              {
+                "lastRead": 227,
+                "release": 233,
+                "queued": 0,
+                "nextAlloc": 234,
+                "reused": true
+              }
+            ],
+            "frame": [
+              345,
+              110,
+              6
+            ],
+            "maxima": [
+              [
+                2016000216,
+                [
+                  2,
+                  5
+                ]
+              ],
+              [
+                2016005192,
+                [
+                  3,
+                  6
+                ]
+              ],
+              [
+                2424286304,
+                [
+                  9
+                ]
+              ],
+              [
+                2547447744,
+                [
+                  0,
+                  1,
+                  2,
+                  3,
+                  4,
+                  5,
+                  6,
+                  7,
+                  9
+                ]
+              ]
+            ],
+            "arm": "E",
+            "mode": "sync",
+            "heap": 2547447744,
+            "dedicated": 2556321792,
+            "request": 2016000216,
+            "capacity": 2016005192,
+            "registered": 2424286304,
+            "low": 2783,
+            "pre": 5220,
+            "exportUs": 672250,
+            "totalUs": 18186000,
+            "fences": 116,
+            "trim": 0,
+            "shared": 380.10546875,
+            "working": 753.3984375
+          },
+          {
+            "endUs": [
+              16713224,
+              18164745,
+              18165144,
+              18250612,
+              18251126
+            ],
+            "loans": [
+              {
+                "lastRead": 66,
+                "release": 80,
+                "queued": 0,
+                "nextAlloc": null,
+                "reused": false
+              },
+              {
+                "lastRead": 229,
+                "release": 243,
+                "queued": 0,
+                "nextAlloc": null,
+                "reused": false
+              }
+            ],
+            "frame": [
+              346,
+              110,
+              6
+            ],
+            "maxima": [
+              [
+                2304000216,
+                [
+                  2,
+                  5
+                ]
+              ],
+              [
+                2304005132,
+                [
+                  2,
+                  5
+                ]
+              ],
+              [
+                2712286304,
+                [
+                  9
+                ]
+              ],
+              [
+                2835447744,
+                [
+                  0,
+                  2,
+                  3,
+                  4,
+                  5,
+                  6,
+                  7,
+                  9
+                ]
+              ]
+            ],
+            "arm": "B",
+            "mode": "sync",
+            "heap": 2835447744,
+            "dedicated": 2844356608,
+            "request": 2304000216,
+            "capacity": 2304005132,
+            "registered": 2712286304,
+            "low": 2508,
+            "pre": 5220,
+            "exportUs": 666754,
+            "totalUs": 18251000,
+            "fences": 116,
+            "trim": 0,
+            "shared": 380.10546875,
+            "working": 773.8515625
+          }
+        ]
+      }
+    }
+  },
+  "iirBoot": 2,
+  "iirStartup": {
+    "positive": 163,
+    "checks": 194,
+    "before": [
+      0,
+      1
+    ],
+    "maxMs": [
+      462.34739999636076,
+      97.58070000680164,
+      59.15049999020994
+    ],
+    "warn": [
+      2,
+      0,
+      0
+    ],
+    "minWindow": [
+      11,
+      930.4261000070255
+    ]
+  },
+  "tiers": [
+    {
+      "valid": 24,
+      "elapsed": 516.0168025000021,
+      "minFree": 5016,
+      "profile": {
+        "positive": 1960,
+        "checks": 2325,
+        "before": [
+          0,
+          5
+        ],
+        "maxMs": [
+          511.2915000063367,
+          106.77330000908114,
+          241.0100999986753
+        ],
+        "warn": [
+          24,
+          0,
+          0
+        ],
+        "minWindow": [
+          10,
+          837.1668000181671
+        ]
+      },
+      "allocation": {
+        "18": 933200,
+        "20": 319376,
+        "host": 613840,
+        "device": 608512
+      },
+      "normal": {
+        "18": [
+          {
+            "side": "forward",
+            "ready": 6000.723200006178,
+            "drainedWait": 1450.2017000049818,
+            "gToDrained": 27.855300024384633,
+            "xToWait": 26.684200012823567,
+            "process": 7971,
+            "summary": 7970.912099990528,
+            "request": 933180,
+            "actual": 933200,
+            "upload": 302904,
+            "read": 151404,
+            "submits": 1,
+            "unpackCalls": 1,
+            "external": null,
+            "pack": 0.0278,
+            "unpack": 0.7079,
+            "submitThroughWait": 1.2082,
+            "fenceWait": 1.0076,
+            "stream": null,
+            "phaseA": null,
+            "phaseB": null,
+            "drain": null
+          },
+          {
+            "side": "reverse",
+            "ready": 6000.138100003824,
+            "drainedWait": 1450.6216000008862,
+            "gToDrained": 30.030199995962903,
+            "xToWait": 31.83809999609366,
+            "process": 7972,
+            "summary": 7971.538999991026,
+            "request": 933180,
+            "actual": 933200,
+            "upload": 302904,
+            "read": 151404,
+            "submits": 1,
+            "unpackCalls": 1,
+            "external": null,
+            "pack": 0.0214,
+            "unpack": 0.5632,
+            "submitThroughWait": 0.8499,
+            "fenceWait": 0.6864,
+            "stream": null,
+            "phaseA": null,
+            "phaseB": null,
+            "drain": null
+          }
+        ],
+        "20": [
+          {
+            "side": "forward",
+            "ready": 6000.373999995645,
+            "drainedWait": 1450.1567000115756,
+            "gToDrained": 17.45449998998083,
+            "xToWait": 30.696699977852404,
+            "process": 7968,
+            "summary": 7968.206200021086,
+            "request": 319368,
+            "actual": 319376,
+            "upload": 757116,
+            "read": 605616,
+            "submits": 12,
+            "unpackCalls": 18,
+            "external": 454212,
+            "pack": 0.1341,
+            "unpack": 3.6766999999999994,
+            "submitThroughWait": 3.875000000000001,
+            "fenceWait": 3.1277,
+            "stream": 9.5264,
+            "phaseA": null,
+            "phaseB": null,
+            "drain": null
+          },
+          {
+            "side": "reverse",
+            "ready": 6000.523800001247,
+            "drainedWait": 1450.7105000084266,
+            "gToDrained": 32.33200000249781,
+            "xToWait": 150.4471999942325,
+            "process": 8259,
+            "summary": 8258.88149999082,
+            "request": 319368,
+            "actual": 319376,
+            "upload": 757116,
+            "read": 605616,
+            "submits": 12,
+            "unpackCalls": 18,
+            "external": 454212,
+            "pack": 0.09199999999999998,
+            "unpack": 3.1284,
+            "submitThroughWait": 1.7168999999999999,
+            "fenceWait": 1.3008,
+            "stream": 5.8829,
+            "phaseA": null,
+            "phaseB": null,
+            "drain": null
+          }
+        ],
+        "host": [
+          {
+            "side": "forward",
+            "ready": 6000.224799994612,
+            "drainedWait": 1450.420600012876,
+            "gToDrained": 22.210399998584762,
+            "xToWait": 28.58440001728013,
+            "process": 7972,
+            "summary": 7971.645999990869,
+            "request": 613800,
+            "actual": 613840,
+            "upload": 454308,
+            "read": 151404,
+            "submits": 2,
+            "unpackCalls": 1,
+            "external": 302808,
+            "pack": 0.05740000000000001,
+            "unpack": 0.4259,
+            "submitThroughWait": 1.2163,
+            "fenceWait": 0.914,
+            "stream": 2.9989,
+            "phaseA": 1.7755,
+            "phaseB": 1.2126,
+            "drain": 0.0326
+          },
+          {
+            "side": "reverse",
+            "ready": 6000.212300015846,
+            "drainedWait": 1450.376699998742,
+            "gToDrained": 16.911700018681586,
+            "xToWait": 27.03480000491254,
+            "process": 8021,
+            "summary": 8020.901900017634,
+            "request": 613800,
+            "actual": 613840,
+            "upload": 454308,
+            "read": 151404,
+            "submits": 2,
+            "unpackCalls": 1,
+            "external": 302808,
+            "pack": 0.0523,
+            "unpack": 0.1944,
+            "submitThroughWait": 0.9256,
+            "fenceWait": 0.7613000000000001,
+            "stream": 1.8413,
+            "phaseA": 1.0454,
+            "phaseB": 0.7896,
+            "drain": 0.0201
+          }
+        ],
+        "device": [
+          {
+            "side": "forward",
+            "ready": 6000.409499974921,
+            "drainedWait": 1450.3147999930661,
+            "gToDrained": 25.612900004489347,
+            "xToWait": 26.909299980616197,
+            "process": 7972,
+            "summary": 7972.244699980365,
+            "request": 608488,
+            "actual": 608512,
+            "upload": 454308,
+            "read": 151404,
+            "submits": 2,
+            "unpackCalls": 1,
+            "external": 302808,
+            "pack": 0.0358,
+            "unpack": 0.3827,
+            "submitThroughWait": 1.1154,
+            "fenceWait": 0.9574,
+            "stream": 2.323,
+            "phaseA": 1.3815,
+            "phaseB": 0.935,
+            "drain": 0.0174
+          },
+          {
+            "side": "reverse",
+            "ready": 6000.457700021798,
+            "drainedWait": 1450.8035999897402,
+            "gToDrained": 25.946399982785806,
+            "xToWait": 28.196700004627928,
+            "process": 7987,
+            "summary": 7986.910400009947,
+            "request": 608488,
+            "actual": 608512,
+            "upload": 454308,
+            "read": 151404,
+            "submits": 2,
+            "unpackCalls": 1,
+            "external": 302808,
+            "pack": 0.12510000000000002,
+            "unpack": 0.3635,
+            "submitThroughWait": 1.1328,
+            "fenceWait": 1.0167,
+            "stream": 2.0912,
+            "phaseA": 1.05,
+            "phaseB": 1.0361,
+            "drain": 0.0174
+          }
+        ]
+      },
+      "aa": {
+        "host": {
+          "blocks": [
+            [
+              2.6038,
+              1.2328,
+              1.149
+            ],
+            [
+              2.5363,
+              1.0762,
+              1.0074
+            ]
+          ],
+          "warning": true
+        },
+        "device": {
+          "blocks": [
+            [
+              3.6175,
+              1.4931,
+              1.611
+            ],
+            [
+              1.9389,
+              1.0961,
+              1.048
+            ]
+          ],
+          "warning": true
+        }
+      },
+      "whole": {
+        "host-18": {
+          "ratio": [
+            1.000125454773554,
+            1.0061465127947817
+          ],
+          "both5": false
+        },
+        "host-20": {
+          "ratio": [
+            1.0005020080321285,
+            0.9711829519312265
+          ],
+          "both5": false
+        },
+        "device-18": {
+          "ratio": [
+            1.000125454773554,
+            1.001881585549423
+          ],
+          "both5": false
+        },
+        "device-20": {
+          "ratio": [
+            1.0005020080321285,
+            0.9670662307785446
+          ],
+          "both5": false
+        }
+      }
+    },
+    {
+      "valid": 24,
+      "elapsed": 519.906508199987,
+      "minFree": 5034,
+      "profile": {
+        "positive": 1955,
+        "checks": 2328,
+        "before": [
+          0,
+          13
+        ],
+        "maxMs": [
+          481.70189998927526,
+          98.09879999374971,
+          101.81599998031743
+        ],
+        "warn": [
+          24,
+          0,
+          0
+        ],
+        "minWindow": [
+          11,
+          917.4910000001546
+        ]
+      },
+      "allocation": {
+        "18": 18911424,
+        "20": 3907776,
+        "host": 3870912,
+        "device": 3907776
+      },
+      "normal": {
+        "18": [
+          {
+            "side": "forward",
+            "ready": 6000.269500014838,
+            "drainedWait": 1450.5169999902137,
+            "gToDrained": 40.955400007078424,
+            "xToWait": 29.757200012682006,
+            "process": 7950,
+            "summary": 7950.073999993037,
+            "request": 18911424,
+            "actual": 18911424,
+            "upload": 6291552,
+            "read": 3145728,
+            "submits": 1,
+            "unpackCalls": 1,
+            "external": null,
+            "pack": 0.3617,
+            "unpack": 9.9484,
+            "submitThroughWait": 2.0734,
+            "fenceWait": 1.9048,
+            "stream": null,
+            "phaseA": null,
+            "phaseB": null,
+            "drain": null
+          },
+          {
+            "side": "reverse",
+            "ready": 6000.104000006104,
+            "drainedWait": 1450.5743000190705,
+            "gToDrained": 47.68679998232983,
+            "xToWait": 29.28119999705814,
+            "process": 8007,
+            "summary": 8007.1452999836765,
+            "request": 18911424,
+            "actual": 18911424,
+            "upload": 6291552,
+            "read": 3145728,
+            "submits": 1,
+            "unpackCalls": 1,
+            "external": null,
+            "pack": 0.3443,
+            "unpack": 9.9801,
+            "submitThroughWait": 2.2242,
+            "fenceWait": 1.9962,
+            "stream": null,
+            "phaseA": null,
+            "phaseB": null,
+            "drain": null
+          }
+        ],
+        "20": [
+          {
+            "side": "forward",
+            "ready": 6000.376800016966,
+            "drainedWait": 1450.2291000098921,
+            "gToDrained": 85.22300000186078,
+            "xToWait": 28.163100010715425,
+            "process": 8036,
+            "summary": 8036.477299989201,
+            "request": 3907776,
+            "actual": 3907776,
+            "upload": 15728736,
+            "read": 12582912,
+            "submits": 14,
+            "unpackCalls": 20,
+            "external": 9437184,
+            "pack": 1.1638000000000002,
+            "unpack": 40.16560000000001,
+            "submitThroughWait": 7.411700000000001,
+            "fenceWait": 6.9145,
+            "stream": 49.9481,
+            "phaseA": null,
+            "phaseB": null,
+            "drain": null
+          },
+          {
+            "side": "reverse",
+            "ready": 6001.546099985717,
+            "drainedWait": 1450.297999981558,
+            "gToDrained": 72.19450001139194,
+            "xToWait": 29.78149999398738,
+            "process": 8035,
+            "summary": 8034.6647999831475,
+            "request": 3907776,
+            "actual": 3907776,
+            "upload": 15728736,
+            "read": 12582912,
+            "submits": 14,
+            "unpackCalls": 20,
+            "external": 9437184,
+            "pack": 0.7251999999999998,
+            "unpack": 37.94619999999999,
+            "submitThroughWait": 5.821699999999998,
+            "fenceWait": 5.332399999999999,
+            "stream": 45.3998,
+            "phaseA": null,
+            "phaseB": null,
+            "drain": null
+          }
+        ],
+        "host": [
+          {
+            "side": "forward",
+            "ready": 6000.511899997946,
+            "drainedWait": 1450.6098999991082,
+            "gToDrained": 48.0101999710314,
+            "xToWait": 29.363100009504706,
+            "process": 8009,
+            "summary": 8008.508200000506,
+            "request": 3870912,
+            "actual": 3870912,
+            "upload": 9547872,
+            "read": 3256320,
+            "submits": 8,
+            "unpackCalls": 7,
+            "external": 6402048,
+            "pack": 0.6618999999999999,
+            "unpack": 6.0762,
+            "submitThroughWait": 5.6105,
+            "fenceWait": 5.207700000000001,
+            "stream": 13.5409,
+            "phaseA": 4.7709,
+            "phaseB": 8.7619,
+            "drain": 0.016
+          },
+          {
+            "side": "reverse",
+            "ready": 6000.2412000030745,
+            "drainedWait": 1450.4549000121187,
+            "gToDrained": 41.80899998755194,
+            "xToWait": 29.889400000683963,
+            "process": 8002,
+            "summary": 8001.946100004716,
+            "request": 3870912,
+            "actual": 3870912,
+            "upload": 9547872,
+            "read": 3256320,
+            "submits": 8,
+            "unpackCalls": 7,
+            "external": 6402048,
+            "pack": 0.6275999999999999,
+            "unpack": 4.5253,
+            "submitThroughWait": 4.9673,
+            "fenceWait": 4.7455,
+            "stream": 10.7061,
+            "phaseA": 3.2278,
+            "phaseB": 7.4731,
+            "drain": 0.0165
+          }
+        ],
+        "device": [
+          {
+            "side": "forward",
+            "ready": 6000.183600001037,
+            "drainedWait": 1450.340999988839,
+            "gToDrained": 44.24059999291785,
+            "xToWait": 32.71359999780543,
+            "process": 8020,
+            "summary": 8020.16640000511,
+            "request": 3907776,
+            "actual": 3907776,
+            "upload": 9437280,
+            "read": 3145728,
+            "submits": 8,
+            "unpackCalls": 4,
+            "external": 6291456,
+            "pack": 0.5847,
+            "unpack": 4.7732,
+            "submitThroughWait": 5.7921,
+            "fenceWait": 5.5677,
+            "stream": 11.705,
+            "phaseA": 3.668,
+            "phaseB": 8.0325,
+            "drain": 0.0142
+          },
+          {
+            "side": "reverse",
+            "ready": 6000.385600025766,
+            "drainedWait": 1450.6019000255037,
+            "gToDrained": 43.867899978067726,
+            "xToWait": 27.924599999096245,
+            "process": 8011,
+            "summary": 8011.3647999824025,
+            "request": 3907776,
+            "actual": 3907776,
+            "upload": 9437280,
+            "read": 3145728,
+            "submits": 8,
+            "unpackCalls": 4,
+            "external": 6291456,
+            "pack": 0.6235999999999999,
+            "unpack": 5.0661,
+            "submitThroughWait": 4.0963,
+            "fenceWait": 3.7874999999999996,
+            "stream": 10.6283,
+            "phaseA": 3.0329,
+            "phaseB": 7.5896,
+            "drain": 0.0118
+          }
+        ]
+      },
+      "aa": {
+        "host": {
+          "blocks": [
+            [
+              14.3275,
+              10.3068,
+              9.9797
+            ],
+            [
+              11.5053,
+              9.3148,
+              9.0998
+            ]
+          ],
+          "warning": true
+        },
+        "device": {
+          "blocks": [
+            [
+              14.211,
+              9.8075,
+              9.8318
+            ],
+            [
+              13.5784,
+              9.5652,
+              8.874
+            ]
+          ],
+          "warning": true
+        }
+      },
+      "whole": {
+        "host-18": {
+          "ratio": [
+            1.0074213836477988,
+            0.9993755463969027
+          ],
+          "both5": false
+        },
+        "host-20": {
+          "ratio": [
+            0.9966401194624191,
+            0.9958929682638457
+          ],
+          "both5": false
+        },
+        "device-18": {
+          "ratio": [
+            1.0088050314465409,
+            1.0004995628824778
+          ],
+          "both5": false
+        },
+        "device-20": {
+          "ratio": [
+            0.9980089596814335,
+            0.9970130678282514
+          ],
+          "both5": false
+        }
+      }
+    },
+    {
+      "valid": 24,
+      "elapsed": 532.9172657000017,
+      "minFree": 5033,
+      "profile": {
+        "positive": 1973,
+        "checks": 2357,
+        "before": [
+          0,
+          24
+        ],
+        "maxMs": [
+          503.1050999823492,
+          99.00730001390912,
+          127.0807999826502
+        ],
+        "warn": [
+          24,
+          0,
+          0
+        ],
+        "minWindow": [
+          10,
+          839.0418000053614
+        ]
+      },
+      "allocation": {
+        "18": 75571392,
+        "20": 3907776,
+        "host": 2433216,
+        "device": 3907776
+      },
+      "normal": {
+        "18": [
+          {
+            "side": "forward",
+            "ready": 6000.159100018209,
+            "drainedWait": 1450.313500012271,
+            "gToDrained": 89.197499997681,
+            "xToWait": 36.01059998618439,
+            "process": 8060,
+            "summary": 8060.467200004496,
+            "request": 75571392,
+            "actual": 75571392,
+            "upload": 25165920,
+            "read": 12582912,
+            "submits": 1,
+            "unpackCalls": 1,
+            "external": null,
+            "pack": 1.4159,
+            "unpack": 33.7574,
+            "submitThroughWait": 6.2498,
+            "fenceWait": 5.8943,
+            "stream": null,
+            "phaseA": null,
+            "phaseB": null,
+            "drain": null
+          },
+          {
+            "side": "reverse",
+            "ready": 6000.785899988841,
+            "drainedWait": 1450.2033999888226,
+            "gToDrained": 103.77370001515374,
+            "xToWait": 42.53970002173446,
+            "process": 8071,
+            "summary": 8070.759700000053,
+            "request": 75571392,
+            "actual": 75571392,
+            "upload": 25165920,
+            "read": 12582912,
+            "submits": 1,
+            "unpackCalls": 1,
+            "external": null,
+            "pack": 1.4392,
+            "unpack": 36.1793,
+            "submitThroughWait": 5.2512,
+            "fenceWait": 5.1211,
+            "stream": null,
+            "phaseA": null,
+            "phaseB": null,
+            "drain": null
+          }
+        ],
+        "20": [
+          {
+            "side": "forward",
+            "ready": 6000.2944999723695,
+            "drainedWait": 1450.4887000075541,
+            "gToDrained": 202.2214000171516,
+            "xToWait": 29.405899986159056,
+            "process": 8173,
+            "summary": 8173.38020002353,
+            "request": 3907776,
+            "actual": 3907776,
+            "upload": 62914656,
+            "read": 50331648,
+            "submits": 50,
+            "unpackCalls": 80,
+            "external": 37748736,
+            "pack": 4.071,
+            "unpack": 114.79390000000001,
+            "submitThroughWait": 21.586699999999997,
+            "fenceWait": 20.461899999999996,
+            "stream": 142.0309,
+            "phaseA": null,
+            "phaseB": null,
+            "drain": null
+          },
+          {
+            "side": "reverse",
+            "ready": 6000.315999990562,
+            "drainedWait": 1450.195999990683,
+            "gToDrained": 207.9760000051465,
+            "xToWait": 28.847599984146655,
+            "process": 8210,
+            "summary": 8209.518599993316,
+            "request": 3907776,
+            "actual": 3907776,
+            "upload": 62914656,
+            "read": 50331648,
+            "submits": 50,
+            "unpackCalls": 80,
+            "external": 37748736,
+            "pack": 3.8546,
+            "unpack": 122.137,
+            "submitThroughWait": 24.1873,
+            "fenceWait": 23.118299999999998,
+            "stream": 151.5202,
+            "phaseA": null,
+            "phaseB": null,
+            "drain": null
+          }
+        ],
+        "host": [
+          {
+            "side": "forward",
+            "ready": 6000.729200022761,
+            "drainedWait": 1450.6564000039361,
+            "gToDrained": 143.51339999120682,
+            "xToWait": 29.582699993625283,
+            "process": 8102,
+            "summary": 8101.639499975136,
+            "request": 2433216,
+            "actual": 2433216,
+            "upload": 39370848,
+            "read": 14204928,
+            "submits": 46,
+            "unpackCalls": 45,
+            "external": 26787840,
+            "pack": 3.3812,
+            "unpack": 47.5394,
+            "submitThroughWait": 35.2224,
+            "fenceWait": 34.031600000000005,
+            "stream": 87.5717,
+            "phaseA": 22.0734,
+            "phaseB": 65.4876,
+            "drain": 0.0155
+          },
+          {
+            "side": "reverse",
+            "ready": 6000.348000001395,
+            "drainedWait": 1450.372499995865,
+            "gToDrained": 102.0282999961637,
+            "xToWait": 30.42619998450391,
+            "process": 8090,
+            "summary": 8089.653000002727,
+            "request": 2433216,
+            "actual": 2433216,
+            "upload": 39370848,
+            "read": 14204928,
+            "submits": 46,
+            "unpackCalls": 45,
+            "external": 26787840,
+            "pack": 2.202700000000001,
+            "unpack": 20.0456,
+            "submitThroughWait": 30.777000000000008,
+            "fenceWait": 30.088300000000004,
+            "stream": 54.0368,
+            "phaseA": 18.5403,
+            "phaseB": 35.4908,
+            "drain": 0.0155
+          }
+        ],
+        "device": [
+          {
+            "side": "forward",
+            "ready": 6000.219699984882,
+            "drainedWait": 1450.1486000081059,
+            "gToDrained": 114.27990000811405,
+            "xToWait": 29.167500004405156,
+            "process": 8082,
+            "summary": 8081.733700004406,
+            "request": 3907776,
+            "actual": 3907776,
+            "upload": 37748832,
+            "read": 12582912,
+            "submits": 46,
+            "unpackCalls": 23,
+            "external": 25165824,
+            "pack": 3.1113999999999997,
+            "unpack": 18.280299999999997,
+            "submitThroughWait": 33.3358,
+            "fenceWait": 31.695,
+            "stream": 56.9356,
+            "phaseA": 20.1265,
+            "phaseB": 36.8028,
+            "drain": 0.0141
+          },
+          {
+            "side": "reverse",
+            "ready": 6000.357899989467,
+            "drainedWait": 1450.4577000043355,
+            "gToDrained": 120.37739998777397,
+            "xToWait": 33.99740002350882,
+            "process": 8082,
+            "summary": 8082.318300002953,
+            "request": 3907776,
+            "actual": 3907776,
+            "upload": 37748832,
+            "read": 12582912,
+            "submits": 46,
+            "unpackCalls": 23,
+            "external": 25165824,
+            "pack": 2.8965,
+            "unpack": 19.007999999999996,
+            "submitThroughWait": 33.30029999999999,
+            "fenceWait": 31.752699999999997,
+            "stream": 57.4719,
+            "phaseA": 19.2505,
+            "phaseB": 38.2129,
+            "drain": 0.0294
+          }
+        ]
+      },
+      "aa": {
+        "host": {
+          "blocks": [
+            [
+              67.9912,
+              56.8573,
+              50.5073
+            ],
+            [
+              57.9107,
+              52.8917,
+              54.1274
+            ]
+          ],
+          "warning": true
+        },
+        "device": {
+          "blocks": [
+            [
+              53.2586,
+              52.3102,
+              51.8816
+            ],
+            [
+              76.9003,
+              54.2657,
+              55.1057
+            ]
+          ],
+          "warning": true
+        }
+      },
+      "whole": {
+        "host-18": {
+          "ratio": [
+            1.005210918114144,
+            1.0023541072977327
+          ],
+          "both5": false
+        },
+        "host-20": {
+          "ratio": [
+            0.9913128594151475,
+            0.9853836784409257
+          ],
+          "both5": false
+        },
+        "device-18": {
+          "ratio": [
+            1.00272952853598,
+            1.0013629042250032
+          ],
+          "both5": false
+        },
+        "device-20": {
+          "ratio": [
+            0.9888657775602594,
+            0.9844092570036541
+          ],
+          "both5": false
+        }
+      }
+    },
+    {
+      "valid": 12,
+      "elapsed": 293.42335969998385,
+      "minFree": 5065,
+      "profile": {
+        "positive": 1051,
+        "checks": 1257,
+        "before": [
+          12,
+          0
+        ],
+        "maxMs": [
+          476.5557999780867,
+          98.42159997788258,
+          122.84789999830537
+        ],
+        "warn": [
+          12,
+          0,
+          0
+        ],
+        "minWindow": [
+          10,
+          834.764900006121
+        ]
+      },
+      "allocation": {
+        "20": 3834048,
+        "host": 3883200
+      },
+      "normal": {
+        "20": [
+          {
+            "side": "forward",
+            "ready": 6000.068099994678,
+            "drainedWait": 1450.2028999850154,
+            "gToDrained": 717.3744000028819,
+            "xToWait": 36.87889999127947,
+            "process": 8724,
+            "summary": 8724.078100000042,
+            "request": 3834048,
+            "actual": 3834048,
+            "upload": 251658336,
+            "read": 201326592,
+            "submits": 205,
+            "unpackCalls": 328,
+            "external": 150994944,
+            "pack": 21.8804,
+            "unpack": 548.5486,
+            "submitThroughWait": 82.406,
+            "fenceWait": 78.12949999999995,
+            "stream": 657.189,
+            "phaseA": null,
+            "phaseB": null,
+            "drain": null
+          },
+          {
+            "side": "reverse",
+            "ready": 6000.271700002486,
+            "drainedWait": 1450.4591999866534,
+            "gToDrained": 1170.283700019354,
+            "xToWait": 30.45130000100471,
+            "process": 9195,
+            "summary": 9194.717400008813,
+            "request": 3834048,
+            "actual": 3834048,
+            "upload": 251658336,
+            "read": 201326592,
+            "submits": 205,
+            "unpackCalls": 328,
+            "external": 150994944,
+            "pack": 35.690799999999975,
+            "unpack": 953.9503000000003,
+            "submitThroughWait": 102.37350000000008,
+            "fenceWait": 95.90870000000004,
+            "stream": 1098.2048,
+            "phaseA": null,
+            "phaseB": null,
+            "drain": null
+          }
+        ],
+        "host": [
+          {
+            "side": "forward",
+            "ready": 6000.679999997374,
+            "drainedWait": 1450.5654999811668,
+            "gToDrained": 282.41309997974895,
+            "xToWait": 31.086699978914112,
+            "process": 8297,
+            "summary": 8296.534599998267,
+            "request": 3883200,
+            "actual": 3883200,
+            "upload": 159547488,
+            "read": 58884096,
+            "submits": 118,
+            "unpackCalls": 117,
+            "external": 109215744,
+            "pack": 8.654100000000001,
+            "unpack": 82.62669999999999,
+            "submitThroughWait": 131.43519999999998,
+            "fenceWait": 129.44800000000004,
+            "stream": 224.8955,
+            "phaseA": 77.8701,
+            "phaseB": 147.0193,
+            "drain": 0.0161
+          },
+          {
+            "side": "reverse",
+            "ready": 6000.213599996641,
+            "drainedWait": 1450.3456000238657,
+            "gToDrained": 340.43449998716824,
+            "xToWait": 26.91500002401881,
+            "process": 8357,
+            "summary": 8356.845000002068,
+            "request": 3883200,
+            "actual": 3883200,
+            "upload": 159547488,
+            "read": 58884096,
+            "submits": 118,
+            "unpackCalls": 117,
+            "external": 109215744,
+            "pack": 8.9731,
+            "unpack": 84.86850000000001,
+            "submitThroughWait": 129.87599999999998,
+            "fenceWait": 127.13799999999995,
+            "stream": 227.2992,
+            "phaseA": 82.2004,
+            "phaseB": 145.09,
+            "drain": 0.0235
+          }
+        ]
+      },
+      "aa": {
+        "host": {
+          "blocks": [
+            [
+              245.2595,
+              211.759,
+              210.6472
+            ],
+            [
+              234.5732,
+              231.8315,
+              215.8941
+            ]
+          ],
+          "warning": true
+        }
+      },
+      "whole": {
+        "host-20": {
+          "ratio": [
+            0.9510545621274644,
+            0.908863512778684
+          ],
+          "both5": false
+        }
+      }
+    }
+  ],
+  "quiet": {
+    "hosts": 0,
+    "valid": 0,
+    "floor": 5290,
+    "count": 157,
+    "seconds": 181.0355077,
+    "free": [
+      5220,
+      5220
+    ],
+    "windows": 133,
+    "freeOnly": 133
+  },
+  "screen": {
+    "state": "unadmitted",
+    "count": 108,
+    "elapsedMs": 600865,
+    "required": 5709,
+    "freeMiB": [
+      5195,
+      5220.0,
+      5220
+    ],
+    "eligible": 0,
+    "longest": 0,
+    "below": 108,
+    "locked": 0,
+    "occupied": 0
+  }
+}

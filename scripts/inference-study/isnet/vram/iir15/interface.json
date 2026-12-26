@@ -1,0 +1,112 @@
+{
+  "schema": "iir15-interface-v1",
+  "tree": "cc83e07",
+  "tool": "iir15/iir15_gpu.py",
+  "ref_source": "iir15/iir15_ref.cpp",
+  "host_source": "host/iir15_vulkan.cpp",
+  "host_origin": "iir12/iir12_vulkan.cpp",
+  "host_derivation": "prepare derives <OUT>/host/iir15_vulkan.cpp from iir12/iir12_vulkan.cpp by strict anchor replacement; no full old-host copy is kept in iir15/",
+  "caps_source": "iir14/iir14_caps.cpp",
+  "docs": "iir15/README.md",
+  "test": "iir15/test_iir15.py",
+  "cli": {
+    "prepare": "python -B iir15/iir15_gpu.py prepare --out <OUT>",
+    "interface": "python -B iir15/iir15_gpu.py interface"
+  },
+  "build_commands": "iir15_gpu.build_commands(manifest_path, vulkan_include, vram_root=None, glslang='glslangValidator', gxx='g++') -> list[list[str]]; g++ flags include -static -static-libgcc -static-libstdc++ for WinLibs static runtime; iir15_ref additionally uses -ffp-contract=off -fno-fast-math",
+  "generation_commands": "iir15_gpu.generation_commands(manifest_path, ref_exe=None) -> list[list[str]] for iir15_ref gen per size",
+  "offline_functions": [
+    "wire_header_bytes",
+    "wire_header_metadata",
+    "arm_definition",
+    "arm_definitions",
+    "size_definition",
+    "derive_host_source",
+    "prepare",
+    "build_commands",
+    "generation_commands",
+    "streaming_compare",
+    "endpoint_tail_seam_report_files",
+    "validate_arm_stats",
+    "recompute_peak_deltas",
+    "recompute_fence_drain_cost",
+    "file_sha256",
+    "interface_payload"
+  ],
+  "review_helper": "iir15/test_iir15._fake_stats",
+  "reused_qualification": {
+    "tree": "98a1dab",
+    "evidence": "dir14.json",
+    "readme": "iir14/README.md",
+    "small_width": 37,
+    "small_height": 341,
+    "small_arms": ["S128", "P128", "H128", "P167", "H64", "H96"],
+    "note": "DIR-14 small-image qualification (12/12 exact, 454212 FP32 words) is the prerequisite for DIR-15 large-square runs; prepare derives host/iir15_vulkan.cpp from iir12/iir12_vulkan.cpp by strict anchors with kMaxPixels=4194304ULL and the 512/1024/2048 square guard."
+  },
+  "reused_host": {
+    "source": "host/iir15_vulkan.cpp",
+    "origin": "iir12/iir12_vulkan.cpp",
+    "derived_by": "strict anchor replacement in prepare",
+    "derivation": "prepare derives <OUT>/host/iir15_vulkan.cpp from iir12/iir12_vulkan.cpp by strict anchor replacement; no full old-host copy is kept in iir15/",
+    "only_limit_change": "kMaxPixels=4194304ULL and width==height in {512,1024,2048}; IIR10IN1 wire, DIR10_READY/G/DIR10_DRAINED/X handshake, shader loading, barriers and stats unchanged",
+    "host_limits": {
+      "max_dim": 2048,
+      "max_pixels": 4194304,
+      "max_input_file_bytes": 134217728,
+      "max_allocation_bytes": 268435456,
+      "max_total_requested_bytes": 268435456,
+      "max_fused_rows": 167,
+      "max_compute_shared_memory_bytes": 49152
+    }
+  },
+  "sizes": [512, 1024, 2048],
+  "arms": [
+    {"name": "S128", "mode": "stream", "strip_rows": 128, "storage": "none"},
+    {"name": "P128", "mode": "fused", "strip_rows": 128, "storage": "private"},
+    {"name": "H128", "mode": "fused", "strip_rows": 128, "storage": "shared"},
+    {"name": "P167", "mode": "fused", "strip_rows": 167, "storage": "private"},
+    {"name": "H96", "mode": "fused", "strip_rows": 96, "storage": "shared"},
+    {"name": "P96", "mode": "fused", "strip_rows": 96, "storage": "private"}
+  ],
+  "order_forward": ["S128", "P128", "H128", "P167", "H96", "P96"],
+  "order_reverse": ["P96", "H96", "P167", "H128", "P128", "S128"],
+  "pairs": [
+    {"label": "B128_S128_to_P128", "a": "P128", "b": "S128", "strip_rows": 128, "same_strip_height": true},
+    {"label": "B128_P128_to_H128", "a": "H128", "b": "P128", "strip_rows": 128, "same_strip_height": true},
+    {"label": "B96_P96_to_H96", "a": "H96", "b": "P96", "strip_rows": 96, "same_strip_height": true},
+    {"label": "P167_to_P128", "a": "P167", "b": "P128", "strip_rows": 167, "same_strip_height": false},
+    {"label": "P96_to_P128", "a": "P96", "b": "P128", "strip_rows": 96, "same_strip_height": false}
+  ],
+  "host_limits": {
+    "max_dim": 2048,
+    "max_pixels": 4194304,
+    "max_input_file_bytes": 134217728,
+    "max_allocation_bytes": 268435456,
+    "max_total_requested_bytes": 268435456,
+    "max_fused_rows": 167,
+    "max_compute_shared_memory_bytes": 49152
+  },
+  "analysis_contract": {
+    "arm_definition_sizes": [512, 1024, 2048],
+    "workgroup_size": 64,
+    "records_per_size": 12,
+    "record_batch": "per size exactly 12 unique records: 6 arms x forward/reverse; empty/incomplete/duplicate/wrong-label/non-finite rejected",
+    "streaming_compare": "rejects empty, non-word-multiple, size mismatch, short or incomplete reads, word mismatch and non-finite words in either file; requires all words read",
+    "caps_checks_when_provided": [
+      "max_compute_shared_memory_size >= required_shared_bytes (real device limit)",
+      "max_compute_work_group_invocations >= 64 and max_workgroup_size_x >= 64",
+      "max_workgroup_count_x >= horizontal strip/full and vertical dispatch group bounds"
+    ],
+    "fence_renamed_field": "g_to_drained_minus_submit_ms includes pre-submit overhead plus post-fence drain/ack; not pure post-fence drain",
+    "cpp_ref_subcommands": ["gen", "ref"]
+  },
+  "execution_owner": "coordinator experiment_gate/capture_vk10 (DIR-10 guard, double locks, forward/reverse independent processes, stop on first error, outputs adjacent dir-15); this tool has no subprocess, no bare GPU run/build/verify CLI and no device entry",
+  "commands_note": "All dynamic build/test/GPU commands are executed by the coordinator under experiment_gate.py with the original double locks; this authoring task runs no dynamic command.",
+  "limits": [
+    "synthetic FP32 squares 512/1024/2048 only; no product/private evidence",
+    "reuses DIR-14 small-image qualification and locked iir12 host/wire/shader contracts",
+    "large-image input/expected generation is C++ iir15_ref under gate, avoiding Python large arrays/peak",
+    "no subprocess or bare GPU run/device entry in tool; coordinator capture_vk10 owns execution and DIR-10 guard",
+    "no claim of real register allocation/spill, DRAM bandwidth, occupancy or device benefit"
+  ]
+}

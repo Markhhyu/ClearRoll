@@ -1,0 +1,1019 @@
+{
+  "index": 0,
+  "hosts": 13,
+  "passed": false,
+  "released": true,
+  "exit": 1,
+  "gateSeconds": 367.807271,
+  "lastFree": [
+    5523,
+    5523,
+    5165,
+    5166
+  ],
+  "rows": [
+    {
+      "arm": "18",
+      "mode": "exact",
+      "phase": "qualification",
+      "proof": {
+        "words": 37851,
+        "different": 0,
+        "x": {
+          "seams": 3,
+          "tail": 1,
+          "tailWords": 1023,
+          "tailChanged": 0,
+          "minChangedSides": 0
+        },
+        "y": {
+          "seams": 4,
+          "tail": 1,
+          "tailWords": 111,
+          "tailChanged": 0,
+          "minChangedSides": 0
+        }
+      },
+      "tile": [
+        12,
+        85
+      ],
+      "alloc": [
+        [
+          96,
+          96
+        ],
+        [
+          151404,
+          151408
+        ],
+        [
+          151404,
+          151408
+        ],
+        [
+          151404,
+          151408
+        ],
+        [
+          24552,
+          24560
+        ],
+        [
+          302912,
+          302912
+        ],
+        [
+          151408,
+          151408
+        ]
+      ],
+      "total": 933200,
+      "local": 478880,
+      "serialization": null,
+      "first": 428.0480000015814,
+      "gap": 96.62690002005547,
+      "pidPeak": 6.453125,
+      "working": 92.91796875,
+      "shared": 13.328125,
+      "free": 5454,
+      "wallMs": 25.516800000332296,
+      "processMs": 7943,
+      "upload": 302904,
+      "read": 151404,
+      "submits": 1,
+      "unpackCalls": 1,
+      "unpackBytes": 151404,
+      "packMs": 0.019,
+      "unpackMs": 0.4013,
+      "waitMs": 0.6069,
+      "submitMs": 0.7093,
+      "drainMs": null,
+      "external": null
+    },
+    {
+      "arm": "18",
+      "mode": "reset-x",
+      "phase": "qualification",
+      "proof": {
+        "words": 37851,
+        "different": 37851,
+        "x": {
+          "seams": 3,
+          "tail": 1,
+          "tailWords": 1023,
+          "tailChanged": 1023,
+          "minChangedSides": 2046
+        },
+        "y": {
+          "seams": 4,
+          "tail": 1,
+          "tailWords": 111,
+          "tailChanged": 111,
+          "minChangedSides": 222
+        }
+      },
+      "tile": [
+        12,
+        85
+      ],
+      "alloc": [
+        [
+          96,
+          96
+        ],
+        [
+          151404,
+          151408
+        ],
+        [
+          151404,
+          151408
+        ],
+        [
+          151404,
+          151408
+        ],
+        [
+          24552,
+          24560
+        ],
+        [
+          302912,
+          302912
+        ],
+        [
+          151408,
+          151408
+        ]
+      ],
+      "total": 933200,
+      "local": 478880,
+      "serialization": null,
+      "first": 460.54289999301545,
+      "gap": 95.20129999145865,
+      "pidPeak": 6.453125,
+      "working": 92.67578125,
+      "shared": 13.328125,
+      "free": 5445,
+      "wallMs": 32.04299998469651,
+      "processMs": 7993,
+      "upload": 302904,
+      "read": 151404,
+      "submits": 1,
+      "unpackCalls": 1,
+      "unpackBytes": 151404,
+      "packMs": 0.0173,
+      "unpackMs": 0.4319,
+      "waitMs": 0.6429,
+      "submitMs": 0.7678,
+      "drainMs": null,
+      "external": null
+    },
+    {
+      "arm": "18",
+      "mode": "reset-y",
+      "phase": "qualification",
+      "proof": {
+        "words": 37851,
+        "different": 31533,
+        "x": {
+          "seams": 3,
+          "tail": 1,
+          "tailWords": 1023,
+          "tailChanged": 842,
+          "minChangedSides": 1682
+        },
+        "y": {
+          "seams": 4,
+          "tail": 1,
+          "tailWords": 111,
+          "tailChanged": 111,
+          "minChangedSides": 222
+        }
+      },
+      "tile": [
+        12,
+        85
+      ],
+      "alloc": [
+        [
+          96,
+          96
+        ],
+        [
+          151404,
+          151408
+        ],
+        [
+          151404,
+          151408
+        ],
+        [
+          151404,
+          151408
+        ],
+        [
+          24552,
+          24560
+        ],
+        [
+          302912,
+          302912
+        ],
+        [
+          151408,
+          151408
+        ]
+      ],
+      "total": 933200,
+      "local": 478880,
+      "serialization": null,
+      "first": 350.9040999924764,
+      "gap": 94.8291000095196,
+      "pidPeak": 6.453125,
+      "working": 92.83984375,
+      "shared": 13.328125,
+      "free": 5422,
+      "wallMs": 20.13040002202615,
+      "processMs": 7950,
+      "upload": 302904,
+      "read": 151404,
+      "submits": 1,
+      "unpackCalls": 1,
+      "unpackBytes": 151404,
+      "packMs": 0.0247,
+      "unpackMs": 0.2038,
+      "waitMs": 0.6198,
+      "submitMs": 0.7194,
+      "drainMs": null,
+      "external": null
+    },
+    {
+      "arm": "20",
+      "mode": "exact",
+      "phase": "qualification",
+      "proof": {
+        "words": 37851,
+        "different": 0,
+        "x": {
+          "seams": 3,
+          "tail": 1,
+          "tailWords": 1023,
+          "tailChanged": 0,
+          "minChangedSides": 0
+        },
+        "y": {
+          "seams": 4,
+          "tail": 1,
+          "tailWords": 111,
+          "tailChanged": 0,
+          "minChangedSides": 0
+        }
+      },
+      "tile": [
+        12,
+        85
+      ],
+      "alloc": [
+        [
+          96,
+          96
+        ],
+        [
+          49104,
+          49104
+        ],
+        [
+          49104,
+          49104
+        ],
+        [
+          24552,
+          24560
+        ],
+        [
+          98304,
+          98304
+        ],
+        [
+          98208,
+          98208
+        ]
+      ],
+      "total": 319376,
+      "local": 122864,
+      "serialization": 151404,
+      "first": 365.3624999860767,
+      "gap": 95.63039999920875,
+      "pidPeak": 6.01171875,
+      "working": 92.50390625,
+      "shared": 13.08203125,
+      "free": 5422,
+      "wallMs": 18.39710000785999,
+      "processMs": 7960,
+      "upload": 757116,
+      "read": 605616,
+      "submits": 12,
+      "unpackCalls": 18,
+      "unpackBytes": 605616,
+      "packMs": 0.05990000000000001,
+      "unpackMs": 2.2798999999999996,
+      "waitMs": 2.334,
+      "submitMs": 2.5597000000000008,
+      "drainMs": null,
+      "external": 454212
+    },
+    {
+      "arm": "20",
+      "mode": "reset-x",
+      "phase": "qualification",
+      "proof": {
+        "words": 37851,
+        "different": 37851,
+        "x": {
+          "seams": 3,
+          "tail": 1,
+          "tailWords": 1023,
+          "tailChanged": 1023,
+          "minChangedSides": 2046
+        },
+        "y": {
+          "seams": 4,
+          "tail": 1,
+          "tailWords": 111,
+          "tailChanged": 111,
+          "minChangedSides": 222
+        }
+      },
+      "tile": [
+        12,
+        85
+      ],
+      "alloc": [
+        [
+          96,
+          96
+        ],
+        [
+          49104,
+          49104
+        ],
+        [
+          49104,
+          49104
+        ],
+        [
+          24552,
+          24560
+        ],
+        [
+          98304,
+          98304
+        ],
+        [
+          98208,
+          98208
+        ]
+      ],
+      "total": 319376,
+      "local": 122864,
+      "serialization": 151404,
+      "first": 368.157400022028,
+      "gap": 94.92250002222136,
+      "pidPeak": 6.01171875,
+      "working": 92.44140625,
+      "shared": 13.08203125,
+      "free": 5422,
+      "wallMs": 17.54380000056699,
+      "processMs": 7953,
+      "upload": 757116,
+      "read": 605616,
+      "submits": 12,
+      "unpackCalls": 18,
+      "unpackBytes": 605616,
+      "packMs": 0.0625,
+      "unpackMs": 2.3384,
+      "waitMs": 2.0007,
+      "submitMs": 2.1896,
+      "drainMs": null,
+      "external": 454212
+    },
+    {
+      "arm": "20",
+      "mode": "reset-y",
+      "phase": "qualification",
+      "proof": {
+        "words": 37851,
+        "different": 31533,
+        "x": {
+          "seams": 3,
+          "tail": 1,
+          "tailWords": 1023,
+          "tailChanged": 842,
+          "minChangedSides": 1682
+        },
+        "y": {
+          "seams": 4,
+          "tail": 1,
+          "tailWords": 111,
+          "tailChanged": 111,
+          "minChangedSides": 222
+        }
+      },
+      "tile": [
+        12,
+        85
+      ],
+      "alloc": [
+        [
+          96,
+          96
+        ],
+        [
+          49104,
+          49104
+        ],
+        [
+          49104,
+          49104
+        ],
+        [
+          24552,
+          24560
+        ],
+        [
+          98304,
+          98304
+        ],
+        [
+          98208,
+          98208
+        ]
+      ],
+      "total": 319376,
+      "local": 122864,
+      "serialization": 151404,
+      "first": 369.15569999837317,
+      "gap": 96.35459998389706,
+      "pidPeak": 6.01171875,
+      "working": 92.53515625,
+      "shared": 13.08203125,
+      "free": 5422,
+      "wallMs": 30.170800018822774,
+      "processMs": 7974,
+      "upload": 757116,
+      "read": 605616,
+      "submits": 12,
+      "unpackCalls": 18,
+      "unpackBytes": 605616,
+      "packMs": 0.056600000000000004,
+      "unpackMs": 2.4050000000000002,
+      "waitMs": 2.2681,
+      "submitMs": 2.5044,
+      "drainMs": null,
+      "external": 454212
+    },
+    {
+      "arm": "host",
+      "mode": "exact",
+      "phase": "qualification",
+      "proof": {
+        "words": 37851,
+        "different": 0,
+        "x": {
+          "seams": 3,
+          "tail": 1,
+          "tailWords": 1023,
+          "tailChanged": 0,
+          "minChangedSides": 0
+        },
+        "y": {
+          "seams": 4,
+          "tail": 1,
+          "tailWords": 111,
+          "tailChanged": 0,
+          "minChangedSides": 0
+        }
+      },
+      "tile": [
+        12,
+        85
+      ],
+      "alloc": [
+        [
+          96,
+          96
+        ],
+        [
+          302808,
+          302816
+        ],
+        [
+          2664,
+          2672
+        ],
+        [
+          2664,
+          2672
+        ],
+        [
+          302808,
+          302816
+        ],
+        [
+          2664,
+          2672
+        ],
+        [
+          96,
+          96
+        ]
+      ],
+      "total": 613840,
+      "local": 308256,
+      "serialization": 151404,
+      "first": 381.6087000013795,
+      "gap": 96.20300002279691,
+      "pidPeak": 6.26171875,
+      "working": 93.171875,
+      "shared": 13.19140625,
+      "free": 5370,
+      "wallMs": 23.73960000113584,
+      "processMs": 7996,
+      "upload": 454308,
+      "read": 151404,
+      "submits": 2,
+      "unpackCalls": 1,
+      "unpackBytes": 151404,
+      "packMs": 0.0229,
+      "unpackMs": 0.7064,
+      "waitMs": 0.9784999999999999,
+      "submitMs": 1.0923,
+      "drainMs": 0.0189,
+      "external": 302808
+    },
+    {
+      "arm": "host",
+      "mode": "reset-x",
+      "phase": "qualification",
+      "proof": {
+        "words": 37851,
+        "different": 37851,
+        "x": {
+          "seams": 3,
+          "tail": 1,
+          "tailWords": 1023,
+          "tailChanged": 1023,
+          "minChangedSides": 2046
+        },
+        "y": {
+          "seams": 4,
+          "tail": 1,
+          "tailWords": 111,
+          "tailChanged": 111,
+          "minChangedSides": 222
+        }
+      },
+      "tile": [
+        12,
+        85
+      ],
+      "alloc": [
+        [
+          96,
+          96
+        ],
+        [
+          302808,
+          302816
+        ],
+        [
+          2664,
+          2672
+        ],
+        [
+          2664,
+          2672
+        ],
+        [
+          302808,
+          302816
+        ],
+        [
+          2664,
+          2672
+        ],
+        [
+          96,
+          96
+        ]
+      ],
+      "total": 613840,
+      "local": 308256,
+      "serialization": 151404,
+      "first": 323.6295999959111,
+      "gap": 94.98920000623912,
+      "pidPeak": 6.26171875,
+      "working": 93.44921875,
+      "shared": 13.19140625,
+      "free": 5441,
+      "wallMs": 85.21600000676699,
+      "processMs": 8003,
+      "upload": 454308,
+      "read": 151404,
+      "submits": 2,
+      "unpackCalls": 1,
+      "unpackBytes": 151404,
+      "packMs": 0.0277,
+      "unpackMs": 0.3791,
+      "waitMs": 2.7856,
+      "submitMs": 2.9875,
+      "drainMs": 0.0191,
+      "external": 302808
+    },
+    {
+      "arm": "host",
+      "mode": "reset-y",
+      "phase": "qualification",
+      "proof": {
+        "words": 37851,
+        "different": 31533,
+        "x": {
+          "seams": 3,
+          "tail": 1,
+          "tailWords": 1023,
+          "tailChanged": 842,
+          "minChangedSides": 1682
+        },
+        "y": {
+          "seams": 4,
+          "tail": 1,
+          "tailWords": 111,
+          "tailChanged": 111,
+          "minChangedSides": 222
+        }
+      },
+      "tile": [
+        12,
+        85
+      ],
+      "alloc": [
+        [
+          96,
+          96
+        ],
+        [
+          302808,
+          302816
+        ],
+        [
+          2664,
+          2672
+        ],
+        [
+          2664,
+          2672
+        ],
+        [
+          302808,
+          302816
+        ],
+        [
+          2664,
+          2672
+        ],
+        [
+          96,
+          96
+        ]
+      ],
+      "total": 613840,
+      "local": 308256,
+      "serialization": 151404,
+      "first": 268.57479999307543,
+      "gap": 96.34910000022501,
+      "pidPeak": 6.26171875,
+      "working": 93.23046875,
+      "shared": 13.19140625,
+      "free": 5441,
+      "wallMs": 26.868099987041205,
+      "processMs": 7893,
+      "upload": 454308,
+      "read": 151404,
+      "submits": 2,
+      "unpackCalls": 1,
+      "unpackBytes": 151404,
+      "packMs": 0.13999999999999999,
+      "unpackMs": 0.4968,
+      "waitMs": 1.2786,
+      "submitMs": 1.5953,
+      "drainMs": 0.0336,
+      "external": 302808
+    },
+    {
+      "arm": "device",
+      "mode": "exact",
+      "phase": "qualification",
+      "proof": {
+        "words": 37851,
+        "different": 0,
+        "x": {
+          "seams": 3,
+          "tail": 1,
+          "tailWords": 1023,
+          "tailChanged": 0,
+          "minChangedSides": 0
+        },
+        "y": {
+          "seams": 4,
+          "tail": 1,
+          "tailWords": 111,
+          "tailChanged": 0,
+          "minChangedSides": 0
+        }
+      },
+      "tile": [
+        12,
+        85
+      ],
+      "alloc": [
+        [
+          96,
+          96
+        ],
+        [
+          302808,
+          302816
+        ],
+        [
+          16,
+          16
+        ],
+        [
+          2664,
+          2672
+        ],
+        [
+          302808,
+          302816
+        ],
+        [
+          96,
+          96
+        ]
+      ],
+      "total": 608512,
+      "local": 305600,
+      "serialization": 151404,
+      "first": 428.83610000717454,
+      "gap": 98.2240000157617,
+      "pidPeak": 6.26171875,
+      "working": 93.2578125,
+      "shared": 13.1875,
+      "free": 5478,
+      "wallMs": 29.88690001075156,
+      "processMs": 7958,
+      "upload": 454308,
+      "read": 151404,
+      "submits": 2,
+      "unpackCalls": 1,
+      "unpackBytes": 151404,
+      "packMs": 0.0454,
+      "unpackMs": 0.4663,
+      "waitMs": 1.0039,
+      "submitMs": 1.2609,
+      "drainMs": 0.029,
+      "external": 302808
+    },
+    {
+      "arm": "device",
+      "mode": "reset-x",
+      "phase": "qualification",
+      "proof": {
+        "words": 37851,
+        "different": 37851,
+        "x": {
+          "seams": 3,
+          "tail": 1,
+          "tailWords": 1023,
+          "tailChanged": 1023,
+          "minChangedSides": 2046
+        },
+        "y": {
+          "seams": 4,
+          "tail": 1,
+          "tailWords": 111,
+          "tailChanged": 111,
+          "minChangedSides": 222
+        }
+      },
+      "tile": [
+        12,
+        85
+      ],
+      "alloc": [
+        [
+          96,
+          96
+        ],
+        [
+          302808,
+          302816
+        ],
+        [
+          16,
+          16
+        ],
+        [
+          2664,
+          2672
+        ],
+        [
+          302808,
+          302816
+        ],
+        [
+          96,
+          96
+        ]
+      ],
+      "total": 608512,
+      "local": 305600,
+      "serialization": 151404,
+      "first": 352.28449999704026,
+      "gap": 96.01500001735985,
+      "pidPeak": 6.26171875,
+      "working": 93.18359375,
+      "shared": 13.1875,
+      "free": 5480,
+      "wallMs": 18.797999975504354,
+      "processMs": 7951,
+      "upload": 454308,
+      "read": 151404,
+      "submits": 2,
+      "unpackCalls": 1,
+      "unpackBytes": 151404,
+      "packMs": 0.2406,
+      "unpackMs": 0.4194,
+      "waitMs": 1.2690000000000001,
+      "submitMs": 1.3925,
+      "drainMs": 0.02,
+      "external": 302808
+    },
+    {
+      "arm": "device",
+      "mode": "reset-y",
+      "phase": "qualification",
+      "proof": {
+        "words": 37851,
+        "different": 31533,
+        "x": {
+          "seams": 3,
+          "tail": 1,
+          "tailWords": 1023,
+          "tailChanged": 842,
+          "minChangedSides": 1682
+        },
+        "y": {
+          "seams": 4,
+          "tail": 1,
+          "tailWords": 111,
+          "tailChanged": 111,
+          "minChangedSides": 222
+        }
+      },
+      "tile": [
+        12,
+        85
+      ],
+      "alloc": [
+        [
+          96,
+          96
+        ],
+        [
+          302808,
+          302816
+        ],
+        [
+          16,
+          16
+        ],
+        [
+          2664,
+          2672
+        ],
+        [
+          302808,
+          302816
+        ],
+        [
+          96,
+          96
+        ]
+      ],
+      "total": 608512,
+      "local": 305600,
+      "serialization": 151404,
+      "first": 351.6652999969665,
+      "gap": 95.8976999972947,
+      "pidPeak": 6.26171875,
+      "working": 93.375,
+      "shared": 13.1875,
+      "free": 5470,
+      "wallMs": 27.67329997732304,
+      "processMs": 7964,
+      "upload": 454308,
+      "read": 151404,
+      "submits": 2,
+      "unpackCalls": 1,
+      "unpackBytes": 151404,
+      "packMs": 0.0297,
+      "unpackMs": 0.4056,
+      "waitMs": 0.7879,
+      "submitMs": 0.9319,
+      "drainMs": 0.0124,
+      "external": 302808
+    },
+    {
+      "arm": "18",
+      "mode": "exact",
+      "phase": "forward",
+      "proof": {
+        "words": 37851,
+        "different": 0,
+        "x": {
+          "seams": 3,
+          "tail": 1,
+          "tailWords": 1023,
+          "tailChanged": 0,
+          "minChangedSides": 0
+        },
+        "y": {
+          "seams": 4,
+          "tail": 1,
+          "tailWords": 111,
+          "tailChanged": 0,
+          "minChangedSides": 0
+        }
+      },
+      "tile": [
+        12,
+        85
+      ],
+      "alloc": [
+        [
+          96,
+          96
+        ],
+        [
+          151404,
+          151408
+        ],
+        [
+          151404,
+          151408
+        ],
+        [
+          151404,
+          151408
+        ],
+        [
+          24552,
+          24560
+        ],
+        [
+          302912,
+          302912
+        ],
+        [
+          151408,
+          151408
+        ]
+      ],
+      "total": 933200,
+      "local": 478880,
+      "serialization": null,
+      "first": 442.7661999943666,
+      "gap": 96.00300001329742,
+      "pidPeak": 6.453125,
+      "working": 92.89453125,
+      "shared": 13.328125,
+      "free": 5487,
+      "wallMs": 29.749500012258068,
+      "processMs": 7979,
+      "upload": 302904,
+      "read": 151404,
+      "submits": 1,
+      "unpackCalls": 1,
+      "unpackBytes": 151404,
+      "packMs": 0.018,
+      "unpackMs": 0.3987,
+      "waitMs": 0.6495,
+      "submitMs": 0.8167,
+      "drainMs": null,
+      "external": null
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "added_by_original_grid_order": [
+    {
+      "H_over": 0,
+      "H_peak": 4.76837158203125e-07,
+      "K_over": 2,
+      "K_peak": 2.5033950805664062e-06,
+      "paper_changed": true
+    },
+    {
+      "H_over": 0,
+      "H_peak": 3.5762786865234375e-07,
+      "K_over": 1,
+      "K_peak": 2.5033950805664062e-06,
+      "paper_changed": true
+    }
+  ],
+  "drain_delta_mib": {
+    "HAbase": -87.0,
+    "HXbase": -54.0,
+    "KAbase": -23.0,
+    "KXbase": -5.0,
+    "OAbase": 1.0,
+    "OXbase": 0.0
+  },
+  "dual_axis_position_count": 2,
+  "exclusive": true,
+  "matched": true
+}

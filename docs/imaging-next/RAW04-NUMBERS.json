@@ -1,0 +1,306 @@
+{
+  "basis": "RAW-04 synthetic diagnostic (no camera or quality estimate)",
+  "source": "bf752a2a407efa16afccb9c87e8f035914b25e37",
+  "inputs": {
+    "active.dcp": "25d0dfd26396e297f3befae4b0d78d4e6c5d9893a366b343c286f48b58e54fb1",
+    "identity.dcp": "f26d78f3731877c836a0651ba5111c440a37a96092af284605bd0935e762661a",
+    "source.dng": "d719e649f808afc06e45bb4a98b98053985a24f37f94f1989cfcc8b22efe70b4",
+    "wrong.dcp": "e848b479517a3f00e7d30c7e6901d92c769b4a7e901a2fa93dfa336b7889b19c"
+  },
+  "signed_deltas": "Gplus-G0, C0-G0, Cplus-C0, Gplus-Cplus",
+  "unit_linear": "absolute RGB code, float",
+  "coordinate_origin": 0,
+  "outputs": {
+    "render_linear_print": {
+      "channels": 36864,
+      "decode_path": {
+        "max": 0.25633297860622406,
+        "max_abs": 0.25633297860622406,
+        "min": -0.2451164573431015,
+        "nonzero_channels": 36862,
+        "nonzero_pixels": 12288,
+        "worst_ties": [
+          [
+            95,
+            2,
+            "B",
+            0.025860711932182312,
+            0.25633297860622406,
+            -0.23047226667404175,
+            0
+          ]
+        ]
+      },
+      "direct_table": {
+        "max": 0,
+        "max_abs": 0.44212251901626587,
+        "min": -0.44212251901626587,
+        "nonzero_channels": 36862,
+        "nonzero_pixels": 12288,
+        "worst_ties": [
+          [
+            64,
+            89,
+            "B",
+            -0.5571140050888062,
+            -0.11499148607254028,
+            -0.44212251901626587,
+            0
+          ]
+        ]
+      },
+      "fully_cancelled_channels": 0,
+      "opposing_channels": 13002,
+      "path_resolved_on_input": true,
+      "pixels": 12288,
+      "residual": {
+        "max": 0,
+        "max_abs": 0,
+        "min": 0,
+        "nonzero_channels": 0,
+        "nonzero_pixels": 0,
+        "worst_ties": "all_zero"
+      },
+      "tie_fields": [
+        "y",
+        "x",
+        "channel",
+        "total",
+        "decode_path",
+        "direct_table",
+        "residual"
+      ],
+      "total": {
+        "max": 0.07446029782295227,
+        "max_abs": 0.5687577128410339,
+        "min": -0.5687577128410339,
+        "nonzero_channels": 36864,
+        "nonzero_pixels": 12288,
+        "worst_ties": [
+          [
+            64,
+            88,
+            "B",
+            -0.5687577128410339,
+            -0.1858249306678772,
+            -0.38293278217315674,
+            0
+          ]
+        ]
+      },
+      "unit": "linear ProPhoto RGB"
+    },
+    "render_source": {
+      "channels": 36864,
+      "decode_path": {
+        "max": 155,
+        "max_abs": 155,
+        "min": -103,
+        "nonzero_channels": 17169,
+        "nonzero_pixels": 7865,
+        "worst_ties": [
+          [
+            64,
+            55,
+            "R",
+            113,
+            155,
+            -42,
+            0
+          ],
+          [
+            91,
+            0,
+            "R",
+            113,
+            155,
+            -42,
+            0
+          ]
+        ]
+      },
+      "direct_table": {
+        "max": 0,
+        "max_abs": 66,
+        "min": -66,
+        "nonzero_channels": 34984,
+        "nonzero_pixels": 12288,
+        "worst_ties": [
+          [
+            32,
+            0,
+            "R",
+            -60,
+            6,
+            -66,
+            0
+          ],
+          [
+            32,
+            1,
+            "R",
+            -64,
+            2,
+            -66,
+            0
+          ],
+          [
+            32,
+            2,
+            "R",
+            -61,
+            5,
+            -66,
+            0
+          ],
+          [
+            32,
+            4,
+            "R",
+            -62,
+            4,
+            -66,
+            0
+          ],
+          [
+            62,
+            30,
+            "R",
+            -64,
+            2,
+            -66,
+            0
+          ],
+          [
+            64,
+            89,
+            "B",
+            -72,
+            -6,
+            -66,
+            0
+          ]
+        ]
+      },
+      "fully_cancelled_channels": 4,
+      "opposing_channels": 7936,
+      "path_resolved_on_input": true,
+      "pixels": 12288,
+      "residual": {
+        "max": 0,
+        "max_abs": 0,
+        "min": 0,
+        "nonzero_channels": 0,
+        "nonzero_pixels": 0,
+        "worst_ties": "all_zero"
+      },
+      "tie_fields": [
+        "y",
+        "x",
+        "channel",
+        "total",
+        "decode_path",
+        "direct_table",
+        "residual"
+      ],
+      "total": {
+        "max": 113,
+        "max_abs": 124,
+        "min": -124,
+        "nonzero_channels": 35179,
+        "nonzero_pixels": 12288,
+        "worst_ties": [
+          [
+            63,
+            28,
+            "R",
+            -124,
+            -86,
+            -38,
+            0
+          ]
+        ]
+      },
+      "unit": "integer code"
+    },
+    "render_view": {
+      "channels": 36864,
+      "decode_path": {
+        "max": 23852,
+        "max_abs": 23852,
+        "min": -23295,
+        "nonzero_channels": 30969,
+        "nonzero_pixels": 12224,
+        "worst_ties": [
+          [
+            63,
+            31,
+            "R",
+            15317,
+            23852,
+            -8535,
+            0
+          ]
+        ]
+      },
+      "direct_table": {
+        "max": -203,
+        "max_abs": 16239,
+        "min": -16239,
+        "nonzero_channels": 36864,
+        "nonzero_pixels": 12288,
+        "worst_ties": [
+          [
+            32,
+            3,
+            "R",
+            -16276,
+            -37,
+            -16239,
+            0
+          ]
+        ]
+      },
+      "fully_cancelled_channels": 0,
+      "opposing_channels": 12146,
+      "path_resolved_on_input": true,
+      "pixels": 12288,
+      "residual": {
+        "max": 0,
+        "max_abs": 0,
+        "min": 0,
+        "nonzero_channels": 0,
+        "nonzero_pixels": 0,
+        "worst_ties": "all_zero"
+      },
+      "tie_fields": [
+        "y",
+        "x",
+        "channel",
+        "total",
+        "decode_path",
+        "direct_table",
+        "residual"
+      ],
+      "total": {
+        "max": 15317,
+        "max_abs": 31783,
+        "min": -31783,
+        "nonzero_channels": 36864,
+        "nonzero_pixels": 12288,
+        "worst_ties": [
+          [
+            63,
+            88,
+            "B",
+            -31783,
+            -23295,
+            -8488,
+            0
+          ]
+        ]
+      },
+      "unit": "integer code"
+    }
+  }
+}

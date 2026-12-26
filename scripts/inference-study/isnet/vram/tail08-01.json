@@ -1,0 +1,1 @@
+{"batch": "tail08-01", "hosts": 0, "raw": false, "points": [[592, 4857, 0, 54, true, true, true, 37.942477876106196, true], [6172, 4857, 0, 53, true, true, true, 19.506726457399104, true], [11749, 4881, 0, 53, true, true, true, 11.098398169336384, true]], "state": "stopped", "done": 0, "failure": {"stage": "identity"}, "reason": "other", "checks": [], "pre": null, "low": null}

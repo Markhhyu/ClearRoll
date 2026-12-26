@@ -1,0 +1,40 @@
+# Invoke only against the out-of-tree directory created by g1_kernel.py prepare.
+cmake_minimum_required(VERSION 3.20)
+if(NOT IS_ABSOLUTE "${G1_DIR}" OR NOT IS_ABSOLUTE "${GLSLANG}" OR NOT EXISTS "${GLSLANG}")
+    message(FATAL_ERROR "Absolute G1_DIR and GLSLANG are required")
+endif()
+set(kernel spk_cam16ucs_compress)
+set(entry "${G1_DIR}/${kernel}.comp")
+set(body "${G1_DIR}/spk_cam16ucs_body.glsl")
+set(layout "${CMAKE_CURRENT_LIST_DIR}/../../../../cmake/VulkanPushBindings.cmake")
+file(SHA256 "${entry}" entry_sha)
+file(SHA256 "${body}" body_sha)
+file(SHA256 "${layout}" layout_sha)
+file(READ "${G1_DIR}/body.sha256" expected)
+if(NOT entry_sha STREQUAL "c9abda60fbe3ceb899e13805699cd87ce2aa00858f7e7b09a469360dcfcdd7d6"
+   OR NOT body_sha STREQUAL expected
+   OR NOT layout_sha STREQUAL "6e9bac856bc422b595947b468cbee9d78a4cd00cddc414581f21168ced4a7789"
+   OR EXISTS "${G1_DIR}/spv" OR EXISTS "${G1_DIR}/generated")
+    message(FATAL_ERROR "Unexpected shader source, layout, or previous build")
+endif()
+include("${layout}")
+file(MAKE_DIRECTORY "${G1_DIR}/spv" "${G1_DIR}/generated")
+set(id 0)
+foreach(profile IN ITEMS BASE PUSH COMPACT MINIMAL)
+    math(EXPR id "${id}+1")
+    if(profile STREQUAL "BASE")
+        set(variant "${kernel}")
+        set(shader "${entry}")
+        set(target vulkan1.0)
+    else()
+        string(TOLOWER "${profile}" suffix)
+        set(variant "${kernel}_${suffix}")
+        set(shader "${G1_DIR}/generated/${variant}.comp")
+        set(target vulkan1.2)
+        spk_vulkan_push_source("${entry}" "${shader}" "${kernel}" "${variant}"
+                               ${SPK_${profile}_${kernel}})
+    endif()
+    execute_process(COMMAND "${GLSLANG}" -V --target-env "${target}" "-DG1_VARIANT=${id}"
+                    "-I${G1_DIR}" -o "${G1_DIR}/spv/${variant}.spv" "${shader}"
+                    COMMAND_ERROR_IS_FATAL ANY)
+endforeach()

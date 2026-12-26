@@ -6,6 +6,7 @@ dependencies = [
     "numpy==2.5.5",
     "scipy==1.18.1",
     "numba==0.68.1",
+    "tifffile==2026.12.12",
 ]
 
 [dependency-groups]

@@ -1,0 +1,90 @@
+{
+  "files": 312,
+  "pairs": 48516,
+  "incomplete_files": 0,
+  "first_exclusion": {
+    "incomplete": 0,
+    "clock_basis": 0,
+    "over_30s": 47182,
+    "camera": 0,
+    "lens": 0,
+    "focal_mm": 0,
+    "f_number": 0,
+    "iso": 416,
+    "orientation": 0,
+    "comparable": 918
+  },
+  "by_order": {
+    "coarse_boundary": {
+      "equal": 0,
+      "under_third": 0,
+      "third_to_one": 0,
+      "at_least_one": 0
+    },
+    "order_unknown": {
+      "equal": 0,
+      "under_third": 0,
+      "third_to_one": 0,
+      "at_least_one": 0
+    },
+    "backwards": {
+      "equal": 0,
+      "under_third": 0,
+      "third_to_one": 0,
+      "at_least_one": 0
+    },
+    "tied": {
+      "equal": 0,
+      "under_third": 0,
+      "third_to_one": 0,
+      "at_least_one": 0
+    },
+    "forward": {
+      "equal": 918,
+      "under_third": 0,
+      "third_to_one": 0,
+      "at_least_one": 0
+    }
+  },
+  "shutter_bins": {
+    "equal": 918,
+    "under_third": 0,
+    "third_to_one": 0,
+    "at_least_one": 0
+  },
+  "possible": {
+    "any_difference": 0,
+    "one_third_or_more": 0,
+    "one_stop_or_more": 0
+  },
+  "with_order": {
+    "any_difference": 0,
+    "one_third_or_more": 0,
+    "one_stop_or_more": 0
+  },
+  "establishes_unclipped_reference": false,
+  "establishes_independence": false,
+  "controls": {
+    "has_subsecond": 312,
+    "high_iso_3200_12800": 28,
+    "above_12800": 0,
+    "has_body_serial": 0,
+    "has_lens_serial": 0
+  },
+  "audit": {
+    "sequence_ties": 0,
+    "sequence_reverse": 0,
+    "within": 1334,
+    "eligible": 918,
+    "any": 0,
+    "third": 0,
+    "one": 0
+  },
+  "checksum_rechecked": true,
+  "order_proxy_unique": true,
+  "proves_camera_order": false,
+  "raw_rendered": false,
+  "truth_certified": 0,
+  "independent_groups": 0,
+  "highlights_qualified": false
+}
