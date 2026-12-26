@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "routes": [
+    {
+      "task": "G1",
+      "author": "integration-and-gamut-driver",
+      "reviewer": "independent-acceptance",
+      "scope": "仅在 ProPhoto 线性近似点及冻结的一维邻域，分离矩阵、压缩与量化。",
+      "checks": [
+        {
+          "gate": "B1",
+          "state": "verified",
+          "evidence": "GAMUT-B1 双冷进程，原出口与压缩臂一致"
+        },
+        {
+          "gate": "B2",
+          "state": "verified",
+          "evidence": "GAMUT-B1 近黑输入及独立反例 A04、A05"
+        },
+        {
+          "gate": "B3",
+          "state": "na",
+          "evidence": "GAMUT-B1 公式输入",
+          "reason": "仅用从两个公开近似点生成的合成输入，无真实照片或留出集。"
+        },
+        {
+          "gate": "B4",
+          "state": "na",
+          "evidence": "GAMUT-B1 数值比较",
+          "reason": "不衡量速度、时延或显存收益。"
+        }
+      ]
+    }
+  ]
+}
