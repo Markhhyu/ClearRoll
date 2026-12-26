@@ -2,7 +2,7 @@
 
 **RAW-02E / RAW-03D / RAW-02F · 承接 47b2c0e。** [默认中间调](RAW02E.md)在 12 个已见场景编号、8 个组上完成分段对照。关自动曝光时胶片链降低全部 12 帧的编码中位数，实际测光在 9 帧中提亮。[归零追踪](RAW03D-GPU.md)保留 A 与冻结 D2，分别核算浮点符号和 16 位量化。[五方接收规则](RAW02F.md)复核 36 份成片，仅限原生观察。未新增候选或调整默认行为。
 
-更新于 2026-12-25。研究分支 `research/imaging-next`，第二版规划对照 [61776a8](https://github.com/Markhhyu/ClearRoll/commit/61776a8c2049288d97e30441e7193a42d06b73d8)。早期实验基线 [00f0923](https://github.com/Markhhyu/ClearRoll/commit/00f09234d802324111c38c8bd91f4b61dc4c76d6)。[工作包定义、文件范围和依赖](WORK.md)与[验收判据](VALIDATION.md)仍然有效。这里记录任务进度、派单及交接。编号中的 R 表示实验轮次，与[长期规划](README.md)的期数分开计。
+更新于 2026-12-26。研究分支 `research/imaging-next`，第二版规划对照 [61776a8](https://github.com/Markhhyu/ClearRoll/commit/61776a8c2049288d97e30441e7193a42d06b73d8)。早期实验基线 [00f0923](https://github.com/Markhhyu/ClearRoll/commit/00f09234d802324111c38c8bd91f4b61dc4c76d6)。[工作包定义、文件范围和依赖](WORK.md)与[验收判据](VALIDATION.md)仍然有效。这里记录任务进度、派单及交接。编号中的 R 表示实验轮次，与[长期规划](README.md)的期数分开计。
 
 **RAW-03C / RAW-02D · 承接 43e7b67。** [D2 窄区保护](RAW03C.md)在 8 个已见组和仅 1 个新组上减少新增截黑，仍有黑位、局部反差、色相及负向残差越线。无合格候选，维持产品行为。[Default 第二批](RAW02D.md)已收 36/36，12 帧五方原生观察完成。视场不一致，限制为成片分布与并列观察。Neutral 可选，未提供。
 
