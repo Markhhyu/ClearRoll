@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import struct
 from collections import Counter
 from pathlib import Path
 
@@ -454,9 +455,22 @@ def _parse_tiff_rgb(path: Path) -> bytes:
                                int.from_bytes(data[off + 2:off + 4], "little"),
                                int.from_bytes(data[off + 4:off + 8], "little"),
                                int.from_bytes(data[off + 8:off + 12], "little"))
-        tags[tag] = (kind, n, value)
-    strip_off, strip_bytes = tags[273][2], tags[279][2]
-    return data[strip_off:strip_off + strip_bytes]
+        tags[tag] = (kind, n, value, off)
+
+    def values(tag: int) -> tuple:
+        kind, n, value, off = tags[tag]
+        fmt = {1: "B", 2: "s", 3: "H", 4: "I"}[kind]
+        size = struct.calcsize("<" + fmt) * n
+        raw = data[off + 8:off + 8 + size] if size <= 4 else data[value:value + size]
+        if len(raw) != size:
+            raise ValueError("truncated TIFF tag")
+        return struct.unpack("<" + fmt * n, raw)
+
+    strip_offsets = values(273)
+    strip_bytes = values(279)
+    if len(strip_offsets) != len(strip_bytes):
+        raise ValueError("TIFF strip tables differ")
+    return b"".join(data[o:o + c] for o, c in zip(strip_offsets, strip_bytes))
 
 
 def compare_work_outputs(control_dir: Path, probe_dir: Path) -> dict:

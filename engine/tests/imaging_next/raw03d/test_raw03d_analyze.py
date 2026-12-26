@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+import struct
 import subprocess
 import sys
 import tempfile
@@ -39,6 +40,46 @@ def write_stage(run_dir: Path, stage: str, arr: np.ndarray, *, dtype: str,
     if extra:
         meta.update(extra)
     (run_dir / f"{stage}.json").write_text(json.dumps(meta), encoding="utf-8")
+
+
+def write_multistrip_tiff(path: Path, pixels: np.ndarray):
+    """Minimal 16-bit RGB TIFF with two strips, like host exports."""
+    h, w, c = pixels.shape
+    raw = pixels.astype("<u2").tobytes()
+    strip_rows = 1
+    strip_bytes = w * strip_rows * c * 2
+    strip_count = (h + strip_rows - 1) // strip_rows
+    ifd = 8
+    n_tags = 10
+    extra = 8 + 2 + 12 * n_tags + 4
+    bits_off = extra
+    bits = struct.pack("<HHH", 16, 16, 16)
+    offsets_off = bits_off + len(bits)
+    pixel_off = offsets_off + 8 + 8
+    strip_offsets = [pixel_off + i * strip_bytes for i in range(strip_count)]
+    strip_counts = [min(strip_bytes, len(raw) - i * strip_bytes)
+                    for i in range(strip_count)]
+    entries = []
+
+    def entry(tag, kind, n, value, inline=False):
+        field = struct.pack("<H", value) + b"\0\0" if inline else struct.pack("<I", value)
+        entries.append(struct.pack("<HHI", tag, kind, n) + field)
+
+    entry(256, 4, 1, w)
+    entry(257, 4, 1, h)
+    entry(258, 3, 3, bits_off)
+    entry(259, 3, 1, 1, inline=True)
+    entry(262, 3, 1, 2, inline=True)
+    entry(273, 4, strip_count, offsets_off)
+    entry(277, 3, 1, c, inline=True)
+    entry(278, 4, 1, strip_rows)
+    entry(279, 4, strip_count, offsets_off + 8)
+    entry(284, 3, 1, 1, inline=True)
+    data = (b"II*\0" + struct.pack("<I", ifd) + struct.pack("<H", n_tags)
+            + b"".join(entries) + struct.pack("<I", 0) + bits
+            + struct.pack("<" + "I" * strip_count, *strip_offsets)
+            + struct.pack("<" + "I" * strip_count, *strip_counts) + raw)
+    path.write_bytes(data)
 
 
 class AnalyzeTest(unittest.TestCase):
@@ -266,6 +307,25 @@ class AnalyzeTest(unittest.TestCase):
             self.assertEqual(sum(sum(v.values()) for v in summary["per_channel_origins"].values()),
                              h * w * 3)
             self.assertIn("rows_per_chunk=64", Path(analyze.__file__).read_text(encoding="utf-8"))
+
+    def test_multistrip_tiff_compare(self):
+        with tempfile.TemporaryDirectory(prefix="raw03d-tiff-") as tmp:
+            left, right = Path(tmp) / "left", Path(tmp) / "right"
+            left.mkdir(); right.mkdir()
+            pixels = np.array([[[1, 2, 3], [4, 5, 6]],
+                               [[7, 8, 9], [10, 11, 12]]], dtype="<u2")
+            write_multistrip_tiff(left / "export_1.tif", pixels)
+            write_multistrip_tiff(right / "export_1.tif", pixels)
+            parsed = analyze._parse_tiff_rgb(left / "export_1.tif")
+            self.assertEqual(parsed, pixels.tobytes())
+            same = analyze.compare_work_outputs(left, right)
+            self.assertTrue(same["exact"])
+            changed = pixels.copy()
+            changed[1, 1, 2] = 13
+            write_multistrip_tiff(right / "export_1.tif", changed)
+            diff = analyze.compare_work_outputs(left, right)
+            self.assertFalse(diff["exact"])
+            self.assertEqual(diff["total_differing_channels"], 1)
 
     def test_strip_forbidden_no_digest_or_path_keys(self):
         summary = analyze.probe_summary(0)
