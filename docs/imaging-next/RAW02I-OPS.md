@@ -61,4 +61,15 @@
 - 正例：合成亮混合角点被统一密度偏移压到原表对角包络；通道差保持；头、冻结区外、冻结对角顶点逐位不变；修改点清单与输出字节一致；重复生成逐字节相同；身份确定性；`verify`/`rollback` 通过。
 - 反例/边界：已等于包络或比包络更暗的合成源生成结果逐字节不变（零修改）；非覆盖应用拒绝已存在目标且保留原内容；冻结区外/头/对角篡改被 `changes`/`verify` 拒绝；冻结非对角篡改被确定性 `verify` 拒绝但可由 `rollback` 还原 source；错误类型/长度/头/非有限源与输出拒绝；同头异表（合成 payload 带公开头但 SHA-256 非公开 H 文件身份）被公开 `generate`/`apply`/`verify`/`rollback`/`changes`/`identity` 一律以 `ValueError` 拒绝，且 `apply` 不创建目标文件。
 
-统一门禁合成测试 `run_4c3bf7b875aa-I-D-07`：6/6 通过（exit 0）。本轮未对公开原表运行正式生成，未做连续剖面/实际恢复/边界/彩色光学保护验证，未查看保护结果、未调参；冻结书已落盘 D 隔离目录；正式生成与独立验证待 A 独立先验冻结且 C 确认后执行。实际 GPU 与归因见集成 RAW02H.md。
+统一门禁合成测试 `run_4c3bf7b875aa-I-D-07`：6/6 通过（exit 0）。前期（I-D-07 及之前）未对公开原表运行正式生成，未做连续剖面/实际恢复/边界/彩色光学保护验证，未查看保护结果、未调参；冻结书已落盘 D 隔离目录。
+
+### 正式离线单候选生成（A 先验冻结、C 放行）
+
+在 A 先验冻结且 C 仅放行离线单候选正式生成后，未改数学、代码或参数，按冻结算法 `RAW02I-D-dark-end-diagonal-envelope-clamp-v1`（11 格/48 顶点）用 a6a6793 工具对公开原表 `kodak_portra_400__kodak_portra_endura_pp.lut3d` 正式重现（门禁 `run_4c3bf7b875aa-I-D-08` exit 0）：
+
+- 源 H 文件 SHA-256：`b62650ec01430f17755467b602f6cf10fb887666dbf358f386e7586bb2225d26`（与 `RAW02H-ID.json` `file_sha256` 一致）。
+- 候选文件：D 隔离目录 `RAW02I-D-candidate.lut3d`，3,295,528 字节；候选 SHA-256：`cbdb6deef658429c298300ad568cf0901ef1df1438f65e602989e13872e2b478`。
+- 修改数：34 个冻结非对角顶点（均在 11 格/48 顶点内；清单见 D 隔离目录 `RAW02I-D-formal-generation.json`）；28 字节头、冻结区外及冻结对角顶点逐位不变。
+- 生成两次逐字节一致、身份确定性一致；非覆盖 `apply` 写入成功且二次 `apply` 被 `FileExistsError` 拒绝并保持原文件；`verify` 通过且 `rollback_exact=true`；`rollback` 逐字节还原源 H 文件（源 SHA-256 一致）。
+- 同头异表反例（同 28 字节头、不同 payload SHA-256）被公开 `generate`/`changes`/`identity`/`verify`/`rollback`/`apply` 全部以 `ValueError` 拒绝且不创建目标；正式篡改反例中冻结区外/头/对角篡改被 `verify`/`rollback` 拒绝，冻结非对角篡改被确定性 `verify` 拒绝且 `rollback` 仍逐字节还原源文件。
+- 边界：仅正式生成/验证该单个冻结候选的离线生成与工具链；未测试任何其他拟议方案、未跑 GPU、未查看 C 结果或保护验证、未调参；连续等分量剖面/实际恢复/边界/彩色光学保护仍由 C/A 独立验证；旧 H 原 `l/gray_-8` 7 点 q FAIL 与 `k/gray_-8`、`l/gray_-8`、`l/gray_-7`、`l/gray_-5` 四块纸面严档例外及各阈值保持不变；未推送。实际 GPU 与归因见集成 RAW02I.md。
