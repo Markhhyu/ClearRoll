@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 
 import candidate
-import diagnostics as d
+import raw02i_diagnostics as d
 from synthetic_grid import GRID, require
 from raw02h_evidence import digest, scan
 from raw02h_replay import sample

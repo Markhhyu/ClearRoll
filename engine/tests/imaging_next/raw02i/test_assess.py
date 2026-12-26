@@ -11,7 +11,7 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import assess
-import diagnostics as d
+import raw02i_diagnostics as d
 import synthetic_grid
 
 
