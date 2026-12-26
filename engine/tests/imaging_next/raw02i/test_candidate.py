@@ -8,7 +8,6 @@ from __future__ import annotations
 import hashlib
 import csv
 import io
-import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -125,10 +124,7 @@ class CandidateTests(unittest.TestCase):
     def test_apply_non_overwrite_and_tamper_checks(self):
         source = make_source(offdiag=0.5)
         cand, _ = candidate._generate_detail(source, require_public_hash=False)
-        temp_root = (Path(os.environ.get("LOCALAPPDATA", tempfile.gettempdir()))
-                     / "CR-RAW02I-80D7" / "D")
-        temp_root.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="raw02i-test-", dir=temp_root) as tmp:
+        with tempfile.TemporaryDirectory(prefix="raw02i-test-") as tmp:
             root = Path(tmp)
             dest = root / "candidate.lut3d"
             result = candidate._apply(source, dest, require_public_hash=False)
@@ -217,10 +213,7 @@ class CandidateTests(unittest.TestCase):
             candidate.verify(source, cand)
         with self.assertRaisesRegex(ValueError, "SHA-256"):
             candidate.rollback(source, cand)
-        temp_root = (Path(os.environ.get("LOCALAPPDATA", tempfile.gettempdir()))
-                     / "CR-RAW02I-80D7" / "D")
-        temp_root.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="raw02i-hash-", dir=temp_root) as tmp:
+        with tempfile.TemporaryDirectory(prefix="raw02i-hash-") as tmp:
             dest = Path(tmp) / "candidate.lut3d"
             with self.assertRaisesRegex(ValueError, "SHA-256"):
                 candidate.apply(source, dest)
@@ -241,12 +234,9 @@ class CandidateTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "SHA-256", msg=key):
                 candidate._validate_public_constant_digests(ident, tampered)
         # _load_public itself rejects a same-shape finite scan constant edit.
-        temp_root = (Path(os.environ.get("LOCALAPPDATA", tempfile.gettempdir()))
-                     / "CR-RAW02I-80D7" / "D")
-        temp_root.mkdir(parents=True, exist_ok=True)
         original_docs = candidate.DOCS
         try:
-            with tempfile.TemporaryDirectory(prefix="raw02i-digest-", dir=temp_root) as tmp:
+            with tempfile.TemporaryDirectory(prefix="raw02i-digest-") as tmp:
                 docs = Path(tmp)
                 (docs / "RAW02H-ID.json").write_text(
                     (original_docs / "RAW02H-ID.json").read_text(encoding="utf-8"),
