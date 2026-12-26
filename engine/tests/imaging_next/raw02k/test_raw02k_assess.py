@@ -169,6 +169,58 @@ class PublicReplay(unittest.TestCase):
                 self.assertLessEqual(p[path]["xyz"], 1e-6)
             self.assertFalse(p["gpu_measured"])
             self.assertFalse(any(issue.startswith("G5 ") for issue in report["errors"]))
+            local = p["local_replay"]
+            self.assertEqual((local["points"], local["channels"]), (3972, 11916))
+            self.assertEqual(local["q_channels"], self.h["precision"]["local_replay"]["q_channels"])
+            counts = {key: len({idx for idx, axis in pairs})
+                      for key, pairs in local["q_channels"].items()}
+            self.assertEqual(counts, {**local["core_q_fail"], **local["extra_q_by_patch"]})
+            self.assertEqual(local["extra_q_fail"], sum(local["extra_q_by_patch"].values()))
+            self.assertEqual(local["new_strict"], [])
+            self.assertEqual(local["restart_above_strict"], p["restart_above_strict"])
+
+    def test_history_rejects_changed_evidence_and_mislabeled_patches(self):
+        saved = k.scope._doc_csv("RAW02I-PATCHES.csv")
+        rows = [dict(r, n=int(r["n"]), core=int(r["core"])) for r in saved]
+        with patch.dict(k.HISTORY, {"RAW02H-PATH.csv": "0"*64}):
+            with self.assertRaisesRegex(ValueError, "historical evidence drift"):
+                k._history(self.e, rows)
+        with self.assertRaisesRegex(ValueError, "historical patch inventory"):
+            k._history(self.e, rows[::-1])
+        with patch.object(k.scope, "_doc_csv", return_value=saved):
+            saved[0]["q_failed"] = "1"
+            with self.assertRaisesRegex(ValueError, "historical exceptions drift"):
+                k._history(self.e, rows)
+
+    def test_local_q_requires_identical_points_and_channels(self):
+        q = np.zeros((2, 3), "f")
+        q[0, 0] = 2e-5
+        grid = dict(indices=[5, 401], trace_q=np.zeros_like(q), negative=None)
+        e = dict(grids={("r", "black"): grid}, old=None, constants=None)
+        row = dict(mode="r", patch="black", core=0, n=2, q_failed=1, q_peak=float(q.max()),
+                   old_cpu_gpu_paper=2.1e-6, old_restart=2e-6, new_restart=2e-6)
+
+        def check(other):
+            with patch.object(k.d, "replay", side_effect=[dict(q=q), dict(q=other)]):
+                return k._q_channels(e, None, [row])
+
+        for axis in (0, 1):
+            with self.assertRaisesRegex(ValueError, "q exception mask drift"):
+                check(np.roll(q, 1, axis=axis))
+        with self.assertRaisesRegex(ValueError, "q coordinate drift"):
+            check(q*2)
+        channels = check(q.copy())
+        self.assertEqual(channels, {"r/black": [[5, 0]]})
+        # The local H replay differs from the Windows aggregate. The local
+        # comparison remains exact and reports both historical differences.
+        saved = dict(q_failed="0", old_cpu_gpu_paper="2e-6")
+        errors = []
+        report = k._local_replay([row], [saved], channels, errors)
+        self.assertEqual(errors, [])
+        self.assertEqual(report["extra_q_fail"], 1)
+        self.assertEqual(report["q_drift"], ["r/black"])
+        self.assertEqual(report["strict_drift"], ["r/black"])
+        self.assertEqual(report["paper_strict_fail"], ["r/black"])
 
     def test_one_changed_protected_sample_and_relabeling_are_detected(self):
         e, old = self.e, self.e["old"]
@@ -190,14 +242,20 @@ class PublicReplay(unittest.TestCase):
     def test_precision_new_failures_are_identified(self):
         e, old = self.e, self.e["old"]
         rows, _ = k.d.patch_report(e["grids"], e["constants"], old, old)
-        rows[0]["new_restart"] = 3e-6
+        rows[0].update(old_restart=2e-6, new_restart=3e-6)
         rows[1]["new_restart"] = 2e-5
+        # A historical CPU/GPU exception cannot mask a new CPU restart failure.
+        historical = next(r for r in rows if k._label(r) == "l/gray_-7")
+        historical.update(old_restart=2e-6, new_restart=2.1e-6)
+        rows[2]["old_restart"] = 1.1e-5
         controls = dict(from_negative=dict(n=1920, paper=2.1e-5, xyz=1e-6),
                         from_trace=dict(n=1920, paper=2e-5, xyz=1.1e-6))
         errors = []
         with patch.object(k.d, "controls", return_value=controls):
             k._precision(e, old, rows, errors)
         self.assertIn("G5 new strict paper exception r/black", errors)
+        self.assertIn("G5 new strict paper exception l/gray_-7", errors)
+        self.assertIn("G5 H restarted paper hard bound r/gray_-7", errors)
         self.assertIn("G5 restarted paper hard bound r/gray_-8", errors)
         self.assertIn("G5 offline precision from_negative", errors)
         self.assertIn("G5 offline precision from_trace", errors)

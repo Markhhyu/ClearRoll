@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
+import warnings
 
 import numpy as np
 
@@ -70,9 +72,42 @@ class ReleasedBytes(unittest.TestCase):
         first, second = current["local"]["pair_887"]
         self.assertGreater(first["new"], 0.)
         self.assertTrue(-5e-6 <= second["new"] < 0.)
-        self.assertEqual(current["precision"]["prior_extra_q_fail"], 65)
+        p = current["precision"]
+        for field in ("prior_core_q_fail", "prior_extra_q_fail", "prior_paper_strict_fail"):
+            self.assertEqual(p[field], self.report["precision"][field])
+        local = p["local_replay"]
+        self.assertEqual(local["new_strict"], [])
+        self.assertFalse(p["gpu_measured"])
+        # Keep drift visible in captured CI logs even when H and K agree.
+        if local["q_drift"] or local["strict_drift"]:
+            warnings.warn(
+                f"RAW-02K native vs recorded replay differs. Local q core {local['core_q_fail']}, "
+                f"extra {local['extra_q_fail']}, strict {local['paper_strict_fail']}. "
+                f"Changed q counts {local['q_drift']}, strict blocks {local['strict_drift']}. "
+                "No new device measurement.", stacklevel=2)
         self.assertAlmostEqual(current["gray"]["rmse"]["new"],
                                self.report["gray"]["rmse"]["new"], delta=1.e-8)
+
+    def test_published_pair_with_log_rounded_from_double(self):
+        # Exercise a different FP32 rounding path. No particular backend or
+        # number of changes relative to the capture machine is assumed.
+        log = np.log
+
+        def rounded(x):
+            return log(x.astype(np.float64)).astype(x.dtype)
+
+        e = self.e
+        volume = scope.d.volume(self.b)
+        with patch.object(np, "log", rounded):
+            rows, _ = scope.d.patch_report(e["grids"], e["constants"], e["old"], volume)
+            issues = []
+            p, _ = check.score._precision(e, volume, rows, issues)
+        self.assertEqual(issues, [])
+        local = p["local_replay"]
+        self.assertEqual(local["new_strict"], [])
+        self.assertEqual(local["extra_q_fail"], sum(r["q_failed"] for r in rows if not r["core"]))
+        self.assertEqual(p["prior_extra_q_fail"], 65)
+        self.assertEqual(p["prior_core_q_fail"], {"l/gray_-8": 7})
 
 
 class PublishedMeasurements(unittest.TestCase):
@@ -98,6 +133,9 @@ class PublishedMeasurements(unittest.TestCase):
         self.assertEqual(data["points"], dict(core=1920, extra=2052))
         self.assertEqual(data["protected"], 3000)
         self.assertEqual(data["q_failures"], dict(core=7, extra=65))
+        self.assertEqual(data["strict"]["A_core"], scope.d.IDENTITY["strict_paper_exceptions"])
+        self.assertEqual(data["strict"]["K_core"], ["l/gray_-8"])
+        self.assertEqual((data["strict"]["A_extra"], data["strict"]["K_extra"]), ([], []))
         for part in ("core", "extra"):
             self.assertLessEqual(set(data["strict"]["K_"+part]), set(data["strict"]["A_"+part]))
         self.assertLessEqual(data["maxima"]["paper"], 1.e-5)

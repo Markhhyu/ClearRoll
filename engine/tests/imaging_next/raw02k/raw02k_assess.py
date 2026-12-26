@@ -276,31 +276,125 @@ def _colors(e, volume, touched, vertices, cells, errors):
     return result
 
 
+# Pin the published Windows evidence independently of local FP32 behavior.
+HISTORY = {
+    "RAW02H-PATH.csv": "accdeba9f88923835bc26f0197958c84693532fe6027bc51475aa82c327b8490",
+    "RAW02H-ID.json": "9934700be240cc307c54275f4a338182419be348b2cca3afaf5ad6188c380d97",
+    "RAW02I-PATCHES.csv": "41377383bc2f11556765b5fda3fa6d05e43b71da1fb654f65476b607c30538c5",
+    "RAW02I-RESULT.json": "47d8db1ac9b4d134e592b4c91c4c1dfc11750b61fbd63c960fb9739b9946ada6",
+}
+
+
+def _label(row):
+    return row["mode"]+"/"+row["patch"]
+
+
+def _history(e, rows):
+    for name, pin in HISTORY.items():
+        require(d.digest((d.DOCS/name).read_bytes().replace(b"\r\n", b"\n")) == pin,
+                "historical evidence drift "+name)
+    saved = scope._doc_csv("RAW02I-PATCHES.csv")
+    h = d.table(d.DOCS, "PATH")
+    require(len(saved) == 73 and len(h) == 16, "historical inventory")
+    for s, r, (key, grid) in zip(saved, rows, e["grids"].items(), strict=True):
+        require((s["mode"], s["patch"]) == key == (r["mode"], r["patch"]) and
+                int(s["n"]) == len(grid["indices"]) == r["n"] and
+                int(s["core"]) == int(key in d.CORE) == r["core"], "historical patch inventory")
+    for a, b in zip(h, (s for s in saved if int(s["core"])), strict=True):
+        require(_label(a) == _label(b) and a["n"] == b["n"] and
+                int(a["q_failed_points"]) == int(b["q_failed"]) and
+                float(a["max_q"]) == float(b["q_peak"]) and
+                float(a["max_paper"]) == float(b["old_cpu_gpu_paper"]) and
+                float(a["max_xyz"]) == float(b["old_cpu_gpu_xyz"]), "historical H/I mismatch")
+    core = {_label(r): int(r["q_failed_points"]) for r in h if int(r["q_failed_points"])}
+    extra = sum(int(s["q_failed"]) for s in saved if not int(s["core"]))
+    strict = [_label(r) for r in h if float(r["max_paper"]) > 2e-6]
+    result = e["result"]
+    require(core == d.IDENTITY["coordinate_exceptions"] == result["prior_core_q_fail"] and
+            extra == result["prior_extra_q_fail"] == 65 and
+            strict == d.IDENTITY["strict_paper_exceptions"] == result["prior_paper_strict_fail"],
+            "historical exceptions drift")
+    return saved, dict(prior_core_q_fail=core, prior_extra_q_fail=extra,
+                       prior_paper_strict_fail=strict)
+
+
+def _q_channels(e, volume, rows):
+    # Preserve the original per-patch batch shape. A count alone can hide a
+    # different failing point or channel. patch_report also checks every
+    # upstream stage bytewise, cell identity and both trace-positive restarts.
+    channels = {}
+    for r in rows:
+        case = e["grids"][r["mode"], r["patch"]]
+        label, indices = _label(r), case["indices"]
+        a, b = [d.replay(case["negative"], e["constants"], v)["q"] for v in (e["old"], volume)]
+        ref = case["trace_q"]
+        require(a.shape == b.shape == ref.shape == (len(indices), 3), "q shape "+label)
+        da, db = [abs(x.astype(float)-ref) for x in (a, b)]
+        ma, mb = da > 1e-5, db > 1e-5
+        require(np.array_equal(ma, mb), "q exception mask drift "+label)
+        require(a.tobytes() == b.tobytes(), "q coordinate drift "+label)
+        require(int(ma.any(axis=1).sum()) == r["q_failed"] and float(da.max()) == r["q_peak"],
+                "local q summary drift "+label)
+        if ma.any():
+            channels[label] = [[int(indices[i]), int(c)] for i, c in np.argwhere(ma)]
+    return channels
+
+
+def _local_replay(rows, saved, channels, errors):
+    # Historical CPU/GPU strict exceptions are not an exemption from the
+    # same-machine comparison between the two CPU starting points.
+    core, extra = {}, {}
+    strict, q_drift, strict_drift = [], [], []
+    h_restart, restart, added = [], [], []
+    issues = d.guard_rows(rows)
+    for r, s in zip(rows, saved, strict=True):
+        label = _label(r)
+        if r["q_failed"]:
+            (core if r["core"] else extra)[label] = r["q_failed"]
+        if r["q_failed"] != int(s["q_failed"]):
+            q_drift.append(label)
+        if r["old_cpu_gpu_paper"] > 2e-6:
+            strict.append(label)
+        if (r["old_cpu_gpu_paper"] > 2e-6) != (float(s["old_cpu_gpu_paper"]) > 2e-6):
+            strict_drift.append(label)
+        if r["old_restart"] > 1e-5:
+            issues.append("H restarted paper hard bound "+label)
+        if r["old_restart"] > 2e-6:
+            h_restart.append(label)
+        if r["new_restart"] > 2e-6:
+            restart.append(label)
+            if r["old_restart"] <= 2e-6:
+                added.append(label)
+                issue = "new strict paper exception "+label
+                if issue not in issues:
+                    issues.append(issue)
+    errors.extend("G5 "+issue for issue in issues)
+    n = sum(r["n"] for r in rows)
+    return dict(points=n, channels=3*n, core_q_fail=core, extra_q_fail=sum(extra.values()),
+                extra_q_by_patch=extra, q_channels=channels, q_drift=q_drift,
+                paper_strict_fail=strict, strict_drift=strict_drift,
+                h_restart_above_strict=h_restart, restart_above_strict=restart, new_strict=added)
+
+
 def _precision(e, volume, rows, errors):
     old, k = e["old"], e["constants"]
-    core = {r["mode"]+"/"+r["patch"]: r["q_failed"] for r in rows if r["core"] and r["q_failed"]}
-    extra = sum(r["q_failed"] for r in rows if not r["core"])
-    strict = [r["mode"]+"/"+r["patch"] for r in rows
-              if r["core"] and r["old_cpu_gpu_paper"] > 2e-6]
-    require(core == d.IDENTITY["coordinate_exceptions"] and extra == 65 and
-            strict == d.IDENTITY["strict_paper_exceptions"], "historical exceptions drift")
+    saved, historical = _history(e, rows)
+    local = _local_replay(rows, saved, _q_channels(e, volume, rows), errors)
     controls = d.controls(e["grids"], k, old, volume)
     issues = []
     anchor = prior.check_limits(k, old, volume, controls, issues)
     errors.extend(("G4 " if issue == "black anchor" else "G5 ")+issue for issue in issues)
-    errors.extend("G5 "+issue for issue in d.guard_rows(rows))
     maxima = {field: max(r[field] for r in rows) for field in
               ("q_peak", "old_cpu_gpu_paper", "old_cpu_gpu_xyz", "old_restart", "new_restart")}
     require(maxima["old_cpu_gpu_paper"] <= 1e-5 and maxima["old_cpu_gpu_xyz"] <= 1e-6,
-            "historical H residual drift")
+            "local H vs historical GPU residual drift")
     report = dict(controls, core_points=sum(r["n"] for r in rows if r["core"]),
                   extra_points=sum(r["n"] for r in rows if not r["core"]),
-                  prior_core_q_fail=core, prior_extra_q_fail=extra, prior_paper_strict_fail=strict,
+                  local_replay=local, **historical,
                   core_q_peak=max(r["q_peak"] for r in rows if r["core"]),
                   extra_q_peak=max(r["q_peak"] for r in rows if not r["core"]),
                   maxima=maxima, gpu_measured=False,
-                  restart_above_strict=[r["mode"]+"/"+r["patch"] for r in rows
-                                        if r["new_restart"] > 2e-6])
+                  restart_above_strict=local["restart_above_strict"])
     require((report["core_points"], report["extra_points"]) == (1920, 2052), "precision inventory")
     return report, anchor
 

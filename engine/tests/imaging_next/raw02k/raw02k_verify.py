@@ -161,6 +161,14 @@ def main():
     for key in ("changed", "cells", "conflict_corners", "G3", "rejected_controls", "errors"):
         print(key, result[key])
     print("baseline C* bound", result["color"]["baseline_bound"]["total"])
+    p = result["precision"]
+    local = p["local_replay"]
+    print("recorded q (core, extra), strict blocks", p["prior_core_q_fail"],
+          p["prior_extra_q_fail"], p["prior_paper_strict_fail"])
+    print("local q (core, extra), strict blocks", local["core_q_fail"],
+          local["extra_q_fail"], local["paper_strict_fail"])
+    print("local vs recorded (q count, strict blocks)", local["q_drift"], local["strict_drift"])
+    print("local H to K restart, new strict blocks", local["new_strict"])
     return 2 if result["errors"] else 0
 
 
