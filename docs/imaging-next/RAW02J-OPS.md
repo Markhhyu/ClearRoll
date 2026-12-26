@@ -286,3 +286,24 @@ retention `>=60%`, hue `<=20 deg`; density change `<=0.45`.
   which reads every exported CSV with default `csv.DictReader`; the test suite also
   reads all exported tables/fields with default `csv.DictReader` and verifies the
   default field limit remains 131072.
+
+## Cross-platform CI test alignment (J-D10)
+
+- Only test assertions and this OPS note changed; production algorithms, support set
+  (26 vertices), capacity identity (10955/10955), thresholds, 601/127 classification,
+  counterexamples, outputs and decision logic are unchanged.
+- Trajectory self-check counts are now computed on the local platform directly from
+  `d.paths` + `scan` + `np.diff` (independent of the report implementation); the
+  same-platform report counts must equal the local counts exactly. Floating-point
+  borderline samples use tight finite cross-platform bounds: per-line old trajectory
+  failed steps `nominal +/- 2`, trajectory total `2310 +/- 4`; per-line old trajectory
+  prefix-fall samples `nominal +/- 3`, trajectory total `5897 +/- 6`; all-curve old
+  prefix-fall total `7551 +/- 12`, new total `254 +/- 6`. The observed Ubuntu 3.14.11 /
+  3.15.3 difference (`traj/r` old failed steps 681 vs Windows 680) is inside these
+  bounds.
+- Gray `l` first step is aligned on the same machine directly to
+  `prior.patch_report` 36-point replay `new_y` values (`gray_-7 - gray_-8`), with exact
+  report equality, strict FAIL (`0 < step < 1e-6`, failed step 0 retained), and a finite
+  cross-platform bound of 8 FP32 ULPs at the Y scale (`~3.7e-9`); the observed Ubuntu
+  difference (`4.5588240027427673e-7` vs Windows `4.572793841362e-7`, about 3 FP32
+  ULPs) is inside this bound.

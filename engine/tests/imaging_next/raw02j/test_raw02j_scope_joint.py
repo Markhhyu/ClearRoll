@@ -193,14 +193,56 @@ class JointChecks(unittest.TestCase):
             self.assertFalse(c["new"]["step_fail"])
             self.assertFalse(c["new"]["prefix_fall_fail"])
             self.assertLessEqual(c["new"]["fall"], 4.2e-9 + 1e-12)
-        self.assertEqual(curves["traj/r"]["old"]["failed_steps"], 680)
-        self.assertEqual(curves["traj/k"]["old"]["failed_steps"], 815)
-        self.assertEqual(curves["traj/l"]["old"]["failed_steps"], 815)
-        self.assertEqual(curves["traj/r"]["old"]["prefix_violating_samples"], 2009)
-        self.assertEqual(curves["traj/k"]["old"]["prefix_violating_samples"], 2269)
-        self.assertEqual(curves["traj/l"]["old"]["prefix_violating_samples"], 1619)
-        self.assertEqual(sum(c["old"]["prefix_violating_samples"] for c in curves.values()), 7551)
-        self.assertEqual(sum(c["new"]["prefix_violating_samples"] for c in curves.values()), 254)
+        # J-D10: independent local-platform count directly from d.paths + scan +
+        # np.diff.  Same-platform report must match exactly; cross-platform counts
+        # use tight finite bounds around the Windows nominal values.
+        ev = scope.load_evidence()
+        k = ev["constants"]
+        grids = ev["grids"]
+        old, new = ev["old"], ev["new"]
+        _, trajectory = scope.d.patch_report(grids, k, old, old)
+        traj_paths = {name: q for name, q in scope.d.paths(trajectory, k, 4, 1024)}
+        specs, _, _ = joint.curve_specs(ev)
+        direct = {}
+        for spec in specs:
+            name = spec["name"]
+            q = (traj_paths[name.split("/")[1]]
+                 if name.startswith("traj/") else spec["q"])
+            for tag, vol in (("old", old), ("new", new)):
+                y = scope.scan(
+                    scope.sample(q, scope.d.UNITS, vol)["paper"], k)[:, 1].astype(float)
+                diff = np.diff(y)
+                pref = np.maximum.accumulate(y)
+                direct[name, tag] = (
+                    int(np.count_nonzero(diff < spec["step_threshold"])),
+                    int(np.count_nonzero(pref - y > spec["fall_threshold"])))
+        for name in curves:
+            for tag in ("old", "new"):
+                self.assertEqual(curves[name][tag]["failed_steps"],
+                                 direct[name, tag][0])
+                self.assertEqual(curves[name][tag]["prefix_violating_samples"],
+                                 direct[name, tag][1])
+        nominal_failed = {"r": 680, "k": 815, "l": 815}
+        nominal_prefix = {"r": 2009, "k": 2269, "l": 1619}
+        for mode in ("r", "k", "l"):
+            lf, lp = direct[f"traj/{mode}", "old"]
+            self.assertLessEqual(abs(lf - nominal_failed[mode]), 2)
+            self.assertLessEqual(abs(lp - nominal_prefix[mode]), 3)
+            self.assertEqual(direct[f"traj/{mode}", "new"], (0, 0))
+        traj_failed_total = sum(direct[f"traj/{m}", "old"][0]
+                                for m in ("r", "k", "l"))
+        traj_prefix_total = sum(direct[f"traj/{m}", "old"][1]
+                                for m in ("r", "k", "l"))
+        self.assertLessEqual(abs(traj_failed_total - 2310), 4)
+        self.assertLessEqual(abs(traj_prefix_total - 5897), 6)
+        total_old_prefix = sum(direct[name, "old"][1] for name in curves)
+        total_new_prefix = sum(direct[name, "new"][1] for name in curves)
+        self.assertEqual(sum(c["old"]["prefix_violating_samples"] for c in curves.values()),
+                         total_old_prefix)
+        self.assertEqual(sum(c["new"]["prefix_violating_samples"] for c in curves.values()),
+                         total_new_prefix)
+        self.assertLessEqual(abs(total_old_prefix - 7551), 12)
+        self.assertLessEqual(abs(total_new_prefix - 254), 6)
 
     def test_near_neutral_full_and_expanded_cells(self):
         near = self.result["near_neutral_all"]
@@ -427,8 +469,25 @@ class JointChecks(unittest.TestCase):
         self.assertEqual(full["formal_g3_rows_excluding_trajectory_self_check"], 8465)
         self.assertEqual(full["trajectory_self_check_rows"], 24576)
         gray = self.result["gray"]
-        self.assertAlmostEqual(gray["steps"]["l"]["new"]["steps"][0],
-                               4.572793841362e-7, delta=1e-12)
+        # J-D10: align gray step to same-machine prior.patch_report 36-point replay
+        # dY; it must remain a strict FAIL (< 1e-6) and vary only by a finite FP32
+        # ULP bound across platforms (Ubuntu observed ~3 ULP from Windows nominal).
+        ev = scope.load_evidence()
+        k, grids = ev["constants"], ev["grids"]
+        rows, _ = scope.d.patch_report(grids, k, ev["old"], ev["new"])
+        patch_map = {(r["mode"], r["patch"]): r for r in rows}
+        y8 = float(patch_map[("l", "gray_-8")]["new_y"])
+        y7 = float(patch_map[("l", "gray_-7")]["new_y"])
+        local_step = y7 - y8
+        report_step = gray["steps"]["l"]["new"]["steps"][0]
+        self.assertEqual(report_step, local_step)
+        self.assertTrue(np.isfinite(local_step))
+        self.assertGreater(local_step, 0.0)
+        self.assertLess(local_step, 1e-6)
+        self.assertIn(0, gray["steps"]["l"]["new"]["failed"])
+        ulp = float(np.spacing(np.float32(max(abs(y8), abs(y7)))))
+        self.assertGreater(ulp, 0.0)
+        self.assertLessEqual(abs(local_step - 4.572793841362e-7), 8.0 * ulp)
         self.assertIn("patch_report", gray["value_source"])
         self.assertTrue(gray["gradient_approx"])
         self.assertIn("splice", self.result["interfaces"]["original_support_cells"]["note"])
