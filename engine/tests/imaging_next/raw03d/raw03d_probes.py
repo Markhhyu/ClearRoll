@@ -33,7 +33,8 @@ FIXED_COLOR_PATCHES = [
 def near_zero_values(mode: int = 0) -> list[float]:
     thr = ops.min_resolvable_input(mode)
     return [0.0, thr * 0.25, thr * 0.5, thr * 0.75, thr * 0.99,
-            thr, thr * 1.01, thr * 2.0, thr * 4.0,
+            thr * (1.0 - 1e-6), thr, thr * (1.0 + 1e-6),
+            thr * 1.01, thr * 2.0, thr * 4.0,
             1e-9, 1e-8, 1e-7, 1e-6, 1e-5, 1e-4, 1e-3]
 
 
@@ -102,6 +103,97 @@ def _zero_origin(linear_in, grade, convert, code) -> list[str]:
     return labels
 
 
+CHANNEL_NAMES = ("R", "G", "B")
+
+
+def _first_zero_and_reversal(linear_in, grade, convert, code) -> tuple[dict, dict]:
+    """Per-channel first-zero stage and sign reversal across linear stages."""
+    lin = np.asarray(linear_in, dtype=np.float64)
+    grd = np.asarray(grade, dtype=np.float64)
+    cnv = np.asarray(convert, dtype=np.float64)
+    c = np.asarray(code)
+    first = {ch: {} for ch in CHANNEL_NAMES}
+    rev = {ch: {} for ch in CHANNEL_NAMES}
+    for ch, name in enumerate(CHANNEL_NAMES):
+        for i in range(lin.shape[0]):
+            if int(c[i, ch]) != 0:
+                stage = "nonzero"
+            elif lin[i, ch] < 0.0:
+                stage = "linear_in"
+            elif grd[i, ch] < 0.0:
+                stage = "grade"
+            elif cnv[i, ch] < 0.0:
+                stage = "convert"
+            elif lin[i, ch] == 0.0 or grd[i, ch] == 0.0 or cnv[i, ch] == 0.0:
+                stage = "true_zero"
+            else:
+                stage = "quantize"
+            first[name][stage] = first[name].get(stage, 0) + 1
+            vals = (("linear_in", lin[i, ch]), ("grade", grd[i, ch]),
+                    ("convert", cnv[i, ch]))
+            for (n0, v0), (n1, v1) in zip(vals, vals[1:]):
+                if v0 != 0.0 and v1 != 0.0 and (v0 > 0.0) != (v1 > 0.0):
+                    pair = f"{n0}->{n1}"
+                    rev[name][pair] = rev[name].get(pair, 0) + 1
+    return first, rev
+
+
+def _threshold_context(linear_in, grade, convert, code, mode: int) -> dict:
+    """Min/max positive values on both sides of the 16-bit quantization floor."""
+    thr = ops.min_resolvable_input(mode)
+    lin = np.asarray(linear_in, dtype=np.float64)
+    grd = np.asarray(grade, dtype=np.float64)
+    cnv = np.asarray(convert, dtype=np.float64)
+    c = np.asarray(code)
+    out = {"analytical_threshold": thr}
+    for label, arr in (("linear_in", lin), ("convert", cnv)):
+        per = {}
+        for ch, name in enumerate(CHANNEL_NAMES):
+            vals = arr[:, ch]
+            codes = c[:, ch]
+            if label == "linear_in":
+                pos = (vals > 0.0) & (grd[:, ch] >= 0.0) & (cnv[:, ch] > 0.0)
+            else:
+                pos = vals > 0.0
+            zero = pos & (codes == 0)
+            nonzero = pos & (codes > 0)
+            entry = {
+                "positive_samples": int(np.sum(pos)),
+                "below_threshold": int(np.sum(pos & (vals < thr))),
+                "at_threshold": int(np.sum(pos & (vals == thr))),
+                "above_threshold": int(np.sum(pos & (vals > thr))),
+                "max_positive_zero_code": float(np.max(vals[zero])) if np.any(zero) else None,
+                "min_positive_nonzero_code": float(np.min(vals[nonzero])) if np.any(nonzero) else None,
+            }
+            per[name] = entry
+        zeros = [v for v in (per[n]["max_positive_zero_code"] for n in CHANNEL_NAMES) if v is not None]
+        nonzeros = [v for v in (per[n]["min_positive_nonzero_code"] for n in CHANNEL_NAMES) if v is not None]
+        out[label] = {
+            "per_channel": per,
+            "max_positive_zero_code": max(zeros) if zeros else None,
+            "min_positive_nonzero_code": min(nonzeros) if nonzeros else None,
+            "below_threshold": sum(per[n]["below_threshold"] for n in CHANNEL_NAMES),
+            "at_threshold": sum(per[n]["at_threshold"] for n in CHANNEL_NAMES),
+            "above_threshold": sum(per[n]["above_threshold"] for n in CHANNEL_NAMES),
+        }
+    return out
+
+
+def _per_channel_stage_counts(arr) -> dict:
+    a = np.asarray(arr)
+    out = {}
+    for ch, name in enumerate(CHANNEL_NAMES):
+        v = a[:, ch]
+        out[name] = {
+            "negative_elements": int(np.sum(v < 0.0)),
+            "zero_elements": int(np.sum(v == 0.0)),
+            "positive_elements": int(np.sum(v > 0.0)),
+            "min_value": float(np.min(v)) if v.size else 0.0,
+            "min_positive": float(np.min(v[v > 0.0])) if np.any(v > 0.0) else None,
+        }
+    return out
+
+
 def trace_no_film_probes(recipe: str, arm: str, *, mode: int = 0,
                          color: bool = True) -> dict:
     """CPU trace for no-film zero/restore4/pure15 probes."""
@@ -119,15 +211,28 @@ def trace_no_film_probes(recipe: str, arm: str, *, mode: int = 0,
     labels = _zero_origin(linear, grade, convert, code)
     from collections import Counter
     origins = dict(Counter(labels))
+    per_channel_origins = {}
+    for ch, name in enumerate(CHANNEL_NAMES):
+        per_channel_origins[name] = dict(Counter(_zero_origin(
+            linear[:, ch:ch + 1], grade[:, ch:ch + 1],
+            convert[:, ch:ch + 1], code[:, ch:ch + 1])))
+    first_zero, reversals = _first_zero_and_reversal(linear, grade, convert, code)
+    threshold = _threshold_context(linear, grade, convert, code, mode)
+    n_gray = len(gray)
+    gray_code = code[:n_gray]
+    gray_lin = linear[:n_gray]
+    threshold_samples = []
+    thr = ops.min_resolvable_input(mode)
+    for i in range(len(gray)):
+        v = float(gray[i, 0])
+        if 0.5 * thr <= v <= 2.0 * thr:
+            threshold_samples.append({"value": v, "code": int(gray_code[i, 0])})
     # Minimum positive linear_in that yields a nonzero 16-bit code.
     nonzero_mask = (code > 0) & (linear > 0.0)
     min_pos = None
     if np.any(nonzero_mask):
         min_pos = float(np.min(linear[nonzero_mask]))
     # For neutral grayscale only, compare against analytical floor.
-    n_gray = len(gray)
-    gray_code = code[:n_gray]
-    gray_lin = linear[:n_gray]
     gray_nonzero = (gray_code > 0) & (gray_lin > 0.0)
     gray_min_pos = None
     if np.any(gray_nonzero):
@@ -153,6 +258,16 @@ def trace_no_film_probes(recipe: str, arm: str, *, mode: int = 0,
             },
         },
         "zero_origins": origins,
+        "per_channel_origins": per_channel_origins,
+        "first_zero_by_channel": first_zero,
+        "reversal_by_channel": reversals,
+        "threshold": threshold,
+        "threshold_samples": threshold_samples,
+        "per_channel_stages": {
+            "linear_in": _per_channel_stage_counts(linear),
+            "grade": _per_channel_stage_counts(grade),
+            "convert": _per_channel_stage_counts(convert),
+        },
         "min_positive_linear_in_nonzero_out16": min_pos,
         "min_positive_linear_in_nonzero_out16_grayscale": gray_min_pos,
         "analytical_min_resolvable_input": ops.min_resolvable_input(mode),

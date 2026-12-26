@@ -37,19 +37,33 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(p["schema"], "raw03d-synthetic-plan-v1")
         self.assertTrue(p["synthetic_only"])
         self.assertEqual(p["run_count"], len(p["runs"]))
-        self.assertGreaterEqual(p["run_count"], 24)
+        self.assertEqual(p["schedule"], "synchronous-1M")
+        self.assertEqual(p["cpu_window_ms"], 50)
+        self.assertEqual(tuple(p["sequence"]), ("preview", "proof", "preview", "export", "export"))
         self.assertEqual(set(p["recipes"]), {"zero", "restore4", "pure15", "film50d2383"})
         self.assertEqual(set(p["arms"]), {"A", "D2"})
+        self.assertGreaterEqual(p["run_count"], 30)
         film_runs = [r for r in p["runs"]
-                     if r["recipe"] == "film50d2383" and r["host"] == "probe"]
+                     if r["recipe"] == "film50d2383" and r["host"] == "probe"
+                     and not r["expect_error"]]
+        self.assertTrue(film_runs)
         for r in film_runs:
             self.assertIn("film_in", r["stages"])
             self.assertIn("film_negative", r["stages"])
             self.assertIn("out16", r["stages"])
-        probe_runs = [r for r in p["runs"] if r["host"] == "probe" and "expect_error" not in r]
-        self.assertEqual(len(probe_runs), 2 * 4 * 2 + 1)
-        for r in probe_runs:
-            self.assertIn(r["arm"], ("A", "D2"))
+            self.assertTrue(r["first_only"])
+            self.assertEqual(r["sequence"],
+                             ["preview", "proof", "preview", "export", "export"])
+        self.assertGreaterEqual(len(p["zero_pairs"]), 4)
+        for pair in p["zero_pairs"]:
+            self.assertTrue(pair["expect_exact"])
+        self.assertTrue(p["exact_pairs"])
+        self.assertIn("probe_A_zero_lowlight_ramp_first_only_off", [r["label"] for r in p["runs"]])
+        self.assertIn("probe_A_zero_lowlight_ramp_nostage", [r["label"] for r in p["runs"]])
+        errors = [r for r in p["runs"] if r["expect_error"]]
+        self.assertEqual(len(errors), len(p["error_cases"]))
+        self.assertTrue(any("FIRST_ONLY" in key for r in errors
+                            for key in (r.get("extra_env") or {})))
         text = json.dumps(p)
         self.assertIsNone(re.search(r"\b[0-9a-fA-F]{64}\b", text))
         self.assertNotIn("C:\\", text)

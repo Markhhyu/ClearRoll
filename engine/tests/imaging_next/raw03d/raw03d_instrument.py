@@ -192,8 +192,7 @@ VIEW_CONVERT_AFTER = """        if(!convert(transform,req.export_intent||working
 
 VIEW_FLUSH_BEFORE = "        if(!gpu->flush(error))return false;\n"
 VIEW_FLUSH_AFTER = """        if(!gpu->flush(error))return false;
-        if(raw03d::stage_enabled("out16")){
-            if(bits!=16u){error="raw03d: out16 stage requires 16-bit output";return false;}
+        if(raw03d::stage_enabled("out16") && bits==16u){
             std::ostringstream raw03d_extra;
             raw03d_extra << "\\"op\\":\\"" << raw03d::op_name(raw03d_op) << "\\",\\"target_space\\":\\"" << req.target_space
                          << "\\",\\"target_cctf_mode\\":" << encode_mode;
@@ -541,6 +540,11 @@ def _heap_probe():
 
 ENGINE_INCLUDE_BEFORE = '#include "view_process.hpp"\n'
 ENGINE_INCLUDE_AFTER = '#include "view_process.hpp"\n#include "raw03d_tap.hpp"\n'
+ENGINE_BEGIN_BEFORE = "    const bool working_linear = request.process_version == ProcessVersion::Linear;\n"
+ENGINE_BEGIN_AFTER = """    const bool working_linear = request.process_version == ProcessVersion::Linear;
+    if (!raw03d::begin_call(working_linear && !request.proof_long_edge && !request.export_intent &&
+            !request.linear_output && !request.capture_linear_print && !request.sample_linear_print, error)) return false;
+"""
 ENGINE_FILM_IN_BEFORE = "    if (!tier_image(session, *tier, source, error)) return false;\n"
 ENGINE_FILM_IN_AFTER = """    if (!tier_image(session, *tier, source, error)) return false;
     if (!raw03d::dump_f32_image(gpu, source, "film_in", "\\"role\\":\\"pre_film_source\\"", error)) return false;
@@ -553,6 +557,7 @@ ENGINE_FILM_NEG_AFTER = """        if (!negative_for(session, *tier, &session->p
 
 def instrument_engine(text: str) -> str:
     text = once(text, ENGINE_INCLUDE_BEFORE, ENGINE_INCLUDE_AFTER)
+    text = once(text, ENGINE_BEGIN_BEFORE, ENGINE_BEGIN_AFTER)
     text = once(text, ENGINE_FILM_IN_BEFORE, ENGINE_FILM_IN_AFTER)
     return once(text, ENGINE_FILM_NEG_BEFORE, ENGINE_FILM_NEG_AFTER)
 

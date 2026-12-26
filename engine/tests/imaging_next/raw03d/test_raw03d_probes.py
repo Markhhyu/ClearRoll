@@ -45,6 +45,17 @@ class ProbesTest(unittest.TestCase):
             self.assertGreater(trace["zero_origins"].get("quantization_zero", 0), 0)
             self.assertGreater(trace["zero_origins"].get("true_zero", 0), 0)
             self.assertGreater(trace["zero_origins"].get("nonzero", 0), 0)
+            self.assertIn("R", trace["per_channel_origins"])
+            self.assertIn("G", trace["first_zero_by_channel"])
+            self.assertIn("reversal_by_channel", trace)
+            thr = ops.min_resolvable_input(0)
+            self.assertLessEqual(trace["threshold"]["linear_in"]["max_positive_zero_code"], thr)
+            self.assertGreaterEqual(trace["threshold"]["linear_in"]["min_positive_nonzero_code"], thr)
+            self.assertGreater(trace["threshold"]["linear_in"]["below_threshold"], 0)
+            self.assertGreater(trace["threshold"]["linear_in"]["above_threshold"], 0)
+            samples = trace["threshold_samples"]
+            self.assertTrue(any(s["value"] < thr and s["code"] == 0 for s in samples))
+            self.assertTrue(any(s["value"] > thr and s["code"] > 0 for s in samples))
 
     def test_restore4_and_pure15_d2_vs_a(self):
         for recipe in ("restore4", "pure15"):

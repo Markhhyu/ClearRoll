@@ -71,6 +71,60 @@ inline std::string raw_stages() {
     return std::string(value);
 }
 
+inline bool first_only_enabled(bool& enabled, std::string& error) {
+    const char* value = std::getenv("RAW03D_FIRST_ONLY");
+    if (!value || !*value || std::string(value) == "0") {
+        enabled = false;
+        return true;
+    }
+    if (std::string(value) == "1") {
+        enabled = true;
+        return true;
+    }
+    error = "RAW03D_FIRST_ONLY must be unset, 0 or 1";
+    return false;
+}
+
+inline bool first_only_enabled() {
+    bool enabled = false;
+    std::string error;
+    if (!first_only_enabled(enabled, error)) return false;
+    return enabled;
+}
+
+// Per-render-call context shared by engine.cpp (film stage hooks) and
+// view_process.cpp (grade/color/output hooks).  With RAW03D_FIRST_ONLY=1 only
+// the first ordinary PV2 preview reads back stages; every later call (proof,
+// preview, export) still writes a compatible receipt with stage_readback=false.
+inline bool g_call_readback = true;
+inline bool g_call_first_only = false;
+inline bool g_call_normal_preview = false;
+inline bool g_call_first_preview = false;
+inline bool g_first_preview_claimed = false;
+
+inline bool begin_call(bool normal_preview, std::string& error) {
+    bool first_only = false;
+    if (!first_only_enabled(first_only, error)) return false;
+    g_call_first_only = first_only;
+    g_call_normal_preview = normal_preview;
+    g_call_first_preview = false;
+    g_call_readback = true;
+    if (dump_dir().empty()) return true;
+    if (!first_only) return true;
+    if (normal_preview && !g_first_preview_claimed) {
+        g_first_preview_claimed = true;
+        g_call_first_preview = true;
+        g_call_readback = true;
+    } else {
+        g_call_readback = false;
+    }
+    return true;
+}
+
+inline bool call_readback() { return g_call_readback; }
+
+inline bool call_first_preview() { return g_call_first_preview; }
+
 inline std::vector<std::string> stage_tokens(std::string& error) {
     const std::string text = raw_stages();
     if (text.empty()) {
@@ -124,11 +178,17 @@ inline bool validate_env(std::string& error) {
         error = e.empty() ? "invalid RAW03D_CHUNK_ROWS" : e;
         return false;
     }
+    bool first_only = false;
+    if (!first_only_enabled(first_only, e)) {
+        error = e;
+        return false;
+    }
     return true;
 }
 
 inline bool stage_enabled(const char* stage) {
     if (dump_dir().empty()) return false;
+    if (!call_readback()) return false;
     std::string error;
     const auto tokens = stage_tokens(error);
     if (!error.empty()) return false;
@@ -138,14 +198,20 @@ inline bool stage_enabled(const char* stage) {
 inline std::string stage_config_json() {
     std::string error;
     const auto tokens = stage_tokens(error);
+    const bool dump_on = !dump_dir().empty();
     std::ostringstream out;
-    out << "\"stage_dump\":" << (dump_dir().empty() ? "false" : "true")
+    out << "\"stage_dump\":" << (dump_on ? "true" : "false")
         << ",\"stages\":[";
     for (size_t i = 0; i < tokens.size(); ++i) {
         if (i) out << ",";
         out << "\"" << tokens[i] << "\"";
     }
-    out << "],\"chunk_rows\":" << chunk_rows_env(error);
+    bool first_only = false;
+    (void)first_only_enabled(first_only, error);
+    out << "],\"chunk_rows\":" << chunk_rows_env(error)
+        << ",\"first_only\":" << (first_only ? "true" : "false")
+        << ",\"stage_readback\":" << ((dump_on && call_readback()) ? "true" : "false")
+        << ",\"first_preview\":" << ((dump_on && call_first_preview()) ? "true" : "false");
     return out.str();
 }
 
@@ -272,10 +338,7 @@ inline bool dump_packed16(spk::gpu::Gpu* gpu, spk::gpu::Buffer* buffer,
         error = std::string("raw03d: null buffer for ") + stage;
         return false;
     }
-    if (bits != 16u) {
-        error = "raw03d: out16 stage requires 16-bit output";
-        return false;
-    }
+    if (bits != 16u) return true;  // 8-bit proof/32-bit linear: skip out16, no error
     if (!ensure_dump_dir(error)) return false;
     std::string e;
     int requested = chunk_rows_env(e);

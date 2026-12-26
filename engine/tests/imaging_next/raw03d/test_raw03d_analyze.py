@@ -47,7 +47,7 @@ class AnalyzeTest(unittest.TestCase):
             "for name in ('WinDLL', 'windll'):\n"
             "    if hasattr(ctypes, name): delattr(ctypes, name)\n"
             f"sys.path.insert(0, {str(Path(__file__).resolve().parent)!r})\n"
-            "import raw03d_ops, raw03d_probes, raw03d_analyze, raw03d_instrument, raw03d_synth\n"
+            "import raw03d_ops, raw03d_probes, raw03d_analyze, raw03d_instrument, raw03d_synth, raw03d_run\n"
             "print('ok')\n"
         )
         proc = subprocess.run([sys.executable, "-B", "-c", code],
@@ -113,7 +113,7 @@ class AnalyzeTest(unittest.TestCase):
             write_stage(run, "out16", code, dtype="uint16", chunk_rows=1,
                         extra={"bits": 16, "target_cctf_mode": 0})
             summary = analyze.trace_run(run)
-            self.assertEqual(summary["schema"], "raw03d-stage-trace-v1")
+            self.assertEqual(summary["schema"], "raw03d-stage-trace-v2")
             self.assertEqual(summary["width"], 8)
             self.assertEqual(summary["height"], 1)
             self.assertEqual(summary["out16"]["all_zero_pixels"], 2)
@@ -128,6 +128,14 @@ class AnalyzeTest(unittest.TestCase):
             self.assertAlmostEqual(summary["min_positive_linear_in_nonzero_out16"],
                                    1e-4, delta=1e-9)
             self.assertEqual(summary["out16"]["min_nonzero_code"], 100)
+            self.assertIn("per_channel_origins", summary)
+            self.assertEqual(set(summary["per_channel_origins"]), {"R", "G", "B"})
+            self.assertEqual(set(summary["first_zero_stage"]), {"R", "G", "B"})
+            self.assertIn("reversal_by_channel", summary)
+            self.assertIn("threshold", summary)
+            self.assertIn("out16_per_channel", summary)
+            self.assertAlmostEqual(summary["threshold"]["analytical_threshold"],
+                                   ops.min_resolvable_input(0), delta=1e-18)
             text = json.dumps(summary)
             self.assertIsNone(re.search(r"\b[0-9a-fA-F]{64}\b", text))
             self.assertNotIn(str(run), text)
@@ -172,6 +180,61 @@ class AnalyzeTest(unittest.TestCase):
             self.assertIn("film_negative", summary["stages_present"])
             self.assertEqual(summary["zero_origins"].get("negative_clip_film_negative"), 1)
             self.assertGreater(summary["zero_origins"].get("nonzero", 0), 0)
+
+    def test_per_channel_reversal_and_threshold_context(self):
+        with tempfile.TemporaryDirectory(prefix="raw03d-analyze-thr-") as tmp:
+            run = Path(tmp) / "run"
+            thr = ops.min_resolvable_input(0)
+            # One pixel, three channels: R below threshold zero, G above nonzero,
+            # B positive at linear_in then negative at convert (sign reversal).
+            lin = np.array([[[thr * 0.5, thr * 2.0, 1e-4]]], dtype=np.float32)
+            grd = np.array([[[thr * 0.5, thr * 2.0, 1e-4]]], dtype=np.float32)
+            cnv = np.array([[[thr * 0.5, thr * 2.0, -1e-4]]], dtype=np.float32)
+            code = np.array([[[0, 10, 0]]], dtype=np.uint16)
+            write_stage(run, "linear_in", lin, dtype="float32", chunk_rows=1)
+            write_stage(run, "grade", grd, dtype="float32", chunk_rows=1)
+            write_stage(run, "convert", cnv, dtype="float32", chunk_rows=1)
+            write_stage(run, "out16", code, dtype="uint16", chunk_rows=1,
+                        extra={"bits": 16, "target_cctf_mode": 0})
+            summary = analyze.trace_run(run)
+            self.assertEqual(summary["zero_origins"].get("negative_clip_convert"), 1)
+            self.assertEqual(summary["zero_origins"].get("quantization_zero"), 1)
+            self.assertEqual(summary["reversal_by_channel"]["B"].get("grade->convert"), 1)
+            self.assertEqual(summary["threshold"]["convert"]["per_channel"]["R"]["max_positive_zero_code"],
+                             float(lin[0, 0, 0]))
+            self.assertEqual(summary["threshold"]["convert"]["per_channel"]["G"]["min_positive_nonzero_code"],
+                             float(lin[0, 0, 1]))
+            self.assertGreaterEqual(summary["threshold"]["convert"]["below_threshold"], 1)
+            self.assertGreaterEqual(summary["threshold"]["convert"]["above_threshold"], 1)
+
+    def test_compare_pixel_bytes_and_work_outputs(self):
+        a = np.array([[[100, 200, 300, 65535], [0, 0, 0, 65535]]], dtype="<u2").tobytes()
+        b = np.array([[[100, 201, 300, 65535], [0, 0, 0, 65535]]], dtype="<u2").tobytes()
+        exact = analyze.compare_pixel_bytes(a, a, channels=4, bits=16)
+        self.assertTrue(exact["exact"])
+        self.assertEqual(exact["differing_channels"], 0)
+        diff = analyze.compare_pixel_bytes(a, b, channels=4, bits=16)
+        self.assertFalse(diff["exact"])
+        self.assertEqual(diff["differing_pixels"], 1)
+        self.assertEqual(diff["differing_channels"], 1)
+        self.assertEqual(diff["per_channel_diff"], [0, 1, 0, 0])
+        self.assertEqual(diff["max_abs_diff"], 1)
+        with tempfile.TemporaryDirectory(prefix="raw03d-compare-") as tmp:
+            left, right = Path(tmp) / "control", Path(tmp) / "probe"
+            left.mkdir(); right.mkdir()
+            (left / "view.u16").write_bytes(a)
+            (right / "view.u16").write_bytes(a)
+            same = analyze.compare_work_outputs(left, right)
+            self.assertTrue(same["exact"])
+            self.assertEqual(same["files_compared"], 1)
+            (right / "view.u16").write_bytes(b)
+            different = analyze.compare_work_outputs(left, right)
+            self.assertFalse(different["exact"])
+            self.assertEqual(different["total_differing_channels"], 1)
+            (right / "view.u16").unlink()
+            missing = analyze.compare_work_outputs(left, right)
+            self.assertFalse(missing["exact"])
+            self.assertTrue(missing["surfaces"]["view.u16"]["missing"])
 
     def test_strip_forbidden_no_digest_or_path_keys(self):
         summary = analyze.probe_summary(0)
