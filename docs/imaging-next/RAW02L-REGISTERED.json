@@ -1,0 +1,64 @@
+{
+  "actual_K_q_mask_differences": 0,
+  "archived_H_q_changed_components": 0,
+  "archived_H_q_changed_positions": 0,
+  "cpu_ms": 50,
+  "end_minus_idle_mib": {
+    "H_control": 0.0,
+    "H_legacy": 0.0,
+    "H_trace": 0.0,
+    "K_control": 0.0,
+    "K_legacy": 0.0,
+    "K_trace": 0.0,
+    "R_trace": 0.0
+  },
+  "idle_seconds": 15.885753599985037,
+  "preflight_interlocks": 1,
+  "registered": {
+    "k": {
+      "paper": {
+        "H": 6,
+        "K": 0,
+        "introduced": 0,
+        "neither": 2586,
+        "persistent": 0,
+        "resolved": 6
+      },
+      "q_over_channels": 35
+    },
+    "l": {
+      "paper": {
+        "H": 15,
+        "K": 7,
+        "introduced": 7,
+        "neither": 2570,
+        "persistent": 0,
+        "resolved": 15
+      },
+      "q_over_channels": 19
+    },
+    "r": {
+      "paper": {
+        "H": 0,
+        "K": 0,
+        "introduced": 0,
+        "neither": 2592,
+        "persistent": 0,
+        "resolved": 0
+      },
+      "q_over_channels": 22
+    },
+    "u": {
+      "paper": {
+        "H": 0,
+        "K": 0,
+        "introduced": 0,
+        "neither": 4140,
+        "persistent": 0,
+        "resolved": 0
+      },
+      "q_over_channels": 0
+    }
+  },
+  "stopped_after_admission": 0
+}
