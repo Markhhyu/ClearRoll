@@ -6,9 +6,12 @@ import { type Geometry, GEOMETRY_DEFAULT, isIdentity, outputSize, sourcePoint } 
 import { canvasGeometryFor, resolveFilmEdgeParams, sourceGeometryFor } from '@shared/filmEdge';
 import type { FileMetadata, OutputFormat, PairInfo } from '@shared/protocol';
 import { decodePair, isPairPath, pairFitRegion, pairSnapshotFor, resolvePairParams, sourcePairLayout, type HalfFramePair } from '@shared/pair';
-import { type FilmParams, type FeatureGate, filmFormatMM, normalizeStockPair } from '@shared/params';
+import { type FilmParams, type FeatureGate, digitalIntermediateActive, filmFormatMM, normalizeStockPair } from '@shared/params';
 import type { RetouchOp } from '@shared/retouch';
-import { type DecodeSettings, type PackRef, type PackRefs, type Sidecar, ORIGINAL_VARIANT_ID, decodeSidecar, newSidecar, renderProcessVersion } from '@shared/sidecar';
+import {
+  type DecodeSettings, type PackRef, type PackRefs, type Sidecar, LINEAR_PROCESS_VERSION, ORIGINAL_VARIANT_ID,
+  decodeSidecar, hasUnsupportedProcessVersion, newSidecar, renderProcessVersion,
+} from '@shared/sidecar';
 import { packLabel } from '@shared/packRefs';
 import type { StockCatalog } from '@shared/stocks';
 import { NEW_PHOTO_DEFAULTS, newPhotoSidecar, type NewPhotoDefaults } from '@shared/newPhotoDefaults';
@@ -94,7 +97,7 @@ export interface SelectedExportFrame {
   pairInfo?: PairInfo | null;
 }
 
-export type PreparedExportFrame = { path: string; frame: FrameToExport } | { path: string; error: string };
+export type PreparedExportFrame = { path: string; frame: FrameToExport } | { path: string; error: string; incompatible?: true };
 
 function snapshotGeometry(sidecar: Sidecar, params: FilmParams, gate: FeatureGate) {
   const noFilm = sidecar.noFilm === true;
@@ -116,9 +119,11 @@ export async function captureExportFrames(
   newPhotoDefaults: NewPhotoDefaults = NEW_PHOTO_DEFAULTS,
   caption: { enabled: boolean; custom: string } & InstantCaptionOptions = { enabled: false, custom: '' },
   finish: { development: number; gloss: number; paper?: string } = { development: 1, gloss: 0 },
+  output?: { format: ExportRecipe['format']; processVersions: readonly number[] },
 ): Promise<PreparedExportFrame[]> {
   const current = selected ? structuredClone(selected) : null;
   const frozenGate = structuredClone(gate);
+  const target = output && structuredClone(output);
   // Capture preferences before the first sidecar read: changing settings
   // while metadata loads must not give untouched frames different defaults.
   const defaults = { ...newPhotoDefaults };
@@ -151,6 +156,17 @@ export async function captureExportFrames(
       const sidecar = active?.sidecar ?? structuredClone(saved == null
         ? isPairPath(path) ? newSidecar() : newPhotoSidecar(catalog, defaults)
         : decodeSidecar(saved));
+      // The export page knows its target before probing sources. Other
+      // consumers can still capture a snapshot without choosing a format.
+      if (target) {
+        const error = hasUnsupportedProcessVersion(sidecar, target.processVersions)
+          ? t('recipePrep.unsupportedPhotographProcessVersion')
+          : pv2OutputRefusal(target.format, sidecar, catalog, frozenGate, !!active?.pair || isPairPath(path));
+        if (error) {
+          result.push({ path, error, incompatible: true });
+          continue;
+        }
+      }
       const doc = sidecar.document;
       const variant = { id: doc?.activeVariantId ?? ORIGINAL_VARIANT_ID,
         name: doc?.variants.find((v) => v.id === doc.activeVariantId)?.name ?? '' };
@@ -346,10 +362,31 @@ export function diMaskRefusal(format: ExportRecipe['format'], adjustments: Adjus
   return format === 'di' && adjustments.local?.length ? t('exporter.diLocalMasks') : null;
 }
 
-function recipeView(r: ExportRecipe, f: FrameToExport, control: ExportControl) {
+/** Match the host's effective view. A half-frame format alone is not a
+ * pair, and a dormant DI flag on a scan, slide or bypass is not a DI view. */
+export function pv2OutputRefusal(
+  format: ExportRecipe['format'], photo: Pick<Sidecar, 'params' | 'noFilm' | 'processVersion' | 'packs'>,
+  catalog: StockCatalog, gate: FeatureGate, pair: boolean,
+): string | null {
+  if (photo.processVersion !== LINEAR_PROCESS_VERSION) return null;
+  const { params } = photo;
+  if (pair || (gate.overscan && params.filmEdge.pair))
+    return t('leftRail.linearImageProcessingPv2') + ' · ' + t('masksAndFrameTab.unavailableForAHalfFramePair');
+  if (format !== 'di') {
+    if (photo.noFilm || !gate.digitalIntermediate || !params.digitalIntermediate) return null;
+    // An active stock cannot establish the polarity of a different pinned version.
+    const film = catalogForRecipe(catalog, params, photo.packs).stock(params.filmStock);
+    if (!digitalIntermediateActive(params, film?.type === 'positive')) return null;
+    if (!film?.type) return t('libraryView.filmStock') + ' · ' + params.filmStock + ' · ' + t('packCards.unavailable');
+  }
+  return t('leftRail.digitalIntermediateUsesProcessVersion1');
+}
+
+function recipeView(r: ExportRecipe, f: FrameToExport, control: ExportControl, catalog: StockCatalog) {
   const di = r.format === 'di', noFilm = !di && f.noFilm;
   if (di && f.noFilm) throw new Error('Enable film simulation before exporting a Digital Intermediate.');
-  const refusal = diMaskRefusal(r.format, f.adjustments);
+  const refusal = diMaskRefusal(r.format, f.adjustments)
+    ?? pv2OutputRefusal(r.format, f, catalog, f.gate, !!f.pair || isPairPath(f.path));
   if (refusal) throw new Error(refusal);
   if (noFilm) {
     if (f.pair || isPairPath(f.path) || f.params.filmEdge.pair)
@@ -409,7 +446,7 @@ export async function exportFrame(
     const instant = instantRequest(r, f, control);
     const watermark = watermarkRequest(r, control.frameOptions);
     const prepared = await prepareSessionForRecipe(null, undefined, f, { catalog, processVersions: control.processVersions, syncSession: false });
-    const view = recipeView(r, f, control);
+    const view = recipeView(r, f, control, catalog);
     if (f.pair && !methods?.includes('open_pair')) throw new Error(t('exporter.thisEngineCannotExportHalfFramePairs'));
     if ((r.format === 'tiff' || r.format === 'di') &&
         ((r.tiffCompression && r.tiffCompression !== 'none' && !control.tiffOptions?.includes(r.tiffCompression)) ||
@@ -503,7 +540,7 @@ export async function renderProof(
   const instant = instantRequest(r, f, control);
   const watermark = watermarkRequest(r, control.frameOptions);
   const prepared = await prepareSessionForRecipe(null, undefined, f, { catalog, processVersions: control.processVersions, syncSession: false });
-  const view = recipeView(r, f, control);
+  const view = recipeView(r, f, control, catalog);
   if (f.pair && !methods.includes('open_pair')) throw new Error(t('exporter.thisEngineCannotSoftProofHalfFrame'));
   const job = { session: f.session ?? '', progressId: `proof-${Date.now()}-${++exportSerial}` };
   if (control.cancelled?.()) return null;
