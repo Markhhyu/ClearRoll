@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>ClearRoll · Portrait study</title>
+  <link href="studio.css" rel="stylesheet">
+  <script defer src="portrait.js"></script>
+  <script defer src="studio.js"></script>
+  <script defer src="events.js"></script>
+</head>
+<body>
+  <header>
+    <b class="logo"><i></i>ClearRoll</b>
+    <button id="library"></button><button id="edit" class="on"></button>
+    <span id="file"></span><small id="read"></small><span class="grow"></span>
+    <button id="single"></button><button id="compare"></button>
+    <select id="zoom" aria-label="UI zoom"><option>100%</option><option selected>115%</option><option>130%</option></select>
+    <button id="language"></button><button id="theme">◐</button><button id="output"></button>
+  </header>
+  <nav>
+    <button id="pin"></button><span id="source"></span>
+    <button id="reference"></button><button id="follow"></button>
+    <span class="grow"></span>
+    <button id="hold"></button><button id="aspect"></button><button id="backdrop"></button>
+    <button id="sync" class="primary"></button>
+  </nav>
+  <main>
+    <div class="tools">
+      <button id="trials">▥</button><button id="portrait">◎</button><button id="history">↶</button>
+      <span class="grow"></span><button id="help">?</button>
+    </div>
+    <section id="stage">
+      <div id="refpane" class="pane"><img id="ref" alt=""></div>
+      <div id="livepane" class="pane"><img id="live" alt=""></div>
+    </section>
+    <aside>
+      <div id="divider" tabindex="0" role="separator" aria-orientation="vertical" aria-label="Panel width"></div>
+      <div id="controls">
+        <div class="bar"><b id="grade"></b><small id="active"></small></div>
+        <svg class="hist" viewBox="0 0 280 54" preserveAspectRatio="none" aria-hidden="true">
+          <path fill="#eca377" d="M0 54V44L20 39L43 23L79 35L108 44L133 31L167 33L204 6L229 26L251 33L267 49L280 50V54"/>
+          <path fill="#74c69a" d="M0 54V50L24 41L55 17L74 22L107 36L129 19L174 29L190 14L235 40L267 46L280 53V54"/>
+          <path fill="#96bbda" d="M0 54V39L34 31L52 4L104 28L140 32L158 24L186 30L222 42L280 54"/>
+        </svg>
+        <button id="recipe"></button>
+        <div id="fields"></div>
+        <div id="people"></div>
+        <div id="extra"></div>
+        <small id="notice" role="status"></small>
+      </div>
+    </aside>
+  </main>
+  <footer>
+    <div class="group"><button id="select"></button><select id="filter" aria-label="Filter"></select></div>
+    <div id="strip"></div>
+    <div id="count"></div>
+  </footer>
+  <dialog id="modal"><div class="bar"><b id="title"></b><button id="close">×</button></div><article></article></dialog>
+</body>
+</html>
