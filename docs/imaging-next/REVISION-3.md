@@ -6,6 +6,43 @@
 
 规划定稿本身不签收任何路线。开发、测机、拍摄、商业软件对照和产品移植按各任务授权执行。本版只替换第二版的近期排序、容量估算和下列明确增补的规则。其他依赖、数据授权、保护项及独立验收仍按原文执行。模型、交互架构等变更仍须遵守[项目变更规则](../../AGENTS.md)。有冲突未裁定时沿用第二版。
 
+<a id="research-20261227"></a>
+
+## 2026-12-27 研究合入与后续安排
+
+**13 项研究已合入 `research/imaging-next`。** 从[本批合入后的完整快照](https://github.com/Markhhyu/ClearRoll/tree/2139b739c3c3acf274f38d14eac33401e147a734) 可找回本批纳入版本控制的工具、测试和报告。实拍素材和离线证据仍按原授权单独保管。产品基线仍为 [`824f5f5e`](https://github.com/Markhhyu/ClearRoll/commit/824f5f5e1537ef818a9e60650aadca6e0f5cb97d)。本批没有改动产品默认值，没有新增 V1 提名。第一至第五节保留定稿时的证据和排期。
+
+**下一轮先核对能否开测。** 真实高光比较需要独立短曝参考组。印相扩展需要稳定环境，或能区分显存波动的新方法。两项都受阻时，按[评审续篇](REVIEW-20261227.md)保留停止记录，不拼批。产品侧按[八周计划](../product/ROADMAP.md)分开验收迟到配光、并发保存和构图，研究反例可直接作为回归输入。
+
+| PR 与合并提交 | 研究记录 | 已知结论与范围 | 继续条件或回归重点 |
+| --- | --- | --- | --- |
+| [#389](https://github.com/Markhhyu/ClearRoll/pull/389) · [`006b3ad4`](https://github.com/Markhhyu/ClearRoll/commit/006b3ad45a45eadbd09f8ebf7863ca9e4dfff40e) | [保存与同步](M-PROJECTION.md) | 单改前端后，主线 50 例仍有 2 次覆盖其他读取者刚写入的内容。研究副本同组 50 例符合预期。 | 先分开核对[迟到配光](M-GUARD.md)和同基线竞争。保存侧继续验证读取者身份、同一写者迟交、多目标和跨进程重开。 |
+| [#391](https://github.com/Markhhyu/ClearRoll/pull/391) · [`821a1d15`](https://github.com/Markhhyu/ClearRoll/commit/821a1d15e5bacca4bb71437260470f8ad3cccc50) | [翻转与首帧](M-COMPOSITION.md) | 翻转后用错缓存和冷开网格错误可各自复现。只修缓存键不会修好首帧。 | 两项分别做回归，补默认调度、旧作重开和导出。保留强制同步下的原对照。 |
+| [#398](https://github.com/Markhhyu/ClearRoll/pull/398) · [`2139b739`](https://github.com/Markhhyu/ClearRoll/commit/2139b739c3c3acf274f38d14eac33401e147a734) | [RAW-03F](RAW03F.md) | 24 道合成题接收、拒绝各 12 道，全部命中。公开后仅作回归。 | 不再从 918 对同快门照片中选短曝。取得合规独立组后先核配准、运动、剪切和有效分母。 |
+| [#406](https://github.com/Markhhyu/ClearRoll/pull/406) · [`0360ad3d`](https://github.com/Markhhyu/ClearRoll/commit/0360ad3d718294fe2d60991f1f35b2f7c5755ada) | [首轮输入核验](STAGE1-INPUT.md) | 限定复验通过。实拍仍等独立组，原版全幅四格均未准入，R-HEAP 只有历史预算复算。 | 核准用途和联合去重后，先核真实 CFA 到线性网格的支持域与同版重复误差。全幅另验资源余量与排空。 |
+| [#395](https://github.com/Markhhyu/ClearRoll/pull/395) · [`d2d831e1`](https://github.com/Markhhyu/ClearRoll/commit/d2d831e14aaf4665680e61955331ed74db64222c) | [印相首笔](PRINT-NARROW.md) | 单张合成图切入光学印相足以复现共同远场偏移。两笔各自相对活动零图，双圆外 20,706 点均不变。 | [扩展批](PRINT-INPUTS.md)仍作废。须先有稳定环境或能区分波动的新办法，再登记新批。普通零曝光会清除活动状态。 |
+| [#397](https://github.com/Markhhyu/ClearRoll/pull/397) · [`cc982eec`](https://github.com/Markhhyu/ClearRoll/commit/cc982eec13e91a0a77f300a1d669a70739aadb3b) | [50D 光谱](SPECTRAL-S2.md) | [原表回注](SPECTRAL-S1.md)通过限定复验。移除保白光学窗后模拟误差从 0.1930 EV 增至 0.2484 EV。 | 保留原方案 H，停止去窗 N。等能区分机制的新材料，不能用模拟结果判断实片观感。 |
+| [#388](https://github.com/Markhhyu/ClearRoll/pull/388) · [`8433cf66`](https://github.com/Markhhyu/ClearRoll/commit/8433cf66fd81a8f8d79b7bc30aa75d90669101b8) | [相机身份](CAMERA-C1.md) | 13 个应拒输入中 12 个误命中。原版匹配不能证明机型，C1 未通过，C2 暂停。 | 先补身份判据和旧配方隔离，保留[文件关闭反例](CAMERA-FILES.md)。重新确认设备条件后再议实测。 |
+| [#399](https://github.com/Markhhyu/ClearRoll/pull/399) · [`1c5668a8`](https://github.com/Markhhyu/ClearRoll/commit/1c5668a8ad6e9f114f203aa8142bcb030099ded5) | [去边与锐化](RAW06-B2.md) | 真洋红窄线和无噪纹理均有损失。[接缝复验](RAW07-B2.md)限定通过，[扫描锐化](RAW09-B2.md)在边界新增 5 个零值。 | 将两例列为保护项。评估捕获锐化时先关扫描锐化，另报成片影响。 |
+| [#400](https://github.com/Markhhyu/ClearRoll/pull/400) · [`fd932941`](https://github.com/Markhhyu/ClearRoll/commit/fd932941452be471eaef06043594abb9118849a8) | [滤色头](FILTER-UNITS.md) | 同填 +0.4，原生默认为 0.4 CC，桌面倍率为 16 CC。相同 CC 下本批成片一致。 | 先对齐物理单位和零点，再核完整配方与实物。原失败阈值保留。 |
+| [#401](https://github.com/Markhhyu/ClearRoll/pull/401) · [`9340ceb2`](https://github.com/Markhhyu/ClearRoll/commit/9340ceb2126510603409bbed1acb6fc450e640fe) | [扫描光](SCAN-LIGHT.md) | 灰片响应最高 89 码，低于原判据 132 码。白点适应不足以定位差异。 | 分别核积分与图案敏感性。重新验证日志、帧头和回放绑定后才能重开整链。 |
+| [#402](https://github.com/Markhhyu/ClearRoll/pull/402) · [`e22cc899`](https://github.com/Markhhyu/ClearRoll/commit/e22cc899f962fa14d8e183308f848bc53ce9e03b) | [镜头坐标](RAW08-B2.md) | CPU 逐列累加使抽查坐标偏差超过 0.05 像素，离线按列号直算消除了这些超限。 | 保留 CPU 失败和 Vulkan 对照。先确认产品实际调用路径，再验证边界、旧作兼容和成片。 |
+| [#403](https://github.com/Markhhyu/ClearRoll/pull/403) · [`e88703f7`](https://github.com/Markhhyu/ClearRoll/commit/e88703f7ccaa4a2fd7fb5a9a6cb68958a79e9df8) | [材料选表](PRINT-READBACK.md) | 11 对材料的 22 槽读回一致。材料物理来源和异常目录仍未签收。 | 沿用双槽与数值反例，补材料来源核对。读回通过不放行重烘或替换。 |
+| [#404](https://github.com/Markhhyu/ClearRoll/pull/404) · [`e55a3d71`](https://github.com/Markhhyu/ClearRoll/commit/e55a3d71fa9456d2fc476e3261f09d988e314b42) | [换光缓存](WHITE-CACHE.md) | 同名材料更换参考光后热图与冷图最多差 698 码。仅在隔离副本把参考光纳入键后归零。 | 先核主线可达性，再分别核冷开、热切、切回、预览与导出。产品修复需单独评审。 |
+
+**怎样接着做。** 从最新 `research/imaging-next` 另开工作树。复现历史结论时，用表中的合并提交找回工具和报告，再按报告选用当时的实验版本。复跑实拍或设备实验前，先按[任务台账](WORK.md#route-signoff)核对数据授权、资源保护线和独立复核安排。
+
+**本轮验证。** 11 个 PR 各有 9 项自动检查通过。[#389](https://github.com/Markhhyu/ClearRoll/pull/389) 和 [#391](https://github.com/Markhhyu/ClearRoll/pull/391) 未触发自动检查，另跑的 69 项脚本测试全部通过。合并前的整合版本与最后一项合入后的文件树一致。Windows 本机 1,612 项研究测试全部通过，覆盖 161 项原基线，零跳过。
+
+在仓库根目录使用已备好依赖的[锁定工具链](../../engine/tools/imaging_next/toolchain/verify.py)复跑。第二条命令覆盖前一套测试未收录的脚本。
+
+```sh
+uv run --offline --locked --no-build --project engine/tools/imaging_next/toolchain python -B engine/tools/imaging_next/toolchain/verify.py
+uv run --offline --locked --no-build --project engine/tools/imaging_next/toolchain python -B -m pytest -c engine/tools/imaging_next/toolchain/pyproject.toml --disable-plugin-autoload scripts/workspace-study scripts/print-study
+```
+
+**仍未合入。** [#374](https://github.com/Markhhyu/ClearRoll/pull/374) 的缩略图方案在真实桌面验收后已回退，仍有保存和会话代码冲突，保留同步 A。[#405](https://github.com/Markhhyu/ClearRoll/pull/405) 的自动配光修复通过受控合成桌面复验，返修版大 RAW 验证触发保护停批，待独立完整复验。研究整线 [#314](https://github.com/Markhhyu/ClearRoll/pull/314) 继续独立于产品主线。
+
 ## 一、第二版对照与证据基线
 
 [第二版冻结快照](https://github.com/Markhhyu/ClearRoll/tree/3e766f3fed3a36367ab27e8250cb2b3899da8c73/docs/imaging-next)完整保留，包括[第一版至第二版的修订记录](REVISION-2.md)。以下“现状”均截至本次复盘。历史实测不作新候选的放行数据。

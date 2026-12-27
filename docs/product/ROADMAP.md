@@ -1,5 +1,7 @@
 # ClearRoll 产品开发计划
 
+**2026-12-27 进度。** [本轮 13 项研究记录](../imaging-next/REVISION-3.md#research-20261227)已合入研究线。第一轮产品修复 [#405](https://github.com/Markhhyu/ClearRoll/pull/405) 仍在草稿阶段。受控桌面操作下，旧版和撤回版各出现 5 次误清零，修复版为 0 次。返修版大 RAW 复验因资源保护中止，待稳定准入后整批复核。去掉配光操作仍能复现的保存冲突单列在第二轮，不随配光修复关闭。
+
 2026-12-27 评审修订 · [初稿对照](https://github.com/Markhhyu/ClearRoll/blob/60f6557eab5c286b9ca1e08999b051ff6877186b/docs/product/ROADMAP.md) · [整组修图设计与验收](PHOTO-WORKFLOW.md) · [研究续篇](../imaging-next/REVIEW-20261227.md) · [第三版研究规划](../imaging-next/REVISION-3.md)
 
 **交付目标**　摄影师从 100 张人像里选出 24 张，用一张定下胶片和色调，同步给其余 23 张，逐张修脸部亮度与肤色，再统一导出。过程中能确认正在改谁、看到哪一版，也能安全撤回。先保护已有编辑和画面正确性，再以真实照片验证画质改善。
