@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Dialog, type Page } from '@playwright/test';
 
 // WP-3E print-side optical dodge/burn in the real interface (the in-page mock
 // host stands in for the engine): the masks page creates a layer, the canvas
@@ -69,6 +69,27 @@ async function useLinearProcess(page: Page) {
     POLL,
   ).toBe(2);
   await settle(page, from);
+}
+
+// Autosave may still be pending at copy time. Only authorize the prompt
+// for this copied version. Playwright otherwise silently declines it.
+async function pasteCopiedVersion(page: Page) {
+  const unexpected: string[] = [];
+  const confirm = async (dialog: Dialog) => {
+    if (dialog.type() === 'confirm' && /^Confirm the source version\s+Use the unsaved settings copied from .+\?$/.test(dialog.message())) {
+      await dialog.accept();
+    } else {
+      unexpected.push(dialog.message());
+      await dialog.dismiss();
+    }
+  };
+  page.on('dialog', confirm);
+  try {
+    await page.evaluate(async () => (window as unknown as App).__CLEARROLL_TEST__.pasteSettings());
+  } finally {
+    page.off('dialog', confirm);
+  }
+  expect(unexpected).toEqual([]);
 }
 
 const dodgeBurn = (page: Page) =>
@@ -154,7 +175,7 @@ test('the print-side dodge/burn clipboard group travels on its own', async ({ pa
   // the paste.
   await page.evaluate(() => (window as unknown as App).__CLEARROLL_TEST__.setAdjustments({ exposure: 0.5 }));
   const beforePaste = await imageVersion(page);
-  await page.evaluate(async () => (window as unknown as App).__CLEARROLL_TEST__.pasteSettings());
+  await pasteCopiedVersion(page);
   await settle(page, beforePaste);
   await expect.poll(async () => (await dodgeBurn(page)).layers[0]?.ev, POLL).toBe(2);
   const pasted = await adjustments(page);
@@ -168,7 +189,7 @@ test('the print-side dodge/burn clipboard group travels on its own', async ({ pa
   await page.evaluate(() => (window as unknown as App).__CLEARROLL_TEST__.copySettings());
   const before = await adjustments(page);
   const beforeEmptyPaste = await imageVersion(page);
-  await page.evaluate(async () => (window as unknown as App).__CLEARROLL_TEST__.pasteSettings());
+  await pasteCopiedVersion(page);
   await settle(page, beforeEmptyPaste);
   const after = await adjustments(page);
   expect(after.exposure).toBe(before.exposure);

@@ -165,20 +165,41 @@ pub fn pack_borders(app: AppHandle) -> Result<Vec<Value>, String> {
     border_payloads(&packs_root(&app)?)
 }
 
+#[derive(serde::Deserialize)]
+pub struct RequiredStock {
+    stock: String,
+    stage: String,
+}
+
 #[tauri::command]
-pub fn pack_profile_roots(app: AppHandle, refs: Vec<PackRefInput>) -> Result<Vec<String>, String> {
+pub fn pack_profile_roots(app: AppHandle, refs: Vec<PackRefInput>, required: Option<RequiredStock>) -> Result<Vec<String>, String> {
     let root = packs_root(&app)?;
-    profile_roots(&root, &refs)
+    match required {
+        Some(stock) => matching_profile_roots(&root, &refs, Some(&stock)),
+        None => profile_roots(&root, &refs),
+    }
 }
 
 pub(crate) fn profile_roots(root: &Path, refs: &[PackRefInput]) -> Result<Vec<String>, String> {
+    matching_profile_roots(root, refs, None)
+}
+
+fn matching_profile_roots(root: &Path, refs: &[PackRefInput], required: Option<&RequiredStock>) -> Result<Vec<String>, String> {
     let index = read_index(root)?;
     let packs = index["packs"].as_object().ok_or("index.json: packs is not an object")?;
     let mut out = Vec::new();
     for r in refs {
         let Ok(manifest) = installed_manifest_if_usable(root, packs, &r.id, &r.version) else { continue; };
         if text(&manifest, "kind") != Some("profile") { continue; }
-        let files = root.join(&r.id).join(&r.version).join("files");
+        let version_dir = root.join(&r.id).join(&r.version);
+        if let Some(want) = required {
+            // A retained version may supply different stocks from the active catalogue.
+            let stocks = pack_registry::stocks_of(&version_dir, &manifest, &r.id, &r.version);
+            if !stocks.iter().any(|s| s["id"] == want.stock && s["stage"] == want.stage) {
+                continue;
+            }
+        }
+        let files = version_dir.join("files");
         let dir = if files.join("profiles").is_dir() { files.join("profiles") } else { files };
         if dir.is_dir() { out.push(dir.to_string_lossy().into_owned()); }
     }

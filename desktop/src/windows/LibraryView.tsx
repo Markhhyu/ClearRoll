@@ -9,6 +9,8 @@ import * as Menu from '@radix-ui/react-dropdown-menu';
 import * as Dialog from '@radix-ui/react-dialog';
 import type { ImportFormat } from '@shared/fileTypes';
 import type { MouseEvent as ReactMouseEvent, RefObject } from 'react';
+import { useFlow } from '../state/photoFlow';
+import { LibraryStylePreview } from './PhotoFlow';
 import { t, type StringKey } from '../i18n';
 import { importFolderDialog, openFilesDialog } from './actions';
 import { Import } from '../controls/icons';
@@ -197,6 +199,7 @@ function formatDate(ms: number): string {
 
 /** The metadata side panel: file facts plus catalogue metadata for the selection. */
 function MetadataPanel({ entries, selection }: { entries: CatalogEntry[]; selection: string[] }) {
+  const pinned = useFlow(s => !!s.source);
   const collapsed = useSettings((s) => s.libraryInfoCollapsed);
   const stocks = useSession((s) => s.catalog);
   const selected = useMemo(() => {
@@ -250,22 +253,22 @@ function MetadataPanel({ entries, selection }: { entries: CatalogEntry[]; select
         <div className="library-meta-title">{selected.length} {t('libraryView.photographsSelected')}</div>
         <div className="library-meta-row" data-testid="library-meta-rating">
           <span>{t('filmstrip.rating')}</span>
-          <RatingButtons value={sharedRating} onChange={(r) => void setRating(r)} label={t('filmstrip.rating')} />
+          <RatingButtons value={sharedRating} onChange={(r) => void setRating(r, selection)} label={t('filmstrip.rating')} />
         </div>
         <div className="library-meta-row" data-testid="library-meta-flag">
           <span>{t('filmstrip.flag')}</span>
-          <FlagButtons value={sharedFlag} onChange={(f) => void setFlag(f)} />
+          <FlagButtons value={sharedFlag} onChange={(f) => void setFlag(f, selection)} />
         </div>
         <div className="library-meta-row" data-testid="library-meta-label">
           <span>{t('libraryView.label')}</span>
-          <LabelSwatches value={sharedLabel} onChange={(l) => void setColorLabel(l)} />
+          <LabelSwatches value={sharedLabel} onChange={(l) => void setColorLabel(l, selection)} />
         </div>
-        <div className="inline-action-tip">
+        {!pinned && <div className="inline-action-tip">
           <button className="library-btn library-meta-wide" onClick={() => void syncDevelopSettings()} data-testid="library-sync">
             {t('libraryView.syncSettings')}
           </button>
           <HelpTip text={t('libraryView.copiesDevelopSettingsFromTheLastSelected')} />
-        </div>
+        </div>}
       </aside>
     );
   }
@@ -351,9 +354,9 @@ function MetadataPanel({ entries, selection }: { entries: CatalogEntry[]; select
           <LabelSwatches value={single.label} onChange={(l) => void setColorLabel(l, [single.path])} />
         </div>
       </div>
-      <button className="library-btn library-meta-wide" disabled={selection.length < 2} onClick={() => void syncDevelopSettings()} data-testid="library-sync">
+      {!pinned && <button className="library-btn library-meta-wide" disabled={selection.length < 2} onClick={() => void syncDevelopSettings()} data-testid="library-sync">
         {t('libraryView.syncSettings')}
-      </button>
+      </button>}
       {renaming && (
         <div className="library-modal-backdrop" data-testid="library-rename-dialog" onClick={() => setRenaming(false)}>
           <div className="library-modal" onClick={(e) => e.stopPropagation()}>
@@ -501,7 +504,12 @@ export function LibraryView({ positionRef }: { positionRef: RefObject<LibraryPos
       filmStocks: [...films].map((id) => ({ id, name: stocks.stock(id)?.name ?? id })).sort((a, b) => a.name.localeCompare(b.name)),
     };
   }, [photos, stocks]);
-  const selection = useLibrary((s) => s.selection);
+  const picks = useLibrary((s) => s.selection);
+  const selection = useMemo(() => {
+    const visible = new Set(entries.map(entry => entry.path));
+    return picks.filter(path => visible.has(path));
+  }, [picks, entries]);
+  const pinned = useFlow(s => !!s.source);
   const referencePath = useLibrary((s) => s.referencePath);
   const busy = useLibrary((s) => s.busy);
   const progress = useLibrary((s) => s.progress);
@@ -516,7 +524,9 @@ export function LibraryView({ positionRef }: { positionRef: RefObject<LibraryPos
   const [smartDraft, setSmartDraft] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState<{ kind: 'collection' | 'smart'; id: string; name: string } | null>(null);
   const [loupeOpen, setLoupeOpen] = useState(false);
-  const loupeIndex = loupeOpen ? entries.findIndex((entry) => entry.path === selection.at(-1)) : -1;
+  const anchorPath = useLibrary(s => s.anchor);
+  const current = anchorPath && selection.includes(anchorPath) ? anchorPath : selection.at(-1);
+  const loupeIndex = loupeOpen ? entries.findIndex((entry) => entry.path === current) : -1;
   const loupeEntry = entries[loupeIndex];
   const loupeButton = useRef<HTMLButtonElement>(null);
   const reviewButton = useRef<HTMLButtonElement>(null);
@@ -756,7 +766,7 @@ export function LibraryView({ positionRef }: { positionRef: RefObject<LibraryPos
 
   const moveSelection = useCallback((delta: number, skip?: string) => {
     const list = visibleEntries();
-    const index = list.findIndex((entry) => entry.path === selection.at(-1));
+    const index = list.findIndex((entry) => entry.path === current);
     let next = Math.max(0, Math.min(list.length - 1, index < 0 ? 0 : index + delta));
     if (skip && list[next]?.path === skip) next += Math.sign(delta);
     const entry = list[next];
@@ -769,20 +779,20 @@ export function LibraryView({ positionRef }: { positionRef: RefObject<LibraryPos
       el.scrollTop = targetTop;
       setScrollTop(targetTop);
     }
-  }, [selection, columns, rowHeight, gridMetrics]);
+  }, [current, columns, rowHeight, gridMetrics]);
 
   const openLoupe = useCallback(() => {
     const list = visibleEntries();
     if (!list[0]) return;
-    if (!list.some((entry) => entry.path === selection.at(-1))) moveSelection(0);
+    if (!list.some((entry) => entry.path === current)) moveSelection(0);
     setLoupeOpen(true);
-  }, [selection, moveSelection]);
+  }, [current, moveSelection]);
 
   const openReview = useCallback((mode: LibraryReviewMode) => {
     const list = visibleEntries();
     if (mode === 'reference') {
       if (!referencePath || !catalog.entries.some((entry) => entry.path === referencePath)) return;
-      const candidate = list.find((entry) => entry.path === selection.at(-1) && entry.path !== referencePath)
+      const candidate = list.find((entry) => entry.path === current && entry.path !== referencePath)
         ?? list.find((entry) => entry.path !== referencePath);
       if (!candidate) return;
       selectOnly(candidate.path);
@@ -791,15 +801,16 @@ export function LibraryView({ positionRef }: { positionRef: RefObject<LibraryPos
       if (list.filter((entry) => selectedPaths.has(entry.path)).length < 2) return;
     }
     setReviewMode(mode);
-  }, [catalog.entries, selection, referencePath]);
+  }, [catalog.entries, selection, referencePath, current]);
 
   // Keyboard: arrows move the selection, 1–5 rate, P/X/U flag, Delete removes
   // from the catalog, Enter opens, Esc returns to the editor.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || importOpen || document.querySelector('.library-marks-popup, .library-modal-backdrop')) return;
+      if (event.defaultPrevented || importOpen || document.querySelector('.library-marks-popup, .library-modal-backdrop, .flow-dialog')) return;
       const target = event.target as HTMLElement | null;
       if (target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable)) return;
+      const marks = loupeOpen ? (loupeEntry ? [loupeEntry.path] : []) : selection;
       const key = event.key.toLowerCase();
       const plain = !event.ctrlKey && !event.metaKey && !event.altKey;
       if (reviewMode) {
@@ -822,6 +833,7 @@ export function LibraryView({ positionRef }: { positionRef: RefObject<LibraryPos
         event.preventDefault();
         return;
       }
+      if (!plain && !((event.ctrlKey || event.metaKey) && key === 'a')) return;
       if (event.key === 'Escape') {
         if (loupeOpen) { setLoupeOpen(false); return; }
         clearSelection();
@@ -830,19 +842,19 @@ export function LibraryView({ positionRef }: { positionRef: RefObject<LibraryPos
       else if (event.key === 'ArrowLeft') moveSelection(-1);
       else if (event.key === 'ArrowDown') moveSelection(loupeOpen ? 1 : columns);
       else if (event.key === 'ArrowUp') moveSelection(loupeOpen ? -1 : -columns);
-      else if (event.key === 'Enter' && target?.tagName !== 'BUTTON') void openSelection(undefined, selection.at(-1));
-      else if (/^[0-5]$/.test(event.key)) void setRating(Number(event.key) as Rating);
-      else if (event.key === 'p' || event.key === 'P') void setFlag('pick');
-      else if (event.key === 'x' || event.key === 'X') void setFlag('reject');
-      else if (event.key === 'u' || event.key === 'U') void setFlag('none');
-      else if (event.key === 'Delete' || event.key === 'Backspace') void removeFromCatalog();
+      else if (event.key === 'Enter' && target?.tagName !== 'BUTTON') void openSelection(selection, current);
+      else if (/^[0-5]$/.test(event.key)) void setRating(Number(event.key) as Rating, marks);
+      else if (event.key === 'p' || event.key === 'P') void setFlag('pick', marks);
+      else if (event.key === 'x' || event.key === 'X') void setFlag('reject', marks);
+      else if (event.key === 'u' || event.key === 'U') void setFlag('none', marks);
+      else if (!loupeOpen && (event.key === 'Delete' || event.key === 'Backspace')) void removeFromCatalog(marks);
       else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') { event.preventDefault(); selectAll(); }
       else return;
       event.preventDefault();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [selection, editorHasPhoto, importOpen, columns, loupeOpen, moveSelection, openLoupe, openReview, reviewMode]);
+  }, [current, selection, editorHasPhoto, importOpen, columns, loupeOpen, loupeEntry, moveSelection, openLoupe, openReview, reviewMode]);
 
   const doubleClickSet = useRef<string[]>([]);
   const onCellClick = (event: ReactMouseEvent, path: string) => {
@@ -855,7 +867,7 @@ export function LibraryView({ positionRef }: { positionRef: RefObject<LibraryPos
   const submitCollection = () => {
     const name = (collectionDraft ?? '').trim();
     setCollectionDraft(null);
-    if (name) void createCollectionFromSelection(name);
+    if (name) void createCollectionFromSelection(name, selection);
   };
 
   const submitSmart = () => {
@@ -876,7 +888,7 @@ export function LibraryView({ positionRef }: { positionRef: RefObject<LibraryPos
   const total = photos.length;
   const reference = referencePath ? catalog.entries.find((entry) => entry.path === referencePath) : undefined;
   const compareEntries = reviewMode === 'reference'
-    ? [reference, entries.find((entry) => entry.path === selection.at(-1))].filter((entry) => entry !== undefined)
+    ? [reference, entries.find((entry) => entry.path === current)].filter((entry) => entry !== undefined)
     : reviewMode ? entries.filter((entry) => selected.has(entry.path)) : [];
   return (
     <div className="library" data-testid="library">
@@ -900,7 +912,7 @@ export function LibraryView({ positionRef }: { positionRef: RefObject<LibraryPos
               </Menu.Item>
               <Menu.Separator className="menu-sep" />
               <Menu.Item className="menu-item" disabled={!selection.length} data-testid="library-review-pin"
-                onSelect={() => setLibraryReference(selection.at(-1) ?? null)}>
+                onSelect={() => setLibraryReference(current ?? null)}>
                 {t('libraryView.setAsReference')}
               </Menu.Item>
               <Menu.Item className="menu-item" data-testid="library-reference-open"
@@ -1047,7 +1059,7 @@ export function LibraryView({ positionRef }: { positionRef: RefObject<LibraryPos
                 </button>
               )}
               <span className="library-side-tools">
-                <button title={t('libraryView.removeSelectionFromCollection')} onClick={() => void removeSelectionFromCollection(collection.id)}>−</button>
+                <button title={t('libraryView.removeSelectionFromCollection')} onClick={() => void removeSelectionFromCollection(collection.id, selection)}>−</button>
                 <button title={t('presetSection.rename')} onClick={() => setRenameDraft({ kind: 'collection', id: collection.id, name: collection.name })} data-testid="library-rename-collection">✎</button>
                 <button title={t('libraryView.deleteCollection')} onClick={() => void deleteCollectionById(collection.id)}>✕</button>
               </span>
@@ -1127,12 +1139,12 @@ export function LibraryView({ positionRef }: { positionRef: RefObject<LibraryPos
           {inCollection && !inCollection.project && selection.length > 0 && (
             <div className="library-collection-bar">
               {t('libraryView.collection')}: {inCollection.name}
-              <button className="library-btn" onClick={() => void addSelectionToCollection(inCollection.id)} data-testid="library-add-to-collection">
+              <button className="library-btn" onClick={() => void addSelectionToCollection(inCollection.id, selection)} data-testid="library-add-to-collection">
                 ＋ {t('libraryView.addSelection')}
               </button>
-              <button className="library-btn" disabled={selection.length < 2} onClick={() => void syncDevelopSettings()} data-testid="library-sync-inline">
+              {!pinned && <button className="library-btn" disabled={selection.length < 2} onClick={() => void syncDevelopSettings()} data-testid="library-sync-inline">
                 {t('libraryView.syncSettings')}
-              </button>
+              </button>}
             </div>
           )}
           {virtualWindow.topSpacerPx > 0 && (
@@ -1143,6 +1155,7 @@ export function LibraryView({ positionRef }: { positionRef: RefObject<LibraryPos
               key={entry.path}
               className={`library-cell${selected.has(entry.path) ? ' is-selected' : ''}`}
               data-path={entry.path}
+              aria-current={entry.path === current ? 'true' : undefined}
               data-index={virtualWindow.startIndex + index}
               data-testid="library-cell"
               onClick={(e) => onCellClick(e, entry.path)}
@@ -1192,6 +1205,7 @@ export function LibraryView({ positionRef }: { positionRef: RefObject<LibraryPos
         <MetadataPanel entries={catalog.entries} selection={selection} />
       </div>
       <div className="library-footer">
+        <LibraryStylePreview />
         <span>{selection.length > 0 ? `${selection.length} ${t('libraryView.selected')}` : t('libraryView.nothingSelected')}</span>
         {busy && <span className="library-busy">{busy}{progress ? ` ${Math.round((progress.done / Math.max(1, progress.total)) * 100)}%` : ''}</span>}
         <span className="library-hint">{t('libraryView.doubleClickToDevelop15Rate')}</span>

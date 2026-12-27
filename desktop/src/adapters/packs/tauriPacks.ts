@@ -79,9 +79,9 @@ export function createTauriPackPort(): PackPort {
       if (!inTauri()) throw new Error('content packs require the desktop app');
       return readLut(await invoke<ArrayBuffer>('pack_lut', { id, version }), id, version);
     },
-    async profileRoots(refs) {
+    async profileRoots(refs, required) {
       if (!inTauri()) return [];
-      return invoke<string[]>('pack_profile_roots', { refs });
+      return invoke<string[]>('pack_profile_roots', required ? { refs, required } : { refs });
     },
     async presets() {
       if (!inTauri()) return [];

@@ -14,6 +14,7 @@ import { turned } from '@shared/geometry';
 import { openDialog, openFilesDialog, openExport, restartHost } from './actions';
 import { settingsStore } from '../state/settings';
 import { platform } from '../platform';
+import { flowStore, visibleStrip } from '../state/photoFlow';
 import { libraryStore, setFlag, setRating } from '../state/library';
 
 export interface KeyLike {
@@ -47,10 +48,10 @@ export function isTypingKey(e: KeyLike): boolean {
 
 type Action = () => void;
 
-/** Frames a mark command applies to: the picked set, else the open frame. */
+/** Develop is a single-photo view. Batch marking belongs to the grid. */
 function markTargets(): string[] {
   const s = sessionStore.getState();
-  return s.picked.length > 0 ? s.picked : (s.selection ? [s.selection] : []);
+  return s.selection ? visibleStrip([{ path: s.selection }]) : [];
 }
 
 /** Step active local-mask brush radius with `[` / `]` without triggering a GPU render. */
@@ -182,7 +183,7 @@ const LIBRARY_GLOBAL_CHORDS = new Set([
 export function installKeys(menuOwns: Set<string> = new Set()): () => void {
   const table = shortcutTable();
   const onKey = (e: KeyboardEvent) => {
-    if (isTypingKey(e)) return;
+    if (isTypingKey(e) || flowStore.getState().open) return;
     // The native menu's accelerators: the menu runs them, not this handler.
     if (menuOwns.has(chord(e))) return;
     // Pages over the editor take only their own keys (and Escape).

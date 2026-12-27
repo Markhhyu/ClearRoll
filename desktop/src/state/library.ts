@@ -46,8 +46,9 @@ import { catalogPort, type CatalogQuery } from '../ports/catalog';
 import type { DisplayImage } from '@shared/displayImage';
 import type { ProbeResult } from '@shared/protocol';
 import { openCollectionFromLibrary } from '../app/openCollection';
+import { flowStore } from './photoFlow';
 import { registerLibraryActions } from '../app/libraryActions';
-import { currentSelection } from '../app/selection';
+import { currentSelection, editorOwns, hasOpenDraft, saveOffline } from '../app/selection';
 import { thumbs } from './thumbs';
 import { updateSamples, type SampleChange } from '@shared/samples';
 import { settingsStore } from './settings';
@@ -55,7 +56,10 @@ import { matchesImportFormat, type ImportFormat } from '@shared/fileTypes';
 import { isRawPath } from '@shared/whiteBalance';
 import { decodeXmp, encodeXmp } from '@shared/xmp';
 import { DEFAULT_CLIPBOARD_GROUPS, type SettingsClip } from '@shared/clipboard';
-import { canSyncRecipe, encodeLibrarySync } from '@shared/librarySync';
+import { project, safeSource } from '@shared/recipeProjection';
+import { checkMaterials } from './recipeMaterials';
+import { isPairPath } from '@shared/pair';
+import { jsonEqual } from '@shared/params';
 import { decodeSidecar, legacyProcessVersions, newSidecar, type Sidecar } from '@shared/sidecar';
 import { t } from '../i18n';
 
@@ -78,7 +82,8 @@ export interface LibraryState {
   sort: SortSetting;
   /** Selected entry paths, in click order. */
   selection: string[];
-  /** Last clicked path: target of Shift ranges and of the keyboard commands. */
+  /** Shift keeps its origin, while the last click always owns focus. */
+  rangeOrigin?: string | null;
   anchor: string | null;
   /** Pinned comparison reference for this app session. */
   referencePath: string | null;
@@ -124,7 +129,7 @@ export function useLibrary<T>(selector: (s: LibraryState) => T): T {
 }
 
 function set(patch: Partial<LibraryState>) {
-  libraryStore.setState(patch);
+  libraryStore.setState(patch.selection ? { rangeOrigin: null, ...patch } : patch);
 }
 
 function store() {
@@ -824,7 +829,7 @@ export function selectOnly(path: string) {
 export function selectRange(path: string) {
   const s = store();
   const visible = visibleEntries();
-  const anchor = s.anchor ?? visible[0]?.path ?? path;
+  const anchor = s.rangeOrigin ?? s.anchor ?? visible[0]?.path ?? path;
   const from = visible.findIndex((e) => e.path === anchor);
   const to = visible.findIndex((e) => e.path === path);
   if (from < 0 || to < 0) {
@@ -832,7 +837,7 @@ export function selectRange(path: string) {
     return;
   }
   const [lo, hi] = from <= to ? [from, to] : [to, from];
-  set({ selection: visible.slice(lo, hi + 1).map((e) => e.path) });
+  set({ selection: visible.slice(lo, hi + 1).map((e) => e.path), anchor: path, rangeOrigin: anchor });
 }
 
 export function toggleSelection(path: string) {
@@ -842,7 +847,14 @@ export function toggleSelection(path: string) {
 }
 
 export function selectAll() {
-  set({ selection: visibleEntries().map((e) => e.path) });
+  const { anchor, rangeOrigin } = store();
+  const selection = visibleEntries().map(entry => entry.path);
+  // Select-all changes membership, not the already highlighted photograph.
+  set({
+    selection,
+    anchor: anchor && selection.includes(anchor) ? anchor : selection[0] ?? null,
+    rangeOrigin: rangeOrigin && selection.includes(rangeOrigin) ? rangeOrigin : null,
+  });
 }
 
 export function clearSelection() {
@@ -1062,7 +1074,24 @@ export async function renameSmartCollectionById(id: string, name: string): Promi
 export async function syncDevelopSettings(paths: string[] = store().selection): Promise<void> {
   const source = paths[paths.length - 1];
   if (paths.length < 2 || !source || store().busy) return;
+  const allowed = () => {
+    if (flowStore.getState().source) return false;
+    if (!store().open) return true;
+    const visible = new Set(visibleEntries().map(entry => entry.path));
+    return paths.every(path => visible.has(path));
+  };
+  if (!allowed()) {
+    set({ error: t('flow.blocked') });
+    return;
+  }
   const targets = [...new Set(paths.filter((path) => path !== source))];
+  const selection = store().selection.slice();
+  const initial = paths.slice();
+  const valid = () => allowed() && jsonEqual(store().selection, selection) && jsonEqual(paths, initial) && !hasOpenDraft(source);
+  if (!valid()) {
+    set({ error: t('clipboard.saveFirst') });
+    return;
+  }
   const progress = (done: number) => t('library.syncingSettings', { done, value: targets.length });
   set({ busy: progress(0), error: null });
   const saved = new Map<string, string | null>();
@@ -1073,25 +1102,46 @@ export async function syncDevelopSettings(paths: string[] = store().selection): 
       set({ error: t('library.theAnchorPhotographHasNoSavedEdits') });
       return;
     }
+    if (typeof rawSource !== 'object' || Array.isArray(rawSource)) {
+      set({ error: t('clipboard.unavailable') });
+      return;
+    }
     const settings = decodeSidecar(rawSource);
     const hostState = await hostPort().state().catch(() => null);
     const versions = (hostState?.phase === 'ready' ? hostState.hello.process_versions : undefined) ?? legacyProcessVersions;
-    if (!canSyncRecipe(settings, versions)) {
+    if (!safeSource(settings, versions, isPairPath(source))) {
       set({ error: t('library.cannotSyncSettingsFromAnUnsupportedSidecar') });
       return;
     }
     const clip: SettingsClip = { groups: [...DEFAULT_CLIPBOARD_GROUPS], settings, sourceName: baseName(source) };
+    const checks = checkMaterials(clip);
+    if (checks && !await checks.catch(() => false)) {
+      set({ error: t('clipboard.unavailable') });
+      return;
+    }
     for (const [index, path] of targets.entries()) {
       try {
+        if (!valid()) {
+          set({ error: t('clipboard.reviewAgain') });
+          break;
+        }
+        if (editorOwns(path)) throw new Error(t('clipboard.saveFirst'));
         const raw = await platform().sidecarLoad(path);
-        const target = raw ? decodeSidecar(raw) : newSidecar();
-        if (!canSyncRecipe(target, versions)) {
-          failed.push(`${baseName(path)} (${t('library.unsupportedSidecarOrProcessVersion')})`);
+        if (editorOwns(path)) throw new Error(t('clipboard.saveFirst'));
+        if (raw !== null && (!raw || typeof raw !== 'object' || Array.isArray(raw))) throw new Error(t('clipboard.unavailable'));
+        const target = raw === null ? newSidecar() : decodeSidecar(raw);
+        const sidecar = project(clip, target, versions, sc => sc, raw === null, isPairPath(path));
+        if (!sidecar) {
           set({ busy: progress(index + 1) });
           continue;
         }
-        const sidecar = encodeLibrarySync(clip, target);
-        await platform().sidecarSave(path, sidecar);
+        const anchor = await platform().sidecarLoad(source);
+        if (!valid() || !jsonEqual(anchor, rawSource)) {
+          set({ error: t('clipboard.reviewAgain') });
+          break;
+        }
+        if (editorOwns(path)) throw new Error(t('clipboard.saveFirst'));
+        await saveOffline(path, () => platform().sidecarSave(path, sidecar));
         saved.set(path, recipeFilm(decodeSidecar(sidecar)));
       } catch (error) {
         failed.push(`${baseName(path)} (${String(error)})`);
@@ -1150,7 +1200,7 @@ export async function openSelection(paths: string[] = store().selection, focusPa
   if (paths.length === 0) return;
   const wanted = new Set(paths);
   const visible = visibleEntries();
-  const collection = visible.length > 0 ? visible : libraryPhotos(store().catalog.entries).filter((e) => wanted.has(e.path));
+  const collection = visible.length > 0 || store().open ? visible : libraryPhotos(store().catalog.entries).filter((e) => wanted.has(e.path));
   if (collection.length === 0) return;
   const focus = focusPath ?? store().anchor ?? paths[paths.length - 1]!;
   const folder = (collection.find((e) => e.path === focus) ?? collection[0]!).folder;
@@ -1178,5 +1228,6 @@ export function entryName(entry: CatalogEntry): string {
 
 registerLibraryActions({
   registerOpened, setLibraryOpen,
+  marks: () => store().catalog.entries,
   indexSavedRecipe: (path, recipe) => persistRecipeIndex(new Map([[path, recipeFilm(recipe)]])),
 });

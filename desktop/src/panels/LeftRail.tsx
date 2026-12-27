@@ -7,6 +7,7 @@ import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { ScrubSlider, Section, ToggleRow, PillMenu, Checkbox, signed } from '../controls/controls';
 import { FlipH, FlipV, RotateLeft, RotateRight } from '../controls/icons';
+import { useFlow } from '../state/photoFlow';
 import { t, localizedName, useI18n } from '../i18n';
 import {
   copySettings,
@@ -243,6 +244,7 @@ const GROUP_LABEL: Record<ClipboardGroup, () => string> = {
 };
 
 function ClipboardSection() {
+  const pinned = useFlow(s => !!s.source);
   const groups = useSession((s) => s.clipboardGroups);
   const clip = useSession((s) => s.clipboard);
   const picked = useSession((s) => s.picked);
@@ -262,12 +264,12 @@ function ClipboardSection() {
         <button className="btn" disabled={!selection || !groups.length} onClick={copySettings} title={t('clipCopyHelp')}>
           {t('clipCopy')}
         </button>
-        <button className="btn" disabled={!clip || !selection} onClick={() => void pasteSettings()}>
+        <button className="btn" disabled={!clip || !selection || (pinned && others > 0)} onClick={() => void pasteSettings()}>
           {others > 0 ? t('clipPasteTo').replace('%d', String(others + 1)) : t('clipPaste')}
         </button>
-        <button className="btn" disabled={!selection || others === 0 || !groups.length} onClick={() => void syncSettings()}>
+        {!pinned && <button className="btn" disabled={!selection || others === 0 || !groups.length} onClick={() => void syncSettings()}>
           {others > 0 ? t('clipSyncTo').replace('%d', String(others)) : t('clipSync')}
-        </button>
+        </button>}
       </div>
       <div className="caption">{clip ? t('leftRail.holdsGroups', { sourceName: clip.sourceName, value: clip.groups.length }) : t('clipEmpty')}</div>
     </Section>
@@ -287,6 +289,7 @@ function showFilmControl(section: 'camera' | 'development') {
 }
 
 function FilmSection() {
+  const pinned = useFlow(s => !!s.source);
   const others = useSession((s) => s.picked.filter((path) => path !== s.selection).length);
   const trialPath = useSession((s) => s.selection);
   const picked = useSession((s) => s.picked);
@@ -392,7 +395,7 @@ function FilmSection() {
           <StockList rows={filmRows} selected={film} onSelect={selectFilmStock} testId="film-list" searchPlaceholder={t('leftRail.searchFilms')} />
           {!noFilm && <div className="film-actions">
             <button className="btn" onClick={() => showFilmControl('camera')}>{t('leftRail.filmExposureEv')}</button>
-            {others > 0 && <button className="btn" onClick={() => void syncSettings(['filmAndPaper', 'development'])}>
+            {!pinned && others > 0 && <button className="btn" onClick={() => void syncSettings(['filmAndPaper', 'development'])}>
               {t('leftRail.syncFilmPaperAndDevelopmentTo', { others })}
             </button>}
             {d76 && <button className="btn" onClick={() => showFilmControl('development')}>{t('leftRail.d76Development')}</button>}

@@ -278,7 +278,7 @@ pub(super) fn installed_profile_stocks(root: &Path, candidate: &str) -> Result<H
 }
 
 /** The stocks a profile pack's payloads declare, read from their `info`. */
-fn stocks_of(dir: &Path, manifest: &Value, id: &str, version: &str) -> Vec<Value> {
+pub(super) fn stocks_of(dir: &Path, manifest: &Value, id: &str, version: &str) -> Vec<Value> {
     let mut out = Vec::new();
     for file in manifest.get("files").and_then(Value::as_array).into_iter().flatten() {
         let rel = match file.get("path").and_then(Value::as_str) { Some(p) => p, None => continue };

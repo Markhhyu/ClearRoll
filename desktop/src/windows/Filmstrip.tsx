@@ -17,7 +17,8 @@ import { thumbnailGeometryPlan } from '@shared/surfaces';
 import { t } from '../i18n';
 import { platform } from '../platform';
 import { setColorLabel, setFlag, setRating, useLibrary } from '../state/library';
-import { FILMSTRIP_FILTER_DEFAULT, type FilmstripFilter, type FrameMark, frameMatchesMark } from '@shared/filmstripFilter';
+import { flowStore, useFlow } from '../state/photoFlow';
+import { type FrameMark, frameMatchesMark } from '@shared/filmstripFilter';
 import type { ColorLabel, Flag, Rating } from '@shared/catalog';
 
 export function Filmstrip() {
@@ -28,7 +29,10 @@ export function Filmstrip() {
   const saved = useSession((s) => s.savedGeometry);
   const batch = useSession((s) => s.batchExporting);
   const strip = useRef<HTMLDivElement>(null);
-  const [filter, setFilter] = useState<FilmstripFilter>(FILMSTRIP_FILTER_DEFAULT);
+  const filter = useFlow(s => s.filter);
+  const source = useFlow(s => s.source?.path);
+  const members = useFlow(s => s.members);
+  const setFilter = (next: typeof filter) => flowStore.setState({ filter: next });
   const catalogEntries = useLibrary((s) => s.catalog.entries);
   const marks = useMemo(() => {
     const map = new Map<string, FrameMark>();
@@ -39,6 +43,11 @@ export function Filmstrip() {
     () => frames.filter((f) => frameMatchesMark(marks.get(f.path.toLowerCase()), filter)),
     [frames, marks, filter],
   );
+  const markedPaths = useMemo(() => {
+    const active = new Set(source ? members : picked);
+    return shown.filter(f => active.has(f.path)).map(f => f.path);
+  }, [shown, source, members, picked]);
+  const marksInView = useMemo(() => new Set(markedPaths), [markedPaths]);
   // Windowed rendering: only the visible cells and a small overscan mount.
   // Widths are learned when a cell first draws; an unmeasured cell uses an
   // estimate, so a roll never needs 1,000 canvases to open.
@@ -184,7 +193,7 @@ export function Filmstrip() {
         {frames.length > 0 && shown.length === 0 && <span className="caption">{t('filmstrip.noFramesMatchTheFilmstripFilter')}</span>}
         {visible.map((f) => {
           const active = f.path === selection;
-          const marked = picked.includes(f.path);
+          const marked = marksInView.has(f.path);
           return (
             <ContextMenu.Root key={f.path} modal={false}>
               <ContextMenu.Trigger asChild disabled={batch}>
@@ -210,10 +219,12 @@ export function Filmstrip() {
                     onSize={recordWidth}
                   />
                   <MarkBadges mark={marks.get(f.path.toLowerCase())} />
+                  {source === f.path ? <span className="flow-badge">{t('flow.source')}</span>
+                    : source && marked && <span className="flow-badge" aria-label={t('flow.target')}>✓</span>}
                   <span className="thumb-name">{f.name}</span>
                 </div>
               </ContextMenu.Trigger>
-              {!batch && <FilmstripMenu path={f.path} targets={marked ? picked : [f.path]} />}
+              {!batch && <FilmstripMenu path={f.path} targets={!source && marked ? markedPaths : [f.path]} />}
             </ContextMenu.Root>
           );
         })}

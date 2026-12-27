@@ -19,6 +19,7 @@ export interface SettingsClip {
   groups: ClipboardGroup[];
   settings: Sidecar;
   sourceName: string;
+  draft?: boolean;
 }
 
 type Obj = Record<string, unknown>;

@@ -38,7 +38,8 @@ import {
   toggleClippingWarnings,
 } from '../state/session';
 import { forgetRecentFolders, settingsStore } from '../state/settings';
-import { setLibraryOpen } from '../state/library';
+import { libraryStore, selectAll, setLibraryOpen } from '../state/library';
+import { flowStore } from '../state/photoFlow';
 import { turned } from '@shared/geometry';
 import { platform } from '../platform';
 
@@ -166,16 +167,23 @@ async function rebuild(): Promise<void> {
     await sep(),
     await item(t('menus.quit'), () => void platform().closeWindow(), 'CmdOrCtrl+Q'),
   ]);
+  const editorCommand = (action: () => void) => () => {
+    if (!libraryStore.getState().open && !flowStore.getState().open) action();
+  };
   const edit = await submenu(t('menus.edit'), [
     await item(t('menus.undo'), undo, 'CmdOrCtrl+Z'),
     await item(t('menus.redo'), redo, 'CmdOrCtrl+Shift+Z'),
     await item(t('menus.history'), () => setPages({ historyOpen: true }), 'CmdOrCtrl+H'),
     await sep(),
     await item(t('menus.copySettings'), copySettings, 'CmdOrCtrl+Shift+C'),
-    await item(t('menus.pasteSettings'), () => void pasteSettings(), 'CmdOrCtrl+Shift+V'),
+    await item(t('menus.pasteSettings'), editorCommand(() => void pasteSettings()), 'CmdOrCtrl+Shift+V'),
     await sep(),
-    await item(t('menus.selectAllPhotos'), selectAllFrames, 'CmdOrCtrl+A'),
-    await item(t('menus.syncSettings'), () => void syncSettings()),
+    await item(t('menus.selectAllPhotos'), () => {
+      if (flowStore.getState().open) return;
+      if (libraryStore.getState().open) selectAll();
+      else selectAllFrames();
+    }, 'CmdOrCtrl+A'),
+    await item(t('menus.syncSettings'), editorCommand(() => void syncSettings())),
   ]);
   const view = await submenu(t('menus.view'), [
     await item(t('menus.zoomIn'), () => zoomStep(1, currentFitZoom), 'CmdOrCtrl+='),
@@ -212,7 +220,7 @@ async function rebuild(): Promise<void> {
   const frame = await submenu(t('menus.fRame'), [
     await item(t('menus.previous'), () => selectRelative(-1)),
     await item(t('menus.next'), () => selectRelative(1)),
-    await item(t('menus.removeFromRoll'), () => void removeSelectedFrames()),
+    await item(t('menus.removeFromRoll'), editorCommand(() => void removeSelectedFrames())),
     await item(t('menus.newPhotoPairHalfFrame'), () => void makePair(), 'CmdOrCtrl+J'),
     await sep(),
     await item(t('menus.resetFilmPaperCameraAndEnlarger'), resetParams),

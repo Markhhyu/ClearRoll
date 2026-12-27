@@ -7,6 +7,7 @@ import { LeftRail } from '../panels/LeftRail';
 import { RightRail } from '../panels/RightRail';
 import { useSettings } from '../state/settings';
 import { useSession } from '../state/session';
+import { PhotoStage, PhotoTools, StyleReviewDialog } from './PhotoFlow';
 import { Filmstrip } from './Filmstrip';
 import { TopBar } from './TopBar';
 import { HostFailure } from './HostFailureDialog';
@@ -40,7 +41,10 @@ export function EditorWindow() {
   const lights = libraryOpen || exportOpen || dialogOpen ? 'on' : reviewLights;
   return (
     <>
-      <ModuleBar lights={lights} />
+      <div className="editor-commands">
+        <ModuleBar lights={lights}><PhotoTools /></ModuleBar>
+        <ExportPage editorVisible={!libraryOpen && !dialogOpen} />
+      </div>
       <div
         className="editor"
         style={{ ['--left-col' as string]: left ? '0px' : 'var(--left-width)', ['--right-col' as string]: right ? '0px' : 'var(--right-width)', pointerEvents: batch ? 'none' : undefined }}
@@ -52,7 +56,7 @@ export function EditorWindow() {
           {!left && <PanelResize side="left" />}
           {!right && <PanelResize side="right" />}
           <TopBar />
-          <Canvas lights={lights} />
+          <PhotoStage lights={lights}><Canvas lights={lights} /></PhotoStage>
           {!strip && <Filmstrip />}
           <HostFailure />
         </main>
@@ -64,8 +68,8 @@ export function EditorWindow() {
         {shortcutsOpen && <ShortcutsDialog />}
         {historyOpen && <HistoryDialog />}
       </Suspense>
-      <ExportPage editorVisible={!libraryOpen && !dialogOpen} />
       {libraryOpen && <LibraryView positionRef={libraryPositionRef} />}
+      <StyleReviewDialog />
       <StartupUpdateDialog blocked={!ready || dialogOpen || exportOpen || batch} />
     </>
   );

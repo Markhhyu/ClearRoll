@@ -40,11 +40,17 @@ vi.mock('../state/library', () => {
   const lib = libState;
   return {
     libraryStore: { getState: () => ({ catalog: { entries: lib.entries } }) },
+    useLibrary: <T,>(selector: (s: { catalog: { entries: unknown[] } }) => T) =>
+      selector({ catalog: { entries: lib.entries } }),
     saveProjectOutputs: vi.fn(),
     setLibraryOpen: (v: boolean) => { lib.open = v; },
   };
 });
 vi.mock('../windows/Filmstrip', () => ({ Thumb: () => null }));
+vi.mock('./CollageDialog', () => ({
+  CollageDialog: ({ frames, onClose }: { frames: readonly string[]; onClose: () => void }) =>
+    <button data-testid="collage-paths" onClick={onClose}>{frames.join('|')}</button>,
+}));
 vi.mock('../controls/controls', () => ({
   Section: ({ children }: { children: ReactNode }) => <section>{children}</section>,
   Checkbox: () => null, NumberField: () => null, PillMenu: () => null, ScrubSlider: () => null,
@@ -52,6 +58,7 @@ vi.mock('../controls/controls', () => ({
 import { ExportPage } from './ExportPage';
 import { DEFAULT_RECIPES } from './recipes';
 import { sessionStore } from '../state/session';
+import { endPhotoFlow, flowStore } from '../state/photoFlow';
 
 let root: Root;
 let div: HTMLDivElement;
@@ -79,6 +86,7 @@ async function type(input: HTMLInputElement, value: string) {
   });
 }
 beforeEach(() => {
+  endPhotoFlow(true);
   vi.resetAllMocks();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   // The Node Vitest config uses classic JSX; production Vite uses the React plugin.
@@ -346,6 +354,58 @@ describe('export progress and completion', () => {
     await click([...div.querySelectorAll('button')].find((button) => button.textContent === 'Open folder')!);
     expect(fake.reveal).toHaveBeenCalledExactlyOnceWith('D:/out/image.jpg');
   });
+  it('exports the current photo when filtering leaves just one different pick', async () => {
+    sessionStore.setState({ picked: ['D:/photos/c.NEF'] });
+    await mount();
+    expect(run().textContent).toBe('Export current photo');
+    await click(run()); await settle();
+    expect(fake.request.mock.calls.map(([, params]) => params.source_path)).toEqual(['D:/photos/a.NEF']);
+    expect(fake.sidecarLoad).not.toHaveBeenCalled();
+  });
+  it('keeps the previous export selection separate from equally many different styling picks', async () => {
+    const { selection, sidecar, picked } = sessionStore.getState();
+    flowStore.setState({
+      source: { path: selection!, image: fake.output, recipe: sidecar, baseline: 'test', draft: false },
+      members: [selection!, 'D:/photos/c.NEF'],
+    });
+    await mount();
+    await click(run()); await settle();
+    expect(fake.request.mock.calls.map(([, params]) => params.source_path)).toEqual([selection]);
+    expect(sessionStore.getState().picked).toEqual(picked);
+    expect(flowStore.getState().members).toEqual([selection, 'D:/photos/c.NEF']);
+  });
+  it('does not submit hidden picks from the previous selection', async () => {
+    libState.entries = [{ path: 'D:/photos/a.NEF', rating: 5 }, { path: 'D:/photos/b.NEF', rating: 0 }];
+    flowStore.setState({ filter: { ratingMin: 5, flag: 'all', label: 'all' } });
+    await mount();
+    await click(run()); await settle();
+    expect(fake.request.mock.calls.map(([, params]) => params.source_path)).toEqual(['D:/photos/a.NEF']);
+    expect(sessionStore.getState().picked).toHaveLength(2);
+  });
+  it('retains batch export for an entirely visible filtered selection', async () => {
+    libState.entries = ['a', 'b'].map(id => ({ path: `D:/photos/${id}.NEF`, rating: 5 }));
+    flowStore.setState({ filter: { ratingMin: 5, flag: 'all', label: 'all' } });
+    await mount();
+    await click(run()); await settle();
+    expect(fake.request.mock.calls.map(([, params]) => params.source_path)).toEqual(sessionStore.getState().picked);
+  });
+  it('keeps the collage scope until it closes and takes fresh picks on reopen', async () => {
+    const initial = sessionStore.getState().picked;
+    await mount();
+    const openCollage = async () => { await click(div.querySelector('[data-testid=open-collage]')!); await settle(); };
+    const dialog = () => div.querySelector<HTMLButtonElement>('[data-testid=collage-paths]')!;
+    await openCollage();
+    expect(dialog().textContent).toBe(initial.join('|'));
+    const next = [...initial, 'D:/photos/c.NEF'];
+    await act(async () => { sessionStore.setState({ picked: next }); });
+    expect(dialog().textContent).toBe(initial.join('|'));
+    await click(dialog());
+    await openCollage();
+    expect(dialog().textContent).toBe(next.join('|'));
+    await act(async () => { sessionStore.setState({ exportOpen: false }); });
+    await act(async () => { sessionStore.setState({ exportOpen: true, picked: [] }); });
+    expect(dialog()).toBeNull();
+  });
   it('quick export reuses the saved recipe and explicitly writes only the current image in a multi-selection', async () => {
     fake.storeRead.mockImplementation(async (_area, file) => file === 'last-used.json' ? 'tiff-prophoto' : null);
     sessionStore.setState({ exportOpen: false });
@@ -372,10 +432,123 @@ describe('export progress and completion', () => {
     expect(fake.request.mock.calls.map(([, req]) => req.process_version)).toEqual([2, 1]);
   });
 
+  it('refreshes only a refused photo, keeps the previous outputs and confirms the recaptured settings', async () => {
+    const conflict = structuredClone(newSidecar());
+    conflict.processVersion = 2;
+    conflict.params.filmEdge.pair = true;
+    sessionStore.setState({ hello: { methods: ['export_frame'], process_versions: [1, 2] } as SessionState['hello'] });
+    fake.sidecarLoad.mockResolvedValue(encodeSidecar(conflict));
+    const refresh = () => div.querySelector<HTMLButtonElement>('[data-testid=refresh-export-recipe]')!;
+    await mount(); await click(run()); await settle();
+    expect(fake.request.mock.calls.map(([, req]) => req.source_path)).toEqual(['D:/photos/a.NEF']);
+    expect(fake.message.mock.calls[0]![1]).toMatch(/1 written, 0 skipped, 1 failed[\s\S]*half.frame/i);
+    expect(fake.probe).not.toHaveBeenCalled();
+    expect(refresh().parentElement?.textContent).toContain('b.NEF');
+    await click(refresh()); await settle();
+    fake.sidecarLoad.mockRejectedValueOnce(new Error('read failed'));
+    await click(refresh()); await settle();
+    expect(refresh().parentElement?.textContent).toContain('read failed');
+    expect(fake.confirm).not.toHaveBeenCalled();
+    expect(fake.request).toHaveBeenCalledOnce();
+
+    const corrected = structuredClone(conflict);
+    corrected.params.filmEdge.pair = false;
+    corrected.adjustments.exposure = 1.25;
+    fake.sidecarLoad.mockResolvedValue(encodeSidecar(corrected));
+    await click(refresh()); await settle();
+    expect(fake.confirm.mock.calls[0]![1]).toMatch(/D:\/photos\/b\.NEF[\s\S]*PV2[\s\S]*JPEG[\s\S]*ClearRoll\/b.*\.jpg[\s\S]*Add a number/);
+    expect(fake.confirm.mock.calls[0]![1]).toContain('1.25');
+    expect(fake.ensureDir).toHaveBeenCalledOnce();
+    expect(fake.request).toHaveBeenCalledOnce();
+    expect(sessionStore.getState().batchExporting).toBe(false);
+
+    const pending = deferred<boolean>();
+    fake.confirm.mockReturnValueOnce(pending.promise);
+    await click(refresh());
+    expect(refresh().disabled).toBe(true);
+    expect(fake.request).toHaveBeenCalledOnce();
+    fake.sidecarLoad.mockResolvedValue(encodeSidecar(conflict));
+    await act(async () => pending.resolve(true)); await settle();
+    expect(fake.request).toHaveBeenCalledTimes(2);
+    expect(fake.request.mock.calls[1]![1]).toMatchObject({ source_path: 'D:/photos/b.NEF', process_version: 2,
+      params: { overscan_pair: false }, adjustments: { exposure: 1.25 } });
+    expect(div.textContent).toContain('a.NEF: →');
+    expect(div.textContent).toContain('b.NEF: →');
+    expect(refresh()).toBeNull();
+  });
+
+  it('uses the confirmed overwrite name when an invalid capture date falls back to today', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 4, 1, 23, 59));
+    const dated = { ...DEFAULT_RECIPES[0]!, id: 'dated', name: 'Dated', existing: 'overwrite',
+      naming: { order: ['originalName', 'date'], tokens: ['originalName', 'date'], separator: '_' } };
+    fake.storeRead.mockImplementation(async (_area, file) => file === 'recipes.json' ? [dated] : dated.id);
+    fake.sidecarLoad.mockResolvedValue(encodeSidecar({ ...newSidecar(), processVersion: 2 }));
+    fake.probe.mockResolvedValue({ width: 300, height: 200, metadata: { datetime_original: 'invalid' } });
+    fake.pathExists.mockResolvedValue(true);
+    await mount(); await click(run()); await settle();
+    fake.sidecarLoad.mockResolvedValue(encodeSidecar(newSidecar()));
+    fake.confirm.mockImplementation(async () => {
+      vi.setSystemTime(new Date(2026, 4, 2, 0, 1));
+      return true;
+    });
+    await click(div.querySelector('[data-testid=refresh-export-recipe]')!); await settle();
+    const path = 'D:/photos/ClearRoll/b_2026-05-01.jpg';
+    expect(fake.confirm.mock.calls[0]![1]).toContain(path);
+    expect(fake.confirm.mock.calls[0]![1]).toContain('Overwrite');
+    expect(fake.request.mock.calls[1]![1]).toMatchObject({ path, overwrite: true });
+  });
+
+  it('keeps refresh disabled when the current destination colour space is unsupported', async () => {
+    fake.sidecarLoad.mockResolvedValue(encodeSidecar({ ...newSidecar(), processVersion: 2 }));
+    const custom = { ...DEFAULT_RECIPES[0], id: 'wide', name: 'Wide', colorSpace: 'rec2020' };
+    fake.storeRead.mockImplementation(async (_area, file) => file === 'recipes.json' ? [...DEFAULT_RECIPES, custom] : null);
+    await mount(); await click(run()); await settle();
+    const refresh = div.querySelector<HTMLButtonElement>('[data-testid=refresh-export-recipe]')!;
+    expect(refresh.disabled).toBe(false);
+    await act(async () => div.querySelectorAll<HTMLElement>('.recipe-list .stock-row')[4]!.click());
+    expect(run().disabled).toBe(true);
+    expect(refresh.disabled).toBe(true);
+    await click(refresh);
+    expect(fake.confirm).not.toHaveBeenCalled();
+    expect(fake.request).toHaveBeenCalledOnce();
+  });
+
+  it('recaptures unsaved corrections after reopening and honours Stop while confirmation is pending', async () => {
+    const conflict = structuredClone(newSidecar());
+    conflict.processVersion = 2;
+    conflict.params.filmEdge.pair = true;
+    sessionStore.setState({ sidecar: conflict,
+      hello: { methods: ['export_frame'], process_versions: [1, 2] } as SessionState['hello'] });
+    await mount(); await click(run()); await settle();
+    expect(fake.request.mock.calls.map(([, req]) => req.source_path)).toEqual(['D:/photos/b.NEF']);
+    await act(async () => sessionStore.setState({ exportOpen: false }));
+    const corrected = structuredClone(conflict);
+    corrected.params.filmEdge.pair = false;
+    corrected.adjustments.exposure = -.75;
+    await act(async () => sessionStore.setState({ sidecar: corrected, exportOpen: true }));
+    const refresh = () => div.querySelector<HTMLButtonElement>('[data-testid=refresh-export-recipe]')!;
+    const pending = deferred<boolean>();
+    fake.confirm.mockReturnValueOnce(pending.promise);
+    await click(refresh());
+    expect(fake.confirm).toHaveBeenCalledOnce();
+    await click([...div.querySelectorAll('button')].find((b) => b.textContent === 'Stop')!);
+    await act(async () => pending.resolve(true)); await settle();
+    expect(fake.request).toHaveBeenCalledOnce();
+    expect(fake.workspaceBegin).toHaveBeenCalledOnce();
+    fake.confirm.mockResolvedValue(true);
+    await click(refresh()); await settle();
+    expect(fake.request).toHaveBeenCalledTimes(2);
+    expect(fake.request.mock.calls[1]![1]).toMatchObject({ source_path: 'D:/photos/a.NEF',
+      session: 'editor', process_version: 2, adjustments: { exposure: -.75 } });
+    expect(fake.sidecarLoad).toHaveBeenCalledExactlyOnceWith('D:/photos/b.NEF');
+  });
+
   it('shows completion totals and the cause on partial or total failure', async () => {
     fake.request.mockRejectedValueOnce(new Error('disk full')).mockResolvedValueOnce(reply());
     await mount(); await click(run()); await settle();
     expect(fake.message.mock.calls[0]).toEqual(['Export finished', '1 written, 0 skipped, 1 failed.\ndisk full', 'warning']);
+    expect(div.querySelector('[data-testid=refresh-export-recipe]')).toBeNull();
     expect(fake.reveal).not.toHaveBeenCalled();
     fake.request.mockRejectedValue(new Error('disk full'));
     await click(run()); await settle();
@@ -399,6 +572,31 @@ describe('export recipe proof', () => {
     expect(fake.renderProof.mock.calls[0]![0]).toMatchObject({ process_version: 2 });
   });
 
+  it('drops stale proof pixels immediately for PV2 Cineon and prepares a fresh proof on recovery', async () => {
+    vi.useFakeTimers();
+    sessionStore.setState({ sidecar: { ...newSidecar(), processVersion: 2 }, picked: ['D:/photos/a.NEF'],
+      hello: { methods: ['export_frame', 'render_proof', 'export_cineon'], process_versions: [1, 2] } as SessionState['hello'] });
+    fake.renderProof.mockImplementation(async ({ generation }: { generation: number }) => proofReply(generation));
+    await mount(); await act(async () => { await vi.advanceTimersByTimeAsync(210); });
+    const run = div.querySelector<HTMLButtonElement>('[data-testid=export-run]')!;
+    const choose = (index: number) => act(async () => div.querySelectorAll<HTMLElement>('.recipe-list .stock-row')[index]!.click());
+    expect(proofCanvas().style.display).not.toBe('none');
+    await choose(3);
+    expect(proofCanvas().style.display).toBe('none');
+    expect(div.querySelector('[data-testid=proof-stats]')).toBeNull();
+    expect(div.textContent).toMatch(/digital intermediate uses process version 1/i);
+    expect(run.disabled).toBe(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(210); });
+    expect(fake.renderProof).toHaveBeenCalledOnce();
+    await choose(0);
+    expect(run.disabled).toBe(false);
+    expect(proofCanvas().style.display).toBe('none');
+    await act(async () => { await vi.advanceTimersByTimeAsync(210); });
+    expect(fake.renderProof).toHaveBeenCalledTimes(2);
+    expect(proofCanvas().style.display).not.toBe('none');
+    expect(fake.request).not.toHaveBeenCalled();
+  });
+
   it('hides a stale proof after losing PV2 support without blocking a mixed batch', async () => {
     vi.useFakeTimers();
     sessionStore.setState({ sidecar: { ...newSidecar(), processVersion: 2 }, picked: ['D:/photos/a.NEF'],
@@ -418,6 +616,19 @@ describe('export recipe proof', () => {
     expect(button.disabled).toBe(true);
     await act(async () => sessionStore.setState({ picked: ['D:/photos/a.NEF', 'D:/photos/b.NEF'] }));
     expect(button.disabled).toBe(false);
+  });
+
+  it('clears the previous proof if the latest snapshot fails at dispatch', async () => {
+    vi.useFakeTimers();
+    sessionStore.setState({ hello: { methods: ['export_frame', 'render_proof'] } as SessionState['hello'] });
+    fake.renderProof.mockResolvedValueOnce(proofReply(1)).mockRejectedValueOnce(new Error('snapshot refused'));
+    await mount(); await act(async () => { await vi.advanceTimersByTimeAsync(210); });
+    expect(proofCanvas().style.display).not.toBe('none');
+    await act(async () => div.querySelectorAll<HTMLElement>('.recipe-list .stock-row')[1]!.click());
+    await act(async () => { await vi.advanceTimersByTimeAsync(210); });
+    expect(div.textContent).toContain('snapshot refused');
+    expect(proofCanvas().style.display).toBe('none');
+    expect(div.querySelector('[data-testid=proof-stats]')).toBeNull();
   });
 
   it('explains masked DI before requesting a proof and leaves a mixed batch runnable', async () => {
