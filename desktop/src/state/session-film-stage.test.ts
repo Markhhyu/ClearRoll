@@ -39,7 +39,7 @@ vi.mock('../ports/host', () => ({
     state: fake.state,
   }),
 }));
-vi.mock('../ports/packs', () => ({ packPort: () => ({ list: async () => ({ packs: [] }), profileRoots: fake.profileRoots }) }));
+vi.mock('../ports/packs', () => ({ packPort: () => ({ list: async () => ({ packs: [] }), profileRoots: fake.profileRoots, lut: async (ref: unknown) => ref }) }));
 vi.mock('../platform', () => ({
   platform: () => ({
     log: () => {}, sidecarLoad: fake.load, sidecarSave: fake.save,
@@ -66,7 +66,7 @@ beforeEach(async () => {
   fake.state.mockResolvedValue(ready);
   fake.load.mockResolvedValue(null);
   fake.profileRoots.mockResolvedValue([]);
-  fake.loadCatalog.mockResolvedValue(catalog);
+  fake.loadCatalog.mockResolvedValue(new StockCatalog(stockData.stocks));
   session = await import('./session');
   session.sessionStore.setState({
     catalog, hostState: ready, selection: '/owned/a.ARW', picked: ['/owned/a.ARW'], engineSession: 's1',
@@ -352,6 +352,7 @@ describe('positive film uses direct scanning at every session door', () => {
   });
 
   it('repairs pasted film settings for the active frame and offline frames', async () => {
+    fake.load.mockResolvedValue(encodeSidecar(newSidecar()));
     session.sessionStore.setState({
       clipboard: { groups: ['filmAndPaper'], settings: slideSidecar(), sourceName: 'legacy' },
       picked: ['/owned/a.ARW', '/owned/b.ARW'],
@@ -407,6 +408,9 @@ describe('positive film uses direct scanning at every session door', () => {
     const source = { ...newSidecar(), params, packs: { film, print } };
     const old = { ...film, version: '0.9.0' };
     const target = { ...newSidecar(), params, border: 'target-card', packs: { film: old, border, preset } };
+    // Material validation resolves both pins. Later rendering still sees
+    // the original unavailable runtime roots in this clipboard-only fixture.
+    fake.profileRoots.mockResolvedValueOnce(['film-v1']).mockResolvedValueOnce(['paper-v1']);
     // Neither pack is active. Pasting must keep the source pins and IDs,
     // never look up an unpinned stock or replace either one with a built-in.
     session.sessionStore.setState({ sidecar: source, clipboardGroups: ['filmAndPaper'] });
@@ -421,12 +425,14 @@ describe('positive film uses direct scanning at every session door', () => {
     expect(fake.setParams).not.toHaveBeenCalled();
     expect(session.sessionStore.getState().stalePacks).not.toContain(old);
     fake.save.mockClear();
+    fake.profileRoots.mockResolvedValueOnce(['film-v1']).mockResolvedValueOnce(['paper-v1']);
     await session.syncSettings(['filmAndPaper']);
     expect(saved('/owned/b.ARW').packs).toEqual({ film, print, border, preset });
   });
 
   it('does not repair an old packed stock using the active version’s different polarity or paper pairing', async () => {
     const film = { id: 'org.example.film', version: '1.0.0' };
+    fake.profileRoots.mockResolvedValueOnce(['film-v1']).mockResolvedValueOnce(['paper-v1']);
     const activeFilm = { ...film, version: '2.0.0' };
     const print = { id: 'org.example.print', version: '1.0.0' };
     const packedFilm = { id: 'packed_film', name: 'Packed film', stage: 'filming', use: 'still', type: 'positive',

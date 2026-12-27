@@ -47,7 +47,7 @@ import type { DisplayImage } from '@shared/displayImage';
 import type { ProbeResult } from '@shared/protocol';
 import { openCollectionFromLibrary } from '../app/openCollection';
 import { registerLibraryActions } from '../app/libraryActions';
-import { currentSelection } from '../app/selection';
+import { currentSelection, editorOwns, hasOpenDraft, saveOffline } from '../app/selection';
 import { thumbs } from './thumbs';
 import { updateSamples, type SampleChange } from '@shared/samples';
 import { settingsStore } from './settings';
@@ -55,7 +55,10 @@ import { matchesImportFormat, type ImportFormat } from '@shared/fileTypes';
 import { isRawPath } from '@shared/whiteBalance';
 import { decodeXmp, encodeXmp } from '@shared/xmp';
 import { DEFAULT_CLIPBOARD_GROUPS, type SettingsClip } from '@shared/clipboard';
-import { canSyncRecipe, encodeLibrarySync } from '@shared/librarySync';
+import { project, safeSource } from '@shared/recipeProjection';
+import { checkMaterials } from './recipeMaterials';
+import { isPairPath } from '@shared/pair';
+import { jsonEqual } from '@shared/params';
 import { decodeSidecar, legacyProcessVersions, newSidecar, type Sidecar } from '@shared/sidecar';
 import { t } from '../i18n';
 
@@ -1063,6 +1066,13 @@ export async function syncDevelopSettings(paths: string[] = store().selection): 
   const source = paths[paths.length - 1];
   if (paths.length < 2 || !source || store().busy) return;
   const targets = [...new Set(paths.filter((path) => path !== source))];
+  const selection = store().selection.slice();
+  const initial = paths.slice();
+  const valid = () => jsonEqual(store().selection, selection) && jsonEqual(paths, initial) && !hasOpenDraft(source);
+  if (!valid()) {
+    set({ error: t('clipboard.saveFirst') });
+    return;
+  }
   const progress = (done: number) => t('library.syncingSettings', { done, value: targets.length });
   set({ busy: progress(0), error: null });
   const saved = new Map<string, string | null>();
@@ -1073,25 +1083,46 @@ export async function syncDevelopSettings(paths: string[] = store().selection): 
       set({ error: t('library.theAnchorPhotographHasNoSavedEdits') });
       return;
     }
+    if (typeof rawSource !== 'object' || Array.isArray(rawSource)) {
+      set({ error: t('clipboard.unavailable') });
+      return;
+    }
     const settings = decodeSidecar(rawSource);
     const hostState = await hostPort().state().catch(() => null);
     const versions = (hostState?.phase === 'ready' ? hostState.hello.process_versions : undefined) ?? legacyProcessVersions;
-    if (!canSyncRecipe(settings, versions)) {
+    if (!safeSource(settings, versions, isPairPath(source))) {
       set({ error: t('library.cannotSyncSettingsFromAnUnsupportedSidecar') });
       return;
     }
     const clip: SettingsClip = { groups: [...DEFAULT_CLIPBOARD_GROUPS], settings, sourceName: baseName(source) };
+    const checks = checkMaterials(clip);
+    if (checks && !await checks.catch(() => false)) {
+      set({ error: t('clipboard.unavailable') });
+      return;
+    }
     for (const [index, path] of targets.entries()) {
       try {
+        if (!valid()) {
+          set({ error: t('clipboard.reviewAgain') });
+          break;
+        }
+        if (editorOwns(path)) throw new Error(t('clipboard.saveFirst'));
         const raw = await platform().sidecarLoad(path);
-        const target = raw ? decodeSidecar(raw) : newSidecar();
-        if (!canSyncRecipe(target, versions)) {
-          failed.push(`${baseName(path)} (${t('library.unsupportedSidecarOrProcessVersion')})`);
+        if (editorOwns(path)) throw new Error(t('clipboard.saveFirst'));
+        if (raw !== null && (!raw || typeof raw !== 'object' || Array.isArray(raw))) throw new Error(t('clipboard.unavailable'));
+        const target = raw === null ? newSidecar() : decodeSidecar(raw);
+        const sidecar = project(clip, target, versions, sc => sc, raw === null, isPairPath(path));
+        if (!sidecar) {
           set({ busy: progress(index + 1) });
           continue;
         }
-        const sidecar = encodeLibrarySync(clip, target);
-        await platform().sidecarSave(path, sidecar);
+        const anchor = await platform().sidecarLoad(source);
+        if (!valid() || !jsonEqual(anchor, rawSource)) {
+          set({ error: t('clipboard.reviewAgain') });
+          break;
+        }
+        if (editorOwns(path)) throw new Error(t('clipboard.saveFirst'));
+        await saveOffline(path, () => platform().sidecarSave(path, sidecar));
         saved.set(path, recipeFilm(decodeSidecar(sidecar)));
       } catch (error) {
         failed.push(`${baseName(path)} (${String(error)})`);

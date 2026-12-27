@@ -1,6 +1,7 @@
 // library-blocks.test.ts — catalogue workflows: collections, smart
 // collections, metadata edits and batch "sync settings".
 
+import type * as StocksModule from '@shared/stocks';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { addImportedFiles, emptyCatalog, FILTERS_DEFAULT } from '@shared/catalog';
 import { createLocalAdjustment } from '@shared/localAdjust';
@@ -11,6 +12,15 @@ const writes: { area: string; name: string; value: unknown }[] = [];
 
 const { openCollection } = vi.hoisted(() => ({ openCollection: vi.fn(async () => {}) }));
 
+vi.mock('../ports/packs', () => ({ packPort: () => ({
+  profileRoots: async () => ['synthetic'],
+  lut: async (ref: { id: string; version: string }) => ({ ...ref }),
+}) }));
+vi.mock('@shared/stocks', async (original) => {
+  const stocks = await original<typeof StocksModule>();
+  const data = await import('../../../assets/FilmStocks/StockCatalog.json');
+  return { ...stocks, loadCatalog: async () => new stocks.StockCatalog(data.stocks) };
+});
 vi.mock('../app/openCollection', () => ({ openCollectionFromLibrary: openCollection }));
 vi.mock('../ports/host', () => ({
   hostPort: () => ({ state: async () => ({ phase: 'ready', hello: { process_versions: [1, 2] } }) }),
@@ -197,7 +207,7 @@ describe('library collections', () => {
     expect(sidecars.get(target)).toMatchObject({ ...own, adjustments: { ...own.adjustments, exposure: 1 } });
   });
 
-  it('updates only the active variant in place and preserves snapshots, duplicates and unknown rows', async () => {
+  it('updates only the active variant in place and preserves snapshots and unknown rows', async () => {
     const [target, anchor] = libraryStore.getState().selection as [string, string];
     const lut = { id: 'org.example.look', version: '2.0.0' };
     const lookLut = { ...lut, strength: 37 };
@@ -205,9 +215,9 @@ describe('library collections', () => {
     const recipe = { processVersion: 2, adjustments, state: { processed: {} } };
     const active = { id: 'copy', name: 'Copy', extra: 9, recipe: { ...recipe, onlyHere: 8 } };
     const other = { id: 'other', name: 'Other', recipe: { ...recipe, other: 1 } };
-    const duplicate = { id: 'copy', recipe: { note: 'keep duplicate' } };
+    const duplicate = { id: 'other', recipe: { note: 'keep duplicate' } };
     const snapshots = [{ id: 'saved', name: 'Saved', variantId: 'copy', createdAt: '2026-12-01T00:00:00Z', recipe }];
-    const variants = [other, null, { id: 'copy', recipe: false }, active, duplicate];
+    const variants = [other, null, { id: 'bad', recipe: false }, active, duplicate];
     const original = { ...recipe, activeVariantId: 'copy', variants, snapshots };
     sidecars.set(target, structuredClone(original));
     sidecars.set(anchor, { processVersion: 2, adjustments: { exposure: 1, lookLut } });
@@ -226,6 +236,30 @@ describe('library collections', () => {
     for (const saved of [cleared, (cleared.variants[3] as typeof active).recipe]) {
       expect(saved).not.toHaveProperty('packs.lut');
       expect(saved).not.toHaveProperty('adjustments.lookLut');
+    }
+  });
+
+  it('refuses ambiguous active identifiers, even for a partially unreadable duplicate', async () => {
+    const [target, anchor] = libraryStore.getState().selection as [string, string];
+    sidecars.set(anchor, { adjustments: { exposure: 1 } });
+    for (const recipe of [false, { adjustments: { exposure: -1 } }]) {
+      const original = { activeVariantId: 'copy', variants: [{ id: 'copy', recipe: {} }, { id: 'copy', recipe }] };
+      sidecars.set(target, original);
+      await syncDevelopSettings([target, anchor]);
+      expect(sidecars.get(target)).toBe(original);
+      expect(libraryStore.getState().error).toBeTruthy();
+    }
+  });
+
+  it('refuses malformed anchor documents before decoding defaults', async () => {
+    const [target, anchor] = libraryStore.getState().selection as [string, string];
+    const original = { adjustments: { exposure: 1 } };
+    sidecars.set(target, original);
+    for (const bad of [[], 1, true, 'invalid']) {
+      sidecars.set(anchor, bad);
+      await syncDevelopSettings([target, anchor]);
+      expect(sidecars.get(target)).toBe(original);
+      expect(libraryStore.getState().error).toBeTruthy();
     }
   });
 

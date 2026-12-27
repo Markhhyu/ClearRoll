@@ -1,5 +1,6 @@
 import { encodePair } from '@shared/pair';
-import { type DecodeSettings, decodeSidecar, encodeSidecar } from '@shared/sidecar';
+import { type DecodeSettings, decodeSidecar, encodeSidecar as encodeComparable } from '@shared/sidecar';
+import { encodeSidecar } from './editorDocument';
 import { t } from '../i18n';
 import { platform } from '../platform';
 import { notifyLibraryRecipeSaved } from '../app/libraryActions';
@@ -158,7 +159,7 @@ export function createSidecarPersistence({
 }
 
 export function sidecarContent(raw: unknown): string {
-  const value = encodeSidecar(decodeSidecar(raw));
+  const value = encodeComparable(decodeSidecar(raw));
   delete value._spkRevision; delete value.source;
   const sorted = (v: unknown): unknown => Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object'
     ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b)).map(([k, item]) => [k, sorted(item)])) : v;

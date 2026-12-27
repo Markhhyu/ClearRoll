@@ -656,6 +656,24 @@ fn lists_the_stock_a_profile_pack_provides() {
 }
 
 #[test]
+fn clipboard_checks_stock_and_stage_in_the_exact_installed_version() {
+    let root = temp_root("clipboard-pins");
+    let id = "org.example.portra";
+    let zip = profile_zip(id, "files/portra_pack.json", &valid_profile("portra_pack"));
+    install_archive(&root, &zip, "x", &HashSet::new()).unwrap();
+    let refs = [super::PackRefInput { id: id.into(), version: "1.0.0".into() }];
+    let resolve = |stock: &str, stage: &str| {
+        let want = super::RequiredStock { stock: stock.into(), stage: stage.into() };
+        super::matching_profile_roots(&root, &refs, Some(&want)).unwrap()
+    };
+    let unrestricted = super::profile_roots(&root, &refs).unwrap();
+    assert_eq!(unrestricted.len(), 1);
+    assert_eq!(resolve("portra_pack", "filming"), unrestricted);
+    assert!(resolve("portra_pack", "printing").is_empty());
+    assert!(resolve("missing", "filming").is_empty());
+}
+
+#[test]
 fn refuses_a_profile_that_shadows_a_builtin() {
     let root = temp_root("builtin");
     let mut builtins = HashSet::new();

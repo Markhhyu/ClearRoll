@@ -92,7 +92,7 @@ import { createHistoryActions, markUndoBoundary, resetUndoCoalescing, type Histo
 import { finishRender, recordDecode } from './telemetry';
 export { cameraParams, shownAdjustments, shownDecode };
 import { registerOpenCollectionHandler } from '../app/openCollection';
-import { registerSelectionReader } from '../app/selection';
+import { readForEditor, registerSelectionReader } from '../app/selection';
 
 export type Tool = 'select' | 'hand' | 'crop' | 'neutral' | 'layer2-neutral';
 
@@ -2141,7 +2141,7 @@ export async function select(path: string, options: { externalReload?: boolean; 
   openTrace.saveMs = elapsed(openTrace.started);
   const draftStarted = performance.now();
   const draft = await readFrameDraft(path, {
-    readSidecar: (file) => platform().sidecarLoad(file),
+    readSidecar: (file) => readForEditor(file, () => platform().sidecarLoad(file)),
     readPair: (file) => platform().pairLoad(file),
     newEditorSidecar, filmStageSidecar, gate: () => get().gate,
     current: () => gen === frameOpen.current,
@@ -2712,6 +2712,7 @@ let clipboardActionsCache: ClipboardActions | null = null;
 function clipboardActions(): ClipboardActions {
   clipboardActionsCache ??= createClipboardActions({
     get, set, newEditorSidecar, filmStageSidecar,
+    hasDraft: hasPendingEdits,
     processVersions: hostProcessVersions,
     resetUndoCoalescing: () => resetUndoCoalescing(0),
     pushUndo, scheduleSave, scheduleRedecode,
@@ -2971,4 +2972,7 @@ export function resetFilmStock() {
 // The library hands a page to the editor through app/openCollection, never by
 // importing this module: that dependency direction is what the arch gate checks.
 registerOpenCollectionHandler(openCollection);
-registerSelectionReader(() => get().selection);
+function hasPendingEdits() {
+  return sidecarPersistence.hasPendingWrites || get().externalEditConflict;
+}
+registerSelectionReader(() => get().selection, hasPendingEdits, () => navigation.pending?.path);

@@ -112,7 +112,8 @@ export interface PackPort {
   repositoryList(): Promise<{ configured: boolean; packs: RepositoryPack[] }>;
   repositoryInstall(id: string, version: string, options?: PackInstallOptions): Promise<PackInstallResult>;
   /** The `files` directories for these exact pack versions, if on disk. */
-  profileRoots(refs: readonly { id: string; version: string }[]): Promise<string[]>;
+  profileRoots(refs: readonly { id: string; version: string }[],
+    required?: { stock: string; stage: 'filming' | 'printing' }): Promise<string[]>;
   /** Resolve a retained, signed LUT by exact pin. Never fall back to another version. */
   lut(ref: { id: string; version: string }): Promise<PackLut>;
   /** Edit and export presets from the active versions of installed packs. */
