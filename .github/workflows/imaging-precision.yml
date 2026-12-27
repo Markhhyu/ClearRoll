@@ -1,0 +1,34 @@
+name: Research LUT parameter identity
+
+on:
+  pull_request:
+    branches: [research/imaging-next]
+    paths:
+      - 'engine/tools/imaging_next/white_key/variant.py'
+      - 'engine/tools/imaging_next/white_precision/**'
+      - 'engine/tools/imaging_next/precision_portable/**'
+      - 'engine/tests/imaging_next/precision_portable/**'
+      - '.github/workflows/imaging-precision.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  cpu:
+    name: Check binary64 cache keys and cold 50D tables (Clang)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Compare both CPU arms using public Git objects
+        env:
+          CXX: clang++
+          OMP_NUM_THREADS: '1'
+        run: |
+          set -euo pipefail
+          b="$RUNNER_TEMP/precision"
+          cmake -S engine/tools/imaging_next/precision_portable -G Ninja -B "$b" -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$b" --parallel 2
+          ctest --test-dir "$b" -V --output-on-failure --no-tests=error
