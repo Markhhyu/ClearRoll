@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id);
 const all = Array.from({length: 100}, (_,i) => i + 1);
 const scene = {
   current: 1, source: null, reference: null, follow: true, selected: new Set(), filter: 'all',
-  targets: [], mode: location.hash === '#B' ? 'B' : 'A', wide: false, holding: false,
+  targets: [], mode: 'A', wide: false, holding: false,
   changes: new Map(), history: [], trial: null, english: false, canvas: 0,
 };
 const t = (cn,en) => scene.english ? en : cn;
@@ -52,6 +52,14 @@ function setPicture(node, id) {
   node.style.filter = filter(id);
   node.dataset.frame = id;
 }
+function setMode(mode) {
+  scene.mode = mode;
+  // An example reference never selects a group or pins the source.
+  if (scene.follow && !scene.source) {
+    scene.reference = mode === 'B' ? (scene.current === 1 ? 2 : 1) : null;
+  }
+  refresh();
+}
 function layout() {
   const dual = scene.mode === 'B' && scene.reference && $('stage').clientWidth >= 940;
   const peek = !dual && scene.reference && scene.holding;
@@ -59,6 +67,11 @@ function layout() {
   $('livepane').hidden = !!peek;
   $('hold').hidden = !!dual || !scene.reference;
   $('stage').dataset.layout = dual ? 'dual' : 'hold';
+  const ref = no(scene.reference), live = no(scene.current);
+  word('reference', (dual ? '左图 · ' : '')+'参考 '+ref+' · 只读 ▾',
+    (dual ? 'Left · ' : '')+'Ref '+ref+' · Read only ▾');
+  word('active',dual ? '右图 · 编辑 '+live : '当前片 '+live,
+    dual ? 'Right · Editing '+live : 'Editing '+live);
 }
 function display() {
   setPicture($('live'),scene.current);
@@ -86,7 +99,7 @@ function strip() {
 }
 function refresh() {
   const i = scene.current;
-  const {source,reference,mode} = scene;
+  const {source,mode} = scene;
   word('single', 'A  单图', 'A  Single');
   word('compare', 'B  对照', 'B  Compare');
   $('single').classList.toggle('on',mode==='A');
@@ -100,10 +113,9 @@ function refresh() {
   word('output','导出范围','Export scope');
   word('pin','⚑ 设为定调','⚑ Set source');
   word('source','定调 '+no(source),'Source '+no(source));
-  word('reference','参考 '+no(reference)+' · 只读 ▾','Ref '+no(reference)+' · Read only ▾');
   word('follow',scene.follow?'跟随':'恢复跟随',scene.follow?'Linked':'Relink');
   $('follow').disabled = scene.follow;
-  word('hold','按住参考','Hold for ref');
+  word('hold','按住 R 看参考','Hold R for ref');
   word('aspect',scene.wide?'横幅':'竖幅',scene.wide?'3∶2':'2∶3');
   word('backdrop','背景','Canvas');
   word('sync','预览风格  '+receivers().length,'Preview style  '+receivers().length);
@@ -115,7 +127,6 @@ function refresh() {
   word('help','帮助','Help',true);
   word('close','关闭','Close',true);
   word('grade','成片调整','Final print');
-  word('active','当前片 '+no(i),'Editing '+no(i));
   const sc = val(i);
   word('recipe',`${t('试片','Try')}　${sc.film||'50D'}  +  ${sc.paper||2383}　›`,`Try　${sc.film||'50D'}  +  ${sc.paper||2383}　›`);
   word('select','选前 24 张','Pick first 24');
@@ -174,6 +185,7 @@ function setReference(id) {
   refresh();
 }
 function pick24() {
+  if (scene.follow && !scene.source) scene.reference = null;
   scene.selected = new Set(all.slice(0,24));
   scene.targets = [];
   scene.filter = 'group';

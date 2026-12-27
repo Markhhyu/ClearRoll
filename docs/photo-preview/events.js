@@ -46,12 +46,8 @@ $('help').onclick = () => openPanel(t('晴日 · 人像工作区','Daylight · P
   <p>${t('勾选修图组，给当前片加图钉，再切换参考图。预览只列出可见且勾选的目标。','Pick frames, pin the source, then switch reference. Only visible picks enter the preview.')}</p>
   <p>← →　${t('换片','Browse')}　 P　${t('定调','Pin')}　 R　${t('按住参考','Hold reference')}　 Esc　${t('关闭','Close')}</p>
   <p>${t('点击参数名归零，方向键微调。插画和色彩均为示意，刷新即还原。','Click a label to reset. Arrow keys fine tune. Illustrations and colour are simulated. Reload to reset.')}</p>`);
-$('single').onclick = () => {scene.mode='A';refresh()};
-$('compare').onclick = () => {
-  scene.mode='B';
-  if (!scene.reference) scene.reference=scene.source||scene.current;
-  refresh();
-};
+$('single').onclick = () => setMode('A');
+$('compare').onclick = () => setMode('B');
 $('theme').onclick = () => document.body.classList.toggle('light');
 $('language').onclick = () => {
   scene.english=!scene.english;
@@ -108,4 +104,4 @@ $('divider').onkeydown = e => {
 };
 new ResizeObserver(layout).observe($('stage'));
 controls();
-refresh();
+setMode(location.hash === '#B' ? 'B' : 'A');
