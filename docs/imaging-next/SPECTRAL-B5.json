@@ -1,0 +1,34 @@
+{
+  "schema": 1,
+  "routes": [
+    {
+      "task": "S1",
+      "author": "Codex 集成",
+      "reviewer": "独立复核 A",
+      "scope": "限定 50D 与 2383、B1 固定线性图及模拟光谱的 S1 独立积分、旧表与回注诊断",
+      "checks": [
+        {
+          "gate": "B1",
+          "state": "verified",
+          "evidence": "SPECTRAL-BASE.md §1–2。六臂最终码值、R/W 共同阶段与双灰同值。只限本组"
+        },
+        {
+          "gate": "B2",
+          "state": "verified",
+          "evidence": "SPECTRAL-BASE.md §2–3。保留材料、滤色头、镜头与扫描光源未解项，已核路径反例、原码和临界条件"
+        },
+        {
+          "gate": "B3",
+          "state": "verified",
+          "evidence": "SPECTRAL-BASE.md §1。原批准合成场景可探索，模拟光谱用前另登记，不涉及实物或独立留出"
+        },
+        {
+          "gate": "B4",
+          "state": "na",
+          "reason": "不作真实性、性能和设备噪声结论",
+          "evidence": "SPECTRAL-BASE.md §3。独占、资源与排空另行核实"
+        }
+      ]
+    }
+  ]
+}
