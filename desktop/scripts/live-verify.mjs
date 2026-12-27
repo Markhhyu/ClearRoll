@@ -2099,11 +2099,17 @@ async function main() {
             throw new Error('Leaving a curated look retained its settings or manual edits');
           }
           globalThis.__CLEARROLL_TEST__.setFilmExposure(0.75);
-          globalThis.__CLEARROLL_TEST__.copySettings();
           return v;
         });
         await page.evaluate(([v, t]) => globalThis.__CLEARROLL_TEST__.waitForRender(v, t), [verPrepClip, opts.timeoutMs]);
         await waitForIdleRender(page, opts.timeoutMs);
+        // Copy freezes the source's draft status. Wait for a saved source in
+        // this flow so paste does not require accepting an unsaved version.
+        await page.waitForFunction(() => {
+          const state = globalThis.__CLEARROLL_TEST__.getState();
+          return !!state.selection && state.clipboard.sourcePending === false;
+        }, null, { timeout: opts.timeoutMs });
+        await page.evaluate(() => globalThis.__CLEARROLL_TEST__.copySettings());
         const hasCopied = await page.evaluate(() => globalThis.__CLEARROLL_TEST__.getState().clipboard.hasCopied);
         if (!hasCopied) throw new Error('copySettings did not populate clipboard');
 
