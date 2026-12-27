@@ -1,20 +1,32 @@
 """CR396-STAGE1 R2 gating: region weights, denominators, A/A and 95% upper bound.
 
-The module implements only the frozen decision arithmetic for synthetic
-controls.  It never invents a real minimum benefit delta and never signs a real
-error from synthetic input.
+This stage-1 module verifies paper arithmetic only.  No record passed here can
+receive real signoff or nomination: the stage has no authorized real evidence,
+no real A/A-derived delta and no independent verification.  Missing or invalid
+inputs never drop groups or compute an interval over the remaining rows.
 """
 
 import math
 
 FORMAT = "cr396-stage1-region-gate-v1"
-PROTECTION_KEYS = ("skin", "dark", "false_color", "icc", "resource", "recovery")
-REAL_EVIDENCE_KIND = "real_cfa"
+PAPER_EVIDENCE_KIND = "paper_positive_control"
 SYNTHETIC_KINDS = (
     "synthetic_cfa",
     "synthetic_coincident_rgb",
     "synthetic_subpixel_1_16",
     "synthetic_group_stats",
+)
+CALLER_REAL_KINDS = ("real_cfa", "caller_real_cfa")
+PROTECTION_KEYS = (
+    "skin",
+    "dark",
+    "false_color",
+    "hair",
+    "white_texture",
+    "old_work",
+    "icc",
+    "resource",
+    "recovery",
 )
 
 
@@ -122,18 +134,35 @@ def paired_ci(diffs, two_sided_alpha=0.05):
     }
 
 
+def _check_evidence(spec, reasons):
+    kind = spec.get("evidence_kind")
+    if kind == PAPER_EVIDENCE_KIND:
+        return kind
+    if kind in CALLER_REAL_KINDS:
+        reasons.add("caller_real_not_accepted_in_stage1")
+    elif kind in SYNTHETIC_KINDS:
+        reasons.add("synthetic_not_real_truth")
+    else:
+        reasons.add("evidence_kind_invalid")
+    return kind
+
+
 def _check_mask(spec, reasons):
     mask = spec.get("mask")
     if type(mask) is not dict:
         reasons.add("mask_missing")
         return
     keys = ("locked_sha256", "control_sha256", "trial_sha256")
-    if any(type(mask.get(k)) is not str or not mask.get(k) for k in keys):
-        reasons.add("mask_missing")
+    values = [mask.get(k) for k in keys]
+    if any(type(v) is not str or not v.strip() for v in values):
+        reasons.add("mask_invalid")
         return
-    if not (mask["locked_sha256"] == mask["control_sha256"] == mask["trial_sha256"]):
+    if not (values[0] == values[1] == values[2]):
         reasons.add("arm_reselected_mask")
-    if spec.get("reselect_from_output") is True:
+    reselect = spec.get("reselect_from_output")
+    if type(reselect) is not bool:
+        reasons.add("reselect_flag_invalid")
+    elif reselect:
         reasons.add("reselect_from_output")
 
 
@@ -147,13 +176,11 @@ def _check_aa(spec, reasons):
     if type(repeats) is not int or repeats < 2 or not _is_num(error) or error < 0:
         reasons.add("aa_invalid")
         return
-    if (
-        error == 0.0
-        and aa.get("identical_required") is not True
-        and aa.get("exact_repeat") is not True
-    ):
-        # Zero A/A is allowed only when the protocol declares an exact repeat
-        # (synthetic noiseless control); otherwise it cannot establish noise.
+    exact = aa.get("exact_repeat")
+    if exact is not None and type(exact) is not bool:
+        reasons.add("aa_invalid")
+        return
+    if error == 0.0 and exact is not True:
         reasons.add("aa_zero_unexplained")
 
 
@@ -166,9 +193,11 @@ def _check_protection(spec, reasons):
         if key not in protection:
             reasons.add("protection_missing")
             return
-        if protection[key] is not True:
+    for key, value in protection.items():
+        if type(value) is not bool:
+            reasons.add("protection_invalid")
+        elif value is not True:
             reasons.add("protection_failed")
-            return
 
 
 def _check_weights(spec, reasons):
@@ -177,99 +206,153 @@ def _check_weights(spec, reasons):
         reasons.add("weights_missing")
         return
     for key, value in weights.items():
-        if type(key) is not str or not key or not _is_num(value) or value <= 0:
+        if type(key) is not str or not key.strip() or not _is_num(value) or value <= 0:
             reasons.add("weights_invalid")
             return
 
 
-def _check_delta(spec, reasons, evidence_kind):
+def _check_delta(spec, reasons):
     delta = spec.get("delta")
-    if not _is_num(delta) or delta <= 0:
-        reasons.add("delta_missing" if delta is None else "delta_invalid")
+    if delta is None:
+        reasons.add("delta_missing")
         return None
-    if (
-        evidence_kind == REAL_EVIDENCE_KIND
-        and spec.get("delta_source") != "prelocked_real_aa"
-    ):
+    if not _is_num(delta) or delta <= 0:
+        reasons.add("delta_invalid")
+        return None
+    source = spec.get("delta_source")
+    if source == "paper_fixture":
+        pass
+    elif source == "synthetic":
         reasons.add("synthetic_threshold_not_real")
-    if spec.get("delta_source") == "synthetic" and evidence_kind == REAL_EVIDENCE_KIND:
-        reasons.add("synthetic_threshold_not_real")
+    elif source in ("prelocked_real_aa", "real_aa"):
+        reasons.add("real_delta_not_available_in_stage1")
+    else:
+        reasons.add("delta_source_invalid")
     return float(delta)
 
 
-def _check_denominator(spec, groups, reasons):
+def _check_denominator_threshold(spec, reasons):
     minimum = spec.get("min_denominator")
     if not _is_num(minimum) or minimum <= 0:
-        reasons.add("denominator_threshold_missing")
-        return
-    for group in groups:
-        denom = group.get("denominator")
-        if not _is_num(denom) or denom <= 0:
-            reasons.add("zero_denominator")
-        elif denom < minimum:
-            reasons.add("denominator_below_threshold")
+        reasons.add("denominator_threshold_invalid")
+        return None
+    return float(minimum)
 
 
-def nomination_gate(spec):
-    """Evaluate one frozen nomination gate; return explicit reasons and CI."""
-    if type(spec) is not dict:
-        raise ValueError("spec must be a dict")
-    reasons = set()
-    evidence_kind = spec.get("evidence_kind")
-    if evidence_kind not in (REAL_EVIDENCE_KIND,) + SYNTHETIC_KINDS:
-        reasons.add("evidence_kind_invalid")
-    if evidence_kind in SYNTHETIC_KINDS:
-        reasons.add("synthetic_not_real_truth")
-    _check_mask(spec, reasons)
-    _check_aa(spec, reasons)
-    _check_protection(spec, reasons)
-    _check_weights(spec, reasons)
-    delta = _check_delta(spec, reasons, evidence_kind)
-    groups = spec.get("groups")
+def _check_groups(groups, minimum, reasons):
     if type(groups) not in (list, tuple) or not groups:
         reasons.add("groups_missing")
-        groups = []
-    _check_denominator(spec, groups, reasons)
+        return []
+    parsed = []
     ids = set()
-    diffs = []
     for group in groups:
         if type(group) is not dict:
             reasons.add("group_invalid")
             continue
-        gid = group.get("group_id")
-        if type(gid) is not str or not gid or gid in ids:
+        missing = [
+            key
+            for key in ("group_id", "control_error", "trial_error", "denominator")
+            if key not in group
+        ]
+        if missing:
             reasons.add("group_invalid")
-        else:
-            ids.add(gid)
-        control = group.get("control_error")
-        trial = group.get("trial_error")
-        if not _is_num(control) or not _is_num(trial):
+            continue
+        gid = group["group_id"]
+        if type(gid) is not str or not gid.strip() or gid in ids:
+            reasons.add("group_invalid")
+            continue
+        ids.add(gid)
+        control = group["control_error"]
+        trial = group["trial_error"]
+        denom = group["denominator"]
+        if not _is_num(control) or not _is_num(trial) or not _is_num(denom):
             reasons.add("nonfinite")
             continue
-        diffs.append(float(trial) - float(control))
-    ci = None
-    statistical_pass = False
-    if len(diffs) >= 2:
-        ci = paired_ci(diffs)
-        if delta is not None:
-            statistical_pass = ci["upper"] < -delta - 1e-12
-            if not statistical_pass:
-                reasons.add("ci_upper_not_below_minus_delta")
-    elif groups:
-        reasons.add("insufficient_groups")
-    nomination_allowed = (
-        statistical_pass and evidence_kind == REAL_EVIDENCE_KIND and not reasons
-    )
+        if control < 0 or trial < 0:
+            reasons.add("negative_error")
+            continue
+        if denom <= 0:
+            reasons.add("zero_denominator")
+            continue
+        if minimum is not None and denom < minimum:
+            reasons.add("denominator_below_threshold")
+        parsed.append((gid, float(control), float(trial), float(denom)))
+    return parsed
+
+
+def _blocked_result(kind, arithmetic_reasons, delta=None, groups=0):
+    real_reasons = [
+        "stage1_no_authorized_real_evidence",
+        "paper_control_only_not_real_signoff",
+    ]
+    if kind != PAPER_EVIDENCE_KIND:
+        real_reasons.append("evidence_not_paper_control")
     return {
         "format": FORMAT,
-        "evidence_kind": evidence_kind,
-        "reasons": tuple(sorted(reasons)),
-        "statistical_pass": statistical_pass,
-        "rule_pass": statistical_pass,
-        "nomination_allowed": nomination_allowed,
-        "real_error_signed": nomination_allowed,
+        "evidence_kind": kind,
+        "arithmetic_reasons": tuple(sorted(set(arithmetic_reasons))),
+        "real_signoff_reasons": tuple(sorted(set(real_reasons))),
+        "reasons": tuple(sorted(set(arithmetic_reasons))),
+        "statistical_pass": False,
+        "arithmetic_pass": False,
+        "rule_pass": False,
+        "nomination_allowed": False,
+        "real_error_signed": False,
+        "ci": None,
+        "groups": groups,
+        "delta": delta,
+    }
+
+
+def nomination_gate(spec):
+    """Evaluate one paper-control gate; never grants real signoff or nomination."""
+    if type(spec) is not dict:
+        return _blocked_result(None, {"spec_invalid"})
+    reasons = set()
+    kind = _check_evidence(spec, reasons)
+    _check_mask(spec, reasons)
+    _check_aa(spec, reasons)
+    _check_protection(spec, reasons)
+    _check_weights(spec, reasons)
+    delta = _check_delta(spec, reasons)
+    minimum = _check_denominator_threshold(spec, reasons)
+    groups = spec.get("groups")
+    parsed = _check_groups(groups, minimum, reasons)
+    if reasons:
+        return _blocked_result(
+            kind,
+            reasons,
+            delta=delta,
+            groups=len(groups) if isinstance(groups, (list, tuple)) else 0,
+        )
+    diffs = [trial - control for _, control, trial, _ in parsed]
+    if len(diffs) < 2:
+        reasons.add("insufficient_groups")
+        return _blocked_result(kind, reasons, delta=delta, groups=len(parsed))
+    ci = paired_ci(diffs)
+    statistical_pass = ci["upper"] < -delta - 1e-12
+    if not statistical_pass:
+        reasons.add("ci_upper_not_below_minus_delta")
+        return _blocked_result(kind, reasons, delta=delta, groups=len(parsed)) | {
+            "ci": ci
+        }
+    real_reasons = [
+        "stage1_no_authorized_real_evidence",
+        "paper_control_only_not_real_signoff",
+    ]
+    return {
+        "format": FORMAT,
+        "evidence_kind": kind,
+        "arithmetic_reasons": (),
+        "real_signoff_reasons": tuple(real_reasons),
+        "reasons": (),
+        "statistical_pass": True,
+        "arithmetic_pass": True,
+        "rule_pass": True,
+        "nomination_allowed": False,
+        "real_error_signed": False,
         "ci": ci,
-        "groups": len(groups),
+        "groups": len(parsed),
         "delta": delta,
     }
 
@@ -290,15 +373,17 @@ def group_vs_pixel_demo():
         "pixel_ci": pixel_ci,
         "group_rule_pass": group_ci["upper"] < -delta - 1e-12,
         "pixel_rule_pass": pixel_ci["upper"] < -delta - 1e-12,
+        "nomination_allowed": False,
+        "real_error_signed": False,
+        "note": "paper arithmetic only; not real evidence",
     }
 
 
-def gate_fixtures():
-    """Named synthetic gate specs covering pass, boundary and every rejection."""
-    base = {
-        "evidence_kind": "real_cfa",
+def _base_spec():
+    return {
+        "evidence_kind": PAPER_EVIDENCE_KIND,
         "delta": 0.05,
-        "delta_source": "prelocked_real_aa",
+        "delta_source": "paper_fixture",
         "aa": {"repeats": 2, "error": 0.004, "exact_repeat": False},
         "protection": {key: True for key in PROTECTION_KEYS},
         "region_weights": {"midgray": 1.0, "highlight": 2.0, "texture": 1.5},
@@ -319,9 +404,40 @@ def gate_fixtures():
             for i, d in enumerate([-0.12, -0.10, -0.14, -0.09, -0.11, -0.13])
         ],
     }
-    cases = {"positive": dict(base)}
-    cases["zero_effect"] = dict(
-        base,
+
+
+def gate_fixtures():
+    """Named paper-control fixtures covering pass, legal boundaries and rejections."""
+    base = _base_spec()
+
+    def clone(**changes):
+        spec = _base_spec()
+        for key, value in changes.items():
+            if key.startswith("group:"):
+                field = key.split(":", 1)[1]
+                spec["groups"][0][field] = value
+            elif key.startswith("aa:"):
+                spec["aa"][key.split(":", 1)[1]] = value
+            elif key.startswith("protection:"):
+                spec["protection"][key.split(":", 1)[1]] = value
+            else:
+                spec[key] = value
+        return spec
+
+    cases = {"positive": base}
+    cases["legal_below_boundary"] = clone(
+        groups=[
+            {
+                "group_id": f"G{i}",
+                "control_error": 0.30,
+                "trial_error": 0.24,
+                "denominator": 100.0,
+            }
+            for i in range(6)
+        ]
+    )
+    cases["denominator_equal_min"] = clone(**{"group:denominator": 10.0})
+    cases["zero_effect"] = clone(
         groups=[
             {
                 "group_id": f"G{i}",
@@ -330,10 +446,9 @@ def gate_fixtures():
                 "denominator": 100.0,
             }
             for i in range(6)
-        ],
+        ]
     )
-    cases["boundary_exact_minus_delta"] = dict(
-        base,
+    cases["boundary_exact_minus_delta"] = clone(
         groups=[
             {
                 "group_id": f"G{i}",
@@ -342,68 +457,49 @@ def gate_fixtures():
                 "denominator": 100.0,
             }
             for i in range(6)
-        ],
+        ]
     )
     cases["missing_aa"] = {k: v for k, v in base.items() if k != "aa"}
-    cases["zero_denominator"] = dict(
-        base,
-        groups=[
-            {
-                "group_id": f"G{i}",
-                "control_error": 0.30,
-                "trial_error": 0.30 + d,
-                "denominator": 0.0 if i == 0 else 100.0,
-            }
-            for i, d in enumerate([-0.12, -0.10, -0.14, -0.09, -0.11, -0.13])
-        ],
+    cases["aa_zero_unexplained"] = clone(**{"aa:error": 0.0})
+    cases["aa_repeats_one"] = clone(**{"aa:repeats": 1})
+    cases["zero_denominator"] = clone(**{"group:denominator": 0.0})
+    cases["negative_denominator"] = clone(**{"group:denominator": -1.0})
+    cases["below_min_denominator"] = clone(**{"group:denominator": 5.0})
+    cases["denominator_threshold_negative"] = clone(min_denominator=-1.0)
+    cases["denominator_threshold_nan"] = clone(min_denominator=float("nan"))
+    cases["nonfinite"] = clone(**{"group:trial_error": float("nan")})
+    cases["infinite_group"] = clone(**{"group:trial_error": float("inf")})
+    cases["negative_error"] = clone(**{"group:trial_error": -0.1})
+    cases["negative_control_error"] = clone(**{"group:control_error": -0.1})
+    cases["missing_protection_key"] = clone(
+        protection={k: v for k, v in base["protection"].items() if k != "skin"}
     )
-    cases["nonfinite"] = dict(
-        base,
-        groups=[
-            {
-                "group_id": f"G{i}",
-                "control_error": 0.30,
-                "trial_error": float("nan") if i == 0 else 0.30 + d,
-                "denominator": 100.0,
-            }
-            for i, d in enumerate([-0.12, -0.10, -0.14, -0.09, -0.11, -0.13])
-        ],
+    cases["protection_failed"] = clone(**{"protection:dark": False})
+    cases["protection_hair_failed"] = clone(**{"protection:hair": False})
+    cases["protection_white_texture_failed"] = clone(
+        **{"protection:white_texture": False}
     )
-    cases["missing_protection_key"] = dict(
-        base, protection={k: v for k, v in base["protection"].items() if k != "skin"}
-    )
-    cases["protection_failed"] = dict(
-        base, protection={**base["protection"], "dark": False}
-    )
+    cases["protection_old_work_failed"] = clone(**{"protection:old_work": False})
     cases["missing_delta"] = {k: v for k, v in base.items() if k != "delta"}
-    cases["synthetic_delta_for_real"] = dict(base, delta_source="synthetic")
-    cases["synthetic_coincident_rgb"] = dict(
-        base, evidence_kind="synthetic_coincident_rgb"
+    cases["delta_zero"] = clone(delta=0.0)
+    cases["delta_negative"] = clone(delta=-0.05)
+    cases["synthetic_delta_for_real"] = clone(delta_source="synthetic")
+    cases["real_delta_not_available"] = clone(delta_source="prelocked_real_aa")
+    cases["caller_real_cfa"] = clone(evidence_kind="real_cfa")
+    cases["synthetic_cfa"] = clone(evidence_kind="synthetic_cfa")
+    cases["synthetic_coincident_rgb"] = clone(evidence_kind="synthetic_coincident_rgb")
+    cases["synthetic_subpixel_1_16"] = clone(evidence_kind="synthetic_subpixel_1_16")
+    cases["arm_reselected_mask"] = clone(
+        mask={**base["mask"], "trial_sha256": "b" * 64}
     )
-    cases["synthetic_subpixel_1_16"] = dict(
-        base, evidence_kind="synthetic_subpixel_1_16"
-    )
-    cases["synthetic_cfa"] = dict(base, evidence_kind="synthetic_cfa")
-    cases["arm_reselected_mask"] = dict(
-        base, mask={**base["mask"], "trial_sha256": "b" * 64}
-    )
-    cases["reselect_from_output"] = dict(base, reselect_from_output=True)
+    cases["mask_missing"] = {k: v for k, v in base.items() if k != "mask"}
+    cases["mask_invalid"] = clone(mask={**base["mask"], "locked_sha256": ""})
+    cases["reselect_from_output"] = clone(reselect_from_output=True)
     cases["weights_missing"] = {k: v for k, v in base.items() if k != "region_weights"}
-    cases["weights_zero"] = dict(base, region_weights={"midgray": 0.0})
-    cases["below_min_denominator"] = dict(
-        base,
-        groups=[
-            {
-                "group_id": f"G{i}",
-                "control_error": 0.30,
-                "trial_error": 0.30 + d,
-                "denominator": 5.0 if i == 0 else 100.0,
-            }
-            for i, d in enumerate([-0.12, -0.10, -0.14, -0.09, -0.11, -0.13])
-        ],
-    )
-    cases["one_group"] = dict(
-        base,
+    cases["weights_zero"] = clone(region_weights={"midgray": 0.0})
+    cases["weights_negative"] = clone(region_weights={"midgray": -1.0})
+    cases["weights_nan"] = clone(region_weights={"midgray": float("nan")})
+    cases["one_group"] = clone(
         groups=[
             {
                 "group_id": "G0",
@@ -411,7 +507,27 @@ def gate_fixtures():
                 "trial_error": 0.20,
                 "denominator": 100.0,
             }
-        ],
+        ]
     )
-    cases["unexplained_zero_aa"] = dict(base, aa={"repeats": 2, "error": 0.0})
+    cases["group_none"] = clone(groups=[None])
+    cases["groups_none"] = clone(groups=None)
+    cases["group_missing_field"] = clone(
+        groups=[{"group_id": "G0", "control_error": 0.30, "trial_error": 0.20}]
+    )
+    cases["duplicate_group_id"] = clone(
+        groups=[
+            {
+                "group_id": "G0",
+                "control_error": 0.30,
+                "trial_error": 0.20,
+                "denominator": 100.0,
+            },
+            {
+                "group_id": "G0",
+                "control_error": 0.30,
+                "trial_error": 0.20,
+                "denominator": 100.0,
+            },
+        ]
+    )
     return cases

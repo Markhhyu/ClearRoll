@@ -44,6 +44,20 @@ class CfaProbe(unittest.TestCase):
         array = np.arange(25).reshape(5, 5)
         self.assertEqual(cp.crop(array, 1).shape, (3, 3))
 
+    def test_long_no_signal_uses_actual_green_support(self):
+        height, width = 8, 8
+        slots = cp.slot_grid("RGGB", 0, 0, height, width)
+        raw = cp.DEFAULT_BLACK[slots].copy()
+        raw[2, 3] = cp.DEFAULT_WHITE[slots[2, 3]]
+        for dy, dx in cp.ORTHOGONAL:
+            y, x = 2 + dy, 3 + dx
+            raw[y, x] = cp.DEFAULT_WHITE[slots[y, x]]
+        mask = cp.long_no_signal_mask(raw, cp.DEFAULT_WHITE, slots)
+        self.assertTrue(bool(mask[2, 3]))
+        self.assertFalse(bool(mask[2, 2]))
+        self.assertEqual(int(cp.support_offsets(1).__len__()), 5)
+        self.assertEqual(int(cp.support_offsets(0).__len__()), 9)
+
     def test_probe_detects_all_frozen_counterexamples(self):
         result = cp.probe_results()
         self.assertEqual(result["format"], cp.FORMAT)
@@ -79,6 +93,32 @@ class CfaProbe(unittest.TestCase):
         self.assertEqual(baseline["aa_same_seed_max_abs_code_diff"], 0.0)
         self.assertGreater(baseline["aa_other_seed_mean_abs_code_diff"], 0.0)
         self.assertTrue(np.isfinite(baseline["weighted_common_error"]))
+        counts = result["mask_counts"]
+        self.assertGreater(counts["geometric_valid"], 0)
+        self.assertGreater(counts["positive_weight_valid"], 0)
+        self.assertLessEqual(counts["positive_weight_valid"], counts["geometric_valid"])
+        self.assertEqual(
+            counts["zero_weight_geometric"],
+            counts["geometric_valid"] - counts["positive_weight_valid"],
+        )
+        self.assertEqual(baseline["valid_pixels"], counts["positive_weight_valid"])
+        self.assertIn("per-slot", result["normalization_note"])
+
+    def test_secondary_drift_probes(self):
+        result = cp.secondary_drift_probe()
+        motion = result["motion_occlusion"]
+        self.assertTrue(motion["detected"])
+        self.assertGreater(motion["naive_contaminated_pixels"], 0)
+        self.assertEqual(motion["score_contaminated_pixels"], 0)
+        illumination = result["illumination_drift"]
+        self.assertTrue(illumination["detected"])
+        self.assertAlmostEqual(illumination["midgray_measured_ratio"], 2.2, delta=0.05)
+        geometry = result["geometric_error"]
+        self.assertTrue(geometry["detected"])
+        self.assertGreater(
+            geometry["shifted_long_short_mismatch"],
+            geometry["clean_long_short_mismatch"] * 1.5,
+        )
 
     def test_weighted_error_guards(self):
         recon = np.ones((4, 4, 3))
@@ -90,13 +130,38 @@ class CfaProbe(unittest.TestCase):
         with self.assertRaises(ValueError):
             cp.weighted_error(recon, reference, mask, weights, 100.0)
         with self.assertRaises(ValueError):
+            cp.weighted_error(recon, reference, mask, weights, float("nan"))
+        with self.assertRaises(ValueError):
+            cp.weighted_error(recon, reference, mask, weights, -1.0)
+        with self.assertRaises(ValueError):
+            cp.weighted_error(recon, reference, mask, weights, 0.0)
+        with self.assertRaises(ValueError):
             cp.weighted_error(recon, reference, mask, np.zeros((4, 4)), 0.5)
+        with self.assertRaises(ValueError):
+            cp.weighted_error(recon, reference, mask, np.full((4, 4), np.nan), 0.5)
+        with self.assertRaises(ValueError):
+            cp.weighted_error(recon, reference, mask, np.full((4, 4), -1.0), 0.5)
         bad = recon.copy()
         bad[0, 0, 0] = np.nan
         with self.assertRaises(ValueError):
             cp.weighted_error(bad, reference, mask, weights, 0.5)
         with self.assertRaises(ValueError):
             cp.weighted_error(recon, reference, mask, np.ones((3, 3)), 0.5)
+        with self.assertRaises(ValueError):
+            cp.weighted_error(
+                recon, reference, np.ones((4, 4), dtype=int), weights, 0.5
+            )
+        with self.assertRaises(ValueError):
+            cp.weighted_error(
+                recon, reference, np.zeros((4, 4), dtype=bool), weights, 0.5
+            )
+        # Reviewer counterexample: reference all 1, trial 2 then 1, weights [-1, 2].
+        ref2 = np.ones((2, 1, 3))
+        trial2 = ref2.copy()
+        trial2[0] = 2.0
+        weights2 = np.array([[-1.0], [2.0]])
+        with self.assertRaises(ValueError):
+            cp.weighted_error(trial2, ref2, np.ones((2, 1), dtype=bool), weights2, 0.5)
 
 
 if __name__ == "__main__":

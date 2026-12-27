@@ -33,6 +33,8 @@ NEIGHBORS = (
     (1, -1),
     (1, 1),
 )
+ORTHOGONAL = ((-1, 0), (1, 0), (0, -1), (0, 1))
+DIAGONAL = ((-1, -1), (-1, 1), (1, -1), (1, 1))
 
 
 def _pattern_name(slots):
@@ -145,6 +147,12 @@ def _shift(array, dy, dx):
     return padded[1 + dy : 1 + dy + h, 1 + dx : 1 + dx + w]
 
 
+def _shift_bool(mask, dy, dx):
+    padded = np.pad(mask, 1, mode="constant", constant_values=False)
+    h, w = mask.shape
+    return padded[1 + dy : 1 + dy + h, 1 + dx : 1 + dx + w]
+
+
 def dilate(mask, radius=1):
     result = np.zeros_like(mask, dtype=bool)
     padded = np.pad(mask, radius, mode="constant", constant_values=False)
@@ -222,9 +230,23 @@ def clip_site_mask(raw, declared_white, slots):
     return raw >= (declared_white[slots] - 1e-6)
 
 
+def support_offsets(site):
+    """Offsets actually read by this bilinear demosaic for one CFA site type."""
+    if site in (1, 2):
+        return ((0, 0),) + ORTHOGONAL
+    return ((0, 0),) + ORTHOGONAL + DIAGONAL
+
+
 def long_no_signal_mask(long_raw, declared_white, slots):
     saturated = long_raw >= (declared_white[slots] - 1e-6)
-    return erode(saturated, 1)
+    result = np.zeros_like(saturated)
+    for site in range(4):
+        all_saturated = np.ones_like(saturated)
+        for dy, dx in support_offsets(site):
+            values = saturated if (dy, dx) == (0, 0) else _shift_bool(saturated, dy, dx)
+            all_saturated &= values
+        result |= (slots == site) & all_saturated
+    return result
 
 
 def measure_black_bias(raw, declared_black, slots, black_mask):
@@ -259,15 +281,27 @@ def weights_from_regions(regions, weights=REGION_WEIGHTS):
 
 
 def weighted_error(recon, reference, mask, weights, min_denominator):
-    if mask.shape != recon.shape[:2] or weights.shape != mask.shape:
+    if type(min_denominator) not in (int, float) or not math.isfinite(min_denominator):
+        raise ValueError("invalid_min_denominator")
+    if min_denominator <= 0:
+        raise ValueError("invalid_min_denominator")
+    if not isinstance(recon, np.ndarray) or not isinstance(reference, np.ndarray):
+        raise TypeError("invalid_arrays")
+    if not isinstance(mask, np.ndarray) or mask.dtype != bool:
+        raise ValueError("invalid_mask")
+    if mask.shape != recon.shape[:2] or reference.shape != recon.shape:
         raise ValueError("shape mismatch")
+    if not isinstance(weights, np.ndarray) or weights.shape != mask.shape:
+        raise ValueError("shape mismatch")
+    if not np.isfinite(weights).all() or np.any(weights[mask] <= 0):
+        raise ValueError("invalid_weight")
     if not (np.isfinite(recon[mask]).all() and np.isfinite(reference[mask]).all()):
         raise ValueError("nonfinite samples")
     numerator = float(
         np.sum(weights[mask, None] * np.abs(recon[mask] - reference[mask]))
     )
     denominator = float(np.sum(weights[mask, None] * np.abs(reference[mask])))
-    if not math.isfinite(denominator) or denominator <= min_denominator:
+    if not math.isfinite(denominator) or denominator <= float(min_denominator):
         raise ValueError("zero_or_below_min_denominator")
     return {
         "error": numerator / denominator,
@@ -316,7 +350,10 @@ def probe_results():
     short_clip_support = dilate(short_clip_site, 1)
     occlusion_support = dilate(occlusion, 1)
     no_long_signal = long_no_signal_mask(long_raw, DEFAULT_WHITE, slots)
-    score_mask = border & ~short_clip_support & ~occlusion_support & ~no_long_signal
+    geometric_mask = border & ~short_clip_support & ~occlusion_support & ~no_long_signal
+    region_weights_full = weights_from_regions(regions)
+    positive_weight = region_weights_full > 0
+    score_mask = geometric_mask & positive_weight
     artifact_only = border & ~short_clip_support & ~occlusion_support & no_long_signal
     naive_mask = border & ~occlusion & ~no_long_signal
 
@@ -325,6 +362,7 @@ def probe_results():
     short_c = crop(short_recon)
     long_c = crop(long_recon)
     border_c = crop(border)
+    geometric_c = crop(geometric_mask)
     score_c = crop(score_mask)
     artifact_c = crop(artifact_only)
     naive_c = crop(naive_mask)
@@ -397,7 +435,7 @@ def probe_results():
 
     weights = weights_from_regions(regions_c)
     baseline_metric = weighted_error(long_c, 2.0 * short_c, score_c, weights, 1.0)
-    zero_region = crop(regions == 6) & border_c
+    zero_region = np.zeros_like(score_c)
     zero_denominator_rejected = False
     try:
         weighted_error(long_c, 2.0 * short_c, zero_region, weights, 1.0)
@@ -469,8 +507,104 @@ def probe_results():
         },
         "mask_counts": {
             "border_valid": int(border_c.sum()),
+            "geometric_valid": int(geometric_c.sum()),
+            "positive_weight_valid": int(score_c.sum()),
+            "zero_weight_geometric": int((geometric_c & ~crop(positive_weight)).sum()),
             "score_valid": int(score_c.sum()),
             "artifact_only": int(artifact_c.sum()),
             "naive_valid": int(naive_c.sum()),
+        },
+        "normalization_note": (
+            "Synthetic probe divides each CFA site by its per-slot (white-black) span. "
+            "Actual R raw_decoder.cpp:974-989 uses uniform maximum-black for scale while "
+            "recording per-slot black/white separately; this difference is an open real-input gap."
+        ),
+    }
+
+
+def _shift_scene(scene, dx):
+    """Bilinear horizontal shift of a synthetic scene (for geometry-gap probe)."""
+    padded = np.pad(scene, ((0, 0), (1, 1), (0, 0)), mode="edge")
+    left = padded[:, 0:-2, :]
+    right = padded[:, 1:-1, :]
+    frac = dx - math.floor(dx)
+    return (1.0 - frac) * left + frac * right
+
+
+def secondary_drift_probe():
+    """Independent synthetic checks for motion occlusion, illumination and geometry."""
+    height, width = 48, 64
+    scene = make_scene(height, width)
+    slots = slot_grid("RGGB", 0, 0, height, width)
+    border = np.zeros((height, width), dtype=bool)
+    border[BORDER : height - BORDER, BORDER : width - BORDER] = True
+    midgray = np.zeros((height, width), dtype=bool)
+    midgray[8:20, 8:24] = True
+
+    short_raw = build_raw(scene, 1.0, noise_seed=501)
+    short_recon = demosaic(short_raw)
+    short_c = crop(short_recon)
+    border_c = crop(border)
+
+    # 1. Motion occlusion: a block differs in the long exposure.
+    motion_scene = scene.copy()
+    motion_scene[24:32, 36:48, :] = 0.05
+    long_motion_raw = build_raw(motion_scene, 2.0, noise_seed=502)
+    long_motion_recon = crop(demosaic(long_motion_raw))
+    motion_mask = np.zeros((height, width), dtype=bool)
+    motion_mask[24:32, 36:48] = True
+    motion_support = dilate(motion_mask, 1)
+    motion_c = crop(motion_mask)
+    motion_support_c = crop(motion_support)
+    motion_mismatch = np.abs(long_motion_recon - 2.0 * short_c).max(axis=2)
+    motion_score = border_c & ~motion_support_c
+
+    # 2. Illumination drift: long exposure is 10% brighter than the locked ratio.
+    drift_scene = scene * 1.1
+    long_drift_raw = build_raw(drift_scene, 2.0, noise_seed=503)
+    drift_norm = (long_drift_raw - DEFAULT_BLACK[slots]) / (
+        DEFAULT_WHITE[slots] - DEFAULT_BLACK[slots]
+    )
+    short_norm = (short_raw - DEFAULT_BLACK[slots]) / (
+        DEFAULT_WHITE[slots] - DEFAULT_BLACK[slots]
+    )
+    midgray_ratio = float(np.mean(drift_norm[midgray]) / np.mean(short_norm[midgray]))
+    illumination_detected = abs(midgray_ratio - 2.0) > 0.01
+
+    # 3. Geometric error: high-frequency scene, long exposure shifted by half a pixel.
+    _y, x = np.mgrid[0:height, 0:width]
+    geo_scene = scene + (0.08 * np.sin(2.0 * np.pi * 8.0 * x / width))[
+        ..., None
+    ] * np.array([1.0, 0.8, 0.6])
+    geo_short_c = crop(demosaic(build_raw(geo_scene, 1.0, noise_seed=505)))
+    geo_clean_c = crop(demosaic(build_raw(geo_scene, 2.0, noise_seed=506)))
+    long_geo_recon = crop(
+        demosaic(build_raw(_shift_scene(geo_scene, 0.5), 2.0, noise_seed=504))
+    )
+    clean_mismatch = float(np.mean(np.abs(geo_clean_c - 2.0 * geo_short_c)))
+    geo_mismatch = float(np.mean(np.abs(long_geo_recon - 2.0 * geo_short_c)))
+    geometry_detected = geo_mismatch > clean_mismatch * 1.5
+
+    return {
+        "format": FORMAT,
+        "motion_occlusion": {
+            "occlusion_pixels": int(motion_c.sum()),
+            "support_excluded_pixels": int(motion_support_c.sum()),
+            "naive_contaminated_pixels": int((border_c & motion_c).sum()),
+            "score_contaminated_pixels": int((motion_score & motion_c).sum()),
+            "occluded_mismatch": float(np.mean(motion_mismatch[motion_c])),
+            "clean_mismatch": float(np.mean(motion_mismatch[motion_score])),
+            "detected": int((motion_score & motion_c).sum()) == 0,
+        },
+        "illumination_drift": {
+            "declared_ratio": 2.0,
+            "midgray_measured_ratio": midgray_ratio,
+            "detected": illumination_detected,
+        },
+        "geometric_error": {
+            "shift_pixels": 0.5,
+            "clean_long_short_mismatch": clean_mismatch,
+            "shifted_long_short_mismatch": geo_mismatch,
+            "detected": geometry_detected,
         },
     }

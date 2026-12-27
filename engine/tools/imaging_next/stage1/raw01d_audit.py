@@ -2,10 +2,12 @@
 
 Only public numbers and synthetic receipts are evaluated here.  The verifier
 keeps the original and R-HEAP full-frame evidence strictly separate, rejects
-version/path mismatches and never turns a historical arithmetic fit into a
-current-batch permission.
+version/path/identity mismatches and never turns a historical arithmetic fit
+into a current-batch permission.  All matching labels are paper checks, not
+new real measurements.
 """
 
+import math
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 
 FORMAT = "cr396-stage1-raw01d-audit-v1"
@@ -22,6 +24,37 @@ S01_PIXELS = 32947264
 S01_NATIVE = (7028, 4688)
 S01_PV1_OVER = 10101964
 S01_PV2_OVER = 0
+S01_PV1_L1 = 33426597952
+HEX64 = set("0123456789abcdef")
+
+
+def _is_num(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def _decimal(value):
+    if type(value) is bool:
+        raise ValueError("boolean is not a number")
+    if isinstance(value, Decimal):
+        result = value
+    elif type(value) in (int, float, str):
+        try:
+            result = Decimal(str(value))
+        except Exception as exc:
+            raise ValueError("invalid number") from exc
+    else:
+        raise ValueError("invalid number")
+    if not result.is_finite():
+        raise ValueError("non-finite number")
+    return result
+
+
+def _sha_ok(value):
+    return type(value) is str and len(value) == 64 and set(value) <= HEX64
+
+
+def _text_ok(value):
+    return type(value) is str and 0 < len(value) <= 128 and value.strip() == value
 
 
 def budget_caps(
@@ -31,7 +64,7 @@ def budget_caps(
     desktop_pct=DESKTOP_LIMIT_PCT,
     reserve_points=RESERVE_POINTS,
 ):
-    """Exact continuous caps from RAW01D/freeze plus conservative integer accounting."""
+    """Zero-headroom continuous caps from RAW01D/freeze and conservative integers."""
     host_limit = total * host_pct / Decimal(100)
     desktop_limit = total * desktop_pct / Decimal(100)
     reserve = total * reserve_points / Decimal(100)
@@ -61,14 +94,35 @@ def budget_caps(
             "host_cap_mib": host_limit_int - int(idle) - reserve_int,
             "desktop_cap_mib": desktop_limit_int - int(idle) - reserve_int,
         },
+        "headroom_rule": "strict admission requires remaining headroom > 0",
     }
 
 
 def admit_increment(mode, increment_mib, *, strict_conservative=False):
+    """Strict budget check: equal-to-cap means zero headroom and is rejected."""
     if mode not in ("host", "desktop"):
         raise ValueError("mode must be host or desktop")
     caps = budget_caps()
-    inc = Decimal(str(increment_mib))
+    try:
+        inc = _decimal(increment_mib)
+    except ValueError:
+        return {
+            "mode": mode,
+            "increment_mib": str(increment_mib),
+            "admitted": False,
+            "admitted_continuous": False,
+            "admitted_conservative": False,
+            "reason": "increment_invalid",
+        }
+    if inc <= 0:
+        return {
+            "mode": mode,
+            "increment_mib": str(inc),
+            "admitted": False,
+            "admitted_continuous": False,
+            "admitted_conservative": False,
+            "reason": "increment_invalid",
+        }
     continuous_cap = Decimal(
         caps["host_cap_mib"] if mode == "host" else caps["desktop_cap_mib"]
     )
@@ -77,9 +131,20 @@ def admit_increment(mode, increment_mib, *, strict_conservative=False):
             "host_cap_mib" if mode == "host" else "desktop_cap_mib"
         ]
     )
-    continuous = inc <= continuous_cap
-    conservative = inc <= conservative_cap
+    continuous = inc < continuous_cap
+    conservative = inc < conservative_cap
+    continuous_reason = (
+        None
+        if continuous
+        else ("budget_no_headroom" if inc == continuous_cap else "increment_over_cap")
+    )
+    conservative_reason = (
+        None
+        if conservative
+        else ("budget_no_headroom" if inc == conservative_cap else "increment_over_cap")
+    )
     admitted = bool(conservative if strict_conservative else continuous)
+    reason = conservative_reason if strict_conservative else continuous_reason
     return {
         "mode": mode,
         "increment_mib": str(inc),
@@ -88,7 +153,31 @@ def admit_increment(mode, increment_mib, *, strict_conservative=False):
         "admitted_continuous": bool(continuous),
         "admitted_conservative": bool(conservative),
         "admitted": admitted,
-        "reason": None if admitted else "increment_over_cap",
+        "reason": reason,
+    }
+
+
+def drain_decision(increment_mib):
+    try:
+        inc = _decimal(increment_mib)
+    except ValueError:
+        return {
+            "increment_mib": str(increment_mib),
+            "accepted": False,
+            "reason": "increment_invalid",
+        }
+    if inc < 0:
+        return {
+            "increment_mib": str(inc),
+            "accepted": False,
+            "reason": "increment_invalid",
+        }
+    ok = inc <= DRAIN_LIMIT_MIB
+    return {
+        "increment_mib": str(inc),
+        "limit_mib": str(DRAIN_LIMIT_MIB),
+        "accepted": bool(ok),
+        "reason": None if ok else "drain_over_limit",
     }
 
 
@@ -129,19 +218,41 @@ def budget_claims():
             "reason": "margin_must_be_5_points_of_total_not_of_remaining",
         },
         "boundaries": {
-            "host_3477_24": admit_increment("host", "3477.24")["admitted_continuous"],
-            "host_3477_25": admit_increment("host", "3477.25")["admitted_continuous"],
-            "desktop_4050_40": admit_increment("desktop", "4050.40")[
+            "continuous_host_3477_23": admit_increment("host", "3477.23")[
                 "admitted_continuous"
             ],
-            "desktop_4050_41": admit_increment("desktop", "4050.41")[
+            "continuous_host_3477_24": admit_increment("host", "3477.24")[
                 "admitted_continuous"
             ],
-            "conservative_host_3476": admit_increment(
-                "host", 3476, strict_conservative=True
-            )["admitted"],
-            "conservative_host_3476_01": admit_increment(
+            "continuous_host_3477_25": admit_increment("host", "3477.25")[
+                "admitted_continuous"
+            ],
+            "continuous_desktop_4050_39": admit_increment("desktop", "4050.39")[
+                "admitted_continuous"
+            ],
+            "continuous_desktop_4050_40": admit_increment("desktop", "4050.40")[
+                "admitted_continuous"
+            ],
+            "continuous_desktop_4050_41": admit_increment("desktop", "4050.41")[
+                "admitted_continuous"
+            ],
+            "strict_host_3475": admit_increment("host", 3475, strict_conservative=True)[
+                "admitted"
+            ],
+            "strict_host_3476": admit_increment("host", 3476, strict_conservative=True)[
+                "admitted"
+            ],
+            "strict_host_3476_01": admit_increment(
                 "host", "3476.01", strict_conservative=True
+            )["admitted"],
+            "strict_desktop_4048": admit_increment(
+                "desktop", 4048, strict_conservative=True
+            )["admitted"],
+            "strict_desktop_4049": admit_increment(
+                "desktop", 4049, strict_conservative=True
+            )["admitted"],
+            "strict_desktop_4049_01": admit_increment(
+                "desktop", "4049.01", strict_conservative=True
             )["admitted"],
         },
         "drain_boundaries": {
@@ -151,24 +262,17 @@ def budget_claims():
     }
 
 
-def drain_decision(increment_mib):
-    inc = Decimal(str(increment_mib))
-    ok = inc <= DRAIN_LIMIT_MIB
-    return {
-        "increment_mib": str(inc),
-        "limit_mib": str(DRAIN_LIMIT_MIB),
-        "accepted": bool(ok),
-        "reason": None if ok else "drain_over_limit",
-    }
-
-
 def over_line(bit_depth, diff):
     if type(bit_depth) is not int or bit_depth not in (16, 8):
         raise ValueError("bit_depth must be 16 or 8")
-    if type(diff) is bool or not isinstance(diff, (int, float)) or diff < 0:
-        raise ValueError("diff must be a non-negative number")
+    if type(diff) is bool or not _is_num(diff) or diff < 0:
+        raise ValueError("diff must be a non-negative finite number")
     threshold = 514 if bit_depth == 16 else 2
     return bool(diff >= threshold)
+
+
+def _over(value, limit):
+    return _decimal(value) > _decimal(limit)
 
 
 def proofing_quantize(u16):
@@ -177,31 +281,21 @@ def proofing_quantize(u16):
     return (u16 + 128) // 257
 
 
-def _over(value, limit):
-    return Decimal(str(value)) > Decimal(str(limit))
-
-
 def threshold_controls():
     return {
         "format": FORMAT,
-        "threshold_16": {
-            "513": over_line(16, 513),
-            "514": over_line(16, 514),
-        },
-        "threshold_8": {
-            "1": over_line(8, 1),
-            "2": over_line(8, 2),
-        },
+        "threshold_16": {"513": over_line(16, 513), "514": over_line(16, 514)},
+        "threshold_8": {"1": over_line(8, 1), "2": over_line(8, 2)},
         "proofing_quantize": {
             str(value): proofing_quantize(value)
             for value in (0, 128, 129, 385, 386, 65535)
         },
-        "bit_depth_mismatch_rejected": True,
+        "over_line_rule": "sample-level; an image pixel is over line if any channel sample is over line",
     }
 
 
 def validate_path(record, *, current_baseline=CURRENT_BASELINE, historical_only=False):
-    """Validate one receipt's path/version identity; return explicit reasons."""
+    """Validate one receipt's path/version/identity fields; return explicit reasons."""
     reasons = []
     if type(record) is not dict:
         raise ValueError("record must be a dict")
@@ -214,7 +308,7 @@ def validate_path(record, *, current_baseline=CURRENT_BASELINE, historical_only=
         reasons.append("version_path_mismatch")
     pv = record.get("pv")
     demosaic = record.get("demosaic")
-    if pv not in (1, 2):
+    if type(pv) is not int or pv not in (1, 2):
         reasons.append("pv_invalid")
     elif (pv == 1 and demosaic != "Malvar") or (pv == 2 and demosaic != "RCD"):
         reasons.append("pv_demosaic_mismatch")
@@ -249,36 +343,70 @@ def validate_path(record, *, current_baseline=CURRENT_BASELINE, historical_only=
         "haze": False,
     }
     for key, expected in fixed.items():
-        if record.get(key) != expected:
+        value = record.get(key)
+        if expected is False:
+            ok = value is False
+        elif key == "seed":
+            ok = type(value) is int and value == expected
+        else:
+            ok = value == expected
+        if not ok:
             reasons.append("recipe_mismatch")
             break
     output = record.get("output")
-    if output != {"color": "sRGB", "bit_depth": 16}:
+    if (
+        type(output) is not dict
+        or set(output) != {"color", "bit_depth"}
+        or output.get("color") != "sRGB"
+        or type(output.get("bit_depth")) is not int
+        or output.get("bit_depth") != 16
+    ):
         reasons.append("output_mismatch")
     heap = record.get("heap")
     if heap not in ("original", "r_heap"):
         reasons.append("heap_invalid")
     native = record.get("native_size")
-    if native != S01_NATIVE and native != [S01_NATIVE[0], S01_NATIVE[1]]:
+    if (
+        type(native) not in (list, tuple)
+        or len(native) != 2
+        or any(type(v) is not int for v in native)
+        or tuple(native) != S01_NATIVE
+    ):
         reasons.append("native_size_mismatch")
-    if record.get("pixels") != S01_PIXELS:
+    pixels = record.get("pixels")
+    if type(pixels) is not int or pixels != S01_PIXELS:
         reasons.append("native_size_mismatch")
-    if not record.get("session_id") or not record.get("frame_id"):
+    if not _text_ok(record.get("session_id")) or not _text_ok(record.get("frame_id")):
         reasons.append("session_frame_missing")
-    if not record.get("icc_sha256"):
+    if not _text_ok(record.get("source_id")):
+        reasons.append("source_identity_mismatch")
+    if not _sha_ok(record.get("source_sha256")):
+        reasons.append("source_identity_mismatch")
+    generation = record.get("generation")
+    if type(generation) is not int or generation < 1:
+        reasons.append("generation_mismatch")
+    orientation = record.get("orientation")
+    if type(orientation) is not int or orientation not in (1, 3, 6, 8):
+        reasons.append("orientation_mismatch")
+    if not _sha_ok(record.get("icc_sha256")):
         reasons.append("icc_mismatch")
-    if not record.get("recipe_sha256"):
+    if not _sha_ok(record.get("recipe_sha256")):
         reasons.append("recipe_mismatch")
+    if record.get("partial_file") is not False:
+        reasons.append("partial_file_not_allowed")
     export_kind = record.get("export_kind")
     bit_depth = record.get("bit_depth")
-    if export_kind == "tiff16" and bit_depth != 16:
-        reasons.append("bit_depth_path_mismatch")
-    elif export_kind in ("preview16", "proofing8", "tiff8"):
-        expected_depth = 16 if export_kind == "preview16" else 8
-        if bit_depth != expected_depth:
-            reasons.append("bit_depth_path_mismatch")
-    elif export_kind not in ("preview16", "proofing8", "tiff16", "tiff8"):
+    expected_depth = {"preview16": 16, "proofing8": 8, "tiff16": 16, "tiff8": 8}
+    if export_kind not in expected_depth:
         reasons.append("export_path_mismatch")
+    elif type(bit_depth) is not int or bit_depth != expected_depth[export_kind]:
+        reasons.append("bit_depth_path_mismatch")
+    compression = record.get("tiff_compression")
+    if export_kind == "tiff16":
+        if compression != "uncompressed":
+            reasons.append("tiff_compression_mismatch")
+    elif compression is not None:
+        reasons.append("tiff_compression_mismatch")
     return {
         "valid": not reasons,
         "reasons": tuple(sorted(set(reasons))),
@@ -313,37 +441,49 @@ def base_record(**overrides):
         "pixels": S01_PIXELS,
         "session_id": "SES-01",
         "frame_id": "F01",
-        "icc_sha256": "i" * 64,
-        "recipe_sha256": "r" * 64,
+        "source_id": "SRC-01",
+        "source_sha256": "1" * 64,
+        "generation": 1,
+        "orientation": 1,
+        "icc_sha256": "2" * 64,
+        "recipe_sha256": "3" * 64,
+        "partial_file": False,
         "export_kind": "preview16",
         "bit_depth": 16,
+        "tiff_compression": None,
     }
     record.update(overrides)
     return record
 
 
 def admit_record(record, mode):
-    """Audit one admission record: heap identity, cap and current permission."""
+    """Audit one admission record: identity, strict headroom and heap separation."""
     reasons = set()
     historical_only = record.get("historical_only") is True
     path = validate_path(record, historical_only=historical_only)
     reasons.update(path["reasons"])
     heap = record.get("heap")
     increment = record.get("increment_mib")
+    decision = None
+    if increment is None:
+        reasons.add("increment_missing")
+    else:
+        try:
+            parsed = _decimal(increment)
+            if parsed <= 0:
+                reasons.add("increment_invalid")
+            else:
+                decision = admit_increment(mode, increment, strict_conservative=True)
+                if heap == "original" and decision["admitted"]:
+                    reasons.add("original_estimate_must_not_admit")
+                if heap == "original" and not decision["admitted"]:
+                    reasons.add("original_increment_over_cap")
+        except ValueError:
+            reasons.add("increment_invalid")
     if heap == "original" and increment in (2560, 3520):
         reasons.add("rheap_numbers_for_original")
     if heap == "r_heap" and increment in (3900, 4100, 5000, 5200):
         reasons.add("original_numbers_for_rheap")
-    decision = None
-    if increment is not None:
-        decision = admit_increment(mode, increment, strict_conservative=True)
-        if heap == "original" and not decision["admitted"]:
-            reasons.add("original_increment_over_cap")
-        if heap == "original" and decision["admitted"]:
-            # The frozen estimates all exceed the cap; any admitted original
-            # number must have been produced by a wrong formula or heap swap.
-            reasons.add("original_estimate_must_not_admit")
-    current_permitted = False
     if heap == "r_heap":
         reasons.add("rheap_historical_arithmetic_only")
     if historical_only or record.get("baseline_commit") != CURRENT_BASELINE:
@@ -354,12 +494,12 @@ def admit_record(record, mode):
         "heap": heap,
         "increment_mib": increment,
         "decision": decision,
-        "current_batch_permitted": current_permitted,
+        "current_batch_permitted": False,
     }
 
 
 def compare_pair(left, right):
-    """Validate a same-session comparison pair and its threshold path."""
+    """Validate a same-session pair; bind direction, bit depths and identity."""
     reasons = []
     lv = validate_path(left)
     rv = validate_path(right)
@@ -374,6 +514,10 @@ def compare_pair(left, right):
         ("demosaic", "pv_mismatch"),
         ("session_id", "different_session_frame"),
         ("frame_id", "different_session_frame"),
+        ("source_id", "source_identity_mismatch"),
+        ("source_sha256", "source_identity_mismatch"),
+        ("generation", "generation_mismatch"),
+        ("orientation", "orientation_mismatch"),
         ("icc_sha256", "icc_mismatch"),
         ("recipe_sha256", "recipe_mismatch"),
         ("native_size", "native_size_mismatch"),
@@ -383,62 +527,100 @@ def compare_pair(left, right):
     if reasons:
         return {"valid": False, "reasons": tuple(sorted(set(reasons)))}
     kinds = {left.get("export_kind"), right.get("export_kind")}
+    left_depth = left.get("bit_depth")
+    right_depth = right.get("bit_depth")
+    if kinds == {"tiff16"}:
+        return {
+            "valid": True,
+            "reasons": (),
+            "mode": "16bit_same",
+            "left_bit_depth": 16,
+            "right_bit_depth": 16,
+            "u16_side": None,
+        }
     if kinds == {"preview16", "tiff16"}:
-        mode = "16bit"
-        left_depth, right_depth = 16, 16
-    elif kinds == {"proofing8", "tiff16"}:
-        mode = "proofing8_quantized"
-        left_depth, right_depth = 8, 16
-    elif kinds == {"tiff16"}:
-        mode = "16bit_same"
-        left_depth, right_depth = 16, 16
-    else:
-        return {"valid": False, "reasons": ("export_path_mismatch",)}
-    return {
-        "valid": True,
-        "reasons": (),
-        "mode": mode,
-        "left_bit_depth": left_depth,
-        "right_bit_depth": right_depth,
-        "u16_side": ("left" if left.get("export_kind") == "tiff16" else "right")
-        if mode == "proofing8_quantized"
-        else None,
-    }
+        return {
+            "valid": True,
+            "reasons": (),
+            "mode": "16bit",
+            "left_bit_depth": left_depth,
+            "right_bit_depth": right_depth,
+            "u16_side": None,
+        }
+    if kinds == {"proofing8", "tiff16"}:
+        u16_side = "left" if left.get("export_kind") == "tiff16" else "right"
+        return {
+            "valid": True,
+            "reasons": (),
+            "mode": "proofing8_quantized",
+            "left_bit_depth": left_depth,
+            "right_bit_depth": right_depth,
+            "u16_side": u16_side,
+            "quantization": "(u16 + 128) // 257",
+        }
+    return {"valid": False, "reasons": ("export_path_mismatch",)}
 
 
-def compare_pixels(left_values, right_values, *, mode):
-    """Compare synthetic pixel lists under the frozen path's threshold rules."""
+def _validate_samples(values, bit_depth):
+    if type(values) not in (list, tuple) or not values:
+        raise ValueError("empty_samples")
+    high = 65535 if bit_depth == 16 else 255
+    for value in values:
+        if type(value) is not int or value < 0 or value > high:
+            raise ValueError("invalid_sample_value")
+    return values
+
+
+def compare_pixels(left_values, right_values, *, pair):
+    """Compare samples following the pair's left/right direction and bit depths."""
+    if type(pair) is not dict or pair.get("valid") is not True:
+        raise ValueError("invalid_pair")
+    mode = pair.get("mode")
+    left_depth = pair.get("left_bit_depth")
+    right_depth = pair.get("right_bit_depth")
+    if mode not in ("16bit", "16bit_same", "proofing8_quantized"):
+        raise ValueError("invalid_mode")
+    if type(left_values) not in (list, tuple) or type(right_values) not in (
+        list,
+        tuple,
+    ):
+        raise ValueError("invalid_samples")
     if len(left_values) != len(right_values):
-        raise ValueError("length mismatch")
-    if mode == "16bit":
-        diffs = [abs(int(a) - int(b)) for a, b in zip(left_values, right_values)]
-        return {
-            "mode": mode,
-            "over_line": sum(1 for d in diffs if over_line(16, d)),
-            "max_abs": max(diffs) if diffs else 0,
-            "total": len(diffs),
-        }
-    if mode == "proofing8_quantized":
-        diffs = [
-            abs(proofing_quantize(int(a)) - int(b))
-            for a, b in zip(left_values, right_values)
-        ]
-        return {
-            "mode": mode,
-            "over_line": sum(1 for d in diffs if over_line(8, d)),
-            "max_abs": max(diffs) if diffs else 0,
-            "total": len(diffs),
-        }
-    raise ValueError("unknown comparison mode")
+        raise ValueError("length_mismatch")
+    _validate_samples(left_values, left_depth)
+    _validate_samples(right_values, right_depth)
+    if mode in ("16bit", "16bit_same"):
+        diffs = [abs(a - b) for a, b in zip(left_values, right_values)]
+        bit_depth = 16
+    else:
+        side = pair.get("u16_side")
+        if side not in ("left", "right"):
+            raise ValueError("invalid_direction")
+        if side == "left":
+            diffs = [
+                abs(proofing_quantize(a) - b) for a, b in zip(left_values, right_values)
+            ]
+        else:
+            diffs = [
+                abs(a - proofing_quantize(b)) for a, b in zip(left_values, right_values)
+            ]
+        bit_depth = 8
+    return {
+        "mode": mode,
+        "u16_side": pair.get("u16_side"),
+        "total_samples": len(diffs),
+        "over_line_samples": sum(1 for d in diffs if over_line(bit_depth, d)),
+        "max_abs": max(diffs) if diffs else 0,
+        "over_line_rule": "sample-level; image pixel is over line if any channel sample is over line",
+    }
 
 
 def s01_public_summary():
     """Recompute the public S01 summary and its version/heap controls."""
     total = S01_PIXELS
     native_w, native_h = S01_NATIVE
-    pv1_l1 = 33426597952
     pv1_mae_reported = 1.315887
-    pv1_mae_recomputed = pv1_l1 / (3 * total * 257)
+    pv1_mae_recomputed = S01_PV1_L1 / (3 * total * 257)
     return {
         "format": FORMAT,
         "native_size": [native_w, native_h],
@@ -450,7 +632,7 @@ def s01_public_summary():
         "pv2_over_pixels": S01_PV2_OVER,
         "pv2_zero_diff": S01_PV2_OVER == 0,
         "host_pv1_original": {
-            "l1": pv1_l1,
+            "l1": S01_PV1_L1,
             "mae_reported_8bit": pv1_mae_reported,
             "mae_recomputed_8bit": pv1_mae_recomputed,
             "mae_recomputed_matches_reported": abs(
@@ -461,13 +643,17 @@ def s01_public_summary():
             "over_line_fraction": S01_PV1_OVER / total,
             "max_abs_16bit": 16597,
             "same_off_on_zero": True,
-            "recovery_zero": True,
+            "recovery_same_side_zero": True,
+            "recovery_preview_vs_tiff16_l1": S01_PV1_L1,
+            "recovery_preview_vs_tiff16_over_line_pixels": S01_PV1_OVER,
+            "note": "recovery returns to the original same-side state; preview vs TIFF16 still differs",
         },
         "host_pv2_original": {
             "l1": 0,
             "over_line_pixels": S01_PV2_OVER,
             "zero_diff": True,
-            "recovery_zero": True,
+            "recovery_same_side_zero": True,
+            "recovery_preview_vs_tiff16_l1": 0,
         },
         "desktop_preview_tiff16": {
             "pv1_normal_mae_8bit": 1.312663,
@@ -490,11 +676,16 @@ def s01_public_summary():
             "pv1_drain_increment_mib": 1064,
             "drain_limit_mib": 128,
             "drain_over": _over(1064, 128),
+            "batch_sealed": True,
+            "resume_allowed": False,
+        },
+        "stop_s01_pv2_extra": {
             "extra_aggregate_mib": 349,
             "extra_aggregate_limit_mib": 256,
             "extra_over": _over(349, 256),
             "batch_sealed": True,
             "resume_allowed": False,
+            "note": "separate S01 PV2 extra aggregate, not S02 drain",
         },
         "version_gap": {
             "raw01d_baseline": RAW01D_BASELINE,
@@ -505,10 +696,11 @@ def s01_public_summary():
 
 
 def path_counterexamples():
-    """Named synthetic R3 path/version negative controls, each expected to reject."""
+    """Named synthetic R3 path/version/identity negative controls."""
     cases = {}
     cases["pv1_declared_rcd"] = base_record(pv=1, demosaic="RCD")
     cases["pv2_declared_malvar"] = base_record(pv=2, demosaic="Malvar")
+    cases["pv_bool_true"] = base_record(pv=True, demosaic="Malvar")
     cases["original_claims_rheap_numbers"] = base_record(
         heap="original", increment_mib=2560
     )
@@ -521,6 +713,7 @@ def path_counterexamples():
     cases["camera_ssf_auto"] = base_record(camera_ssf_profile="auto")
     cases["wrong_stock"] = base_record(stock="Portra 400")
     cases["wrong_seed"] = base_record(seed=212)
+    cases["seed_bool"] = base_record(seed=True)
     cases["grain_on"] = base_record(grain=True)
     cases["output_p3"] = base_record(output={"color": "Display P3", "bit_depth": 16})
     cases["native_wrong"] = base_record(native_size=[7008, 4672], pixels=32741376)
@@ -534,21 +727,38 @@ def path_counterexamples():
     cases["missing_session"] = base_record(session_id="")
     cases["missing_icc"] = base_record(icc_sha256="")
     cases["missing_recipe"] = base_record(recipe_sha256="")
+    cases["missing_source"] = base_record(source_id="")
+    cases["missing_source_sha"] = base_record(source_sha256="")
+    cases["generation_zero"] = base_record(generation=0)
+    cases["orientation_invalid"] = base_record(orientation=2)
+    cases["tiff_compressed"] = base_record(
+        export_kind="tiff16", bit_depth=16, tiff_compression="deflate"
+    )
+    cases["tiff_compression_missing"] = base_record(
+        export_kind="tiff16", bit_depth=16, tiff_compression=None
+    )
+    cases["partial_file"] = base_record(partial_file=True)
     return cases
 
 
 def pair_counterexamples():
     """Named synthetic R3 comparison negative controls."""
     base = base_record()
-    tiff16 = base_record(export_kind="tiff16", bit_depth=16)
+    tiff16 = base_record(
+        export_kind="tiff16", bit_depth=16, tiff_compression="uncompressed"
+    )
     proofing = base_record(export_kind="proofing8", bit_depth=8)
     cases = {
         "pv_mismatch": (base, base_record(pv=1, demosaic="Malvar")),
         "heap_mismatch": (base, base_record(heap="r_heap")),
         "different_session": (base, base_record(session_id="SES-02")),
         "different_frame": (base, base_record(frame_id="F02")),
-        "icc_mismatch": (base, base_record(icc_sha256="j" * 64)),
-        "recipe_mismatch": (base, base_record(recipe_sha256="s" * 64)),
+        "different_source": (base, base_record(source_id="SRC-02")),
+        "different_source_sha": (base, base_record(source_sha256="4" * 64)),
+        "different_generation": (base, base_record(generation=2)),
+        "different_orientation": (base, base_record(orientation=6)),
+        "icc_mismatch": (base, base_record(icc_sha256="5" * 64)),
+        "recipe_mismatch": (base, base_record(recipe_sha256="6" * 64)),
         "preview_vs_proofing": (base, proofing),
         "tiff16_vs_tiff8": (tiff16, base_record(export_kind="tiff8", bit_depth=8)),
         "proofing_vs_tiff8": (proofing, base_record(export_kind="tiff8", bit_depth=8)),

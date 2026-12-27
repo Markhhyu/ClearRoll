@@ -20,6 +20,8 @@ class HighlightQualification(unittest.TestCase):
 
     def test_all_frozen_rejections(self):
         expected = {
+            "iso_bool_false": "invalid_iso",
+            "iso_bool_true": "invalid_iso",
             "shutter_1_199": "shutter_ratio_below_one_stop",
             "same_shutter": "same_shutter",
             "iso_changed": "changed_iso",
@@ -38,8 +40,16 @@ class HighlightQualification(unittest.TestCase):
             "source_312_truth": "truth_source_forbidden",
             "source_918_truth": "truth_source_forbidden",
             "source_24_truth": "truth_source_forbidden",
+            "unknown_record_field": "unknown_record_field",
+            "empty_pair_id": "invalid_pair_id",
+            "empty_group_id": "invalid_group_id",
         }
+        for field in hq.SAME_CAPTURE_FIELDS:
+            expected[f"empty_{field}"] = (
+                "invalid_iso" if field == "iso" else "empty_capture_field"
+            )
         cases = hq.counterexample_cases()
+        self.assertEqual(set(cases), set(expected) | {"positive_one_stop"})
         for name, reason in expected.items():
             with self.subTest(case=name):
                 result = hq.evaluate_pair(cases[name])
@@ -65,7 +75,7 @@ class HighlightQualification(unittest.TestCase):
         missing = hq.make_pair()
         missing.pop("long")
         result = hq.evaluate_pair(missing)
-        self.assertIn("missing_capture", result["reasons"])
+        self.assertIn("missing_record_field", result["reasons"])
 
     def test_study_waits_externally_and_synthetic_never_counts(self):
         empty = hq.screen([])
@@ -79,14 +89,29 @@ class HighlightQualification(unittest.TestCase):
         self.assertEqual(synthetic["authorized_groups_seen"], 0)
         self.assertEqual(synthetic["synthetic_checked"], len(hq.counterexample_cases()))
 
-    def test_only_authorized_group_counts(self):
+    def test_only_authorized_group_counts_and_dedup(self):
         record = hq.make_pair(
             origin="authorized_group", truth_source="authorized_independent_group"
         )
         result = hq.screen([record])
         self.assertFalse(result["external_wait"])
         self.assertEqual(result["qualified_count"], 1)
+        self.assertEqual(result["qualified_pairs"], 1)
         self.assertEqual(result["decision"], "enter_qualification_review")
+        duplicate = hq.screen([record, dict(record)])
+        self.assertEqual(duplicate["qualified_count"], 1)
+        self.assertEqual(duplicate["qualified_pairs"], 1)
+        self.assertEqual(duplicate["duplicate_pair_ids"], ["SYN-R1-01"])
+        same_group = hq.screen([record, {**record, "pair_id": "SYN-R1-02"}])
+        self.assertEqual(same_group["qualified_count"], 1)
+        self.assertEqual(same_group["qualified_pairs"], 2)
+        self.assertEqual(same_group["same_group_additional_pairs"], 1)
+        conflict = {**record, "pair_id": "SYN-R1-03"}
+        conflict["long"] = {**record["long"], "source": "S02"}
+        conflict["short"] = {**record["short"], "source": "S02"}
+        conflicted = hq.screen([record, conflict])
+        self.assertEqual(conflicted["qualified_count"], 1)
+        self.assertIn("group_identity_conflict", conflicted["results"][1]["reasons"])
         forbidden = hq.make_pair(origin="authorized_group", truth_source="raw03e_312")
         result = hq.screen([forbidden])
         self.assertTrue(result["external_wait"])

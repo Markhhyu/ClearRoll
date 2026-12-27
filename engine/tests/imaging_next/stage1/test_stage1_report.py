@@ -1,6 +1,7 @@
-"""Evidence driver tests; deterministic synthetic receipt only."""
+"""Evidence driver tests; deterministic synthetic receipt and exclusive output."""
 
 import contextlib
+import copy
 import io
 import json
 import sys
@@ -25,7 +26,55 @@ class Stage1Report(unittest.TestCase):
         self.assertEqual(first, second)
         self.assertEqual(len(first), 64)
 
-    def test_cli_writes_deterministic_receipt(self):
+    def test_self_check_detects_missing_cases_and_reversed_fields(self):
+        base = sr.build_evidence()
+        mutations = []
+
+        for path in (
+            ("r3_raw01d", "pair_counterexamples"),
+            ("r4_print_stop", "narrow_counterexamples"),
+            ("r4_print_stop", "extended_counterexamples"),
+            ("r2_cfa_common_grid", "gate"),
+            ("r1_highlight_qualification", "cases"),
+        ):
+            evidence = copy.deepcopy(base)
+            target = evidence
+            for key in path:
+                target = target[key]
+            target.clear()
+            mutations.append((path, evidence))
+
+        for path, value in (
+            (
+                ("r2_cfa_common_grid", "gate", "synthetic_cfa", "real_error_signed"),
+                True,
+            ),
+            (("r2_cfa_common_grid", "gate", "positive", "nomination_allowed"), True),
+            (("r2_cfa_common_grid", "probe", "baseline", "denominator"), 0.0),
+            (("r4_print_stop", "extended", "stop_maintained"), False),
+            (("r4_print_stop", "narrow", "limited_p1_signed"), True),
+            (
+                (
+                    "r1_highlight_qualification",
+                    "study_empty_screen",
+                    "qualification_unknown",
+                ),
+                False,
+            ),
+            (("source_audit", "all_found"), False),
+        ):
+            evidence = copy.deepcopy(base)
+            target = evidence
+            for key in path[:-1]:
+                target = target[key]
+            target[path[-1]] = value
+            mutations.append((path, evidence))
+
+        for label, evidence in mutations:
+            with self.subTest(mutation=label):
+                self.assertNotEqual(sr.self_check(evidence), [])
+
+    def test_cli_writes_new_exclusive_receipt(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "out"
             argv = sys.argv
@@ -57,6 +106,24 @@ class Stage1Report(unittest.TestCase):
                 data["r4_print_stop"]["extended"]["first_failure_excess_mib"], 36
             )
             self.assertTrue(data["source_audit"]["all_found"])
+
+    def test_existing_receipt_is_rejected_without_overwrite(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            out.mkdir()
+            receipt = out / "stage1-receipt.json"
+            receipt.write_text("KEEP", encoding="utf8")
+            argv = sys.argv
+            sys.argv = ["stage1_report.py", "--out", str(out)]
+            err = io.StringIO()
+            try:
+                with contextlib.redirect_stderr(err):
+                    code = sr.main()
+            finally:
+                sys.argv = argv
+            self.assertEqual(code, 3)
+            self.assertEqual(receipt.read_text(encoding="utf8"), "KEEP")
+            self.assertIn("receipt_exists", err.getvalue())
 
 
 if __name__ == "__main__":
