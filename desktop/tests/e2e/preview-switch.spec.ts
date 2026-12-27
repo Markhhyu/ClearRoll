@@ -80,6 +80,13 @@ function expectColors(actual: number[][], expected: number[][], tolerance = 2) {
 test('camera fallback draws real pixels on all surfaces before decode, then shows the processed print exactly once', async ({ page }) => {
   await page.goto('/');
   await expect.poll(() => page.evaluate(() => (window as unknown as { __spk: { sessionStore: { getState(): { hostState: { phase: string } } } } }).__spk.sessionStore.getState().hostState.phase)).toBe('ready');
+  // Calling getContext in surfaces() before the renderer starts would create
+  // a default context that discards the drawing buffer after presentation.
+  await expect.poll(() => page.evaluate(async () => {
+    const telemetryPath = '/src/state/telemetry.ts';
+    const { getTelemetrySnapshot } = await import(telemetryPath);
+    return getTelemetrySnapshot().renderer?.backend;
+  })).toBe('webgl2');
   await page.evaluate(async (colors) => {
     const sidecarPath = '/src/shared/sidecar.ts';
     const { newSidecar } = await import(sidecarPath);
