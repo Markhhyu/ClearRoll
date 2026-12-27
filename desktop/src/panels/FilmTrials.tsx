@@ -5,7 +5,7 @@ import { decodeWire, isRawPath } from '@shared/whiteBalance';
 import { pairSnapshotFor } from '@shared/pair';
 import { stockRecipe } from '@shared/filmLook';
 import { clamp, fullDelta, jsonEqual } from '@shared/params';
-import { legacyProcessVersions, renderProcessVersion } from '@shared/sidecar';
+import { legacyProcessVersions, renderProcessVersion, type Sidecar } from '@shared/sidecar';
 import { paintOutput } from '../image/colorSpace';
 import { captureExportFrames, renderProof, type ExportJob } from '../export/exporter';
 import { clearPreparedSession, prepareSessionForRecipe } from '../export/recipePrep';
@@ -14,16 +14,55 @@ import { DEFAULT_RECIPES } from '../export/recipes';
 import { hostPort } from '../ports/host';
 import type { DisplayImage } from '@shared/displayImage';
 import { t } from '../i18n';
-import { selectFilmStock, sessionStore, setParams, useSession, type SessionState } from '../state/session';
+import { canEditPhotoVariants, selectFilmStock, sessionStore, setParams, undoBoundary, useSession, type SessionState } from '../state/session';
 import { settingsStore } from '../state/settings';
 
 type Sample = DisplayImage | { error: string };
 type TrialMode = 'film' | 'paper' | 'strip';
 
-function canComparePaper({ sidecar, catalog }: SessionState): boolean {
+function canComparePaper(sidecar: Sidecar, catalog: SessionState['catalog']): boolean {
   const { filmStock, scanFilm, digitalIntermediate } = sidecar.params;
   return !sidecar.noFilm && !scanFilm && !digitalIntermediate && !catalog.isPositive(filmStock)
     && catalog.papers.some((paper) => catalog.canPrint(filmStock, paper.id));
+}
+
+function trialId(mode: TrialMode, { params }: Sidecar) {
+  if (mode === 'strip') return String(params.printBrightnessStops);
+  return mode === 'paper' ? params.printStock : params.filmStock;
+}
+
+function trialRecipe(source: SessionState, base: Sidecar, mode: TrialMode, id: string): Sidecar {
+  if (mode === 'strip') return { ...base, params: { ...base.params, printBrightnessStops: Number(id) } };
+  const { catalog, sidecar } = source;
+  const next = mode === 'film' ? stockRecipe(base, id, catalog, true)
+    : { ...base, params: { ...base.params, printStock: id } };
+  // Match the editor's stock pick. Returning to an opening material must
+  // recover its exact pack pin, even after trying another stock.
+  const packs = { ...next.packs };
+  for (const kind of ['film', 'print'] as const) {
+    const field = kind === 'film' ? 'filmStock' : 'printStock';
+    const stock = next.params[field];
+    const original = stock === sidecar.params[field] ? sidecar.packs?.[kind] : undefined;
+    const ref = original ?? catalog.stock(stock)?.pack;
+    if (ref) packs[kind] = ref;
+    else delete packs[kind];
+  }
+  return { ...next, packs: Object.keys(packs).length ? packs : undefined };
+}
+
+function startPage(source: SessionState, mode: TrialMode) {
+  const base = source.sidecar;
+  const candidate = mode === 'film' ? trialRecipe(source, base, mode, trialId(mode, base)) : base;
+  return { mode, base, pinned: candidate, candidate };
+}
+
+function sameTrialSource(opened: Sidecar, live: Sidecar) {
+  if (opened === live) return true;
+  // A pending autosave can acknowledge the same draft while the sheet is
+  // open. Never copy its old revision back into the editor on Apply.
+  if (opened.params !== live.params || opened.raw === live.raw) return false;
+  const withoutReceipt = (sc: Sidecar) => ({ ...sc, raw: { ...sc.raw, _spkRevision: undefined } });
+  return jsonEqual(withoutReceipt(opened), withoutReceipt(live));
 }
 
 function TrialImage({ sample, inspection }: { sample?: Sample; inspection?: Point | null }) {
@@ -48,8 +87,16 @@ function exposureLabel(stops: number) {
 
 function TrialSheet({ close }: { close: () => void }) {
   const [source] = useState(() => sessionStore.getState());
-  const [mode, changeMode] = useState<TrialMode>('film');
-  const paperAvailable = canComparePaper(source);
+  const [page, setPage] = useState(() => startPage(source, 'film'));
+  const { mode, candidate } = page;
+  // Bypass, curated looks, pairs and non-printing modes need their own
+  // editor transitions. Keep those on the existing single-mode pick path.
+  const continuous = !source.pair && !source.sidecar.curatedLookId && canComparePaper(source.sidecar, source.catalog);
+  const paperAvailable = canComparePaper(continuous ? candidate : source.sidecar, source.catalog);
+  function changeMode(next: TrialMode) {
+    if (mode === next) return;
+    setPage(continuous ? { ...page, mode: next, base: candidate } : startPage(source, next));
+  }
   return <Dialog.Portal>
     <Dialog.Overlay className="dialog-overlay trial-overlay" />
     <Dialog.Content className="dialog trial-sheet" data-testid="film-trials-dialog" aria-describedby={undefined} onKeyDown={(e) => e.stopPropagation()}>
@@ -69,12 +116,18 @@ function TrialSheet({ close }: { close: () => void }) {
           {t('filmTrials.testStripLockMaterials')}
         </button>
       </div>
-      <TrialSamples key={mode} mode={mode} source={source} close={close} />
+      <TrialSamples key={mode} trial={page} continuous={continuous} source={source} close={close}
+        choose={recipe => setPage({ ...page, candidate: recipe })}
+        pin={() => setPage({ ...page, pinned: candidate })} />
     </Dialog.Content>
   </Dialog.Portal>;
 }
 
-function TrialSamples({ mode, source, close }: { mode: TrialMode; source: SessionState; close: () => void }) {
+function TrialSamples({ trial, continuous, source, close, choose, pin }: {
+  trial: ReturnType<typeof startPage>; continuous: boolean; source: SessionState; close: () => void;
+  choose: (recipe: Sidecar) => void; pin: () => void;
+}) {
+  const { mode, base, pinned, candidate } = trial;
   const { sidecar, selection, catalog, gate, nativeSize, metadata, pair, pairInfo, hello } = source;
   const [trialSession, setTrialSession] = useState('');
   const [openError, setOpenError] = useState('');
@@ -100,16 +153,16 @@ function TrialSamples({ mode, source, close }: { mode: TrialMode; source: Sessio
       }).catch(() => {});
     };
   }, [selection, sidecar, gate, catalog, pair, hello]);
-  const initial = mode === 'strip' ? String(sidecar.params.printBrightnessStops)
-    : mode === 'paper' ? sidecar.params.printStock : sidecar.params.filmStock;
-  const [pinned, pin] = useState(initial);
-  const [candidate, choose] = useState(initial);
+  const initial = trialId(mode, base);
+  const [first] = useState(candidate);
   const [query, search] = useState('');
   const [page, turn] = useState(0);
   const [inspection, inspect] = useState<Point | null>(null);
-  const [samples, setSamples] = useState<Record<string, Sample>>({});
-  const cache = useRef<Record<string, Sample>>({});
-  const options = useMemo(() => {
+  // A and B can have the same paper or EV but different underlying films.
+  // Key images by the immutable recipe within this page, never by the axis alone.
+  const [samples, setSamples] = useState(new Map<Sidecar, Sample>());
+  const cache = useRef(new Map<Sidecar, Sample>());
+  const choices = useMemo(() => {
     if (mode === 'strip') {
       const center = Number(initial);
       // Shift the five half-stop exposures at the ends of the enlarger's range.
@@ -121,36 +174,27 @@ function TrialSamples({ mode, source, close }: { mode: TrialMode; source: Sessio
         return { id: String(stops), name: exposureLabel(stops) };
       });
     }
-    const q = query.trim().toLowerCase();
     const choices = mode === 'paper'
-      ? catalog.papers.filter((paper) => catalog.canPrint(sidecar.params.filmStock, paper.id))
+      ? catalog.papers.filter((paper) => catalog.canPrint(base.params.filmStock, paper.id))
       : catalog.films;
-    return choices.sort((a, b) => Number(b.id === initial) - Number(a.id === initial))
-      .filter((stock) => stock.name.toLowerCase().includes(q) || stock.id.includes(q));
-  }, [query, catalog, initial, mode, sidecar.params.filmStock]);
-  const visible = useMemo(() => mode === 'strip' ? options : options.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE), [options, page, mode]);
+    return choices.sort((a, b) => Number(b.id === initial) - Number(a.id === initial));
+  }, [catalog, initial, mode, base]);
+  const recipes = useMemo(() => new Map(choices.map(({ id }) =>
+    [id, id === initial ? first : trialRecipe(source, base, mode, id)])), [choices, initial, first, source, base, mode]);
+  const options = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return choices.filter((stock) => stock.name.toLowerCase().includes(q) || stock.id.includes(q));
+  }, [choices, query]);
+  const visible = useMemo(() => (mode === 'strip' ? options : options.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE))
+    .map(stock => ({ ...stock, recipe: recipes.get(stock.id)! })), [options, page, mode, recipes]);
   useEffect(() => {
     if (!selection || !hello || !trialSession) return;
     let obsolete = false;
     let job: ExportJob | null = null;
     const recalculate = settingsStore.getState().recalculateEffectsAfterCrop;
-    async function fill(id: string): Promise<Sample> {
-      let trial = structuredClone(sidecar);
-      if (mode === 'strip') trial.params.printBrightnessStops = Number(id);
-      else if (mode === 'paper') {
-        trial.params.printStock = id;
-        if (id !== initial) {
-          const packs = { ...trial.packs };
-          const paperPack = catalog.stock(id)?.pack;
-          if (paperPack) packs.print = paperPack;
-          else delete packs.print;
-          trial.packs = packs;
-        }
-      } else {
-        trial = stockRecipe(trial, id, catalog, true);
-      }
+    async function fill(recipeSidecar: Sidecar): Promise<Sample> {
       const [item] = await captureExportFrames([selection!], {
-        path: selection!, session: trialSession, sidecar: trial,
+        path: selection!, session: trialSession, sidecar: structuredClone(recipeSidecar),
         native: nativeSize ?? undefined, metadata, pair, pairInfo,
       }, catalog, gate, recalculate, () => obsolete, settingsStore.getState(),
       instantCaptionSettings(),
@@ -188,33 +232,27 @@ function TrialSamples({ mode, source, close }: { mode: TrialMode; source: Sessio
       return proof;
     }
     void (async () => {
-      for (const id of new Set([pinned, candidate, ...visible.map((s) => s.id)])) {
+      for (const recipe of new Set([pinned, candidate, ...visible.map((s) => s.recipe)])) {
         if (obsolete) break;
-        if (cache.current[id]) continue;
+        if (cache.current.has(recipe)) continue;
         let sample: Sample;
-        try { sample = await fill(id); }
+        try { sample = await fill(recipe); }
         catch (error) { sample = { error: error instanceof Error ? error.message : String(error) }; }
         if (obsolete) break;
-        cache.current[id] = sample;
-        setSamples({ ...cache.current });
+        cache.current.set(recipe, sample);
+        setSamples(new Map(cache.current));
       }
     })();
     return () => {
       obsolete = true;
       if (job) void hostPort().cancel(job.session, job.progressId).catch(() => {});
     };
-  }, [trialSession, pinned, candidate, visible, selection, hello, sidecar, catalog, gate, nativeSize, metadata, pair, pairInfo, source.displaySpace, initial, mode]);
+  }, [trialSession, pinned, candidate, visible, selection, hello, sidecar, catalog, gate, nativeSize, metadata, pair, pairInfo, source.displaySpace]);
 
-  function label(id: string) {
-    if (mode === 'strip') {
-      const paper = catalog.stock(sidecar.params.printStock)?.name ?? sidecar.params.printStock;
-      return `${paper} · ${exposureLabel(Number(id))}`;
-    }
-    if (mode === 'paper') return (catalog.stock(sidecar.params.filmStock)?.name ?? sidecar.params.filmStock)
-      + ' · ' + (catalog.stock(id)?.name ?? id);
-    const params = stockRecipe(sidecar, id, catalog, true).params;
+  function label({ params }: Sidecar) {
+    const film = catalog.stock(params.filmStock)?.name ?? params.filmStock;
     const paper = params.scanFilm ? t('filmTrials.directScan') : catalog.stock(params.printStock)?.name ?? params.printStock;
-    return (catalog.stock(id)?.name ?? id) + ' · ' + paper;
+    return film + ' · ' + paper + (params.scanFilm ? '' : ' · ' + exposureLabel(params.printBrightnessStops));
   }
 
   function moveInspection(event: PointerEvent<HTMLDivElement>) {
@@ -229,35 +267,35 @@ function TrialSamples({ mode, source, close }: { mode: TrialMode; source: Sessio
 
   function applyCandidate() {
     const current = sessionStore.getState();
-    if (mode === 'film') {
-      if (current.selection === selection) selectFilmStock(candidate, true);
-      close();
-      return;
-    }
-    const filmMatches = current.sidecar.params.filmStock === sidecar.params.filmStock
-      && jsonEqual(current.sidecar.packs?.film, sidecar.packs?.film);
-    const paperMatches = current.sidecar.params.printStock === sidecar.params.printStock
-      && jsonEqual(current.sidecar.packs?.print, sidecar.packs?.print);
-    if (current.selection !== selection || !canComparePaper(current) || !filmMatches
-      || (mode === 'strip' && (!paperMatches || !!current.pair))) {
+    if (!ready || current.selection !== selection || current.engineSession !== source.engineSession ||
+        !sameTrialSource(sidecar, current.sidecar) || current.catalog !== catalog || current.pair !== pair ||
+        current.batchExporting || current.developing || current.redecoding || current.externalEditConflict ||
+        (continuous && !canEditPhotoVariants(current))) {
       setApplyError(t('filmTrials.thePhotographOrLockedMaterialChangedReopen'));
       return;
     }
-    if (mode === 'strip') setParams((p) => ({ ...p, printBrightnessStops: Number(candidate) }));
-    else setParams((p) => ({ ...p, printStock: candidate }));
+    const { filmStock, printStock, printBrightnessStops, scanFilm } = candidate.params;
+    // One discrete edit, separated from slider drags on either side of Apply.
+    undoBoundary();
+    if (continuous) setParams(p => ({ ...p, filmStock, printStock, printBrightnessStops, scanFilm }));
+    else if (mode === 'film') selectFilmStock(filmStock, true);
+    else if (mode === 'strip') setParams(p => ({ ...p, printBrightnessStops }));
+    else setParams(p => ({ ...p, printStock }));
+    undoBoundary();
     close();
   }
 
-  const ready = samples[candidate] && !('error' in samples[candidate]);
+  const preview = samples.get(candidate);
+  const ready = !!preview && !('error' in preview);
   const searchLabel = mode === 'paper' ? t('filmTrials.searchPapers') : t('filmTrials.searchFilms');
   return <>
       {openError && <div role="alert">{openError}</div>}
       <div className="trial-compare">
-        {[pinned, candidate].map((id, i) => <figure key={i}>
+        {[pinned, candidate].map((recipe, i) => <figure key={i}>
           <div className="trial-image" onPointerMove={moveInspection}>
-            <TrialImage sample={openError ? { error: openError } : samples[id]} inspection={inspection} />
+            <TrialImage sample={openError ? { error: openError } : samples.get(recipe)} inspection={inspection} />
           </div>
-          <figcaption>{i ? 'B' : 'A'} · {label(id)}</figcaption>
+          <figcaption>{i ? 'B' : 'A'} · {label(recipe)}</figcaption>
         </figure>)}
       </div>
       <div className="trial-tools">
@@ -273,14 +311,14 @@ function TrialSamples({ mode, source, close }: { mode: TrialMode; source: Sessio
       </div>
       <div className="trial-grid" data-trial-mode={mode}>
         {!visible.length && <span>{mode === 'paper' ? t('filmTrials.noMatchingPaper') : t('filmTrials.noMatchingFilm')}</span>}
-        {visible.map((stock) => <button key={stock.id} data-testid={`film-trials-${mode === 'film' ? 'stock' : mode === 'paper' ? 'paper' : 'exposure'}-${stock.id}`} aria-label={stock.name} aria-pressed={stock.id === candidate} onClick={() => choose(stock.id)}>
-          <div className="trial-image"><TrialImage sample={openError ? { error: openError } : samples[stock.id]} /></div>
+        {visible.map((stock) => <button key={stock.id} data-testid={`film-trials-${mode === 'film' ? 'stock' : mode === 'paper' ? 'paper' : 'exposure'}-${stock.id}`} aria-label={stock.name} aria-pressed={stock.recipe === candidate} onClick={() => choose(stock.recipe)}>
+          <div className="trial-image"><TrialImage sample={openError ? { error: openError } : samples.get(stock.recipe)} /></div>
           <span>{catalog.coverURL(stock.id) && <img src={catalog.coverURL(stock.id)!} alt="" />}{stock.name}</span>
         </button>)}
       </div>
       {applyError && <div role="alert">{applyError}</div>}
       <div className="dialog-actions">
-        <button className="btn" disabled={!ready || candidate === pinned} onClick={() => pin(candidate)}>{t('filmTrials.pinBAsA')}</button>
+        <button className="btn" disabled={!ready || candidate === pinned} onClick={pin}>{t('filmTrials.pinBAsA')}</button>
         <Dialog.Close asChild><button className="btn" data-testid="film-trials-cancel">{t('canvas.cancel')}</button></Dialog.Close>
         <button className="btn primary" data-testid="film-trials-apply" disabled={!ready} onClick={applyCandidate}>{t('filmTrials.applyB')}</button>
       </div>
