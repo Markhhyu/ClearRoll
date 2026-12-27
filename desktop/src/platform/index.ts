@@ -48,7 +48,7 @@ export interface Platform {
   /** Rename a photograph on disk. The caller migrates the catalog and thumbs. */
   renameImage(from: string, to: string): Promise<void>;
   sidecarLoad(image: string): Promise<unknown | null>;
-  sidecarSave(image: string, sidecar: unknown): Promise<string>;
+  sidecarSave(image: string, sidecar: unknown): Promise<string | { path: string; token: unknown }>;
   portraitSwap?(image: string, expected: string, next: unknown): Promise<string>;
   sidecarPath(image: string): Promise<string>;
   workspaceBegin(): Promise<number>;
@@ -56,7 +56,7 @@ export interface Platform {
   agentChanges(): Promise<{ revision: string; paths: string[]; all?: boolean } | null>;
   pairCreate(folder: string, value: unknown): Promise<FileEntry>;
   pairLoad(path: string): Promise<unknown | null>;
-  pairSave(path: string, value: unknown): Promise<void>;
+  pairSave(path: string, value: unknown, receipt?: unknown): Promise<void | { token: unknown }>;
   pairList(folder: string): Promise<FileEntry[]>;
   pairDelete(path: string): Promise<void>;
   storeRead(area: string, name: string): Promise<unknown | null>;

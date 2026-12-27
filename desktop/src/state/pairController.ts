@@ -104,14 +104,18 @@ export function createPairController(deps: PairControllerDeps) {
     }
   }
 
-  async function writePairDecode(path: string, decode: DecodeSettings): Promise<void> {
+  async function writePairDecode(path: string, decode: DecodeSettings, current = () => true): Promise<void> {
     // Keep each hole's original revision token. A fresh background read must
     // not authorize this older editing snapshot to overwrite an external edit.
-    let own = pairSourceSidecars.get(path);
+    const original = pairSourceSidecars.get(path);
+    let own = original;
     if (!own) { const raw = await platform().sidecarLoad(path); own = raw ? decodeSidecar(raw) : newEditorSidecar(path); }
     renderProcessVersion(own, hostProcessVersions());
     const next = { ...own, decode, state: own.state === 'processed' ? 'stale' as const : own.state };
-    await platform().sidecarSave(path, encodeSidecar(next));
+    if (!current() || pairSourceSidecars.get(path) !== original) throw new Error('EXTERNAL_EDIT_CONFLICT');
+    const saved = await platform().sidecarSave(path, encodeSidecar(next));
+    if (!current() || pairSourceSidecars.get(path) !== original) throw new Error('EXTERNAL_EDIT_CONFLICT');
+    if (typeof saved !== 'string') next.raw = { ...next.raw, _spkRevision: saved.token };
     pairSourceSidecars.set(path, next);
   }
 

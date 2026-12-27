@@ -14,7 +14,7 @@ interface SidecarPersistenceDependencies {
   set(patch: Partial<PersistenceState>): void;
   canSave(state: PersistenceState): boolean;
   pendingPairDecodes: Map<string, DecodeSettings>;
-  writePairDecode(path: string, decode: DecodeSettings): Promise<void>;
+  writePairDecode(path: string, decode: DecodeSettings, current: () => boolean): Promise<void>;
   noteError(label: string, error: unknown): void;
 }
 
@@ -24,6 +24,7 @@ export function createSidecarPersistence({
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
   let savePending = false;
   let saveRevision = 0;
+  let owner = 0;
   let saveTask: Promise<boolean> | null = null;
   let savedDocument: { path: string; content: string } | null = null;
   let savedPair: { path: string; value: string } | null = null;
@@ -47,17 +48,21 @@ export function createSidecarPersistence({
     if (saveTask) return saveTask;
     if (get().externalEditConflict) return Promise.resolve(false);
     if (!savePending && !pendingPairDecodes.size) return Promise.resolve(true);
+    const generation = owner, selection = get().selection;
+    const current = () => generation === owner && get().selection === selection && !get().externalEditConflict;
     saveTask = Promise.resolve().then(async () => {
+      if (!current()) return false;
       set({ savingEdits: true });
       try {
-        while (!get().externalEditConflict && (savePending || pendingPairDecodes.size)) {
+        while (current() && (savePending || pendingPairDecodes.size)) {
           clearSaveTimer();
           for (const [path, decode] of [...pendingPairDecodes]) {
-            if (get().externalEditConflict) return false;
-            await writePairDecode(path, decode);
+            if (!current()) return false;
+            await writePairDecode(path, decode, current);
+            if (!current()) return false;
             if (pendingPairDecodes.get(path) === decode) pendingPairDecodes.delete(path);
           }
-          if (get().externalEditConflict) return false;
+          if (!current()) return false;
           const s = get();
           if (!savePending) continue;
           if (!s.selection) return false;
@@ -68,12 +73,26 @@ export function createSidecarPersistence({
           const path = s.selection;
           const revision = saveRevision;
           const document = encodeSidecar(s.sidecar);
-          await platform().sidecarSave(path, document);
-          if (get().selection === path) savedDocument = { path, content: sidecarContent(document) };
+          const saved = await platform().sidecarSave(path, document);
+          if (!current()) return false;
+          // Advance only this queue's baseline. Edits and undo made during
+          // the write must survive; never replace them with the sent draft.
+          const advance = (token: unknown) => {
+            const live = get().sidecar;
+            set({ sidecar: { ...live, raw: { ...live.raw, _spkRevision: token } } });
+          };
+          if (typeof saved !== 'string') advance(saved.token);
+          if (!current()) return false;
+          savedDocument = { path, content: sidecarContent(document) };
           if (s.pair) {
             const pair = encodePair(s.pair), value = JSON.stringify(pair);
             if (savedPair?.path !== path || savedPair.value !== value) {
-              await platform().pairSave(path, pair);
+              const confirmed = typeof saved === 'string'
+                ? await platform().pairSave(path, pair)
+                : await platform().pairSave(path, pair, saved.token);
+              if (!current()) return false;
+              if (confirmed) advance(confirmed.token);
+              if (!current()) return false;
               savedPair = { path, value };
             }
           }
@@ -81,19 +100,32 @@ export function createSidecarPersistence({
           if (revision === saveRevision) savePending = false;
           set({ savedGeometry: { ...get().savedGeometry, [path]: s.sidecar.geometry } });
         }
-        if (get().externalEditConflict) return false;
+        if (!current()) return false;
         set({ lastSavedAt: Date.now() });
         return true;
       } catch (e) {
+        if (!current()) return false;
         if (String(e).includes('EXTERNAL_EDIT_CONFLICT')) markExternalConflict();
         else noteError(t('sidecarPersistence.savingSettings'), e);
         return false;
       }
     }).finally(() => {
+      if (generation !== owner) return;
       saveTask = null;
       set({ savingEdits: false });
     });
     return saveTask;
+  }
+
+  function retireOwner() {
+    owner++;
+    clearSaveTimer();
+    savePending = false;
+    pendingPairDecodes.clear();
+    if (saveTask) {
+      saveTask = null;
+      set({ savingEdits: false });
+    }
   }
 
   function markExternalConflict() {
@@ -109,15 +141,11 @@ export function createSidecarPersistence({
     get hasPendingDocument() { return savePending; },
     get hasPendingWrites() { return savePending || pendingPairDecodes.size > 0 || saveTask !== null; },
     get activeWrite() { return saveTask; },
-    discardPendingWrites() {
-      clearSaveTimer();
-      savePending = false;
-      pendingPairDecodes.clear();
-    },
+    discardPendingWrites: retireOwner,
     adoptSavedSelection(path: string, raw: unknown, pairDocument: string | null) {
+      retireOwner();
       savedPair = pairDocument ? { path, value: pairDocument } : null;
       savedDocument = { path, content: sidecarContent(raw) };
-      savePending = false;
     },
     clearSavedPair() { savedPair = null; },
     documentContent(path: string) {
