@@ -1633,8 +1633,8 @@ export function setEnlarger(fn: (p: FilmParams) => FilmParams) {
 export function resetEnlarger() {
   filmActions().resetEnlarger();
 }
-async function writePairDecode(path: string, decode: DecodeSettings): Promise<void> {
-  await pairActions().writePairDecode(path, decode);
+async function writePairDecode(path: string, decode: DecodeSettings, current: () => boolean): Promise<void> {
+  await pairActions().writePairDecode(path, decode, current);
 }
 async function setPairDecode(fn: (d: DecodeSettings) => DecodeSettings) {
   await pairActions().setPairDecode(fn);
@@ -1822,7 +1822,12 @@ export async function openPaths(paths: string[]) {
       if (own.some((f) => samePath(f.path) === samePath(entry.path))) return entry;
       const saved = await platform().sidecarLoad(entry.path);
       const imported = await platform().pairCreate(pair.folder, encodePair(pair));
-      if (saved) await platform().sidecarSave(imported.path, saved);
+      if (saved) {
+        // Import is create-only. A revision belongs to the external source.
+        const copy = { ...saved } as Record<string, unknown>;
+        delete copy._spkRevision;
+        await platform().sidecarSave(imported.path, copy);
+      }
       copiedPair = true;
       return imported;
     }));

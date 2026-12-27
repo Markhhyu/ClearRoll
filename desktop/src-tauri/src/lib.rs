@@ -191,12 +191,12 @@ async fn sidecar_load(app: AppHandle, image: String) -> Result<Option<Value>,Str
 }
 
 #[tauri::command]
-async fn sidecar_save(app: AppHandle, image: String, sidecar: Value) -> Result<String, String> {
+async fn sidecar_save(app: AppHandle, image: String, sidecar: Value, receipt: Option<bool>) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let _lease = state.workspace.enter()?;
         state.workspace.save(&state.sidecars, std::path::Path::new(&image), &sidecar)
-            .map(|p| p.display().to_string())
+            .map(|saved| if receipt == Some(true) { json!(saved) } else { json!(saved.path.display().to_string()) })
             .inspect_err(|e| log::error!(target: "sidecar", "sidecar_save failed for {image}: {e}"))
     }).await.map_err(|e| e.to_string())?
 }
@@ -232,9 +232,10 @@ fn pair_load(path: String) -> Result<Option<Value>, String> {
     pairs::PairStore::load(&PathBuf::from(path))
 }
 #[tauri::command]
-fn pair_save(state: State<'_, AppState>, path: String, value: Value) -> Result<(), String> {
-    let _lease=state.workspace.enter()?;
-    pair_store(&state).save(&PathBuf::from(path), &value)
+fn pair_save(state: State<'_, AppState>, path: String, value: Value, receipt: Value) -> Result<Value, String> {
+    let _lease = state.workspace.enter()?;
+    state.workspace.save_pair(&state.sidecars, &pair_store(&state), &PathBuf::from(path), &value, &receipt)
+        .map(|token| json!({"token": token}))
 }
 #[tauri::command]
 fn pair_list(state: State<'_, AppState>, folder: String) -> Result<Vec<files::Entry>, String> {

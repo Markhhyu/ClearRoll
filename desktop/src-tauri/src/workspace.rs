@@ -3,17 +3,68 @@
 use crate::{agent_files, files::SidecarStore};
 use serde_json::{json,Value};
 use sha2::{Digest,Sha256};
-use std::{collections::HashMap, fs::File, path::{Path, PathBuf}, sync::{Arc, Mutex}};
+use std::{collections::HashMap, hash::{BuildHasher, RandomState}, fs::File, path::{Path, PathBuf}, sync::{Arc, Mutex}};
 
 #[derive(Default)]
 struct Active { file: Option<File>, users: usize, batch: Option<u64>, serial: u64 }
-pub struct Workspace { root: PathBuf, active: Mutex<Active>, versions: Mutex<HashMap<(PathBuf,String),String>> }
+#[derive(Default)]
+struct Versions {
+    // A read never advances a writer. Only completed mutations invalidate a snapshot.
+    generation: HashMap<PathBuf, u64>,
+    portrait_created: HashMap<PathBuf, String>,
+    session: RandomState,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct Saved {
+    pub path: PathBuf,
+    pub token: Value,
+}
+
+const CONFLICT: &str = "EXTERNAL_EDIT_CONFLICT: This photo was edited by another process. Your unsaved edits are preserved; reload the photo to use the saved external edits.";
+
+impl Versions {
+    fn changed(&mut self, key: &Path) {
+        *self.generation.entry(key.to_owned()).or_default() += 1;
+        self.portrait_created.remove(key);
+    }
+
+    fn token(&self, image: &Path, key: &Path, disk: &Option<Value>) -> Result<Value, String> {
+        let base = revision(disk);
+        // Atomic replacements by other processes also count, even if the
+        // contents cycle back to A. Include times for in-place external edits.
+        let meta = key.metadata().map_err(|e| e.to_string())?;
+        let modified = meta.modified().map_err(|e| e.to_string())?;
+        #[cfg(unix)]
+        let change = {
+            use std::os::unix::fs::MetadataExt;
+            (meta.ctime(), meta.ctime_nsec())
+        };
+        #[cfg(not(unix))]
+        let change = meta.created().ok();
+        let file = crate::files::identity(key);
+        // A half-frame edit also owns the pair it opened. Another process
+        // can complete the pair between our sidecar receipt and the next edit.
+        let pair = if crate::pairs::is_pair(image) {
+            let time = image.metadata().and_then(|md| md.modified()).map_err(|e| e.to_string())?;
+            Some((crate::files::identity(image).to_string(), time))
+        } else {
+            None
+        };
+        let stamp = self.session.hash_one((
+            key, &base, self.generation.get(key), file.to_string(), modified, change, pair,
+        ));
+        Ok(json!({"key": key, "base": base, "stamp": format!("{stamp:016x}")}))
+    }
+}
+
+pub struct Workspace { root: PathBuf, active: Mutex<Active>, versions: Mutex<Versions> }
 pub struct Guard(Arc<Workspace>);
 impl Drop for Guard {
     fn drop(&mut self) { if let Ok(mut a)=self.0.active.lock(){ a.users-=1; if a.users==0&&a.batch.is_none(){a.file=None;} } }
 }
 impl Workspace {
-    pub fn new(root: PathBuf) -> Arc<Self> { Arc::new(Self{root,active:Mutex::new(Active::default()),versions:Mutex::new(HashMap::new())}) }
+    pub fn new(root: PathBuf) -> Arc<Self> { Arc::new(Self{root,active:Mutex::new(Active::default()),versions:Mutex::new(Versions::default())}) }
     pub fn enter(self: &Arc<Self>) -> Result<Guard,String> {
         let mut a=self.active.lock().map_err(|e|e.to_string())?;
         if a.file.is_none(){a.file=Some(agent_files::acquire(&self.root)?);}
@@ -46,43 +97,70 @@ impl Workspace {
         } else {
             let created = disk.as_ref().and_then(|v| v.pointer("/adjustments/local")).and_then(Value::as_array)
                 .is_some_and(|layers| layers.iter().any(|layer| layer["id"] == "clearroll-portrait-fill"));
-            if !created || versions.get(&(key.clone(), "portrait-created".into())).map(String::as_str) != Some(expected) {
+            if !created || versions.portrait_created.get(&key).map(String::as_str) != Some(expected) {
                 return Err("Not a new portrait sidecar".into());
             }
             store.remove(image)?;
         }
+        versions.changed(&key);
         let applied = revision(&store.load(image)?);
         if disk.is_none() {
-            versions.insert((key, "portrait-created".into()), applied.clone());
-        } else {
-            versions.remove(&(key, "portrait-created".into()));
+            versions.portrait_created.insert(key, applied.clone());
         }
         Ok(applied)
     }
-    pub fn load(&self,store:&SidecarStore,image:&Path)->Result<Option<Value>,String>{
-        let _versions=self.versions.lock().map_err(|e|e.to_string())?;
-        let mut value=store.load(image)?;let revision=revision(&value);
-        if let Some(v)=value.as_mut(){v["_spkRevision"]=json!({"key":store.path_for(image),"base":revision});}
-        Ok(value)
-    }
-    pub fn save(&self,store:&SidecarStore,image:&Path,value:&Value)->Result<PathBuf,String>{
-        let mut versions=self.versions.lock().map_err(|e|e.to_string())?;
-        let key=store.path_for(image);let disk=revision(&store.load(image)?);
-        // The token travels with the edit snapshot (Sidecar.raw). Loading a
-        // newer version in another UI task must never rebase an older edit.
-        if let Some(token)=value.get("_spkRevision"){
-            let base=token["base"].as_str().ok_or("Invalid sidecar revision")?;
-            if !token["key"].is_string()||!(base=="missing"||base.len()==64&&base.bytes().all(|b|b.is_ascii_hexdigit())){
-                return Err("Invalid sidecar revision".into())
+
+    pub fn load(&self, store: &SidecarStore, image: &Path) -> Result<Option<Value>, String> {
+        let versions = self.versions.lock().map_err(|e| e.to_string())?;
+        let mut disk = store.load(image)?;
+        if disk.is_some() {
+            let token = versions.token(image, &store.path_for(image), &disk)?;
+            if let Some(value) = &mut disk {
+                value["_spkRevision"] = token;
             }
         }
-        let base=if value["_spkRevision"]["key"]==json!(key){value["_spkRevision"]["base"].as_str().unwrap_or("missing")}else{"missing"}.to_string();
-        let chain=(key,base.clone());let expected=versions.get(&chain).unwrap_or(&base);
-        if expected!=&disk{
-            return Err("EXTERNAL_EDIT_CONFLICT: This photo was edited by another process. Your unsaved edits are preserved; reload the photo to use the saved external edits.".into())
+        Ok(disk)
+    }
+
+    // The two files still have separate writes. Recheck the first receipt
+    // under the lease for the second one, then retire it before releasing.
+    pub fn save_pair(&self, store: &SidecarStore, pairs: &crate::pairs::PairStore,
+                     image: &Path, pair: &Value, receipt: &Value) -> Result<Value, String> {
+        let mut versions = self.versions.lock().map_err(|e| e.to_string())?;
+        if !crate::pairs::is_pair(image) || !image.is_file() {
+            return Err(CONFLICT.into());
         }
-        let mut clean=value.clone();if let Some(o)=clean.as_object_mut(){o.remove("_spkRevision");}
-        let path=store.save(image,&clean)?;versions.insert(chain,revision(&store.load(image)?));Ok(path)
+        let key = store.path_for(image);
+        let disk = store.load(image)?;
+        if disk.is_none() || &versions.token(image, &key, &disk)? != receipt {
+            return Err(CONFLICT.into());
+        }
+        pairs.save(image, pair)?;
+        versions.changed(&key);
+        versions.token(image, &key, &disk)
+    }
+
+    pub fn save(&self, store: &SidecarStore, image: &Path, value: &Value) -> Result<Saved, String> {
+        let mut versions = self.versions.lock().map_err(|e| e.to_string())?;
+        let key = store.path_for(image);
+        let mut clean = value.clone();
+        let token = clean.as_object_mut().ok_or("Invalid edit")?.remove("_spkRevision");
+        let disk = store.load(image)?;
+        match (token, &disk) {
+            (None, None) => {}
+            (Some(token), Some(_)) if token == versions.token(image, &key, &disk)? => {}
+            _ => return Err(CONFLICT.into()),
+        }
+        let path = store.save(image, &clean)?;
+        versions.changed(&key);
+        // Issue the receipt under the same mutex and OS lease. Never adopt
+        // another writer's contents as the baseline of this draft.
+        clean["source"] = crate::files::identity(image);
+        let applied = store.load(image)?;
+        if applied.as_ref() != Some(&clean) {
+            return Err(CONFLICT.into());
+        }
+        Ok(Saved { token: versions.token(image, &key, &applied)?, path })
     }
 }
 fn revision(value:&Option<Value>)->String{
@@ -90,6 +168,7 @@ fn revision(value:&Option<Value>)->String{
         Sha256::digest(serde_json::to_vec(&clean).unwrap()).iter().map(|b|format!("{b:02x}")).collect()}).unwrap_or_else(||"missing".into())
 }
 
+#[cfg(test)] mod receipts;
 #[cfg(test)] mod tests {
     use super::*;use serde_json::json;
     #[test] fn overlapping_gui_and_batch_exclude_agents_and_release_on_drop(){
@@ -173,15 +252,17 @@ fn revision(value:&Option<Value>)->String{
         let root=std::env::temp_dir().join(format!("spk-conflict-{}",std::process::id()));std::fs::create_dir_all(&root).unwrap();
         let image=root.join("source.png");std::fs::write(&image,b"fixture").unwrap();
         let store=SidecarStore{dir:root.join("Sidecars")};let w=Workspace::new(root.clone());
-        assert!(w.load(&store,&image).unwrap().is_none());let original=json!({"edit":1});w.save(&store,&image,&original).unwrap();
-        w.save(&store,&image,&json!({"edit":11})).unwrap(); // same local snapshot chain
+        assert!(w.load(&store,&image).unwrap().is_none());let original=json!({"edit":1});let first=w.save(&store,&image,&original).unwrap();
+        assert!(w.save(&store,&image,&json!({"edit":11})).is_err());
+        w.save(&store,&image,&json!({"edit":11,"_spkRevision":first.token})).unwrap();
         let mut snapshot=w.load(&store,&image).unwrap().unwrap();
         store.save(&image,&json!({"edit":2})).unwrap();
         let mut fresh=w.load(&store,&image).unwrap().unwrap(); // background read cannot rebase the old edit
         snapshot["edit"]=json!(3);
         assert!(w.save(&store,&image,&snapshot).unwrap_err().starts_with("EXTERNAL_EDIT_CONFLICT"));
         assert_eq!(store.load(&image).unwrap().unwrap()["edit"],2);
-        fresh["edit"]=json!(4);w.save(&store,&image,&fresh).unwrap();
+        fresh["edit"]=json!(4);let next=w.save(&store,&image,&fresh).unwrap();
+        fresh["_spkRevision"]=next.token;
         fresh["edit"]=json!(5);w.save(&store,&image,&fresh).unwrap();
         let final_value=store.load(&image).unwrap().unwrap();assert_eq!(final_value["edit"],5);assert!(final_value.get("_spkRevision").is_none());
         let _=std::fs::remove_dir_all(root);
