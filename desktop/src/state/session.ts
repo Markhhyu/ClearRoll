@@ -2881,6 +2881,7 @@ export async function refreshPackCatalog() {
   // Installing, disabling or removing a version may invalidate the native
   // roots without changing the pinned sidecar ids. Preserve the last pixels,
   // but force subsequent engine work to revalidate that exact selection.
+  cancelSolve();
   renderSync.configuredProfileRefKey = null;
   renderScheduler.invalidate();
   try {

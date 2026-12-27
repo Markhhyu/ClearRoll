@@ -3,13 +3,17 @@ import { decodeSidecar, encodeSidecar, newSidecar } from '@shared/sidecar';
 import type { HelloResult } from '@shared/protocol';
 import type * as SessionModule from './session';
 const fake = vi.hoisted(() => ({ changes: vi.fn(), load: vi.fn(), save: vi.fn(), open: vi.fn(), close: vi.fn(),
-  solve: vi.fn(), confirm: vi.fn(), message: vi.fn(), invalidate: vi.fn() }));
+  solve: vi.fn(), setRoots: vi.fn(), confirm: vi.fn(), message: vi.fn(), invalidate: vi.fn() }));
+vi.mock('../ports/packs', () => ({ packPort: () => ({
+  list: async () => ({ packs: [] }), profileRoots: async () => ['/owned/retained'],
+}) }));
 vi.mock('../platform', () => ({ platform: () => ({ agentChanges: fake.changes, sidecarLoad: fake.load, sidecarSave: fake.save,
   confirm: fake.confirm, message: fake.message, log: vi.fn(), setTitle: vi.fn() }), baseName: (p: string) => p.split('/').pop(), dirName: () => '/owned' }));
 vi.mock('./thumbs', () => ({ thumbs: { invalidate: fake.invalidate, setPrint: vi.fn() } }));
 vi.mock('./displayCache', () => ({ displayCacheKey: async () => null, readDisplayCache: async () => null, writeDisplayCache: async () => true,
   forgetDisplayMemoryCache: vi.fn(), peekDisplayCache: vi.fn(() => null) }));
 vi.mock('../ports/host', () => ({ HostCallError: class extends Error {}, hostPort: () => ({ open: fake.open, close: fake.close, solve: fake.solve,
+  setProfileRoots: fake.setRoots,
   setParams: async () => ({}), renderView: async (_sid: string, tier: string) => ({ width: 2, height: 1, data: new Uint8Array(8), tier, ms: 1 }),
   thumbnail: async () => { throw new Error('No embedded preview'); } }) }));
 let session: typeof SessionModule;
@@ -146,6 +150,57 @@ describe('automatic filtration belongs to one editor and request', () => {
     expect(state().developing).toBe(false);
     await session.flushSave();
     expect(fake.save).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('retires work when identical profile roots are reloaded (failure = %s)', async (failure) => {
+    const pin = { id: 'org.example.profile', version: '1.0.0' };
+    session.sessionStore.setState({ sidecar: { ...state().sidecar, packs: { film: pin } } });
+    await session.requestPrint({ full: false });
+    await session.flushSave();
+    fake.save.mockClear();
+    const complete = start();
+    await session.refreshPackCatalog();
+    await session.requestPrint({ full: false });
+    await session.flushSave();
+    expect(shifts()).toEqual([0.4, -0.3]);
+    fake.save.mockClear();
+    const before = state();
+    await complete(failure);
+    expect(state().sidecar).toBe(before.sidecar);
+    expect(state().status).toBe(before.status);
+    expect(state().lastError).toBeNull();
+    expect(state().developing).toBe(false);
+    await session.flushSave();
+    expect(fake.save).not.toHaveBeenCalled();
+    await start()();
+    expect(shifts()).toEqual([0, 0]);
+  });
+
+  it.each(['success', 'failure', 'close', 'edit'])('keeps a single solve while configuring profiles (%s)', async (mode) => {
+    const pin = { id: 'org.example.profile', version: '1.0.0' };
+    session.sessionStore.setState({ sidecar: { ...state().sidecar, packs: { film: pin } } });
+    // Start with a developed image, then invalidate just its pinned roots.
+    await session.requestPrint({ full: false });
+    await session.flushSave();
+    await session.refreshPackCatalog();
+    fake.setRoots.mockClear();
+    let release!: () => void;
+    fake.setRoots.mockReturnValueOnce(new Promise<void>(resolve => { release = resolve; }));
+    if (mode === 'failure') fake.solve.mockRejectedValueOnce(new Error('current solve'));
+    const first = session.solveNow();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fake.setRoots).toHaveBeenCalledOnce();
+    const second = session.solveNow();
+    if (mode === 'close') await session.prepareWindowClose();
+    if (mode === 'edit') edit(0.25, -0.15);
+    expect(fake.solve).not.toHaveBeenCalled();
+    release();
+    await Promise.all([first, second]);
+    expect(state().developing).toBe(false);
+    expect(fake.solve).toHaveBeenCalledTimes(mode === 'close' || mode === 'edit' ? 0 : 1);
+    expect(shifts()).toEqual(mode === 'success' ? [0, 0] : mode === 'edit' ? [0.25, -0.15] : [0.4, -0.3]);
+    if (mode === 'failure') expect(state().lastError).toContain('current solve');
+    else expect(state().lastError).toBeNull();
   });
 
   for (const oldFirst of [true, false]) {

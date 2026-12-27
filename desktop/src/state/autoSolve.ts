@@ -35,8 +35,9 @@ export function createAutoSolve({ store, sync, requestPrint, resetFilters, noteE
 
   async function solveNow() {
     const s = store.getState();
-    if (!s.selection || !s.engineSession || s.developing || blocked(s)) return;
-    cancel?.(); // A previous request may still be waiting for profile configuration.
+    // The button can still be enabled while the first click configures roots.
+    // A second click must not cancel that request or start another one.
+    if (cancel || !s.selection || !s.engineSession || s.developing || blocked(s)) return;
     const refs = profileRefs(s.sidecar);
     const key = profileRefKey(refs);
     const configured = () => !refs.length || sync.configuredProfileRefKey === key;
@@ -62,7 +63,7 @@ export function createAutoSolve({ store, sync, requestPrint, resetFilters, noteE
           now.hostState.phase !== 'ready' || now.developing !== busy) {
         finish();
       } else if (blocked(now) || now.pair !== prior.pair || now.gate !== prior.gate ||
-          (refs.length && now.catalog !== prior.catalog) || !sameEdit(now.sidecar, prior.sidecar)) {
+          !sameEdit(now.sidecar, prior.sidecar)) {
         outdated = true;
         if (!busy) finish();
       }
