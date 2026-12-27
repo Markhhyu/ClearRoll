@@ -1,0 +1,34 @@
+{
+  "schema": 1,
+  "routes": [
+    {
+      "task": "C1",
+      "author": "Codex 集成",
+      "reviewer": "独立复核 A",
+      "scope": "仅合成机型选择、拒绝、显式关闭和有效响应诊断。未签色准、产品或性能",
+      "checks": [
+        {
+          "gate": "B1",
+          "state": "verified",
+          "evidence": "CAMERA-FILES.md §1–2 六组 X/T/N，CAMERA-B1.md §3 七组线性关闭。缺型号文件不计，保留 07 失败"
+        },
+        {
+          "gate": "B2",
+          "state": "verified",
+          "evidence": "CAMERA-FILES.md §3–4。三条别名核准，31×3 合成判据与独立 262 个负例。原七项另留"
+        },
+        {
+          "gate": "B3",
+          "state": "verified",
+          "evidence": "CAMERA-FILES.md §1 与 §3。只用授权合成探索输入和合成别名。不得作为真人、留出或真实 EXIF"
+        },
+        {
+          "gate": "B4",
+          "state": "na",
+          "evidence": "CAMERA-FILES.md §1 与 §4，仅执行保护",
+          "reason": "纯合成工程诊断。不比较性能、噪声、色准或设备覆盖"
+        }
+      ]
+    }
+  ]
+}
