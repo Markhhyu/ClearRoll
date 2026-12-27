@@ -1,0 +1,98 @@
+"""R1 synthetic qualification screener tests; no real capture data."""
+
+import sys
+import unittest
+from pathlib import Path
+
+TOOLS = (
+    Path(__file__).resolve().parents[4] / "engine" / "tools" / "imaging_next" / "stage1"
+)
+sys.path.insert(0, str(TOOLS))
+import highlight_qualify as hq
+
+
+class HighlightQualification(unittest.TestCase):
+    def test_positive_control_is_logic_only(self):
+        result = hq.evaluate_pair(hq.make_pair())
+        self.assertTrue(result["eligible_for_qualification_review"])
+        self.assertEqual(result["truth_status"], "synthetic_fixture_not_truth")
+        self.assertEqual(result["reasons"], ())
+
+    def test_all_frozen_rejections(self):
+        expected = {
+            "shutter_1_199": "shutter_ratio_below_one_stop",
+            "same_shutter": "same_shutter",
+            "iso_changed": "changed_iso",
+            "midgray_missing": "midgray_missing",
+            "seen_burst": "seen_group",
+            "cross_person": "cross_association",
+            "license_unknown": "license_unknown",
+            "usage_unsigned": "usage_not_signed",
+            "no_dual_approval": "dual_approval_missing",
+            "dedup_failed": "joint_dedup_failed",
+            "highlight_missing": "highlight_detail_missing",
+            "short_highlight_clipped": "short_highlight_clipped",
+            "aperture_changed": "changed_aperture",
+            "lighting_changed": "changed_lighting",
+            "white_point_changed": "changed_white_point",
+            "source_312_truth": "truth_source_forbidden",
+            "source_918_truth": "truth_source_forbidden",
+            "source_24_truth": "truth_source_forbidden",
+        }
+        cases = hq.counterexample_cases()
+        for name, reason in expected.items():
+            with self.subTest(case=name):
+                result = hq.evaluate_pair(cases[name])
+                self.assertFalse(result["eligible_for_qualification_review"])
+                self.assertIn(reason, result["reasons"])
+                self.assertEqual(result["truth_status"], "synthetic_fixture_not_truth")
+        self.assertIn(
+            "burst_not_independent", hq.evaluate_pair(cases["seen_burst"])["reasons"]
+        )
+
+    def test_other_field_changes_and_shutter_order(self):
+        for field in ("focus", "camera_position"):
+            record = hq.make_pair()
+            record["long"][field] = "changed"
+            result = hq.evaluate_pair(record)
+            self.assertIn(f"changed_{field}", result["reasons"])
+        reverse = hq.make_pair(long_shutter="1/200", short_shutter="1/100")
+        self.assertIn("shutter_order_invalid", hq.evaluate_pair(reverse)["reasons"])
+        weak = hq.make_pair(long_shutter="1/100", short_shutter="1/125")
+        self.assertIn("shutter_ratio_below_one_stop", hq.evaluate_pair(weak)["reasons"])
+        bad = hq.make_pair(short_shutter="1/0")
+        self.assertIn("invalid_shutter", hq.evaluate_pair(bad)["reasons"])
+        missing = hq.make_pair()
+        missing.pop("long")
+        result = hq.evaluate_pair(missing)
+        self.assertIn("missing_capture", result["reasons"])
+
+    def test_study_waits_externally_and_synthetic_never_counts(self):
+        empty = hq.screen([])
+        self.assertTrue(empty["external_wait"])
+        self.assertTrue(empty["qualification_unknown"])
+        self.assertEqual(empty["qualified_count"], 0)
+        self.assertEqual(empty["decision"], "external_wait")
+        synthetic = hq.screen(list(hq.counterexample_cases().values()))
+        self.assertTrue(synthetic["external_wait"])
+        self.assertEqual(synthetic["qualified_count"], 0)
+        self.assertEqual(synthetic["authorized_groups_seen"], 0)
+        self.assertEqual(synthetic["synthetic_checked"], len(hq.counterexample_cases()))
+
+    def test_only_authorized_group_counts(self):
+        record = hq.make_pair(
+            origin="authorized_group", truth_source="authorized_independent_group"
+        )
+        result = hq.screen([record])
+        self.assertFalse(result["external_wait"])
+        self.assertEqual(result["qualified_count"], 1)
+        self.assertEqual(result["decision"], "enter_qualification_review")
+        forbidden = hq.make_pair(origin="authorized_group", truth_source="raw03e_312")
+        result = hq.screen([forbidden])
+        self.assertTrue(result["external_wait"])
+        self.assertEqual(result["qualified_count"], 0)
+        self.assertIn("truth_source_forbidden", hq.evaluate_pair(forbidden)["reasons"])
+
+
+if __name__ == "__main__":
+    unittest.main()
