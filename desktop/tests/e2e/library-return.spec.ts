@@ -62,8 +62,12 @@ test('independent panels reflow the grid around the selected photo and remember 
 });
 
 test('both controls remain reachable at minimum window size and layout reset reopens both panels', async ({ page }) => {
-  await page.setViewportSize({ width: 1100, height: 680 });
   const grid = page.getByTestId('library-grid');
+  const columns = () => grid.evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(' ').length);
+  const wide = await columns();
+  await page.setViewportSize({ width: 1100, height: 680 });
+  // The virtual grid updates its row count in ResizeObserver, after the viewport changes.
+  await expect.poll(columns).toBeLessThan(wide);
   const last = grid.locator('[data-index="499"]');
   await grid.evaluate((el) => { el.scrollTop = el.scrollHeight; });
   await last.click();
