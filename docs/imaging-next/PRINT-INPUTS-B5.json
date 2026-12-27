@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "routes": [
+    {
+      "task": "P1",
+      "author": "Codex 集成",
+      "reviewer": "独立复核 A",
+      "scope": "仅指 320×240 无裁切输入、PNG 和合成 DNG、sRGB 与 Display P3、三出口的补充范围。旧裁框基线另计",
+      "checks": [
+        {
+          "gate": "B1",
+          "state": "blocked",
+          "evidence": "PRINT-INPUTS.md §3。第 10 格前首批停止，全批不采信。恢复见证未过",
+          "reason": "没有完整冷热批次，显存短窗和恢复见证越线",
+          "unlock": "新环境或识别波动来源的新方法、独立确认安全条件与新预算，重新登记并全批通过"
+        },
+        {
+          "gate": "B2",
+          "state": "verified",
+          "evidence": "PRINT-INPUTS.md §2。错网格、错阶段、色域、串批和关闭设备异常均有可回放反例"
+        },
+        {
+          "gate": "B3",
+          "state": "verified",
+          "evidence": "PRINT-INPUTS.md §1。自建 PNG 与同图案合成 DNG，仅准单组探索"
+        },
+        {
+          "gate": "B4",
+          "state": "na",
+          "evidence": "PRINT-INPUTS.md §3。资源保护线仍执行，未通过的现场计入 B1 阻断",
+          "reason": "合成判别无性能、噪声或真实素材主张"
+        }
+      ]
+    }
+  ]
+}
