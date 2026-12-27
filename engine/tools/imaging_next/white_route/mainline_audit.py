@@ -7,6 +7,7 @@ the GPU, installs into a user profile or reads private material.
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -492,7 +493,9 @@ ANCHORS = (
 
 
 def git(repo: Path, *args: str) -> bytes:
-    return subprocess.check_output(["git", "-C", str(repo), *args])
+    # Restoring os.environ in a test can drop empty values from the native
+    # Windows environment. Git requires every indexed setting, including blanks.
+    return subprocess.check_output(["git", "-C", str(repo), *args], env=os.environ.copy())
 
 
 def git_show(repo: Path, path: str, rev: str = MAINLINE) -> bytes:

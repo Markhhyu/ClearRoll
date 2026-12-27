@@ -190,6 +190,17 @@ class ExtractionTests(unittest.TestCase):
 
 
 class PortabilityTests(unittest.TestCase):
+    def test_git_preserves_empty_values_after_environment_restoration(self):
+        key = "WHITE_ROUTE_EMPTY_TEST"
+        with mock.patch.dict(os.environ, {key: ""}):
+            with mock.patch.dict(os.environ, {key: "temporary"}):
+                pass
+            with mock.patch.object(subprocess, "check_output", return_value=b"tree") as launch:
+                self.assertEqual(audit_mod.git(ROOT, "rev-parse", "HEAD"), b"tree")
+            # Inspect only the synthetic key. Never print a subprocess environment.
+            snapshot = launch.call_args.kwargs.get("env", {})
+            self.assertEqual(snapshot.get(key), "")
+
     COMMITTED = [
         TOOLS / "README.md",
         TOOLS / "mainline_audit.py",
