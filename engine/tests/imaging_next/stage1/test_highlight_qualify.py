@@ -110,8 +110,25 @@ class HighlightQualification(unittest.TestCase):
         conflict["long"] = {**record["long"], "source": "S02"}
         conflict["short"] = {**record["short"], "source": "S02"}
         conflicted = hq.screen([record, conflict])
-        self.assertEqual(conflicted["qualified_count"], 1)
-        self.assertIn("group_identity_conflict", conflicted["results"][1]["reasons"])
+        self.assertEqual(conflicted["qualified_count"], 0)
+        self.assertEqual(conflicted["qualified_pairs"], 0)
+        self.assertTrue(conflicted["external_wait"])
+        for result in conflicted["results"]:
+            self.assertIn("group_identity_conflict", result["reasons"])
+        reverse = hq.screen([conflict, record])
+        self.assertEqual(reverse["qualified_count"], 0)
+        self.assertTrue(reverse["external_wait"])
+        other = {**record, "pair_id": "SYN-R1-04", "group_id": "SYN-G2"}
+        mixed = hq.screen([record, conflict, other])
+        self.assertEqual(mixed["qualified_count"], 1)
+        self.assertEqual(mixed["results"][2]["group_id"], "SYN-G2")
+        self.assertTrue(mixed["results"][2]["eligible_for_qualification_review"])
+        self.assertFalse(mixed["external_wait"])
+        for field in ("pair_id", "group_id"):
+            illtyped = hq.screen([{**record, field: []}])
+            self.assertTrue(illtyped["external_wait"])
+            self.assertEqual(illtyped["qualified_count"], 0)
+            self.assertIn(f"invalid_{field}", illtyped["results"][0]["reasons"])
         forbidden = hq.make_pair(origin="authorized_group", truth_source="raw03e_312")
         result = hq.screen([forbidden])
         self.assertTrue(result["external_wait"])

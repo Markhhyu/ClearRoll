@@ -1,6 +1,6 @@
 # 研发任务台账与并行派单
 
-**CR396-STAGE1 · 输入侧第一轮返修。** 基线 `19467f20`，分支 `Markhhyu/cr396-stage1-r`，`run_013bfb2473a2`。独立复核 Codex 先验冻结 R1–R4，主控 Codex 派发与集成，唯一研究作者 dsh 完成首版与集中返修；首版 `ca8a0759` 经独立复验拒收，返修后由同一独立复核 Codex 复验。只更新 `docs/imaging-next/STAGE1-INPUT.md`、本项 `engine/tools/imaging_next/stage1/` 与 `engine/tests/imaging_next/stage1/` 及本项 BOARD/WORK 条目。仅研究、无 V1 资格：R1 外部等待，R2 仅纸面正控/合成机制且不签发真实签收，R3 原版不准入且 R-HEAP 非现批许可，R4 仅限定首笔公开审计且合成不签收、扩展停批维持；未改 CI、产品、锁文件、原规划或其他树，未动原始停批与旧记录。
+**CR396-STAGE1 · 输入侧第一轮第二次返修。** 基线 `19467f20`，分支 `Markhhyu/cr396-stage1-r`，`run_013bfb2473a2`。独立复核 Codex 先验冻结 R1–R4，主控 Codex 派发与集成，唯一研究作者 dsh 完成首版、第一次返修与第二次返修；首版 `ca8a0759` 被拒收，第二版 `e9f86b90` 通过原 108+28 项但经 R-e9f-03 边界复验暂拒收 Q-R01/02/03/04/09，第二次返修后由同一独立复核 Codex 复验。只更新 `docs/imaging-next/STAGE1-INPUT.md`、本项 `engine/tools/imaging_next/stage1/` 与 `engine/tests/imaging_next/stage1/` 及本项 BOARD/WORK 条目。仅研究、无 V1 资格：R1 外部等待，R2 仅纸面正控/合成机制且不签发真实签收，R3 原版不准入且 R-HEAP 非现批许可，R4 仅限定首笔公开审计且合成不签收、扩展停批维持；未改 CI、产品、锁文件、原规划或其他树，未动原始停批与旧记录。
 
 **RAW-02J · 止于范围预检。** DeepSeek Harness 提交[顶点依赖、邻格与联合约束工具](RAW02J-OPS.md)。Antigravity 先冻结保护判据，再独立核验结构下界和两点冲突。Codex [复算覆盖与光谱上界](RAW02J.md)并集成。仅用公开合成证据，否决限于本次提议范围，不推断其他局部集合无解。
 

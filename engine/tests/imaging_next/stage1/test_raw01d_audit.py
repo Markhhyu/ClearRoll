@@ -116,6 +116,16 @@ class Raw01dAudit(unittest.TestCase):
             ],
             1,
         )
+        v16 = list(range(65536))
+        v8 = [(n + 128) // 257 for n in v16]
+        for pair, left, right in (
+            (forward, v8, v16),
+            (reverse, v16, v8),
+        ):
+            got = ra.compare_pixels(left, right, pair=pair)
+            self.assertEqual(got["max_abs"], 0)
+            self.assertEqual(got["over_line_samples"], 0)
+            self.assertEqual(got["total_samples"], 65536)
         for bad in ([-1], [256], [2.5], [float("nan")], [True], []):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 ra.compare_pixels(bad, [0] * len(bad), pair=forward)
@@ -125,6 +135,16 @@ class Raw01dAudit(unittest.TestCase):
             ra.compare_pixels([1], [1], pair={"valid": False})
         with self.assertRaises(ValueError):
             ra.compare_pixels([1], [1], pair={"valid": True, "mode": "other"})
+        for corrupt in (
+            {**forward, "u16_side": "left"},
+            {**forward, "mode": "16bit_same"},
+            {**reverse, "u16_side": "right"},
+            {**reverse, "mode": "16bit_same"},
+            {**p16, "u16_side": "left"},
+            {**p16, "mode": "proofing8_quantized"},
+        ):
+            with self.subTest(corrupt=corrupt), self.assertRaises(ValueError):
+                ra.compare_pixels([1], [1], pair=corrupt)
 
     def test_path_validation_and_version_identity_controls(self):
         self.assertTrue(ra.validate_path(ra.base_record())["valid"])

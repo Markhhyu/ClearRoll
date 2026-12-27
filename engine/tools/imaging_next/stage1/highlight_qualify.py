@@ -232,7 +232,6 @@ def screen(records):
     seen_pair_ids = set()
     duplicate_pair_ids = []
     group_signatures = {}
-    group_conflicts = set()
     qualified_groups = set()
     qualified_pairs = 0
     authorized_groups = set()
@@ -242,25 +241,32 @@ def screen(records):
         result = evaluate_pair(record)
         pair_id = result["pair_id"]
         group_id = result["group_id"]
-        if pair_id in seen_pair_ids:
-            duplicate_pair_ids.append(pair_id)
-            result["eligible_for_qualification_review"] = False
-            result["reasons"] = tuple(
-                sorted(set(result["reasons"] + ("duplicate_pair_id",)))
-            )
-        elif type(pair_id) is str:
-            seen_pair_ids.add(pair_id)
+        if type(pair_id) is str:
+            if pair_id in seen_pair_ids:
+                duplicate_pair_ids.append(pair_id)
+                result["eligible_for_qualification_review"] = False
+                result["reasons"] = tuple(
+                    sorted(set(result["reasons"] + ("duplicate_pair_id",)))
+                )
+            else:
+                seen_pair_ids.add(pair_id)
         if (
             type(group_id) is str
             and type(record) is dict
             and type(record.get("long")) is dict
         ):
-            signature = _group_signature(record["long"])
-            if group_id in group_signatures and group_signatures[group_id] != signature:
-                group_conflicts.add(group_id)
-            else:
-                group_signatures.setdefault(group_id, signature)
-        if group_id in group_conflicts:
+            group_signatures.setdefault(group_id, set()).add(
+                _group_signature(record["long"])
+            )
+        results.append(result)
+    group_conflicts = {
+        group_id
+        for group_id, signatures in group_signatures.items()
+        if len(signatures) > 1
+    }
+    for result in results:
+        group_id = result["group_id"]
+        if type(group_id) is str and group_id in group_conflicts:
             result["eligible_for_qualification_review"] = False
             result["reasons"] = tuple(
                 sorted(set(result["reasons"] + ("group_identity_conflict",)))
@@ -276,7 +282,6 @@ def screen(records):
                     same_group_additional += 1
                 else:
                     qualified_groups.add(group_id)
-        results.append(result)
     external_wait = not qualified_groups
     return {
         "format": FORMAT,

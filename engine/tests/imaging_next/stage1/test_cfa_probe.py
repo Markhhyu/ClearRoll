@@ -127,6 +127,28 @@ class CfaProbe(unittest.TestCase):
         weights = np.ones((4, 4))
         out = cp.weighted_error(recon, reference, mask, weights, 0.5)
         self.assertEqual(out["error"], 0.0)
+        small = np.ones((1, 1, 3))
+        small_mask = np.ones((1, 1), dtype=bool)
+        small_weights = np.ones((1, 1))
+        for threshold in (2.9, 3.0):
+            value = cp.weighted_error(
+                2 * small, small, small_mask, small_weights, threshold
+            )
+            self.assertEqual(value["denominator"], 3.0)
+            self.assertEqual(value["error"], 1.0)
+        with self.assertRaises(ValueError):
+            cp.weighted_error(2 * small, small, small_mask, small_weights, 3.1)
+        for dtype in (np.uint16, np.float32, np.float64):
+            value = cp.weighted_error(
+                np.zeros_like(small, dtype=dtype),
+                small.astype(dtype),
+                small_mask,
+                small_weights,
+                1.0,
+            )
+            self.assertEqual(value["error"], 1.0)
+        with np.errstate(all="ignore"), self.assertRaises(ValueError):
+            cp.weighted_error(small * 1e308, small, small_mask, small_weights, 1.0)
         with self.assertRaises(ValueError):
             cp.weighted_error(recon, reference, mask, weights, 100.0)
         with self.assertRaises(ValueError):

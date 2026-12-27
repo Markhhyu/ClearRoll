@@ -28,10 +28,15 @@ PROTECTION_KEYS = (
     "resource",
     "recovery",
 )
+HEX64 = set("0123456789abcdef")
 
 
 def _is_num(value):
     return type(value) in (int, float) and math.isfinite(value)
+
+
+def _sha_ok(value):
+    return type(value) is str and len(value) == 64 and set(value) <= HEX64
 
 
 def _betacf(a, b, x):
@@ -154,7 +159,7 @@ def _check_mask(spec, reasons):
         return
     keys = ("locked_sha256", "control_sha256", "trial_sha256")
     values = [mask.get(k) for k in keys]
-    if any(type(v) is not str or not v.strip() for v in values):
+    if any(not _sha_ok(v) for v in values):
         reasons.add("mask_invalid")
         return
     if not (values[0] == values[1] == values[2]):
@@ -494,6 +499,13 @@ def gate_fixtures():
     )
     cases["mask_missing"] = {k: v for k, v in base.items() if k != "mask"}
     cases["mask_invalid"] = clone(mask={**base["mask"], "locked_sha256": ""})
+    for name, value in (
+        ("mask_question", "?"),
+        ("mask_spaces", " " * 64),
+        ("mask_nonhex", "g" * 64),
+        ("mask_short", "deadbeef"),
+    ):
+        cases[name] = clone(mask={key: value for key in base["mask"]})
     cases["reselect_from_output"] = clone(reselect_from_output=True)
     cases["weights_missing"] = {k: v for k, v in base.items() if k != "region_weights"}
     cases["weights_zero"] = clone(region_weights={"midgray": 0.0})
@@ -531,3 +543,54 @@ def gate_fixtures():
         ]
     )
     return cases
+
+
+def gate_expected_reasons():
+    """Expected blocking reason per invalid paper-gate fixture (paper audit only)."""
+    return {
+        "zero_effect": ("ci_upper_not_below_minus_delta",),
+        "boundary_exact_minus_delta": ("ci_upper_not_below_minus_delta",),
+        "missing_aa": ("aa_missing",),
+        "aa_zero_unexplained": ("aa_zero_unexplained",),
+        "aa_repeats_one": ("aa_invalid",),
+        "zero_denominator": ("zero_denominator",),
+        "negative_denominator": ("zero_denominator",),
+        "below_min_denominator": ("denominator_below_threshold",),
+        "denominator_threshold_negative": ("denominator_threshold_invalid",),
+        "denominator_threshold_nan": ("denominator_threshold_invalid",),
+        "nonfinite": ("nonfinite",),
+        "infinite_group": ("nonfinite",),
+        "negative_error": ("negative_error",),
+        "negative_control_error": ("negative_error",),
+        "missing_protection_key": ("protection_missing",),
+        "protection_failed": ("protection_failed",),
+        "protection_hair_failed": ("protection_failed",),
+        "protection_white_texture_failed": ("protection_failed",),
+        "protection_old_work_failed": ("protection_failed",),
+        "missing_delta": ("delta_missing",),
+        "delta_zero": ("delta_invalid",),
+        "delta_negative": ("delta_invalid",),
+        "synthetic_delta_for_real": ("synthetic_threshold_not_real",),
+        "real_delta_not_available": ("real_delta_not_available_in_stage1",),
+        "caller_real_cfa": ("caller_real_not_accepted_in_stage1",),
+        "synthetic_cfa": ("synthetic_not_real_truth",),
+        "synthetic_coincident_rgb": ("synthetic_not_real_truth",),
+        "synthetic_subpixel_1_16": ("synthetic_not_real_truth",),
+        "arm_reselected_mask": ("arm_reselected_mask",),
+        "mask_missing": ("mask_missing",),
+        "mask_invalid": ("mask_invalid",),
+        "mask_question": ("mask_invalid",),
+        "mask_spaces": ("mask_invalid",),
+        "mask_nonhex": ("mask_invalid",),
+        "mask_short": ("mask_invalid",),
+        "reselect_from_output": ("reselect_from_output",),
+        "weights_missing": ("weights_missing",),
+        "weights_zero": ("weights_invalid",),
+        "weights_negative": ("weights_invalid",),
+        "weights_nan": ("weights_invalid",),
+        "one_group": ("insufficient_groups",),
+        "group_none": ("group_invalid",),
+        "groups_none": ("groups_missing",),
+        "group_missing_field": ("group_invalid",),
+        "duplicate_group_id": ("group_invalid",),
+    }

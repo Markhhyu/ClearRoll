@@ -578,7 +578,17 @@ def compare_pixels(left_values, right_values, *, pair):
     mode = pair.get("mode")
     left_depth = pair.get("left_bit_depth")
     right_depth = pair.get("right_bit_depth")
-    if mode not in ("16bit", "16bit_same", "proofing8_quantized"):
+    side = pair.get("u16_side")
+    if mode in ("16bit", "16bit_same"):
+        if left_depth != 16 or right_depth != 16 or side is not None:
+            raise ValueError("invalid_pair")
+    elif mode == "proofing8_quantized":
+        if not (
+            (left_depth == 8 and right_depth == 16 and side == "right")
+            or (left_depth == 16 and right_depth == 8 and side == "left")
+        ):
+            raise ValueError("invalid_pair")
+    else:
         raise ValueError("invalid_mode")
     if type(left_values) not in (list, tuple) or type(right_values) not in (
         list,
@@ -593,9 +603,6 @@ def compare_pixels(left_values, right_values, *, pair):
         diffs = [abs(a - b) for a, b in zip(left_values, right_values)]
         bit_depth = 16
     else:
-        side = pair.get("u16_side")
-        if side not in ("left", "right"):
-            raise ValueError("invalid_direction")
         if side == "left":
             diffs = [
                 abs(proofing_quantize(a) - b) for a, b in zip(left_values, right_values)

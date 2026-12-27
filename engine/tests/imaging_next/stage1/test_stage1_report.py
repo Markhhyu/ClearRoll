@@ -51,6 +51,51 @@ class Stage1Report(unittest.TestCase):
             ),
             (("r2_cfa_common_grid", "gate", "positive", "nomination_allowed"), True),
             (("r2_cfa_common_grid", "probe", "baseline", "denominator"), 0.0),
+            (("r2_cfa_common_grid", "probe", "baseline", "denominator"), float("nan")),
+            (("r2_cfa_common_grid", "probe", "baseline", "valid_pixels"), 4867),
+            (("r2_cfa_common_grid", "gate", "positive", "ci_upper"), 1.0),
+            (("r2_cfa_common_grid", "gate", "missing_aa", "reasons"), []),
+            (
+                ("r3_raw01d", "pair_direction_controls", "invalid_sample_rejected"),
+                {},
+            ),
+            (("r3_raw01d", "budget", "original_estimates"), {}),
+            (("r3_raw01d", "budget", "r_heap_caps"), {}),
+            (
+                (
+                    "r3_raw01d",
+                    "s01_public_summary",
+                    "heap_separation",
+                    "original_admitted",
+                ),
+                True,
+            ),
+            (
+                (
+                    "r3_raw01d",
+                    "s01_public_summary",
+                    "heap_separation",
+                    "r_heap_current_batch_permitted",
+                ),
+                True,
+            ),
+            (
+                ("r3_raw01d", "s01_public_summary", "stop_s02", "batch_sealed"),
+                False,
+            ),
+            (
+                (
+                    "r3_raw01d",
+                    "s01_public_summary",
+                    "stop_s01_pv2_extra",
+                    "batch_sealed",
+                ),
+                False,
+            ),
+            (
+                ("r4_print_stop", "extended", "drain_does_not_waive_admission"),
+                False,
+            ),
             (("r4_print_stop", "extended", "stop_maintained"), False),
             (("r4_print_stop", "narrow", "limited_p1_signed"), True),
             (

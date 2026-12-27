@@ -16,23 +16,28 @@
 
 ## 复跑
 
-从仓库根目录使用研究锁定环境（Windows Python 3.15.3，NumPy 2.5.5）：
+从仓库根目录使用研究锁定环境（Windows Python 3.15.3，NumPy 2.5.5）。以下 PowerShell 示例可直接执行并新建唯一隔离目录：
 
 ```powershell
 $env:PYTHONDONTWRITEBYTECODE = '1'
 python -B -m unittest discover -s engine/tests/imaging_next/stage1 -p "test_*.py" -v
-python -B engine/tools/imaging_next/stage1/stage1_report.py --out <新的隔离输出目录>
+$out = Join-Path ([IO.Path]::GetTempPath()) ("cr396-stage1-" + [guid]::NewGuid())
+New-Item -ItemType Directory -Path $out | Out-Null
+python -B engine/tools/imaging_next/stage1/stage1_report.py --out $out
 ```
 
-动态批次必须由统一实验门禁整批执行（示例）：
+本机 Orca 的动态批次仍必须由已安装的统一跨 Run 门禁整批执行并保留项目锁；标签每次唯一：
 
 ```powershell
-python -B <orca-workflow 安装目录>\scripts\experiment_gate.py `
-  --run CR396-R-新批名 --kind test --wait 1800 -- `
-  python -B engine/tools/imaging_next/stage1/stage1_report.py --out <新的隔离输出目录>
+$gate = Join-Path $env:USERPROFILE '.agents\skills\orca-workflow\scripts\experiment_gate.py'
+$run = 'CR396-R-' + [guid]::NewGuid().ToString('N')
+$out = Join-Path ([IO.Path]::GetTempPath()) ("cr396-stage1-" + [guid]::NewGuid())
+New-Item -ItemType Directory -Path $out | Out-Null
+python -B $gate --run $run --kind test --wait 1800 -- `
+  python -B engine/tools/imaging_next/stage1/stage1_report.py --out $out
 ```
 
-`--out` 以独占方式新建 `stage1-receipt.json`：目标已存在时拒绝覆盖、不写文件并返回非零（3）；该保护只拒绝已有目标，不验证目录隔离、ACL、符号链接或远程位置，调用方须自行选择本机隔离输出目录。`evidence_sha256` 只绑定回执字节，不证明结论正确；独立复核者应另用独立环境复跑并比对。
+若不在该 Orca 本机，直接运行上面的 unittest 与报告命令即可；本仓库不要求所有开发者安装个人技能。`--out` 以独占方式新建 `stage1-receipt.json`：目标已存在时拒绝覆盖、不写文件并返回非零（3）；该保护只拒绝已有目标，不验证目录隔离、ACL、符号链接或远程位置，调用方须自行选择本机隔离输出目录。`evidence_sha256` 只绑定回执字节，不证明结论正确；独立复核者应另用独立环境复跑并比对。
 
 ## 边界
 

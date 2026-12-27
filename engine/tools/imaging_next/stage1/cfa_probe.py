@@ -293,18 +293,28 @@ def weighted_error(recon, reference, mask, weights, min_denominator):
         raise ValueError("shape mismatch")
     if not isinstance(weights, np.ndarray) or weights.shape != mask.shape:
         raise ValueError("shape mismatch")
-    if not np.isfinite(weights).all() or np.any(weights[mask] <= 0):
+    try:
+        weights_f = np.asarray(weights, dtype=np.float64)
+        recon_f = np.asarray(recon[mask], dtype=np.float64)
+        ref_f = np.asarray(reference[mask], dtype=np.float64)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("invalid_dtype") from exc
+    if not np.isfinite(weights_f).all() or np.any(weights_f[mask] <= 0):
         raise ValueError("invalid_weight")
-    if not (np.isfinite(recon[mask]).all() and np.isfinite(reference[mask]).all()):
+    if not (np.isfinite(recon_f).all() and np.isfinite(ref_f).all()):
         raise ValueError("nonfinite samples")
-    numerator = float(
-        np.sum(weights[mask, None] * np.abs(recon[mask] - reference[mask]))
-    )
-    denominator = float(np.sum(weights[mask, None] * np.abs(reference[mask])))
-    if not math.isfinite(denominator) or denominator <= float(min_denominator):
+    weight_column = weights_f[mask, None]
+    numerator = float(np.sum(weight_column * np.abs(recon_f - ref_f)))
+    denominator = float(np.sum(weight_column * np.abs(ref_f)))
+    if not math.isfinite(numerator) or not math.isfinite(denominator):
+        raise ValueError("nonfinite_result")
+    if denominator < float(min_denominator):
         raise ValueError("zero_or_below_min_denominator")
+    error = numerator / denominator
+    if not math.isfinite(error):
+        raise ValueError("nonfinite_result")
     return {
-        "error": numerator / denominator,
+        "error": error,
         "numerator": numerator,
         "denominator": denominator,
         "valid_pixels": int(mask.sum()),

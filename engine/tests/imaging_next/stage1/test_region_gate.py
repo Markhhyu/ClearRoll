@@ -89,6 +89,10 @@ class RegionGate(unittest.TestCase):
             "arm_reselected_mask": "arm_reselected_mask",
             "mask_missing": "mask_missing",
             "mask_invalid": "mask_invalid",
+            "mask_question": "mask_invalid",
+            "mask_spaces": "mask_invalid",
+            "mask_nonhex": "mask_invalid",
+            "mask_short": "mask_invalid",
             "reselect_from_output": "reselect_from_output",
             "weights_missing": "weights_missing",
             "weights_zero": "weights_invalid",
@@ -109,6 +113,7 @@ class RegionGate(unittest.TestCase):
                 "denominator_equal_min",
             },
         )
+        self.assertEqual(set(rg.gate_expected_reasons()), set(expected))
         statistical_fail = {"zero_effect", "boundary_exact_minus_delta"}
         for name, reason in expected.items():
             with self.subTest(case=name):
