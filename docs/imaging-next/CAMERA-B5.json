@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "routes": [
+    {
+      "task": "C1",
+      "author": "Codex 集成",
+      "reviewer": "独立复核 A",
+      "scope": "合成机型七例、文件身份八格及线性显式关闭，未启动 C1",
+      "checks": [
+        {
+          "gate": "B1",
+          "state": "blocked",
+          "evidence": "CAMERA-B1.md §1、§3",
+          "reason": "DNG 第一例规范化，空型号不能原样通过。线性入口无 RAW 配置",
+          "unlock": "登记可解析的输入契约，复核两端的实际 RAW 配置、机型提示和成片"
+        },
+        {
+          "gate": "B2",
+          "state": "blocked",
+          "evidence": "CAMERA-B1.md §1 与 RAW01-C1.json",
+          "reason": "七例判别器通过，仅待审别名不算核准。缺黑白、拟合失败与降级对照",
+          "unlock": "按验收表补核映射、失败回退与错误命中预期"
+        },
+        {
+          "gate": "B3",
+          "state": "verified",
+          "evidence": "CAMERA-GATE.md、CAMERA-IDENTITY-GATE.md、CAMERA-LINEAR-GATE.md，限自建的合成研究输入"
+        },
+        {
+          "gate": "B4",
+          "state": "na",
+          "evidence": "CAMERA-B1.md §3",
+          "reason": "本次只核合成工程身份与输出，资源监控仅用于运行保护，不作性能宣称"
+        }
+      ]
+    }
+  ]
+}
