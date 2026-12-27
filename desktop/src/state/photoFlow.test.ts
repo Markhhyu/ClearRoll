@@ -5,7 +5,7 @@ import { decodeSidecar } from '@shared/sidecar';
 import { openStyleReview, readPhotoFlow } from '../app/photoWorkflow';
 import { libraryStore, selectOnly, selectRange, syncDevelopSettings } from './library';
 import { pasteSettings, removeSelectedFrames, selectAllFrames, sessionStore, syncSettings, togglePick } from './session';
-import { allowPortraitBatch, endPhotoFlow, flowStore, pinPhoto } from './photoFlow';
+import { allowEditorBatch, endPhotoFlow, flowStore, pinPhoto } from './photoFlow';
 import { sidecarContent } from './sidecarPersistence';
 import { inspectStyles } from './styleReview';
 
@@ -113,12 +113,12 @@ it('repinning an outsider never silently reintroduces the original source as a t
 it('blocks old portrait selections when hidden or replaced by a pinned review', () => {
   prepare();
   const picked = sessionStore.getState().picked;
-  expect(allowPortraitBatch(picked)).toBe(true);
+  expect(allowEditorBatch(picked)).toBe(true);
   flowStore.setState({ filter: { ...FILMSTRIP_FILTER_DEFAULT, ratingMin: 5 } });
-  expect(allowPortraitBatch(picked)).toBe(false);
-  expect(allowPortraitBatch([a, c])).toBe(true);
+  expect(allowEditorBatch(picked)).toBe(false);
+  expect(allowEditorBatch([a, c])).toBe(true);
   pinPhoto(c, image, recipe, sessionStore.getState(), true, source.baseline, false);
-  expect(allowPortraitBatch([a, c])).toBe(false);
+  expect(allowEditorBatch([a, c])).toBe(false);
 });
 
 it('refuses Delete on the older hidden selection or a pinned group', async () => {

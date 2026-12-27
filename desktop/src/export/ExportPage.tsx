@@ -13,6 +13,8 @@ import { Checkbox, NumberField, PillMenu, ScrubSlider, Section } from '../contro
 import { t } from '../i18n';
 import { platform, baseName } from '../platform';
 import { sessionStore, setPages, useSession } from '../state/session';
+import { libraryStore, useLibrary } from '../state/library';
+import { allowEditorBatch, useFlow } from '../state/photoFlow';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { settingsStore, useSettings } from '../state/settings';
 import { hostPort } from '../ports/host';
@@ -96,7 +98,14 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
   const instantDevelopment = useSettings((s) => s.instantDevelopment);
   const instantGloss = useSettings((s) => s.instantGloss);
   const instantPaper = useSettings((s) => s.instantPaper);
-  const picked = useSession((s) => s.picked);
+  const editorPicks = useSession((s) => s.picked);
+  const filter = useFlow(s => s.filter);
+  const source = useFlow(s => s.source);
+  const entries = useLibrary(s => s.catalog.entries);
+  // The single-photo control and proof both refer to the current frame.
+  // A review group or a hidden pick must never enable the old batch list.
+  const picked = useMemo(() => editorPicks.length > 1 && allowEditorBatch(editorPicks, filter, source, entries)
+    ? editorPicks : [], [editorPicks, filter, source, entries]);
   const selection = useSession((s) => s.selection);
   const batch = useSession((s) => s.batchExporting);
   const catalog = useSession((s) => s.catalog);
@@ -130,7 +139,8 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
   const [current, setCurrent] = useState(0);
   const [log, setLog] = useState<{ name: string; outcome: ExportOutcome }[]>([]);
   const [progress, setProgress] = useState<ExportProgress | null>(null);
-  const [collageOpen, setCollageOpen] = useState(false);
+  // Keep the dialog's count, cached proofs and rebuilds on the same selection.
+  const [collageFrames, setCollageFrames] = useState<readonly string[] | null>(null);
   const [sample, setSample] = useState('');
   const stop = useRef(false);
   const batchAbort = useRef<AbortController | null>(null);
@@ -172,6 +182,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
   // A page opened anew starts clean: the previous batch's bar text and log
   // belong to that batch. (The page cannot be closed while one runs.)
   useEffect(() => {
+    if (!open) setCollageFrames(null);
     if (!open) { fromEditor.current = false; setScope('selected'); }
     if (open && !sessionStore.getState().batchExporting) { setProgress(null); setLog([]); }
   }, [open]);
@@ -320,6 +331,10 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
     // This snapshot includes unsaved edits to the selected photo. No later
     // state read supplies parameters to an already-started batch.
     const state = sessionStore.getState();
+    if (state.selection !== selection) return;
+    if (paths.length !== 1 || paths[0] !== selection) {
+      if (state.picked !== picked || !allowEditorBatch(picked, undefined, undefined, libraryStore.getState().catalog.entries)) return;
+    }
     const recipe = structuredClone(r);
     setNotice(null);
     const methods = state.hello?.methods ? [...state.hello.methods] : undefined;
@@ -847,7 +862,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
               title={frames.length < 2
                 ? t('exportPage.pickAtLeastTwoFramesInThe')
                 : t('exportPage.layThePickedFramesOutAsInstant')}
-              onClick={() => setCollageOpen(true)}
+              onClick={() => setCollageFrames([...frames])}
             >
               {t('exportPage.instantCollage')}
             </button>
@@ -861,9 +876,9 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
           ))}
         </aside>
       </div>
-      {collageOpen && (
+      {collageFrames && (
         <Suspense fallback={null}>
-          <CollageDialog frames={frames} onClose={() => setCollageOpen(false)} />
+          <CollageDialog frames={collageFrames} onClose={() => setCollageFrames(null)} />
         </Suspense>
       )}
     </div>

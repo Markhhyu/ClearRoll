@@ -40,11 +40,17 @@ vi.mock('../state/library', () => {
   const lib = libState;
   return {
     libraryStore: { getState: () => ({ catalog: { entries: lib.entries } }) },
+    useLibrary: <T,>(selector: (s: { catalog: { entries: unknown[] } }) => T) =>
+      selector({ catalog: { entries: lib.entries } }),
     saveProjectOutputs: vi.fn(),
     setLibraryOpen: (v: boolean) => { lib.open = v; },
   };
 });
 vi.mock('../windows/Filmstrip', () => ({ Thumb: () => null }));
+vi.mock('./CollageDialog', () => ({
+  CollageDialog: ({ frames, onClose }: { frames: readonly string[]; onClose: () => void }) =>
+    <button data-testid="collage-paths" onClick={onClose}>{frames.join('|')}</button>,
+}));
 vi.mock('../controls/controls', () => ({
   Section: ({ children }: { children: ReactNode }) => <section>{children}</section>,
   Checkbox: () => null, NumberField: () => null, PillMenu: () => null, ScrubSlider: () => null,
@@ -52,6 +58,7 @@ vi.mock('../controls/controls', () => ({
 import { ExportPage } from './ExportPage';
 import { DEFAULT_RECIPES } from './recipes';
 import { sessionStore } from '../state/session';
+import { endPhotoFlow, flowStore } from '../state/photoFlow';
 
 let root: Root;
 let div: HTMLDivElement;
@@ -79,6 +86,7 @@ async function type(input: HTMLInputElement, value: string) {
   });
 }
 beforeEach(() => {
+  endPhotoFlow(true);
   vi.resetAllMocks();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   // The Node Vitest config uses classic JSX; production Vite uses the React plugin.
@@ -345,6 +353,58 @@ describe('export progress and completion', () => {
     expect(fake.reveal).not.toHaveBeenCalled();
     await click([...div.querySelectorAll('button')].find((button) => button.textContent === 'Open folder')!);
     expect(fake.reveal).toHaveBeenCalledExactlyOnceWith('D:/out/image.jpg');
+  });
+  it('exports the current photo when filtering leaves just one different pick', async () => {
+    sessionStore.setState({ picked: ['D:/photos/c.NEF'] });
+    await mount();
+    expect(run().textContent).toBe('Export current photo');
+    await click(run()); await settle();
+    expect(fake.request.mock.calls.map(([, params]) => params.source_path)).toEqual(['D:/photos/a.NEF']);
+    expect(fake.sidecarLoad).not.toHaveBeenCalled();
+  });
+  it('keeps the previous export selection separate from equally many different styling picks', async () => {
+    const { selection, sidecar, picked } = sessionStore.getState();
+    flowStore.setState({
+      source: { path: selection!, image: fake.output, recipe: sidecar, baseline: 'test', draft: false },
+      members: [selection!, 'D:/photos/c.NEF'],
+    });
+    await mount();
+    await click(run()); await settle();
+    expect(fake.request.mock.calls.map(([, params]) => params.source_path)).toEqual([selection]);
+    expect(sessionStore.getState().picked).toEqual(picked);
+    expect(flowStore.getState().members).toEqual([selection, 'D:/photos/c.NEF']);
+  });
+  it('does not submit hidden picks from the previous selection', async () => {
+    libState.entries = [{ path: 'D:/photos/a.NEF', rating: 5 }, { path: 'D:/photos/b.NEF', rating: 0 }];
+    flowStore.setState({ filter: { ratingMin: 5, flag: 'all', label: 'all' } });
+    await mount();
+    await click(run()); await settle();
+    expect(fake.request.mock.calls.map(([, params]) => params.source_path)).toEqual(['D:/photos/a.NEF']);
+    expect(sessionStore.getState().picked).toHaveLength(2);
+  });
+  it('retains batch export for an entirely visible filtered selection', async () => {
+    libState.entries = ['a', 'b'].map(id => ({ path: `D:/photos/${id}.NEF`, rating: 5 }));
+    flowStore.setState({ filter: { ratingMin: 5, flag: 'all', label: 'all' } });
+    await mount();
+    await click(run()); await settle();
+    expect(fake.request.mock.calls.map(([, params]) => params.source_path)).toEqual(sessionStore.getState().picked);
+  });
+  it('keeps the collage scope until it closes and takes fresh picks on reopen', async () => {
+    const initial = sessionStore.getState().picked;
+    await mount();
+    const openCollage = async () => { await click(div.querySelector('[data-testid=open-collage]')!); await settle(); };
+    const dialog = () => div.querySelector<HTMLButtonElement>('[data-testid=collage-paths]')!;
+    await openCollage();
+    expect(dialog().textContent).toBe(initial.join('|'));
+    const next = [...initial, 'D:/photos/c.NEF'];
+    await act(async () => { sessionStore.setState({ picked: next }); });
+    expect(dialog().textContent).toBe(initial.join('|'));
+    await click(dialog());
+    await openCollage();
+    expect(dialog().textContent).toBe(next.join('|'));
+    await act(async () => { sessionStore.setState({ exportOpen: false }); });
+    await act(async () => { sessionStore.setState({ exportOpen: true, picked: [] }); });
+    expect(dialog()).toBeNull();
   });
   it('quick export reuses the saved recipe and explicitly writes only the current image in a multi-selection', async () => {
     fake.storeRead.mockImplementation(async (_area, file) => file === 'last-used.json' ? 'tiff-prophoto' : null);

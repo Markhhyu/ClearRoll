@@ -60,9 +60,9 @@ export function visibleStrip(frames: readonly { path: string }[], filter = flowS
   return frames.filter(f => frameMatchesMark(marks.get(f.path.toLowerCase()), filter)).map(f => f.path);
 }
 
-/** Existing portrait actions operate on the original editor selection.
+/** Existing batch actions operate on the original editor selection.
  * Never reinterpret that selection as the visible review group. */
-export function allowPortraitBatch(paths: readonly string[], filter = flowStore.getState().filter,
+export function allowEditorBatch(paths: readonly string[], filter = flowStore.getState().filter,
   source = flowStore.getState().source, entries: readonly CatalogEntry[] = libraryMarks()) {
   if (source) return false;
   if (!filter.ratingMin && filter.label === 'all' && filter.flag === 'all') return true;

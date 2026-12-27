@@ -4,7 +4,7 @@ import { baseNameOf } from '@shared/catalog';
 import type { AutoPortrait } from '@shared/portraitLight';
 import { t } from '../../../i18n';
 import { scanPortraits, applyPortraits, type PortraitBatch } from '../../../state/portraitBatch';
-import { allowPortraitBatch, useFlow } from '../../../state/photoFlow';
+import { allowEditorBatch, useFlow } from '../../../state/photoFlow';
 import { useLibrary } from '../../../state/library';
 import { sessionStore, useSession } from '../../../state/session';
 
@@ -23,7 +23,7 @@ export function PortraitBatchPanel({ options, disabled }: { options: AutoPortrai
   const source = useFlow(s => s.source);
   const filter = useFlow(s => s.filter);
   const entries = useLibrary(s => s.catalog.entries);
-  const allowed = useMemo(() => allowPortraitBatch(paths ?? [], filter, source, entries), [paths, filter, source, entries]);
+  const allowed = useMemo(() => allowEditorBatch(paths ?? [], filter, source, entries), [paths, filter, source, entries]);
   const task = useTask();
   useEffect(() => {
     if (allowed) return;
@@ -38,7 +38,7 @@ export function PortraitBatchPanel({ options, disabled }: { options: AutoPortrai
   const busy = task.pending || disabled;
   async function run(action: 'preview' | 'apply' | 'undo') {
     if (useTask.getState().pending) return;
-    const current = () => paths === sessionStore.getState().picked && allowPortraitBatch(paths);
+    const current = () => paths === sessionStore.getState().picked && allowEditorBatch(paths);
     if (action !== 'undo' && (!current() || (action === 'apply' && !batch))) return;
     update({ pending: true, note: '', progress: '' });
     try {
