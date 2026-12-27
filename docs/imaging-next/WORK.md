@@ -8,6 +8,8 @@
 - [#406](https://github.com/Markhhyu/ClearRoll/pull/406) 的交付分支 `research/cr396-stage1-qualification` 从已含 #396 的 `research/imaging-next` 快照 `5fe41826` 起步，三笔对应 `de568d9e`、`700bdabd`、`27831301`。同一验收者在 `15b0365f` 和 `27831301` 各复跑三组，分别通过 108/108、28/28、36/36，关闭 Q-R01 至 Q-R10。此后只补记本项看板、台账和证据文档。
 - 零提名，无 V1 资格。R1 未获准实拍或独立组，外部等待。R2 仅验证合成机制。R3 原版不准入，R-HEAP 仅作历史复算。R4 仅核限定首笔，扩展停批维持。未改变默认、原规划、原始停批或其他路线的签收。
 
+**CR396-STAGE2 · #404 WHITE-CACHE 主线可达性（末批返修）。** 原研究项第二轮后备，仅做一个判别项。dsh 为唯一研究作者，在分支 `research/cr396-stage2-white-route` 上基于 `9fb59147` 实现，固定主线参考只读 `824f5f5e`，既有提交保留。工具与测试见 [white_route README](../../engine/tools/imaging_next/white_route/README.md)，证据与边界见 [WHITE-ROUTE.md](WHITE-ROUTE.md)。独立验收判据由验收者掌握，主控统一集成；仅用合成与公开脱敏材料，输出与依赖只在仓外自有根，系统 npm 缓存只读且按公开 lockfile 依赖 integrity 直接定位 `content-v2`、不遍历 npm 索引或带入本机请求头；仅研究记录，交付与发布另行评审；所有动态批次经统一门禁整批同步执行并保留回执、停批与隔离。末批按审读意见修正拒绝原因、单版停用表述、双端 `supported_path_fully_established: false`、滤镜依赖措辞、D99 与别名推演层级（`BB<temp>` 仅源码推演、独立批未实测），并补强前端固定相纸、显式 A/B reload 版本、根先于参数/打开、同会话前后与请求一致、变异拒绝；前端入口只保留全新空输出根 `verify` 且拒绝旧批/非空/仓内/链接父目录、不删除覆盖，负控哨兵与选择性缓存复制自测覆盖；未证同进程缓存驻留、真实桌面、宿主、GPU、冷热、预览与导出，未获主控安排前不运行设备批，不安装用户环境，不改默认、产品、锁或 CI。
+
 **RAW-02J · 止于范围预检。** DeepSeek Harness 提交[顶点依赖、邻格与联合约束工具](RAW02J-OPS.md)。Antigravity 先冻结保护判据，再独立核验结构下界和两点冲突。Codex [复算覆盖与光谱上界](RAW02J.md)并集成。仅用公开合成证据，否决限于本次提议范围，不推断其他局部集合无解。
 
 **RAW-02I · 止于合成验收。** DeepSeek Harness 独立提交[单候选与回退工具](RAW02I-OPS.md)。Antigravity 先冻结判据，再独立复算代表点与完整合成组。Codex 集成并复核[暗端剖面、相邻格与保护组](RAW02I.md)。G3 未通过，不进入 GPU 或实拍。产品默认保持不变。
