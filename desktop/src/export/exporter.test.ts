@@ -94,6 +94,113 @@ it('refuses an unsupported frozen process version before export touches the dest
   expect(fake.renderProof).not.toHaveBeenCalled();
 });
 
+describe('frozen PV2 output', () => {
+  const stocks = new StockCatalog(stockData.stocks);
+  const methods = ['export_frame', 'export_cineon', 'render_proof', 'open_pair'];
+  const control = { processVersions: [1, 2] };
+
+  function negative() {
+    const f = frame();
+    f.processVersion = 2;
+    f.params.filmStock = 'kodak_vision3_50d';
+    f.params.printStock = 'kodak_2383';
+    f.params.scanFilm = false;
+    return f;
+  }
+
+  it.each(['digital intermediate', 'Cineon file', 'pair flag', 'pair source', 'pair path'])(
+    'rejects a queued PV2 conflict before proof, worker dispatch or file access (%s)', async kind => {
+      const f = negative(), r = recipe();
+      if (kind === 'digital intermediate') f.params.digitalIntermediate = true;
+      if (kind === 'Cineon file') r.format = 'di';
+      if (kind === 'pair flag') f.params.filmEdge.pair = true;
+      if (kind === 'pair path') f.path = 'D:/photos/pair.spektrapair';
+      if (kind === 'pair source') {
+        f.gate.overscan = false;
+        f.pair = { ...newPair('pair'), left: newHole('left.NEF'), right: newHole('right.NEF') };
+      }
+      const before = structuredClone({ f, r });
+      const worker = { request: vi.fn().mockResolvedValue({ result: { path: 'out.jpg', width: 300, height: 200 }, payload: new Uint8Array() }) };
+      const reason = kind.startsWith('pair') ? /half.frame/i : /digital intermediate/i;
+      const outcome = await exportFrame(r, f, stocks, methods, { ...control, transport: worker });
+      expect(outcome).toMatchObject({ kind: 'failed', message: expect.stringMatching(reason) });
+      await expect(renderProof(r, f, stocks, methods, 'srgb', 320, 7, control)).rejects.toThrow(reason);
+      expect(worker.request).not.toHaveBeenCalled();
+      expect(fake.renderProof).not.toHaveBeenCalled();
+      expect(fake.request).not.toHaveBeenCalled();
+      expect(fake.ensureDir).not.toHaveBeenCalled();
+      expect(fake.pathExists).not.toHaveBeenCalled();
+      expect({ f, r }).toEqual(before);
+    },
+  );
+
+  it('never assumes an older pinned film is positive because the current catalog says so', async () => {
+    const f = negative();
+    f.params.filmStock = 'slide';
+    f.params.digitalIntermediate = true;
+    f.packs = { film: { id: 'org.example.retained', version: '1.0.0' } };
+    packFake.profileRoots.mockResolvedValue(['C:/Packs/org.example.retained/1.0.0/files']);
+    expect(await exportFrame(recipe(), f, catalog, methods, control)).toMatchObject({
+      kind: 'failed', message: expect.stringMatching(/slide.*unavailable/i),
+    });
+    await expect(renderProof(recipe(), f, catalog, methods, 'srgb', 512, 1, control)).rejects.toThrow(/slide.*unavailable/i);
+    expect(fake.ensureDir).not.toHaveBeenCalled();
+    expect(fake.request).not.toHaveBeenCalled();
+    expect(fake.renderProof).not.toHaveBeenCalled();
+  });
+
+  it('keeps a rejected queued frame separate from a newly captured compatible frame', async () => {
+    const s = structuredClone(newSidecar());
+    s.processVersion = 2;
+    s.params = { ...negative().params, digitalIntermediate: true };
+    const capture = async () => {
+      const [item] = await captureExportFrames(['A.NEF'], {
+        path: 'A.NEF', sidecar: s, native: { width: 384, height: 256 }, metadata: {},
+      }, stocks, ALL_FEATURES, false);
+      if (!item || 'error' in item) throw new Error('Missing frame');
+      return item.frame;
+    };
+    const queued = await capture();
+    s.params.digitalIntermediate = false;
+    const refreshed = await capture();
+    fake.pathExists.mockResolvedValue(true);
+    const r = { ...recipe(), existing: 'overwrite' as const };
+    expect(await exportFrame(r, queued, stocks, methods, control)).toMatchObject({ kind: 'failed' });
+    expect(fake.pathExists).not.toHaveBeenCalled();
+    expect(await exportFrame(r, refreshed, stocks, methods, control)).toMatchObject({ kind: 'written' });
+    expect(await exportFrame(r, queued, stocks, methods, control)).toMatchObject({ kind: 'failed' });
+    expect(fake.request).toHaveBeenCalledOnce();
+    expect(fake.request.mock.calls[0]![1]).toMatchObject({
+      process_version: 2, params: { digital_intermediate: false }, overwrite: true,
+    });
+    expect(queued.params.digitalIntermediate).toBe(true);
+  });
+
+  it.each(['PV1', 'PV1 default', 'bypass', 'positive', 'scan', 'gated DI', 'gated pair', 'half format'])(
+    'keeps compatible proof and file requests available (%s)', async kind => {
+      const f = negative();
+      f.params.digitalIntermediate = !['gated pair', 'half format'].includes(kind);
+      if (kind === 'PV1') f.processVersion = 1;
+      if (kind === 'PV1 default') delete f.processVersion;
+      if (kind === 'bypass') f.noFilm = true;
+      if (kind === 'positive') f.params.filmStock = 'kodak_ektachrome_100';
+      if (kind === 'scan') f.params.scanFilm = true;
+      if (kind === 'gated DI') f.gate.digitalIntermediate = false;
+      if (kind === 'gated pair') { f.params.filmEdge.pair = true; f.gate.overscan = false; }
+      if (kind === 'half format') f.params.filmEdge.format = '135_half';
+      await renderProof(recipe(), f, stocks, methods, 'srgb', 512, 1, control);
+      expect(await exportFrame(recipe(), f, stocks, methods, control)).toMatchObject({ kind: 'written' });
+      expect(fake.renderProof).toHaveBeenCalledOnce();
+      expect(fake.request).toHaveBeenCalledOnce();
+      for (const sent of [fake.renderProof.mock.calls[0]![0], fake.request.mock.calls[0]![1]]) {
+        expect(sent.process_version).toBe(f.processVersion ?? 1);
+        expect(sent.params.digital_intermediate).toBe(kind === 'gated DI' ? undefined : f.params.digitalIntermediate);
+        expect(sent.params.overscan_pair).toBe(kind === 'gated pair' ? undefined : false);
+      }
+    },
+  );
+});
+
 it('retries with a suffix when a destination appears after name resolution', async () => {
   const r = { ...recipe(), folder: { kind: 'fixed' as const, path: 'D:/out' }, subfolder: '',
     naming: { ...recipe().naming, tokens: ['originalName' as const] } };

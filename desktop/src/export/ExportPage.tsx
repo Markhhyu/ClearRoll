@@ -1,5 +1,5 @@
 import { instantFrameFamily } from '@shared/instantFrame';
-import { hasUnsupportedProcessVersion, legacyProcessVersions } from '@shared/sidecar';
+import { DEFAULT_PROCESS_VERSION, hasUnsupportedProcessVersion, legacyProcessVersions } from '@shared/sidecar';
 import { useFramePaperStyle } from '../state/borders';
 // ExportPage.tsx — the export page (`Export/ExportPage.swift`, drawn to
 // `reference_layout/Export_Page`): recipes on the left, the frame in the
@@ -11,7 +11,7 @@ import { useFramePaperStyle } from '../state/borders';
 import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Checkbox, NumberField, PillMenu, ScrubSlider, Section } from '../controls/controls';
 import { t } from '../i18n';
-import { platform, baseName } from '../platform';
+import { platform, baseName, joinPath } from '../platform';
 import { sessionStore, setPages, useSession } from '../state/session';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { settingsStore, useSettings } from '../state/settings';
@@ -27,7 +27,10 @@ import {
   decodeRecipes, editRecipe, extensionOf, recipeList, recipeSummary, workingCopySource,
 } from './recipes';
 import { projectExports } from './projectExports';
-import { captureExportFrames, diMaskRefusal, exportCube, exportFrame, ExportTargets, renderProof, hostWrites, missingBorderMessage, outputFor, targetFor, type ExportJob, type ExportOutcome } from './exporter';
+import {
+  captureExportFrames, diMaskRefusal, exportCube, exportFrame, ExportTargets, renderProof, hostWrites,
+  missingBorderMessage, outputFor, pv2OutputRefusal, targetFor, type ExportJob, type ExportOutcome, type FrameToExport,
+} from './exporter';
 import { trackBatch, progressPercent, type ExportProgress } from './batchProgress';
 import { runBatch } from './batchRunner';
 import { packPort, type PackPreset } from '../ports/packs';
@@ -35,6 +38,8 @@ import { packedExportRecipe, packedWatermark } from './packRecipes';
 const CollageDialog = lazy(() => import('./CollageDialog').then((m) => ({ default: m.CollageDialog })));
 import { instantCaptionSettings } from './captionSettings';
 import { poolPort } from '../ports/pool';
+
+type ExportLogItem = { name: string; outcome: ExportOutcome; refreshPath?: string };
 
 const TOKEN_LABEL: Record<NameToken, () => string> = {
   originalName: () => t('exportPage.orgName'),
@@ -76,6 +81,21 @@ async function loadRecipes(): Promise<ExportRecipe[]> {
   } catch {
     return DEFAULT_RECIPES;
   }
+}
+
+function refreshSummary(recipe: ExportRecipe, frame: FrameToExport, destination: string) {
+  const policy = recipe.existing === 'overwrite' ? t('exportPage.overwrite')
+    : recipe.existing === 'skip' ? t('exportPage.keepSkip') : t('exportPage.addANumber');
+  const film = frame.noFilm ? t('history.filmSimulationOff') :
+    [frame.params.filmStock, frame.params.scanFilm ? t('history.scanFilm') : frame.params.printStock].join(' · ');
+  return [
+    frame.path,
+    [frame.variant?.name || frame.variant?.id, 'PV' + (frame.processVersion ?? DEFAULT_PROCESS_VERSION), film].join(' · '),
+    t('gradeTab.outputExposureEv') + ' · ' + frame.adjustments.exposure,
+    recipe.name + ' · ' + recipeSummary(recipe),
+    destination,
+    t('exportPage.existingFile') + ' · ' + policy,
+  ].join('\n');
 }
 
 export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }) {
@@ -128,7 +148,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
   const [packRecipes, setPackRecipes] = useState<PackPreset[]>([]);
   const [packWatermarks, setPackWatermarks] = useState<PackPreset[]>([]);
   const [current, setCurrent] = useState(0);
-  const [log, setLog] = useState<{ name: string; outcome: ExportOutcome }[]>([]);
+  const [log, setLog] = useState<ExportLogItem[]>([]);
   const [progress, setProgress] = useState<ExportProgress | null>(null);
   const [collageOpen, setCollageOpen] = useState(false);
   const [sample, setSample] = useState('');
@@ -169,11 +189,17 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
     return () => { live = false; };
   }, [open]);
 
-  // A page opened anew starts clean: the previous batch's bar text and log
-  // belong to that batch. (The page cannot be closed while one runs.)
+  // Keep only actionable refusals when returning from a correction in the
+  // editor. A refresh always recaptures the photo and asks for confirmation.
   useEffect(() => {
     if (!open) { fromEditor.current = false; setScope('selected'); }
-    if (open && !sessionStore.getState().batchExporting) { setProgress(null); setLog([]); }
+    const state = sessionStore.getState();
+    if (open && !state.batchExporting) {
+      setProgress(null);
+      const visible = new Set(state.picked);
+      if (state.selection) visible.add(state.selection);
+      setLog((rows) => rows.filter(({ refreshPath }) => refreshPath && visible.has(refreshPath)));
+    }
   }, [open]);
 
   const r = recipes[Math.min(current, recipes.length - 1)] ?? DEFAULT_RECIPES[0]!;
@@ -188,6 +214,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
   const missingBorder = pinnedBorder && !cardPaper && proofRecipe.instantFrame && proofRecipe.format !== 'di' && proofRecipe.format !== 'exr'
     && !sidecar.noFilm && instantFrameFamily(params.filmStock) ? missingBorderMessage(pinnedBorder) : '';
   const unsupportedProcess = !!selection && hasUnsupportedProcessVersion(sidecar, hello?.process_versions ?? legacyProcessVersions);
+  const pv2Refusal = selection ? pv2OutputRefusal(proofRecipe.format, sidecar, catalog, gate, !!pair || isPairPath(selection)) : null;
   const proofNoFilm = proofRecipe.format !== 'di' && sidecar.noFilm === true;
   const maskRefusal = diMaskRefusal(proofRecipe.format, sidecar.adjustments);
   const bypassRefusal = sidecar.noFilm && proofRecipe.format === 'di' ? t('exportPage.enableFilmSimulationBeforeExportingADigital') : !proofNoFilm ? null
@@ -198,7 +225,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
         : null;
   // A pending recipe may keep the same photograph and film mode's last
   // proof. Neither a new photograph nor a bypass toggle inherits old pixels.
-  const proofImage = !unsupportedProcess && proofResult?.path === selection && proofResult.noFilm === proofNoFilm ? proofResult.image : null;
+  const proofImage = !unsupportedProcess && !pv2Refusal && proofResult?.path === selection && proofResult.noFilm === proofNoFilm ? proofResult.image : null;
   const importedRecipes = packRecipes.flatMap((entry) => {
     const recipe = packedExportRecipe(entry);
     return recipe ? [{ key: `${entry.pack.id}@${entry.pack.version}`, recipe }] : [];
@@ -256,8 +283,8 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
     if (unsupportedProcess && open) {
       setProofResult(null); setProofStatus(t('recipePrep.unsupportedPhotographProcessVersion')); return;
     }
-    if (bypassRefusal || maskRefusal || missingBorder) {
-      setProofResult(null); setProofStatus(bypassRefusal ?? maskRefusal ?? missingBorder); return;
+    if (bypassRefusal || maskRefusal || pv2Refusal || missingBorder) {
+      setProofResult(null); setProofStatus(bypassRefusal ?? maskRefusal ?? pv2Refusal ?? missingBorder); return;
     }
     if (!open || !selection || batch || developing || !engineSession) {
       setProofStatus(open && selection ? t('exportPage.waitingForTheImage') : '');
@@ -293,7 +320,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
             setProofBusy(false); setProofStatus('');
           }
         } catch (e) {
-          if (!obsolete) { setProofBusy(false); setProofStatus(e instanceof Error ? e.message : String(e)); }
+          if (!obsolete) { setProofResult(null); setProofBusy(false); setProofStatus(e instanceof Error ? e.message : String(e)); }
         }
       })();
     }, 200);
@@ -301,28 +328,31 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
       obsolete = true; clearTimeout(timer);
       if (job) void hostPort().cancel(job.session, job.progressId).catch(() => {});
     };
-  }, [open, selection, batch, developing, engineSession, sidecar, native, metadata, pair, pairInfo, proofRecipe, proofNoFilm, unsupportedProcess, bypassRefusal, maskRefusal, missingBorder, cardPaper, hello, catalog, gate, display, proofEdge, instantCaptionOn, instantCaptionText, instantCaptionDate, instantCaptionFilm, instantCaptionShutter, instantCaptionAperture, instantCaptionIso, instantCaptionDateStyle, instantDevelopment, instantGloss, paper]);
+  }, [open, selection, batch, developing, engineSession, sidecar, native, metadata, pair, pairInfo, proofRecipe, proofNoFilm, unsupportedProcess, pv2Refusal, bypassRefusal, maskRefusal, missingBorder, cardPaper, hello, catalog, gate, display, proofEdge, instantCaptionOn, instantCaptionText, instantCaptionDate, instantCaptionFilm, instantCaptionShutter, instantCaptionAperture, instantCaptionIso, instantCaptionDateStyle, instantDevelopment, instantGloss, paper]);
 
-  const frames = scope === 'selected' && picked.length ? picked : selection ? [selection] : [];
+  const frames = useMemo(() => scope === 'selected' && picked.length ? picked : selection ? [selection] : [], [scope, picked, selection]);
+  const framePaths = useMemo(() => new Set(frames), [frames]);
   const writesEdits = hostWrites(hello?.methods as string[] | undefined);
   const spaceSupported = ['sRGB', 'display-p3', 'prophoto'].includes(r.colorSpace) || !!hello?.export_spaces?.includes(r.colorSpace);
-  const supported = !bypassRefusal && (r.format === 'di' ? gate.digitalIntermediate && !!hello?.methods?.includes('export_cineon') : writesEdits && spaceSupported);
+  const supported = r.format === 'di' ? gate.digitalIntermediate && !!hello?.methods?.includes('export_cineon') : writesEdits && spaceSupported;
   const size = native ? outputFor(r, geometry, native) : null;
   // A mixed batch reports each unsupported photo separately and continues.
-  const canExport = (paths: readonly string[]) => supported &&
-    !((unsupportedProcess || maskRefusal) && paths.length === 1 && paths[0] === selection);
+  const canExport = (paths: readonly string[]) => supported && (!bypassRefusal || !!pv2Refusal) &&
+    !((unsupportedProcess || maskRefusal || pv2Refusal) && paths.length === 1 && paths[0] === selection);
   const proofMessage = proofBusy
     ? proofImage ? t('exportPage.updatingExportProof') : t('exportPage.preparingExportProof')
     : proofStatus;
 
-  const run = async (paths = [...frames]) => {
+  const run = async (paths = [...frames], refresh?: ExportLogItem) => {
     if (!recipesReady || !paths.length || sessionStore.getState().batchExporting) return;
+    if (refresh && (!supported || !refresh.refreshPath || paths.length !== 1 || paths[0] !== refresh.refreshPath || !framePaths.has(refresh.refreshPath))) return;
     // This snapshot includes unsaved edits to the selected photo. No later
     // state read supplies parameters to an already-started batch.
     const state = sessionStore.getState();
     const recipe = structuredClone(r);
     setNotice(null);
     const methods = state.hello?.methods ? [...state.hello.methods] : undefined;
+    const processVersions = [...(state.hello?.process_versions ?? legacyProcessVersions)];
     const selected = state.selection ? {
       path: state.selection, sidecar: structuredClone(state.sidecar),
       session: !state.developing && !state.redecoding ? state.engineSession ?? undefined : undefined,
@@ -332,7 +362,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
     stop.current = false;
     const controller = new AbortController();
     batchAbort.current = controller;
-    setLog([]);
+    if (!refresh) setLog([]);
     const tracker = trackBatch(paths.length, setProgress);
     sessionStore.setState({ batchExporting: true });
     const outputs = projectExports();
@@ -342,7 +372,26 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
       const prepared = await captureExportFrames(paths, selected, state.catalog, state.gate,
         settingsStore.getState().recalculateEffectsAfterCrop, () => stop.current, settingsStore.getState(),
         instantCaptionSettings(),
-        { development: settingsStore.getState().instantDevelopment, gloss: settingsStore.getState().instantGloss, paper });
+        { development: settingsStore.getState().instantDevelopment, gloss: settingsStore.getState().instantGloss, paper },
+        { format: recipe.format, processVersions });
+      if (refresh) {
+        const item = prepared[0];
+        if (!item || stop.current) return;
+        if ('frame' in item) {
+          // Freeze the fallback date too, in case confirmation crosses midnight.
+          const frame = Number.isFinite(Date.parse(item.frame.dateTaken ?? '')) ? item.frame
+            : { ...item.frame, dateTaken: new Date().toISOString() };
+          const { dir, base } = await targetFor(recipe, frame, state.catalog);
+          const message = refreshSummary(recipe, frame, joinPath(dir, base + '.' + extensionOf(recipe)));
+          if (stop.current) return;
+          const confirmed = await platform().confirm(t('helpExport'), message, 'warning');
+          if (!confirmed || stop.current) {
+            stop.current = true;
+            return;
+          }
+          prepared[0] = { path: item.path, frame };
+        }
+      }
       laneCount.current = 0;
       laneJobs.current.clear();
       // One lane per background host; the runner takes the workspace lease,
@@ -383,7 +432,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
           const name = baseName(item.path);
           const outcome: ExportOutcome = 'error' in item ? { kind: 'failed', message: item.error }
             : await exportFrame(recipe, item.frame, state.catalog, methods, {
-              processVersions: state.hello?.process_versions,
+              processVersions,
               tiffOptions: state.hello?.tiff_options,
               frameOptions: state.hello?.frame_options,
               outputFormats: state.hello?.output_formats,
@@ -402,7 +451,8 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
             });
           if ('frame' in item) outputs.add(item.frame, outcome);
           tracker.settle(lane, outcome.kind === 'cancelled');
-          setLog((l) => [...l, { name, outcome }]);
+          const row = { name, outcome, refreshPath: 'error' in item && (item.incompatible || refresh) ? item.path : undefined };
+          setLog((rows) => refresh ? rows.map((entry) => entry === refresh ? row : entry) : [...rows, row]);
           return outcome;
         },
       });
@@ -460,7 +510,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
       }
       setNotice({ message: t('exportPage.exported', { value: written.length }) +
         (skipped ? t('exportPage.skipped', { skipped }) : ''), path: written[0]?.path });
-      if (open && fromEditor.current) setPages({ exportOpen: false });
+      if (open && fromEditor.current && !refresh) setPages({ exportOpen: false });
     }
   };
 
@@ -805,6 +855,12 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
               {log.map((l, i) => (
                 <div key={i} className="caption mono" style={{ color: l.outcome.kind === 'failed' ? 'var(--hist-r)' : undefined }}>
                   {l.name}: {l.outcome.kind === 'written' ? `→ ${l.outcome.path}` : l.outcome.kind === 'skipped' ? t('exportPage.skippedExists', { path: l.outcome.path }) : l.outcome.kind === 'cancelled' ? t('exportPage.cancelled') : hostMessage(l.outcome.message)}
+                  {l.refreshPath && framePaths.has(l.refreshPath) && (
+                    <button className="btn" data-testid="refresh-export-recipe" disabled={batch || !recipesReady || !supported}
+                      onClick={() => void run([l.refreshPath!], l)}>
+                      {t('dialogs.refresh')} · {t('exportPage.exportFormula')}
+                    </button>
+                  )}
                 </div>
               ))}
               {log.some((l) => l.outcome.kind === 'written') && (
