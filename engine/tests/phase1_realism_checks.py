@@ -20,6 +20,7 @@ from scipy.signal import fftconvolve
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import spk_ctypes as spk  # noqa: E402
+from minilab_engine_checks import Env  # noqa: E402
 
 FILM_MM = 36.0
 BASE_COLOR = {
@@ -183,18 +184,25 @@ def check_enlarger_blur_and_dichroics(engine: spk.Engine) -> None:
 
     patch = np.full((64, 64, 3), [0.35, 0.18, 0.08], np.float32)
     heads = ("custom", "durst_digital_light", "edmund_optics", "thorlabs")
-    renders: dict[str, np.ndarray] = {}
-    for head in heads:
-        renders[head] = render(engine, patch, {
-            **BASE_COLOR,
-            "enlarger_dichroics": head,
-            "m_filter_shift": 0.4,
-            "y_filter_shift": 0.4,
-        })
-    for i, a in enumerate(heads):
-        for b in heads[i + 1:]:
-            diff = float(np.max(np.abs(renders[a] - renders[b])))
-            assert diff > 5.0, f"dichroic heads {a} and {b} collapsed: max_diff={diff}"
+    # 50D / 2383 now has a minilab table. It applies the change relative to
+    # each head's neutral setting. Keep the original optical probe at 0.4 CC
+    # and also exercise the desktop slider at 0.4 * FILTER_SHIFT_CC (16 CC).
+    # Scope the overrides to these renders so the blur probe and DIR checks
+    # keep their own route selection.
+    for route, optical, scale in (("optical", "1", 1.0), ("desktop", None, 40.0)):
+        with Env(SPK_V2_REFERENCE_OPTICAL=optical, SPK_NEGATIVE_HUE=None):
+            renders = {head: render(engine, patch, {
+                **BASE_COLOR,
+                "enlarger_dichroics": head,
+                "m_filter_shift": 0.4,
+                "y_filter_shift": 0.4,
+                "filter_shift_scale": scale,
+            }) for head in heads}
+        for i, a in enumerate(heads):
+            for b in heads[i + 1:]:
+                diff = float(np.max(np.abs(renders[a] - renders[b])))
+                assert diff > 5.0, f"{route} dichroic heads {a} and {b} collapsed: max_diff={diff}"
+                print(f"  ok    {route} dichroics {a} vs {b}: max_diff={diff}")
     try:
         render(engine, patch, {**BASE_COLOR, "enlarger_dichroics": "invalid_head"})
     except spk.EngineError as exc:
