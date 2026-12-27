@@ -85,6 +85,7 @@ export { effectiveNoFilm };
 import { createHostLifecycle } from './hostLifecycle';
 import { FrameNavigation, elapsed } from './frameNavigation';
 import { createFrameOpenLifecycle, readFrameDraft } from './frameOpen';
+import { createAutoSolve } from './autoSolve';
 import { createLatitudeActions, LATITUDE_INITIAL, type LatitudeState } from './latitude';
 import type { BuiltinPreset } from '@shared/presets';
 import { hasCuratedLook } from '@shared/filmLook';
@@ -418,6 +419,7 @@ function historyActions(): HistoryActions {
 const pendingPairDecodes = new Map<string, DecodeSettings>();
 const frameOpen = createFrameOpenLifecycle();
 function beginFrame() {
+  cancelSolve();
   cancelNavigationRequests();
   return frameOpen.begin();
 }
@@ -2644,30 +2646,11 @@ async function develop(path: string, gen: number) {
   }
 }
 
-/** Process: auto-exposure and the enlarger's filter pack for this paper. */
-export async function solveNow() {
-  const s = get();
-  if (s.batchExporting || !s.engineSession || s.developing || s.stalePacks.length) return;
-  const refs = profileRefs(s.sidecar);
-  if (refs.length && renderSync.configuredProfileRefKey !== profileRefKey(refs)) {
-    await requestPrint();
-    if (get().engineSession !== s.engineSession || profileRefKey(profileRefs(get().sidecar)) !== profileRefKey(refs) ||
-        renderSync.configuredProfileRefKey !== profileRefKey(refs)) return;
-  }
-  set({ developing: true, status: t('session.solving') });
-  try {
-    await hostPort().solve(s.engineSession, 'both');
-    // The pack is the engine's now; the user's shifts return to neutral.
-    renderSync.sentParams = null;
-    setParams((p) => ({ ...p, yFilterShift: 0, mFilterShift: 0 }));
-    void requestPrint();
-    set({ status: t('session.solved') });
-  } catch (e) {
-    noteError(t('session.process'), e);
-  } finally {
-    set({ developing: false });
-  }
-}
+const { solveNow, cancelSolve } = createAutoSolve({
+  store: sessionStore, sync: renderSync, requestPrint, noteError,
+  resetFilters: () => setParams(p => ({ ...p, yFilterShift: 0, mFilterShift: 0 })),
+});
+export { solveNow };
 
 export function resetParams() {
   const s = get();
@@ -2912,6 +2895,7 @@ export async function refreshPackCatalog() {
 }
 
 export async function prepareWindowClose(): Promise<boolean> {
+  cancelSolve();
   if (await flushSave()) return true;
   await platform().message(t('session.editsCouldNotBeSaved'), get().lastError ??
     t('session.yourEditsAreStillOpenTryClosing'), 'warning');

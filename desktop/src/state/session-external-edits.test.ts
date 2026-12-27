@@ -2,13 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { decodeSidecar, encodeSidecar, newSidecar } from '@shared/sidecar';
 import type { HelloResult } from '@shared/protocol';
 import type * as SessionModule from './session';
-const fake = vi.hoisted(() => ({ changes: vi.fn(), load: vi.fn(), save: vi.fn(), open: vi.fn(), close: vi.fn(), confirm: vi.fn(), message: vi.fn(), invalidate: vi.fn() }));
+const fake = vi.hoisted(() => ({ changes: vi.fn(), load: vi.fn(), save: vi.fn(), open: vi.fn(), close: vi.fn(),
+  solve: vi.fn(), confirm: vi.fn(), message: vi.fn(), invalidate: vi.fn() }));
 vi.mock('../platform', () => ({ platform: () => ({ agentChanges: fake.changes, sidecarLoad: fake.load, sidecarSave: fake.save,
   confirm: fake.confirm, message: fake.message, log: vi.fn(), setTitle: vi.fn() }), baseName: (p: string) => p.split('/').pop(), dirName: () => '/owned' }));
 vi.mock('./thumbs', () => ({ thumbs: { invalidate: fake.invalidate, setPrint: vi.fn() } }));
 vi.mock('./displayCache', () => ({ displayCacheKey: async () => null, readDisplayCache: async () => null, writeDisplayCache: async () => true,
   forgetDisplayMemoryCache: vi.fn(), peekDisplayCache: vi.fn(() => null) }));
-vi.mock('../ports/host', () => ({ HostCallError: class extends Error {}, hostPort: () => ({ open: fake.open, close: fake.close,
+vi.mock('../ports/host', () => ({ HostCallError: class extends Error {}, hostPort: () => ({ open: fake.open, close: fake.close, solve: fake.solve,
   setParams: async () => ({}), renderView: async (_sid: string, tier: string) => ({ width: 2, height: 1, data: new Uint8Array(8), tier, ms: 1 }),
   thumbnail: async () => { throw new Error('No embedded preview'); } }) }));
 let session: typeof SessionModule;
@@ -28,6 +29,148 @@ beforeEach(async () => {
     hello, hostState: { phase: 'ready', hello }, nativeSize: { width: 20, height: 10 } });
 });
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); });
+
+describe('automatic filtration belongs to one editor and request', () => {
+  const shifts = () => [state().sidecar.params.yFilterShift, state().sidecar.params.mFilterShift];
+  const edit = (yFilterShift: number, mFilterShift: number) =>
+    session.setParams((p) => ({ ...p, yFilterShift, mFilterShift }));
+  function start() {
+    let resolve!: () => void, reject!: (error: Error) => void;
+    fake.solve.mockReturnValueOnce(new Promise<void>((ok, fail) => { resolve = ok; reject = fail; }));
+    const done = session.solveNow();
+    expect(fake.solve).toHaveBeenLastCalledWith(state().engineSession, 'both');
+    expect(state().developing).toBe(true);
+    return async (fail = false) => {
+      if (fail) reject(new Error('late solve'));
+      else resolve();
+      await done;
+    };
+  }
+  beforeEach(() => {
+    fake.solve.mockReset();
+    const original = saved();
+    original.params.yFilterShift = 0.4;
+    original.params.mFilterShift = -0.3;
+    const second = saved();
+    second.params.yFilterShift = 0.65;
+    second.params.mFilterShift = -0.35;
+    fake.load.mockImplementation(async (p: string) => encodeSidecar(p === path ? original : second));
+    session.sessionStore.setState({ sidecar: original });
+  });
+
+  it('reports a current failure, then processes and saves normally on retry', async () => {
+    await start()(true);
+    expect(state().lastError).toContain('late solve');
+    expect(shifts()).toEqual([0.4, -0.3]);
+    expect(state().developing).toBe(false);
+    const complete = start();
+    const sidecar = state().sidecar;
+    session.sessionStore.setState({ sidecar: { ...sidecar, raw: { ...sidecar.raw, _spkRevision: 'receipt' } } });
+    await complete();
+    expect(shifts()).toEqual([0, 0]);
+    expect(state().developing).toBe(false);
+    expect(await session.flushSave()).toBe(true);
+    expect(fake.save).toHaveBeenCalledOnce();
+    expect(fake.save.mock.calls[0]![0]).toBe(path);
+    expect(decodeSidecar(fake.save.mock.calls[0]![1]).params).toMatchObject({ yFilterShift: 0, mFilterShift: 0 });
+  });
+
+  it.each([false, true])('does not write a different or reopened frame (return = %s)', async (back) => {
+    const complete = start();
+    await session.select(other);
+    if (back) await session.select(path);
+    await session.flushSave();
+    expect(state().selection).toBe(back ? path : other);
+    expect(shifts()).toEqual(back ? [0.4, -0.3] : [0.65, -0.35]);
+    const before = state();
+    fake.save.mockClear();
+    await complete();
+    await session.flushSave();
+    expect(state().sidecar).toBe(before.sidecar);
+    expect(state().undo).toBe(before.undo);
+    expect(state().status).toBe(before.status);
+    expect(fake.save).not.toHaveBeenCalled();
+  });
+
+  it.each(['pending', 'saved', 'undo', 'redo', 'restore', 'brightness'])('preserves %s edits', async (mode) => {
+    const complete = start();
+    if (mode === 'brightness') session.setParams(p => ({ ...p, printBrightnessStops: 0.4 }));
+    else edit(0.25, -0.15);
+    if (mode === 'undo' || mode === 'redo') session.undo();
+    if (mode === 'redo') session.redo();
+    if (mode === 'restore') edit(0.4, -0.3);
+    if (mode !== 'pending') await session.flushSave();
+    const before = state();
+    fake.save.mockClear();
+    await complete();
+    expect(state().sidecar).toBe(before.sidecar);
+    expect(state().undo).toBe(before.undo);
+    expect(state().developing).toBe(false);
+    await session.flushSave();
+    expect(fake.save).toHaveBeenCalledTimes(mode === 'pending' ? 1 : 0);
+  });
+
+  it('never publishes an obsolete error over a manual edit or a newer status', async () => {
+    const complete = start();
+    edit(0.25, -0.15);
+    await vi.advanceTimersByTimeAsync(1); // Drain the manual edit's own preview before observing the rejection.
+    session.setStatus('new status');
+    await complete(true);
+    expect(state()).toMatchObject({ lastError: null, status: 'new status', developing: false });
+    expect(shifts()).toEqual([0.25, -0.15]);
+  });
+
+  it('cancels the solve when navigation begins, even if the draft is abandoned', async () => {
+    const complete = start();
+    let release!: () => void;
+    fake.load.mockImplementationOnce(() => new Promise(resolve => { release = () => resolve(null); }));
+    const opening = session.select(other);
+    await vi.advanceTimersByTimeAsync(1);
+    await session.select(path);
+    release();
+    await opening;
+    const retry = start();
+    await complete();
+    expect(state().developing).toBe(true);
+    expect(shifts()).toEqual([0.4, -0.3]);
+    await retry();
+    expect(shifts()).toEqual([0, 0]);
+    expect(state().developing).toBe(false);
+  });
+
+  it('retires pending work on a window close, even if the same document stays open', async () => {
+    const complete = start();
+    expect(await session.prepareWindowClose()).toBe(true);
+    await complete();
+    expect(shifts()).toEqual([0.4, -0.3]);
+    expect(state().developing).toBe(false);
+    await session.flushSave();
+    expect(fake.save).not.toHaveBeenCalled();
+  });
+
+  for (const oldFirst of [true, false]) {
+    for (const oldFails of [true, false]) {
+      it.each([true, false])(`restart with reused id (old first=${oldFirst}, old failed=${oldFails}, new failed=%s)`, async (newFails) => {
+        const old = start();
+        session.sessionStore.setState({ hostState: { phase: 'restarting', reason: 'test', attempt: 1 } });
+        session.sessionStore.setState({ hostState: { phase: 'ready', hello } });
+        expect(state().developing).toBe(false);
+        const current = start();
+        if (!oldFirst) await current(newFails);
+        await vi.advanceTimersByTimeAsync(1); // Exclude the newer solve's preview from the late-reply interval.
+        const before = state();
+        await old(oldFails);
+        expect(state()).toBe(before);
+        if (oldFirst) await current(newFails);
+        expect(state().developing).toBe(false);
+        expect(shifts()).toEqual(newFails ? [0.4, -0.3] : [0, 0]);
+        expect(!!state().lastError).toBe(newFails);
+        await session.flushSave();
+        expect(fake.save).toHaveBeenCalledTimes(newFails ? 0 : 1);
+      });
+    }
+  }
+});
 
 describe('saving before leaving a frame', () => {
   it('keeps the current editor intact when the next photo has unreadable edits', async () => {
