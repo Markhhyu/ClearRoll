@@ -16,6 +16,14 @@
 | `../../../tests/imaging_next/white_route/test_white_route.py` | 静态锚点、合成夹具、源码抽取/生成、可移植性与文档链接的纯 Python 单元测试 |
 | `../../../tests/imaging_next/white_route/test_frontend_probe.py` | 前端观察结果独立断言的正反例与变异拒绝测试（纯 Python，不需要 npm） |
 
+## 检出条件
+
+静态审计与测试直接读取固定产品和研究提交的 Git 对象。单提交浅克隆需要在离线验证前预取这两个提交。研究 CI 在检出阶段执行以下命令，测试本身不联网，也不切换工作树。
+
+```sh
+git fetch --no-tags --depth=1 origin 824f5f5e1537ef818a9e60650aadca6e0f5cb97d 9fb5914738629f3b8fcb694dab0809423faeda4b
+```
+
 ## 证据层级
 
 - **直接 CPU 执行（门禁内）**：主线 pack 校验、本地 zip 安装、版本注册表、`profile_roots`、安装根上的 `load_profile` 与 `tc_lut_key`；仅合成输入和隔离根。
