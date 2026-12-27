@@ -10,7 +10,9 @@
 
 ---
 
-**后续工作（2026-12-27）**　[产品落地与画质路线](product/ROADMAP.md) · [整组人像修图与界面验收](product/PHOTO-WORKFLOW.md) · [第三版研究计划的下一轮安排](imaging-next/CYCLE-20261227.md)。产品排期单列，研究继续按第三版逐项评议。
+**产品开发**　[八周落地计划](product/ROADMAP.md) · [整组人像修图与界面验收](product/PHOTO-WORKFLOW.md)。先验证保存与同步安全，界面原型独立比较。
+
+**成像研究**　[12 月 27 日评审增补与下两轮安排](imaging-next/REVIEW-20261227.md) · [同日早期增补存档](imaging-next/CYCLE-20261227.md)。沿用第三版的逐项验收和停止条件。
 
 ## 一、入门与用户指南
 
