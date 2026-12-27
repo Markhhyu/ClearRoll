@@ -133,13 +133,23 @@ it('uses bounded native pages and keeps the same global sort for grid, range, se
   libraryStore.setState({ anchor: path('1') });
   selectRange(path('10'));
   expect(libraryStore.getState().selection).toEqual(['1', '2', '10'].map(path));
+  expect(libraryStore.getState()).toMatchObject({ anchor: path('10'), rangeOrigin: path('1') });
   selectAll();
+  expect(libraryStore.getState()).toMatchObject({ anchor: path('10'), rangeOrigin: path('1') });
   await openSelection();
   expect(fake.opened).toHaveBeenCalledWith('/photos', [
     expect.objectContaining({ path: path('1') }),
     expect.objectContaining({ path: path('2') }),
     expect.objectContaining({ path: path('10') }),
-  ], path('1'), ['1', '2', '10'].map(path));
+  ], path('10'), ['1', '2', '10'].map(path));
+});
+
+it('starts on the first visible photo when select-all has no previous focus', async () => {
+  libraryStore.setState({ selection: [], anchor: null, rangeOrigin: null });
+  selectAll();
+  expect(libraryStore.getState().anchor).toBe(path('1'));
+  await openSelection();
+  expect(fake.opened).toHaveBeenCalledWith('/photos', expect.any(Array), path('1'), ['1', '2', '10'].map(path));
 });
 
 it('does not apply a stale query response over a rating edit waiting to be saved', async () => {

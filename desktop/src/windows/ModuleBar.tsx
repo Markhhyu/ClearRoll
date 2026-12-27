@@ -6,7 +6,7 @@
 // one order — Library | Develop | Export — that stays visible in all three.
 
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import type { CSSProperties } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import { t, type StringKey } from '../i18n';
 import { SidebarLeft, SidebarRight } from '../controls/icons';
 import { CANVAS_SURROUND_LIST, DEFAULT_CANVAS_SURROUND, THEME_LIST, THEMES } from '@shared/theme';
@@ -48,7 +48,7 @@ export function showModule(module: Module): void {
     const editor = sessionStore.getState();
     if (!library.open && editor.selection && library.catalog?.entries.some((entry) => !entry.sample && entry.path === editor.selection)) {
       const registered = new Set(library.catalog.entries.filter(entry => !entry.sample).map((entry) => entry.path));
-      libraryStore.setState({ selection: editor.picked.filter((path) => registered.has(path)), anchor: editor.selection });
+      libraryStore.setState({ rangeOrigin: null, selection: editor.picked.filter((path) => registered.has(path)), anchor: editor.selection });
     }
     setLibraryOpen(true);
   } else if (module === 'develop') {
@@ -81,7 +81,7 @@ function LibraryPanelToggles() {
   );
 }
 
-export function ModuleBar({ lights = 'on' }: { lights?: ReviewLights } = {}) {
+export function ModuleBar({ lights = 'on', children }: { lights?: ReviewLights; children?: ReactNode } = {}) {
   const active = useSession((s) => (s.exportOpen ? 'export' : null));
   const libraryOpen = useLibrary((s) => s.open);
   const selection = useSession((s) => s.selection);
@@ -170,6 +170,7 @@ export function ModuleBar({ lights = 'on' }: { lights?: ReviewLights } = {}) {
         </DropdownMenu.Portal>
       </DropdownMenu.Root>
       {module === 'library' && <LibraryPanelToggles />}
+      {module === 'develop' && children}
     </nav>
   );
 }

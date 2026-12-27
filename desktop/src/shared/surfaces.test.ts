@@ -42,6 +42,16 @@ describe('every surface shows the canvas frame', () => {
     }
   });
 
+  it('pins the committed crop and quarter turn without applying geometry twice', async () => {
+    const { referenceImage } = await import('../state/photoFlow');
+    const out = outputSize(g, image);
+    const data = resampleOutput(coordinateImage(), image, g, out.width, out.height, n => new Uint8Array(n));
+    const frame = { ...out, data, processedGeometry: g, colorSpace: 'Display P3', tier: 'full' as const, reprinted: false, ms: 3 };
+    const preview = referenceImage(frame);
+    expect(preview).toEqual({ ...out, data, colorSpace: frame.colorSpace });
+    expect(preview.data).not.toBe(frame.data);
+  });
+
   it('the live grade A/B preview keeps the canvas crop and quarter turn', async () => {
     const { hostPort } = await import('../ports/host');
     const { sessionStore, previewLiveGrade } = await import('../state/session');

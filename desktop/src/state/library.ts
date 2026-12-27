@@ -46,6 +46,7 @@ import { catalogPort, type CatalogQuery } from '../ports/catalog';
 import type { DisplayImage } from '@shared/displayImage';
 import type { ProbeResult } from '@shared/protocol';
 import { openCollectionFromLibrary } from '../app/openCollection';
+import { flowStore } from './photoFlow';
 import { registerLibraryActions } from '../app/libraryActions';
 import { currentSelection, editorOwns, hasOpenDraft, saveOffline } from '../app/selection';
 import { thumbs } from './thumbs';
@@ -81,7 +82,8 @@ export interface LibraryState {
   sort: SortSetting;
   /** Selected entry paths, in click order. */
   selection: string[];
-  /** Last clicked path: target of Shift ranges and of the keyboard commands. */
+  /** Shift keeps its origin, while the last click always owns focus. */
+  rangeOrigin?: string | null;
   anchor: string | null;
   /** Pinned comparison reference for this app session. */
   referencePath: string | null;
@@ -127,7 +129,7 @@ export function useLibrary<T>(selector: (s: LibraryState) => T): T {
 }
 
 function set(patch: Partial<LibraryState>) {
-  libraryStore.setState(patch);
+  libraryStore.setState(patch.selection ? { rangeOrigin: null, ...patch } : patch);
 }
 
 function store() {
@@ -827,7 +829,7 @@ export function selectOnly(path: string) {
 export function selectRange(path: string) {
   const s = store();
   const visible = visibleEntries();
-  const anchor = s.anchor ?? visible[0]?.path ?? path;
+  const anchor = s.rangeOrigin ?? s.anchor ?? visible[0]?.path ?? path;
   const from = visible.findIndex((e) => e.path === anchor);
   const to = visible.findIndex((e) => e.path === path);
   if (from < 0 || to < 0) {
@@ -835,7 +837,7 @@ export function selectRange(path: string) {
     return;
   }
   const [lo, hi] = from <= to ? [from, to] : [to, from];
-  set({ selection: visible.slice(lo, hi + 1).map((e) => e.path) });
+  set({ selection: visible.slice(lo, hi + 1).map((e) => e.path), anchor: path, rangeOrigin: anchor });
 }
 
 export function toggleSelection(path: string) {
@@ -845,7 +847,14 @@ export function toggleSelection(path: string) {
 }
 
 export function selectAll() {
-  set({ selection: visibleEntries().map((e) => e.path) });
+  const { anchor, rangeOrigin } = store();
+  const selection = visibleEntries().map(entry => entry.path);
+  // Select-all changes membership, not the already highlighted photograph.
+  set({
+    selection,
+    anchor: anchor && selection.includes(anchor) ? anchor : selection[0] ?? null,
+    rangeOrigin: rangeOrigin && selection.includes(rangeOrigin) ? rangeOrigin : null,
+  });
 }
 
 export function clearSelection() {
@@ -1065,10 +1074,20 @@ export async function renameSmartCollectionById(id: string, name: string): Promi
 export async function syncDevelopSettings(paths: string[] = store().selection): Promise<void> {
   const source = paths[paths.length - 1];
   if (paths.length < 2 || !source || store().busy) return;
+  const allowed = () => {
+    if (flowStore.getState().source) return false;
+    if (!store().open) return true;
+    const visible = new Set(visibleEntries().map(entry => entry.path));
+    return paths.every(path => visible.has(path));
+  };
+  if (!allowed()) {
+    set({ error: t('flow.blocked') });
+    return;
+  }
   const targets = [...new Set(paths.filter((path) => path !== source))];
   const selection = store().selection.slice();
   const initial = paths.slice();
-  const valid = () => jsonEqual(store().selection, selection) && jsonEqual(paths, initial) && !hasOpenDraft(source);
+  const valid = () => allowed() && jsonEqual(store().selection, selection) && jsonEqual(paths, initial) && !hasOpenDraft(source);
   if (!valid()) {
     set({ error: t('clipboard.saveFirst') });
     return;
@@ -1181,7 +1200,7 @@ export async function openSelection(paths: string[] = store().selection, focusPa
   if (paths.length === 0) return;
   const wanted = new Set(paths);
   const visible = visibleEntries();
-  const collection = visible.length > 0 ? visible : libraryPhotos(store().catalog.entries).filter((e) => wanted.has(e.path));
+  const collection = visible.length > 0 || store().open ? visible : libraryPhotos(store().catalog.entries).filter((e) => wanted.has(e.path));
   if (collection.length === 0) return;
   const focus = focusPath ?? store().anchor ?? paths[paths.length - 1]!;
   const folder = (collection.find((e) => e.path === focus) ?? collection[0]!).folder;
@@ -1209,5 +1228,6 @@ export function entryName(entry: CatalogEntry): string {
 
 registerLibraryActions({
   registerOpened, setLibraryOpen,
+  marks: () => store().catalog.entries,
   indexSavedRecipe: (path, recipe) => persistRecipeIndex(new Map([[path, recipeFilm(recipe)]])),
 });

@@ -40,6 +40,7 @@ interface ClipboardActionDeps<S extends ClipboardActionState> {
   newEditorSidecar(path: string): Sidecar;
   filmStageSidecar(sidecar: Sidecar): Sidecar;
   hasDraft?(): boolean;
+  validTargets?(): boolean;
   processVersions(): readonly number[];
   resetUndoCoalescing(): void;
   pushUndo(): void;
@@ -128,7 +129,7 @@ export function createClipboardActions<S extends ClipboardActionState>(deps: Cli
     let live = s.sidecar;
     const valid = () => {
       const now = get();
-      return (mode !== 'sync' || jsonEqual(selection, now.clipboardGroups)) &&
+      return (deps.validTargets?.() ?? true) && (mode !== 'sync' || jsonEqual(selection, now.clipboardGroups)) &&
         jsonEqual(groups, clip.groups) && jsonEqual(versions, deps.processVersions()) &&
         now.selection === s.selection && now.engineSession === s.engineSession &&
         now.sidecar === live && !now.batchExporting && jsonEqual(now.picked, picked) &&

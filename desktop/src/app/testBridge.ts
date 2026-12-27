@@ -7,6 +7,7 @@
 // analytics, and Tauri/host log tails so automated verification can drive and
 // inspect ClearRoll end-to-end without touching real user data.
 
+import { readPhotoFlow } from './photoWorkflow';
 import en from '../../../assets/i18n/en.json';
 import { curveTables, withDodgeBurn, type Adjustments } from '@shared/adjustments';
 import { libraryCollections, libraryPhotos, type ColorLabel, type Flag, type LibraryFilters, type Rating, type ShootingMetadata, type SortSetting } from '@shared/catalog';
@@ -409,6 +410,7 @@ export interface ClearRollTestBridge {
   openPaths(paths: string[]): Promise<void>;
   openFolder(dir: string): Promise<void>;
   selectFrame(path: string): Promise<void>;
+  photoFlow(): ReturnType<typeof readPhotoFlow>;
   clickFrame(path: string): void;
   selectRelative(delta: 1 | -1): void;
   zoomTo(zoom: number): void;
@@ -937,6 +939,7 @@ export async function initTestBridge(): Promise<ClearRollTestBridge | null> {
     openPaths: (paths) => openPaths(paths),
     openFolder: (dir) => openFolder(dir),
     selectFrame: (path) => select(path),
+    photoFlow: readPhotoFlow,
     clickFrame: (path) => click(path),
     selectRelative,
     zoomTo,

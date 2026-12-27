@@ -48,6 +48,8 @@ import { EMPTY_CATALOG, type Stock, type StockCatalog, loadCatalog } from '@shar
 import { activeReplacementBorder, instantPaperStyle } from '@shared/instantFrame';
 import { packLabel } from '@shared/packRefs';
 import { packPort } from '../ports/packs';
+import { adjacentPhoto } from '@shared/photoScope';
+import { flowScope, flowStore, pinPhoto, endPhotoFlow, changeMembers, visibleStrip } from './photoFlow';
 import { closeLibraryView, notifyLibraryOpened } from '../app/libraryActions';
 import { placementIntent } from '@shared/latitude';
 import { clearDetail, detailFor, needsDetail } from './viewportDetail';
@@ -742,11 +744,36 @@ const sessionRuntime = createSessionRuntime({
     lastOriginalKey = null;
     void refreshOriginal();
   },
-  notePrintCommitted: (sid, image) => navigation.engine(sid, image, image.ms, get().displaySpace, !get().nativeSizePending),
+  notePrintCommitted(sid, image) {
+    navigation.engine(sid, image, image.ms, get().displaySpace, !get().nativeSizePending);
+    committedPrints.set(image, { sid, generation: renderScheduler.current });
+  },
   notePairExposure, noteError, refreshExposureReading, resolvePendingPlacement,
   upgradeDecode: () => { void redecodeNow('full-resolution'); },
   refreshThumb, scheduleLatitudeRefresh,
 });
+
+// A cached camera preview or an old render in flight must not become a reference.
+const committedPrints = new WeakMap<object, { sid: string; generation: number }>();
+
+export function currentStyleBaseline() {
+  const s = get();
+  if (!s.selection) return null;
+  return hasPendingEdits() ? sidecarContent(encodeSidecar(s.sidecar)) : sidecarPersistence.documentContent(s.selection);
+}
+
+export function pinCurrentPhoto(source: boolean): boolean {
+  const s = get(), frame = frameImages.print;
+  const owner = frame && committedPrints.get(frame);
+  if (!s.selection || !canEditPhotoVariants(s) || s.tool !== 'select' || navigation.pending ||
+      !frame || !owner || owner.sid !== s.engineSession || owner.generation !== renderScheduler.current ||
+      s.badge !== 'full' || renderScheduler.decodePending() || s.nativeSizePending ||
+      s.exportOpen || s.softProof.enabled || s.stalePacks.length || s.lastError) return false;
+  const baseline = currentStyleBaseline();
+  if (baseline === null) return false;
+  pinPhoto(s.selection, frame, s.sidecar, s, source, baseline, hasPendingEdits());
+  return true;
+}
 
 export function requestPrint(opts?: PrintOptions, scheduledAt?: number): Promise<void> {
   return sessionRuntime.requestPrint(opts, scheduledAt);
@@ -1680,6 +1707,7 @@ export async function removeFrames(paths: readonly string[]) {
   if (!s.selection || !gone.has(s.selection)) {
     if (navigation.pending && gone.has(navigation.pending.path)) abandonDraft('superseded');
     for (const path of gone) thumbs.invalidate(path);
+    endPhotoFlow();
     set({ frames, picked: get().picked.filter((p) => !gone.has(p)), thumbVersion: s.thumbVersion + 1 });
     saveFrameOrder();
     return;
@@ -1706,6 +1734,7 @@ export async function removeFrames(paths: readonly string[]) {
     frameImages.print = null;
     frameImages.original = null;
     for (const path of gone) thumbs.invalidate(path);
+    endPhotoFlow();
     set({
       frames, picked: s.picked.filter((p) => !gone.has(p)), selection: null, pair: null, pairInfo: null, pairLayer: 'film', pairPlacing: false,
       nativeSize: null, nativeSizePending: false, metadata: null, frameKind: null, inputProfile: null, badge: null, developing: false, redecoding: false,
@@ -1723,7 +1752,12 @@ export async function removeFrames(paths: readonly string[]) {
 /** The frames a menu command removes: the picked set, else the open frame. */
 export function removeSelectedFrames() {
   const s = get();
-  return removeFrames(s.picked.length ? s.picked : s.selection ? [s.selection] : []);
+  const targets = s.picked.length ? s.picked : s.selection ? [s.selection] : [];
+  if (!validEditorTargets(targets)) {
+    set({ status: t('flow.blocked') });
+    return Promise.resolve();
+  }
+  return removeFrames(targets);
 }
 
 export function recomputeFilmFormat() {
@@ -1864,6 +1898,10 @@ async function setLibrary(
   const sameSet = get().folder === folder &&
     get().frames.length === files.length &&
     get().frames.every((f, i) => f.path === files[i]!.path && f.size === files[i]!.size && f.mtime_ms === files[i]!.mtime_ms);
+  const flow = flowStore.getState();
+  const group = new Set(flow.roll);
+  if (!sameSet && !(options.picked && flow.source && files.every(f => group.has(f.path)))) endPhotoFlow(true);
+  if (options.picked && !flowStore.getState().source) changeMembers(options.picked);
   if (options.preserveActive) {
     if (sameSet) {
       if (options.picked) set({ picked: options.picked });
@@ -2044,24 +2082,38 @@ export function click(path: string, additive = false) {
 export function togglePick(path: string) {
   const s = get();
   if (s.batchExporting) return;
+  if (flowStore.getState().source) {
+    const { members } = flowStore.getState();
+    changeMembers(members.includes(path) ? members.filter(p => p !== path) : [...members, path]);
+    return;
+  }
   if (!s.picked.includes(path)) set({ picked: [...s.picked, path] });
   else if (path !== s.selection) set({ picked: s.picked.filter((p) => p !== path) });
+  changeMembers(get().picked);
 }
 
 export function selectAllFrames() {
   const s = get();
   if (s.batchExporting || !s.frames.length) return;
-  set({ picked: s.frames.map((f) => f.path) });
-  if (!s.selection) void select(s.frames[0]!.path);
+  const paths = flowScope(s).visible;
+  changeMembers(paths);
+  if (!flowStore.getState().source) set({ picked: [...paths] });
+  if (!s.selection && paths[0]) void select(paths[0]);
 }
 
 export function selectRelative(delta: number) {
   const s = get();
   const target = navigation.pending?.path ?? s.selection;
   if (s.batchExporting || !target) return;
-  const i = s.frames.findIndex((f) => f.path === target);
-  const j = clamp(i + delta, 0, s.frames.length - 1);
-  if (i >= 0 && j !== i) click(s.frames[j]!.path);
+  const scope = flowScope(s);
+  if (delta === 1 || delta === -1) {
+    const path = adjacentPhoto(scope, delta, target);
+    if (path) click(path);
+    return;
+  }
+  const i = scope.visible.indexOf(target);
+  const j = clamp(i + delta, 0, scope.visible.length - 1);
+  if (i >= 0 && j !== i) click(scope.visible[j]!);
 }
 
 /** A discrete edit (an eye toggle, a rename) starts its own undo step
@@ -2713,6 +2765,7 @@ function clipboardActions(): ClipboardActions {
   clipboardActionsCache ??= createClipboardActions({
     get, set, newEditorSidecar, filmStageSidecar,
     hasDraft: hasPendingEdits,
+    validTargets: validEditorTargets,
     processVersions: hostProcessVersions,
     resetUndoCoalescing: () => resetUndoCoalescing(0),
     pushUndo, scheduleSave, scheduleRedecode,
@@ -2725,11 +2778,29 @@ export function copySettings() {
   clipboardActions().copySettings();
 }
 
+function validEditorTargets(explicit?: readonly string[]) {
+  const s = get();
+  const targets = explicit ?? (s.selection ? [s.selection, ...s.picked] : []);
+  const { source, filter, open } = flowStore.getState();
+  if (!targets.length || open || (source && targets.some(p => p !== s.selection))) return false;
+  if (!filter.ratingMin && filter.label === 'all' && filter.flag === 'all') return true;
+  const allowed = new Set(visibleStrip(s.frames));
+  return targets.every(p => allowed.has(p));
+}
+
 export function pasteSettings(): Promise<void> {
+  if (!validEditorTargets()) {
+    set({ status: t('flow.blocked') });
+    return Promise.resolve();
+  }
   return clipboardActions().pasteSettings();
 }
 
 export function syncSettings(groups = get().clipboardGroups): Promise<void> {
+  if (flowStore.getState().source || !validEditorTargets()) {
+    set({ status: t('flow.blocked') });
+    return Promise.resolve();
+  }
   return clipboardActions().syncSettings(groups);
 }
 
