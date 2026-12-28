@@ -22,6 +22,8 @@ describe('hostMessage', () => {
   it('translates known texts in Chinese and keeps the detail of prefixed ones', () => {
     setLanguage('simplifiedChinese');
     expect(hostMessage('camera profile was not matched uniquely')).toBe('没有唯一匹配到相机配置文件');
+    expect(hostMessage('manually selected camera is not in the lens database')).toBe('手动指定的相机不在镜头数据库内');
+    expect(hostMessage('manually selected lens is not in the lens database')).toBe('手动指定的镜头不在镜头数据库内');
     expect(hostMessage('not found: D:/a.NEF')).toBe('找不到文件：D:/a.NEF');
     expect(hostMessage('lens correction: lens profile was not matched uniquely')).toBe('镜头校正：没有唯一匹配到镜头配置文件');
   });

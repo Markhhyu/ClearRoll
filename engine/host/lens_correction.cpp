@@ -37,7 +37,12 @@ Matrix inverse(const Matrix& m) {
         (m[5]*m[6]-m[3]*m[8])/d,(m[0]*m[8]-m[2]*m[6])/d,(m[2]*m[3]-m[0]*m[5])/d,
         (m[3]*m[7]-m[4]*m[6])/d,(m[1]*m[6]-m[0]*m[7])/d,(m[0]*m[4]-m[1]*m[3])/d};
 }
-struct Match {const lensdb::Camera* camera=nullptr;const lensdb::Lens* lens=nullptr;std::string reason;};
+struct Match {
+    const lensdb::Camera* camera = nullptr;
+    const lensdb::Lens* lens = nullptr;
+    std::string reason;
+    bool manual_miss = false;
+};
 // WP-3I §6.2: a manual selection (decode.lens_selection) wins over EXIF, while
 // the match itself still goes through the same Database lookups.
 Match match(const Probe& probe) {
@@ -51,21 +56,26 @@ Match match(const Probe& probe) {
     if(model.empty()||lens_name.empty()||!focal)return {nullptr,nullptr,"camera, lens or focal-length metadata is missing"};
     const auto cameras=database->find_cameras(nullptr,model.c_str());
     const lensdb::Camera* camera=cameras.size()==1?cameras[0]:nullptr;
-    if(!camera)return {nullptr,nullptr,manual&&!sel->camera.empty()
-        ?"manually selected camera is not in the lens database"
-        :"camera profile was not matched uniquely"};
+    if(!camera) {
+        if(manual&&!sel->camera.empty())
+            return {nullptr,nullptr,"manually selected camera is not in the lens database",true};
+        return {nullptr,nullptr,"camera profile was not matched uniquely"};
+    }
     const auto lenses=database->find_lenses(camera,nullptr,lens_name.c_str());
     const lensdb::Lens* lens=nullptr;
     if(!lenses.empty()&&(lenses.size()==1||lenses[0].score>lenses[1].score))lens=lenses[0].lens;
-    if(!lens)return {camera,nullptr,manual
-        ?"manually selected lens is not in the lens database"
-        :"lens profile was not matched uniquely"};
+    if(!lens) {
+        if(manual)return {camera,nullptr,"manually selected lens is not in the lens database",true};
+        return {camera,nullptr,"lens profile was not matched uniquely"};
+    }
     return {camera,lens,{}};
 }
 struct Correction {
     LensCorrectionInfo info;
     std::unique_ptr<lensdb::Modifier> modifier;
     bool effects_off = false;   // every lens_effects sub-switch is false
+    bool manual_miss = false;
+    bool skip_transform() const { return effects_off || manual_miss; }
 };
 Correction prepare(const Probe& probe) {
     Correction out;const auto selected=match(probe);
@@ -81,7 +91,11 @@ Correction prepare(const Probe& probe) {
         out.info.requested_focal_mm=probe.lens_selection->focal_mm;
         out.info.requested_aperture=probe.lens_selection->aperture;
     }
-    if(!selected.lens){out.info.reason=selected.reason;return out;}
+    if(!selected.lens) {
+        out.info.reason=selected.reason;
+        out.manual_miss=selected.manual_miss;
+        return out;
+    }
     int w=int(probe.width),h=int(probe.height);
     if(probe.metadata.orientation>=5)std::swap(w,h);
     if(w<2||h<2){out.info.reason="image is too small for lens correction";return out;}
@@ -133,7 +147,9 @@ PreparedTransform setup_correction(const Probe& probe, const spk::io::RawMetadat
         throw std::runtime_error("invalid lens input dimensions");
     PreparedTransform pt;
     pt.correction = prepare(probe);
-    if (!pt.correction.info.available)
+    // A saved manual pick outside the database is an explicit no-op (§6.2).
+    // A broken database, automatic miss or unusable calibration is still an error.
+    if (!pt.correction.info.available && !pt.correction.manual_miss)
         throw std::runtime_error(pt.correction.info.reason);
     if (!raw_meta || raw_meta->colour_channels != 3)
         throw std::runtime_error("lens correction requires a three-colour RAW decode");
@@ -193,8 +209,7 @@ bool correct_lens(FloatImage& image,Probe& probe,std::string& error) {
             throw std::runtime_error("invalid lens input dimensions");
         auto pt=setup_correction(probe,image.raw_metadata?&*image.raw_metadata:nullptr);
         auto& correction=pt.correction;
-        if(correction.effects_off) {
-            // §6.3: all three sub-switches off is a successful no-op.
+        if(correction.skip_transform()) {
             correction.info.applied=false;
             probe.metadata.lens_correction=correction.info;
             return true;
@@ -255,15 +270,13 @@ bool prepare_lens_gpu(const Probe& probe, const spk::io::RawMetadata* raw_meta,
     try {
         std::lock_guard lock(database_mutex);
         auto pt = setup_correction(probe, raw_meta);
-        auto& mod = *pt.correction.modifier;
-        if (pt.correction.effects_off) {
-            // §6.3: no sub-switch is on, so the plan is a no-op the caller can
-            // skip; the metadata still reports the matched profile.
+        if (pt.correction.skip_transform()) {
             pt.correction.info.applied = false;
             out.params = GpuLensParams{};
             out.info = pt.correction.info;
             return true;
         }
+        auto& mod = *pt.correction.modifier;
         GpuLensParams p;
         p.orientation = probe.metadata.orientation;
         p.dist_model = mod.distortion_model();
