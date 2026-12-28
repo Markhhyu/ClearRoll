@@ -107,6 +107,12 @@ describe('manual-pick candidate rows', () => {
       .toEqual([{ camera: 'ILCE-7M4', source: 'exif' }, { camera: 'Sony ILCE-7M4', source: 'recent' }]);
   });
 
+  it('offers one row per lens value when the same name is picked without a camera or on another body', () => {
+    const history = [{ lens: metadata.lens }, { lens: metadata.lens, camera: 'ILCE-7RM5' }];
+    expect(lensCandidates(metadata, history)).toEqual(lensCandidates(metadata, []));
+    expect(cameraCandidates(metadata, history).map((row) => row.camera)).toEqual(['ILCE-7M4', 'ILCE-7RM5']);
+  });
+
   it('has nothing to offer for a file with no EXIF names', () => {
     expect(lensCandidates(null, [])).toEqual([]);
     expect(cameraCandidates(undefined, [])).toEqual([]);
