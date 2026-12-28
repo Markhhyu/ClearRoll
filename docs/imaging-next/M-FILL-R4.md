@@ -1,5 +1,7 @@
 # 第四版第一轮 · 当前产品的清零后读取
 
+**2026-12-28 · 当前 M 在 Linux lavapipe、Vulkan 1.2 下复现，单项消除了本例诊断。** 独立核验与原探针均得到 1 / 0 / 0 / 0。数值相等并未排除同步缺口。建议产品线只评议清零写入登记，本轮不追加设备测试。
+
 [决策范围](REVISION-4.md) · [原判据和失败记录](M-FILL.md) · [执行看板](BOARD.md)
 
 ## 采集前登记 · CR-R4-387-I1
@@ -23,4 +25,25 @@
 
 - [首批 51959255810](https://github.com/Markhhyu/ClearRoll/actions/runs/51959255810/job/160648515504) 在链接选项检查停止，未进设备。原始完整命令缺失。Windows 当时只核构建。
 - [历史复验 51961224486](https://github.com/Markhhyu/ClearRoll/actions/runs/51961224486/job/160654726477) 使用旧 M，记录为 1 / 0 / 0 / 0。沿用默认构建图只查询、两个正式构建都禁链接器增量依赖的处理。
-- 本轮单独登记，等待 CI 原件和独立复核。
+- [本轮 52322946650，尝试 1](https://github.com/Markhhyu/ClearRoll/actions/runs/52322946650/job/161822315249) 使用本卡冻结的 M。采集提交 [e0c4f82a](https://github.com/Markhhyu/ClearRoll/commit/e0c4f82ada875913f955c2123a11b242ca0a219b)，PR 的 CI 临时合并提交 `b244a6565003e6846f5f1138b8b9da850e5ed2de`。无补测或拼批。
+
+## 核对当批原件
+
+1. [作业入口](https://github.com/Markhhyu/ClearRoll/blob/e0c4f82ada875913f955c2123a11b242ca0a219b/.github/workflows/imaging-fill.yml#L35-L116)单独抽出 #387 步骤，以免联跑其他设备研究。全长 M 检出到 `build/m-fill-source`，只将临时驱动的 `MAIN` 从旧值改到本轮 M。CMake 3.31.6，Ninja 1.13.2，GNU 13.3.0，glslang 15.1.0，Mesa 25.2.8，验证层 1.3.275.0。仅查询的默认图含 `--dependency-file`，两条正式链接均无此项，不据此追认首批失败原因。
+2. [独立核验程序](../../scripts/fill-study/independent_check.py)在同一作业中只读实物，重新计算两份源码、程序、静态库、资源、编译及链接摘要。每侧 697 项源文件，只差登记文件，282 项资源摘要同为 `c701ed2c…`，两程序分别为 `f6af8292…` 和 `a43decc9…`。同时比对 M 特有的本地化文件与宿主源码，避免仅凭 GPU 文件误认旧版。运行库由原驱动逐例前后核对，独立程序只核其清单。
+3. 每格退出 0、标准输出空、四对快照完整。原探针内部通过所有严格数值断言。四份层日志各有本例激活和预期空缓存信息。唯一冲突记录中 `0x50000000005` 在对象头、读取和对象尾一致，绑定 0、索引 0，写屏障 0，序号 4、重置号 17。其余三格无错误。独立复核人另查实际作业、链接和归档的四份原流。原有 6 项测试、独立正例、重复计数、无冲突、三保护组污染、六种消息改写和两侧链接负例均通过。
+
+| 进程 | 实派 | 层日志字节 | 指定冲突 | 快照对 |
+| --- | --- | ---: | ---: | ---: |
+| main-batched | batched | 1611 | 1 | 4 |
+| main-sync | sync | 929 | 0 | 4 |
+| delta-batched | batched | 937 | 0 | 4 |
+| delta-sync | sync | 931 | 0 | 4 |
+
+M 的[清零](https://github.com/Markhhyu/ClearRoll/blob/86eddf402de0ba116ff5ece3c51d6d1ed70b0df3/engine/src/gpu/vulkan_gpu.cpp#L881-L888)只记批次传输写入，而现代路径的[后续计算分派](https://github.com/Markhhyu/ClearRoll/blob/86eddf402de0ba116ff5ece3c51d6d1ed70b0df3/engine/src/gpu/vulkan_gpu.cpp#L1192)查询各缓冲的历史。单项让清零目标进入同一份记录。撤去此差异即回到原 M 源码，不涉及修改开关、提交预算或节点 flush。没有动态撤回或独立第二次设备运行。
+
+## 复查和退出
+
+- [归档 18061711949](https://github.com/Markhhyu/ClearRoll/actions/runs/52322946650/artifacts/18061711949) 的 ZIP SHA-256 为 `56451b2d314396dd2f000948eb123cd43dae4094c82b2f75f5ea8f8475625e1c`。下载件与服务端摘要相同。原 ZIP 及作业记录另行保留，CI 附件预计 2027-01-11 到期。在原包内从 `batch.txt` 对应提交和尝试，核 `m-fill/sources.json`、两侧编译与链接、四组流及回执，最后看 `independent.txt`。可执行文件与静态库仅在作业现场核过，不在下载包中。
+- [库内摘录](M-FILL-R4.json)保留 27 份原始文本，包含完整层日志、设置、标准流、进程回执和构建摘要。较大的源清单、编译数据库和命令图只存摘要。用本轮 Linux Python 3.15.3 在仓库根目录执行 `python -B scripts/fill-study/replay.py`，预期 1 / 0 / 0 / 0，四个跨组替换均被拒绝。这只回放证据，不重建设备或重新采样。后续提交已撤下一次性设备入口。
+- 本轮一个合成问题已达到判别目标，结束同条件采集。未验证真实硬件、Windows、Vulkan 1.0、旧作、取消、导出和可见画面，不能据此推断历史崩溃或用户损失。若产品另行立项，需从届时 M 独立准备单项和撤回，逐平台核验实际路径与上述兼容回归。无新条件不复开。
