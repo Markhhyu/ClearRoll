@@ -136,9 +136,29 @@ function Test-Window([string]$Folder) {
         if ($app -and $app.Responding) { break }
     } while ((Get-Date) -lt $limit)
     if (!$app -or !$app.Responding) { throw 'No responsive application window after shortcut launch' }
-    Write-Host "Start menu launch: $($app.MainWindowTitle)"
-    if (!$app.CloseMainWindow() -or !$app.WaitForExit(30000) -or $app.ExitCode -ne 0) {
-        throw 'The application did not close normally'
+    # Keep a process handle through shutdown. A responsive native window
+    # can appear before WebView2 and the application's close handler start.
+    $process = [Diagnostics.Process]::GetProcessById($app.Id)
+    try {
+        $null = $process.Handle
+        $session = Join-Path $data 'diagnostic-session.json'
+        $null = $process.WaitForInputIdle(15000)
+        Start-Sleep -Seconds 5
+        $process.Refresh()
+        $before = Get-Content -LiteralPath $session -Raw | ConvertFrom-Json
+        if ($process.HasExited -or !$process.Responding -or $before.clean_exit -ne $false) {
+            throw 'The desktop did not start an active session'
+        }
+        Write-Host "Start menu launch: $($process.MainWindowTitle), session $($before.started_ms)"
+        if (!$process.CloseMainWindow()) { throw 'The application refused the window close request' }
+        if (!$process.WaitForExit(45000)) { throw 'Application shutdown timed out' }
+        $after = Get-Content -LiteralPath $session -Raw | ConvertFrom-Json
+        Write-Host "Exit code $($process.ExitCode), clean shutdown marker $($after.clean_exit)"
+        if ($process.ExitCode -ne 0 -or $after.clean_exit -ne $true -or $after.ended_ms -lt $before.started_ms) {
+            throw 'The application did not close normally'
+        }
+    } finally {
+        $process.Dispose()
     }
 }
 
