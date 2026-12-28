@@ -1,5 +1,7 @@
 # MCP 相关研究的边界与单项回迁
 
+> 近期顺序见[第四版研究计划](REVISION-4.md)，摄影任务见[产品线规划目录](https://github.com/Markhhyu/ClearRoll/tree/main/docs/product)。下文保留第三版分工及单项回迁要求。
+
 **第三版增补 1 · 2026-12-28**　基线 `research/imaging-next@9fb59147`，产品对照 `main@9aadb849`。沿用[第三版](REVISION-3.md)、[任务台账](WORK.md)和[12 月 27 日增补](REVIEW-20261227.md)的排期及所有原停批决定。本次没有提名新候选，也没有启动新实验。
 
 [旧产品计划](https://github.com/Markhhyu/ClearRoll/blob/9fb5914738629f3b8fcb694dab0809423faeda4b/docs/product/ROADMAP.md)和[原工作流](https://github.com/Markhhyu/ClearRoll/blob/9fb5914738629f3b8fcb694dab0809423faeda4b/docs/product/PHOTO-WORKFLOW.md)留作历史依据。从本次修订起，产品负责人在 `main:docs/product/ROADMAP.md` 和 `main:docs/product/PHOTO-WORKFLOW.md` 维护现行方案。产品提交合入前，以对应产品 PR 标明的版本核对。研究线不再维护第二份现行产品计划、摄影 Skill、CLI / MCP 公共接口或数据写入实现。
