@@ -35,6 +35,110 @@ export interface Result {
   body: unknown;
   preview?: string;
   temporary?: string;
+  previews?: Array<{ side: 'baseline' | 'candidate'; path: string; long_edge?: number }>;
+}
+
+interface WriteOutcome {
+  state: string;
+  error?: string;
+  code?: string;
+  sidecar?: { state?: string; error?: string; readBack?: boolean; path?: string };
+  journal?: { state?: string; error?: string; path?: string };
+  preview?: { state?: string; error?: string; path?: string };
+  [key: string]: unknown;
+}
+
+interface RegistrationResult {
+  state: string;
+  error?: string;
+  readBack?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+function previewKey(path: string) {
+  const value = resolve(path);
+  return process.platform === 'win32' ? value.toLowerCase() : value;
+}
+
+function explicitToken(args: ToolArgs): string | undefined {
+  const previewToken = typeof args.previewToken === 'string' && args.previewToken ? args.previewToken : undefined;
+  const token = typeof args.token === 'string' && args.token ? args.token : undefined;
+  if (previewToken && token && previewToken !== token) {
+    throw new Refused('previewToken and token must refer to the same compare preview.');
+  }
+  return previewToken ?? token;
+}
+
+function notWrittenWrite() {
+  return {
+    state: 'not_written',
+    sidecar: { state: 'not_written' },
+    journal: { state: 'not_written' },
+    preview: { state: 'not_written' },
+  };
+}
+
+function notWrittenExport() {
+  return {
+    write: { state: 'not_written' },
+    export: { state: 'not_written' },
+    registration: { state: 'not_applicable' },
+  };
+}
+
+function withOutcome(error: Error, outcome: Record<string, unknown>): Error {
+  return Object.assign(error, { outcome });
+}
+
+function refusal(message: string, outcome: Record<string, unknown>): Error {
+  return withOutcome(new Refused(message), outcome);
+}
+
+function candidateNorm(patch: unknown, sidecar: Sidecar, leaves: string[]) {
+  return {
+    patch,
+    edit: document(sidecar),
+    packs: sidecar.packs ?? null,
+    retouch: sidecar.retouch ?? (sidecar.raw?.retouch ?? null),
+    leaves,
+  };
+}
+
+function rgba16Payload(buffer: PixelBufferLike): Buffer | null {
+  const { width, height } = buffer;
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0 || width > 4096 || height > 4096) return null;
+  const format = buffer.format ?? 'rgba8';
+  if (format !== 'rgba8' && format !== 'rgba16') return null;
+  const pixelBytes = format === 'rgba16' ? 8 : 4;
+  const rowBytes = buffer.rowBytes && buffer.rowBytes >= width * pixelBytes ? buffer.rowBytes : width * pixelBytes;
+  if (buffer.data.byteLength < rowBytes * height) return null;
+  const out = Buffer.alloc(width * height * 8);
+  const view = new DataView(buffer.data.buffer, buffer.data.byteOffset, buffer.data.byteLength);
+  let offset = 0;
+  for (let y = 0; y < height; y += 1) {
+    const row = y * rowBytes;
+    for (let x = 0; x < width; x += 1) {
+      const start = row + x * pixelBytes;
+      let r: number;
+      let g: number;
+      let b: number;
+      if (format === 'rgba16') {
+        r = view.getUint16(start, true);
+        g = view.getUint16(start + 2, true);
+        b = view.getUint16(start + 4, true);
+      } else {
+        r = buffer.data[start]! * 257;
+        g = buffer.data[start + 1]! * 257;
+        b = buffer.data[start + 2]! * 257;
+      }
+      out.writeUInt16LE(r, offset);
+      out.writeUInt16LE(g, offset + 2);
+      out.writeUInt16LE(b, offset + 4);
+      out.writeUInt16LE(65535, offset + 6);
+      offset += 8;
+    }
+  }
+  return out;
 }
 
 type PreparedRender = Awaited<ReturnType<Workspace['prepareRender']>>;
@@ -62,6 +166,9 @@ export class Workspace {
   private retouchKey: string | undefined = '';
   sourceStamp = '';
   rendering: RenderPreferences = { ...RENDER_PREFERENCES_DEFAULT };
+  private pendingPreviews = new Map<string, { token: string; status: 'active' | 'consumed'; candidateKey: string }>();
+  private consumedTokens = new Set<string>();
+  private transientDirs = new Set<string>();
 
   constructor() {
     setFiles(this.files);
@@ -347,20 +454,115 @@ export class Workspace {
     return { leaves, next };
   }
 
-  async save() {
-    if (!canSaveSidecar(this.sidecar, this.hello?.process_versions ?? legacyProcessVersions)) {
-      throw new Refused('Unsupported sidecar or photograph process version. Update ClearRoll to save this photograph.');
-    }
-    await this.files.call('sidecar_save', { path: this.path, value: encodeSidecar(this.sidecar) });
+  private consumeToken(key: string, token: string) {
+    this.consumedTokens.add(token);
+    const pending = this.pendingPreviews.get(key);
+    if (pending && pending.token === token) pending.status = 'consumed';
   }
 
-  async edit(patch: unknown) {
+  private async saveWithOutcome(guardToken?: string, candidate?: unknown) {
+    if (!canSaveSidecar(this.sidecar, this.hello?.process_versions ?? legacyProcessVersions)) {
+      throw refusal('Unsupported sidecar or photograph process version. Update ClearRoll to save this photograph.', {
+        write: notWrittenWrite(),
+      });
+    }
+    const params: Record<string, unknown> = { path: this.path, value: encodeSidecar(this.sidecar) };
+    if (guardToken) {
+      params.token = guardToken;
+      params.candidate = candidate;
+    }
+    let outcome: WriteOutcome;
+    try {
+      outcome = await this.files.call<WriteOutcome>('sidecar_save', params);
+    } catch (error) {
+      const failure = error as Error & { code?: string };
+      const unknown = failure.code === 'unknown' || failure.code === 'transport';
+      const write = unknown
+        ? { state: 'unknown', error: failure.message, sidecar: { state: 'unknown' }, journal: { state: 'not_written' }, preview: { state: 'not_written' } }
+        : { state: 'not_written', error: failure.message, sidecar: { state: 'not_written' }, journal: { state: 'not_written' }, preview: { state: 'not_written' } };
+      throw withOutcome(unknown ? new Error(failure.message) : new Refused(failure.message), { write });
+    }
+    if (!outcome || typeof outcome !== 'object' || typeof outcome.state !== 'string') {
+      const write = { state: 'unknown', error: 'Invalid sidecar write result', sidecar: { state: 'unknown' }, journal: { state: 'not_written' }, preview: { state: 'not_written' } };
+      throw withOutcome(new Error('Invalid sidecar write result'), { write });
+    }
+    if (outcome.state === 'not_written') {
+      throw refusal(String(outcome.error ?? 'Sidecar was not written'), {
+        write: { ...outcome, preview: { state: 'not_written' } },
+      });
+    }
+    if (outcome.state !== 'saved') {
+      const message = String(outcome.error ?? outcome.sidecar?.error ?? 'Sidecar persistence could not be verified');
+      throw withOutcome(new Error(message), {
+        write: { ...outcome, state: 'unknown', preview: { state: 'not_written' } },
+      });
+    }
+    return { ...outcome, preview: { state: 'skipped' } };
+  }
+
+  async edit(patch: unknown, args: ToolArgs) {
     const { leaves, next } = this.applyValidatedPatch(this.sidecar, patch);
+    const candidate = candidateNorm(patch, next, leaves);
+    const explicit = explicitToken(args);
+    const key = previewKey(this.path);
+    let guard: string | undefined;
+    if (explicit) {
+      if (this.consumedTokens.has(explicit)) {
+        throw refusal('Compare preview token was already used. Run compare_preview again.', {
+          write: notWrittenWrite(),
+        });
+      }
+      guard = explicit;
+    } else {
+      const pending = this.pendingPreviews.get(key);
+      if (pending) {
+        if (pending.status === 'active') {
+          guard = pending.token;
+        } else if (JSON.stringify(candidate) === pending.candidateKey) {
+          throw refusal('Compare preview was already applied. Run compare_preview again before editing.', {
+            write: notWrittenWrite(),
+          });
+        }
+      }
+    }
+    if (guard) {
+      let verified: { ok?: boolean; error?: string } | undefined;
+      try {
+        verified = await this.files.call<{ ok?: boolean; error?: string }>('verify_binding', {
+          path: this.path,
+          token: guard,
+          candidate,
+        });
+      } catch (error) {
+        throw refusal((error as Error).message, { write: notWrittenWrite() });
+      }
+      if (!verified || verified.ok !== true) {
+        throw refusal(String(verified?.error ?? 'Stale or mismatched compare preview. Run compare_preview again before editing.'), {
+          write: notWrittenWrite(),
+        });
+      }
+    }
     // Sidecar is saved only after the real decoder/pipeline accepts the edit.
     this.sidecar = next;
-    await this.develop();
-    await this.save();
-    return { written: leaves, edit: document(this.sidecar) };
+    try {
+      await this.develop();
+    } catch (error) {
+      const failure = error as Error;
+      throw withOutcome(failure instanceof Refused ? new Refused(failure.message) : new Error(failure.message), {
+        write: notWrittenWrite(),
+      });
+    }
+    let outcome: WriteOutcome;
+    try {
+      outcome = await this.saveWithOutcome(guard, guard ? candidate : undefined);
+    } catch (error) {
+      const state = (error as Error & { outcome?: { write?: { state?: string } } }).outcome?.write?.state;
+      if (guard && state === 'unknown') this.consumeToken(key, guard);
+      throw error;
+    }
+    if (guard) this.consumeToken(key, guard);
+    outcome.preview = { state: args.preview === false ? 'skipped' : 'pending' };
+    return { written: leaves, edit: document(this.sidecar), write: outcome };
   }
 
   private async writePreview({ frame, request }: PreparedRender, path: string, longEdge = 1024): Promise<Result> {
@@ -381,22 +583,118 @@ export class Workspace {
     return { body: { preview: path }, preview: path };
   }
 
-  private async compare(args: ToolArgs, preview: PreviewWriter): Promise<Result> {
+  private async writeComparePreview(
+    rendered: Awaited<ReturnType<Workspace['renderPixelsFor']>>,
+    sidecar: Sidecar,
+    target: string,
+    edge: number,
+  ) {
+    if (resolve(target).toLowerCase() === resolve(this.path).toLowerCase()) {
+      throw new Refused('The source photograph cannot be overwritten.');
+    }
+    const methods = this.hello?.methods ?? [];
+    const payload = rgba16Payload(rendered.buffer);
+    if (methods.includes('write_image') && payload) {
+      const reply = await this.engine!.request('write_image', {
+        path: target,
+        format: 'jpeg',
+        quality: 92,
+        color_space: 'sRGB',
+        width: rendered.buffer.width,
+        height: rendered.buffer.height,
+        overwrite: false,
+      }, { payload });
+      const result = reply.result as { path?: unknown } | undefined;
+      if (!result || typeof result.path !== 'string') {
+        throw new Error('The engine returned an invalid preview path');
+      }
+      return;
+    }
+    await this.ensureSession(sidecar, rendered.prepared.frame);
+    await this.engine!.result('export_frame', {
+      ...rendered.prepared.request,
+      session: this.sid,
+      source_path: this.path,
+      pair: rendered.prepared.frame.pair,
+      path: target,
+      format: 'jpeg',
+      quality: 92,
+      color_space: 'srgb',
+      long_edge: edge,
+      overwrite: false,
+    });
+  }
+
+  private async compare(args: ToolArgs): Promise<Result> {
     const edge = args.long_edge ?? 512;
     const { leaves, next } = this.applyValidatedPatch(this.sidecar, args.patch);
     const baseline = await this.renderPixelsFor(this.sidecar, edge);
     try {
       const candidate = await this.renderPixelsFor(next, edge);
-      const body = {
+      const binding = await this.files.call<{ token: string; binding: unknown }>('compare_binding', {
+        path: this.path,
+        patch: args.patch,
+        candidate: candidateNorm(args.patch, next, leaves),
+      });
+      const token = binding.token;
+      const body: Record<string, unknown> = {
         path: this.path,
         candidateLeaves: leaves,
+        long_edge: edge,
+        token,
+        previewToken: token,
+        binding: binding.binding,
         baseline: { timings_ms: baseline.result.timings_ms, analytics: baseline.analytics },
         candidate: { timings_ms: candidate.result.timings_ms, analytics: candidate.analytics },
         diff: diffPixels(baseline.buffer, candidate.buffer, { maxSamples: 8192 }),
       };
-      if (args.preview === false && !args.output) return { body };
-      const p = await preview(candidate.prepared, args.output, args.long_edge);
-      return { ...p, body: { ...body, preview: p.preview } };
+      if (args.preview === false && !args.output && !args.baseline_output) {
+        this.pendingPreviews.set(previewKey(this.path), {
+          token,
+          status: 'active',
+          candidateKey: JSON.stringify(candidateNorm(args.patch, next, leaves)),
+        });
+        return { body };
+      }
+      let tempDir: string | undefined;
+      if (!args.output || !args.baseline_output) {
+        tempDir = await mkdtemp(join(tmpdir(), 'clearroll-agent-'));
+        this.transientDirs.add(tempDir);
+      }
+      const candidatePath = args.output ? absolute(args.output) : join(tempDir!, 'candidate.jpg');
+      const baselinePath = args.baseline_output ? absolute(args.baseline_output) : join(tempDir!, 'baseline.jpg');
+      try {
+        await this.writeComparePreview(baseline, this.sidecar, baselinePath, edge);
+        await this.writeComparePreview(candidate, next, candidatePath, edge);
+      } catch (error) {
+        if (tempDir) {
+          await rm(tempDir, { recursive: true, force: true });
+          this.transientDirs.delete(tempDir);
+        }
+        throw error;
+      }
+      body.preview = candidatePath;
+      body.baselinePreview = baselinePath;
+      body.previews = {
+        baseline: { side: 'baseline', path: baselinePath, long_edge: edge, width: baseline.buffer.width, height: baseline.buffer.height },
+        candidate: { side: 'candidate', path: candidatePath, long_edge: edge, width: candidate.buffer.width, height: candidate.buffer.height },
+      };
+      body.previewOrder = ['candidate', 'baseline'];
+      this.pendingPreviews.set(previewKey(this.path), {
+        token,
+        status: 'active',
+        candidateKey: JSON.stringify(candidateNorm(args.patch, next, leaves)),
+      });
+      const result: Result = {
+        body,
+        preview: candidatePath,
+        previews: [
+          { side: 'candidate', path: candidatePath, long_edge: edge },
+          { side: 'baseline', path: baselinePath, long_edge: edge },
+        ],
+      };
+      if (tempDir) result.temporary = tempDir;
+      return result;
     } finally {
       // Keep the candidate session until its last render, even when decode or profile roots differ.
       await this.ensureSession(this.sidecar, baseline.prepared.frame);
@@ -414,9 +712,32 @@ export class Workspace {
     };
     try {
       const result = await this.callWithLease(name, args, preview);
+      this.transientDirs.clear();
       return temporary ? { ...result, temporary } : result;
     } catch (error) {
       if (temporary) await rm(temporary, { recursive: true, force: true });
+      for (const dir of this.transientDirs) await rm(dir, { recursive: true, force: true });
+      this.transientDirs.clear();
+      const failure = error as Error & {
+        code?: string;
+        details?: Record<string, unknown>;
+        outcome?: Record<string, unknown>;
+      };
+      if (!failure.outcome && failure.details && typeof failure.details === 'object') {
+        const { message: _message, refused: _refused, ...rest } = failure.details;
+        if ('write' in rest || 'export' in rest || 'registration' in rest) failure.outcome = rest;
+      }
+      const writeTool = ['edit_image', 'reset_edit', 'process_image', 'place_scene', 'save_photo_version', 'export_image'].includes(name);
+      if (writeTool && !failure.outcome) {
+        const unknown = failure.code === 'unknown' || failure.code === 'transport';
+        failure.outcome = name === 'export_image'
+          ? (unknown
+            ? { write: { state: 'unknown' }, export: { state: 'unknown' }, registration: { state: 'not_applicable' } }
+            : notWrittenExport())
+          : (unknown
+            ? { write: { state: 'unknown', sidecar: { state: 'unknown' }, journal: { state: 'not_written' }, preview: { state: 'not_written' } } }
+            : { write: notWrittenWrite() });
+      }
       throw error;
     }
   }
@@ -479,8 +800,8 @@ export class Workspace {
           },
         };
       }
-      if (name === 'compare_preview') return await this.compare(args, preview);
-      if (name === 'edit_image') body = await this.edit(args.patch);
+      if (name === 'compare_preview') return await this.compare(args);
+      if (name === 'edit_image') body = await this.edit(args.patch, args);
       else if (name === 'reset_edit') {
         const defaults = structuredClone(newSidecar());
         this.sidecar = {
@@ -495,8 +816,9 @@ export class Workspace {
           state: 'unprocessed',
         };
         await this.develop();
-        await this.save();
-        body = { edit: document(this.sidecar) };
+        const outcome = await this.saveWithOutcome();
+        outcome.preview = { state: args.preview === false ? 'skipped' : 'pending' };
+        body = { edit: document(this.sidecar), write: outcome };
       } else if (name === 'process_image') {
         const { request: { profile_roots } } = await this.develop();
         const solved = await this.engine!.result<{ solved_params?: { exposure_compensation_ev?: number } }>('solve', {
@@ -511,8 +833,9 @@ export class Workspace {
           this.sidecar.solvedEV = solved.solved_params.exposure_compensation_ev;
         }
         await this.develop();
-        await this.save();
-        body = { info: this.info, state: this.sidecar.state };
+        const outcome = await this.saveWithOutcome();
+        outcome.preview = { state: args.preview === false ? 'skipped' : 'pending' };
+        body = { info: this.info, state: this.sidecar.state, write: outcome };
       } else if (name === 'measure_latitude' || name === 'place_scene') {
         const { request: { profile_roots } } = await this.develop();
         const settings = structuredClone(this.sidecar.params.sceneLatitude);
@@ -535,8 +858,9 @@ export class Workspace {
         this.sidecar.params.sceneLatitude = placed;
         this.sidecar.placementNeedsFit = false;
         await this.develop();
-        await this.save();
-        body = result;
+        const outcome = await this.saveWithOutcome();
+        outcome.preview = { state: args.preview === false ? 'skipped' : 'pending' };
+        body = { ...(result as unknown as Record<string, unknown>), write: outcome };
       } else if (name === 'preview_image') {
         return await preview(await this.develop(), args.output, args.long_edge);
       } else if (name === 'export_image') {
@@ -554,16 +878,100 @@ export class Workspace {
           processVersions: this.hello.process_versions,
           outputFormats: this.hello.output_formats,
         });
-        if (written.kind === 'failed') throw new Error(written.message);
-        const tracking = written.kind === 'written'
-          ? await this.files.call('track_export', { path: this.path, outcome: written, raw: encodeSidecar(this.sidecar) })
-            .catch((error: Error) => ({ projectWarning: error.message }))
-          : {};
-        return { body: { files: written.kind === 'written' ? [written.path] : [], outcome: written, ...tracking as object } };
+        if (written.kind === 'failed' || written.kind === 'cancelled') {
+          const message = written.kind === 'cancelled' ? 'Export cancelled' : written.message;
+          const unknown = /__transport__:|cannot stat written|Timed out:|service exited/i.test(message);
+          const outcome = unknown
+            ? { write: { state: 'unknown' }, export: { state: 'unknown', error: message }, registration: { state: 'not_applicable' } }
+            : { write: { state: 'not_written' }, export: { state: 'not_written', error: message }, registration: { state: 'not_applicable' } };
+          const refused = /source photograph cannot be overwritten/i.test(message);
+          throw withOutcome(refused ? new Refused(message) : new Error(message), outcome);
+        }
+        if (written.kind === 'skipped') {
+          return {
+            body: {
+              files: [],
+              outcome: written,
+              write: { state: 'not_written' },
+              export: { state: 'skipped', path: written.path },
+              registration: { state: 'not_applicable' },
+              readBack: {
+                export: { state: 'skipped', path: written.path },
+                registration: { state: 'not_applicable' },
+              },
+            },
+          };
+        }
+        let exportReadBack: Record<string, unknown>;
+        try {
+          const info = await stat(written.path);
+          if (!info.isFile() || info.size <= 0) throw new Error('Exported file is missing or empty');
+          exportReadBack = { state: 'verified', exists: true, size: info.size };
+        } catch (error) {
+          const message = (error as Error).message;
+          throw withOutcome(new Error(`Exported file could not be read back: ${message}`), {
+            write: { state: 'unknown' },
+            export: { state: 'unknown', path: written.path, error: message },
+            registration: { state: 'not_applicable' },
+          });
+        }
+        let registration: RegistrationResult;
+        try {
+          registration = await this.files.call<RegistrationResult>('track_export', {
+            path: this.path,
+            outcome: written,
+            raw: encodeSidecar(this.sidecar),
+          });
+        } catch (error) {
+          const failure = error as Error & { code?: string };
+          const state = failure.code === 'unknown' || failure.code === 'transport' ? 'unknown' : 'failed';
+          registration = {
+            state,
+            error: failure.message,
+            readBack: { state, error: failure.message },
+          };
+        }
+        if (!registration || typeof registration !== 'object' || typeof registration.state !== 'string') {
+          registration = { state: 'unknown', error: 'Invalid registration result', readBack: { state: 'unknown' } };
+        }
+        const resultBody: Record<string, unknown> = {
+          files: [written.path],
+          outcome: written,
+          write: { state: 'saved' },
+          export: {
+            state: 'written',
+            path: written.path,
+            width: written.width,
+            height: written.height,
+            readBack: exportReadBack,
+          },
+          registration,
+          readBack: {
+            export: exportReadBack,
+            registration: registration.readBack ?? { state: registration.state },
+          },
+        };
+        if (registration.state === 'failed' || registration.state === 'unknown') {
+          resultBody.projectWarning = String(registration.error ?? 'Project registration failed');
+        }
+        return { body: resultBody };
       } else {
         throw new Refused('Unknown tool: ' + name);
       }
       if (args.preview !== false) {
+        const writeBody = body && typeof body === 'object' && 'write' in body
+          ? body as { write?: { preview?: unknown } }
+          : null;
+        if (writeBody) {
+          try {
+            const p = await preview(await this.develop());
+            writeBody.write = { ...(writeBody.write ?? {}), preview: { state: 'written', path: p.preview } };
+            return { ...p, body };
+          } catch (error) {
+            writeBody.write = { ...(writeBody.write ?? {}), preview: { state: 'failed', error: (error as Error).message } };
+            return { body };
+          }
+        }
         const p = await preview(await this.develop());
         return { ...p, body };
       }

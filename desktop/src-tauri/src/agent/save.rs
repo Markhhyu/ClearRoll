@@ -1,4 +1,4 @@
-use super::{CONTRACT, Failure, ToolOutput, edit_patch, photo, render};
+use super::{CONTRACT, Failure, ToolOutput, binding, edit_patch, photo, render};
 use crate::{
     agent_files::{self, RenderPreferences},
     files::SidecarStore,
@@ -143,18 +143,30 @@ pub(super) fn persist(
     raw: &Value,
     edit: &Value,
     state: &str,
-) -> Result<(), Failure> {
+    guard: Option<(&str, &Value)>,
+) -> Result<Value, Failure> {
     if !agent_files::enabled(root) {
         return Err(Failure::refused(
             "Command line and agent access is off. Enable Settings > Agents.",
         ));
     }
+    if let Some((token, candidate)) = guard {
+        binding::verify_token(root, path, token, candidate).map_err(Failure::refused)?;
+    }
     let store = SidecarStore {
         dir: root.join("Sidecars"),
     };
-    agent_files::save_agent_sidecar(root, &store, path, &encode(raw, edit, state))
-        .map(|_| ())
-        .map_err(Failure::refused)
+    let outcome = agent_files::save_agent_sidecar(root, &store, path, &encode(raw, edit, state))
+        .map_err(Failure::refused)?;
+    if outcome["state"] == "unknown" {
+        return Err(Failure::failed(
+            outcome["sidecar"]["error"]
+                .as_str()
+                .unwrap_or("Sidecar persistence could not be verified"),
+        )
+        .with_details(json!({"write": outcome})));
+    }
+    Ok(outcome)
 }
 
 pub(super) fn writable(raw: &Value) -> Result<(), Failure> {
@@ -192,17 +204,32 @@ impl PhotoTask<'_> {
 
     pub(super) fn finish(
         &self,
-        body: Value,
+        mut body: Value,
         request: Value,
         args: &Value,
     ) -> Result<ToolOutput, Failure> {
         if args["preview"] == false {
+            body["write"]["preview"] = json!({"state": "skipped"});
             return Ok(body.into());
         }
-        let preview = render::preview(self.host, request, &json!({}), self.path)?;
+        let preview = match render::preview(self.host, request, &json!({}), self.path) {
+            Ok(preview) => preview,
+            Err(error) => {
+                body["write"]["preview"] = json!({
+                    "state": "failed",
+                    "error": error.message,
+                });
+                return Ok(body.into());
+            }
+        };
+        body["write"]["preview"] = json!({
+            "state": "written",
+            "path": preview.path,
+        });
         Ok(ToolOutput {
             body,
             preview: Some(preview),
+            extra_previews: Vec::new(),
         })
     }
 }
@@ -213,8 +240,9 @@ pub(super) fn apply(
     edit: &Value,
     name: &str,
     args: &Value,
+    guard_token: Option<&str>,
 ) -> Result<ToolOutput, Failure> {
-    let (raw, mut edit, mut body, state) = if name == "edit_image" {
+    let (raw, mut edit, mut body, state, leaves) = if name == "edit_image" {
         let candidate = edit_patch::apply(
             task.root,
             raw,
@@ -223,8 +251,19 @@ pub(super) fn apply(
             task.info,
             &task.host.hello(),
         )?;
+        if let Some(token) = guard_token {
+            let candidate_norm = super::candidate_norm(
+                &args["patch"],
+                &candidate.edit,
+                &candidate.raw,
+                &candidate.leaves,
+            );
+            binding::verify_token(task.root, task.path, token, &candidate_norm)
+                .map_err(Failure::refused)?;
+        }
+        let leaves = candidate.leaves.clone();
         let body = json!({"written": candidate.leaves, "edit": candidate.edit});
-        (candidate.raw, candidate.edit, body, "stale")
+        (candidate.raw, candidate.edit, body, "stale", Some(leaves))
     } else {
         let mut raw = raw
             .as_object()
@@ -236,14 +275,22 @@ pub(super) fn apply(
             raw.as_object_mut().unwrap().shift_remove(key);
         }
         let body = json!({"edit": defaults});
-        (raw, defaults, body, "unprocessed")
+        (raw, defaults, body, "unprocessed", None)
     };
+    let candidate_norm = leaves
+        .as_ref()
+        .map(|leaves| super::candidate_norm(&args["patch"], &edit, &raw, leaves));
     let prepared = task.prepare(&raw, &edit)?;
     edit["params"] = prepared.params;
     body["edit"] = edit.clone();
     let request = prepared.request;
     writable(&raw)?;
     render::pixels(task.host, request.clone(), 64)?;
-    persist(task.root, task.path, &raw, &edit, state)?;
+    let guard = match (guard_token, candidate_norm.as_ref()) {
+        (Some(token), Some(candidate)) => Some((token, candidate)),
+        _ => None,
+    };
+    let outcome = persist(task.root, task.path, &raw, &edit, state, guard)?;
+    body["write"] = outcome;
     task.finish(body, request, args)
 }

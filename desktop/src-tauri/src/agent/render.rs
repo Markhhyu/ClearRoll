@@ -398,26 +398,121 @@ pub(super) fn compare(
     path: &Path,
     leaves: Vec<String>,
     edge: u64,
+    token: &str,
+    binding: &Value,
 ) -> Result<super::ToolOutput, Failure> {
-    let (baseline_result, before) = pixels(host, baseline, edge)?;
+    let (baseline_result, before) = pixels(host, baseline.clone(), edge)?;
     let (candidate_result, after) = pixels(host, candidate.clone(), edge)?;
     let mut body = json!({
         "path": path, "candidateLeaves": leaves,
+        "long_edge": edge,
+        "token": token, "previewToken": token, "binding": binding,
         "baseline": {"timings_ms": baseline_result["timings_ms"], "analytics": before.analytics()},
         "candidate": {"timings_ms": candidate_result["timings_ms"], "analytics": after.analytics()},
         "diff": before.diff(&after),
     });
-    if args["preview"] == false && args["output"].is_null() {
+    if args["preview"] == false && args["output"].is_null() && args["baseline_output"].is_null() {
         return Ok(body.into());
     }
-    let mut output_args = args.clone();
-    output_args["long_edge"] = json!(args["long_edge"].as_f64().unwrap_or(1024.0) as u64);
-    let preview = preview(host, candidate, &output_args, path)?;
-    body["preview"] = json!(preview.path);
+    let use_write_image = host
+        .hello()["methods"]
+        .as_array()
+        .is_some_and(|methods| methods.iter().any(|method| method == "write_image"));
+    let mut baseline_args = args.clone();
+    baseline_args["output"] = args["baseline_output"].clone();
+    let mut candidate_args = args.clone();
+    candidate_args["output"] = args["output"].clone();
+    let baseline_preview = compare_preview(
+        host,
+        &before,
+        &baseline_args,
+        path,
+        &baseline,
+        edge,
+        use_write_image,
+    )?;
+    let candidate_preview = compare_preview(
+        host,
+        &after,
+        &candidate_args,
+        path,
+        &candidate,
+        edge,
+        use_write_image,
+    )?;
+    body["preview"] = json!(candidate_preview.path);
+    body["baselinePreview"] = json!(baseline_preview.path);
+    body["previews"] = json!({
+        "baseline": {
+            "side": "baseline", "path": baseline_preview.path, "long_edge": edge,
+            "width": after_width(&before), "height": after_height(&before),
+        },
+        "candidate": {
+            "side": "candidate", "path": candidate_preview.path, "long_edge": edge,
+            "width": after_width(&after), "height": after_height(&after),
+        },
+    });
+    body["previewOrder"] = json!(["candidate", "baseline"]);
     Ok(super::ToolOutput {
         body,
-        preview: Some(preview),
+        preview: Some(candidate_preview),
+        extra_previews: vec![("baseline".into(), baseline_preview)],
     })
+}
+
+fn after_width(pixels: &super::pixels::Pixels) -> u64 {
+    pixels.dimensions().0
+}
+
+fn after_height(pixels: &super::pixels::Pixels) -> u64 {
+    pixels.dimensions().1
+}
+
+fn compare_preview(
+    host: &photo::PhotoHost,
+    pixels: &super::pixels::Pixels,
+    args: &Value,
+    source: &Path,
+    request: &Value,
+    edge: u64,
+    use_write_image: bool,
+) -> Result<Preview, Failure> {
+    if !use_write_image || pixels.invalid_reason().is_some() {
+        let mut output_args = args.clone();
+        output_args["long_edge"] = json!(edge);
+        return preview(host, request.clone(), &output_args, source);
+    }
+    let output = Preview::target(&args["output"])?;
+    if files::standardized(&output.path)
+        .to_string_lossy()
+        .eq_ignore_ascii_case(&files::standardized(source).to_string_lossy())
+    {
+        return Err(Failure::refused(
+            "The source photograph cannot be overwritten.",
+        ));
+    }
+    let payload = pixels
+        .rgba16_payload()
+        .ok_or_else(|| Failure::failed("Invalid comparison pixels"))?;
+    let (width, height) = pixels.dimensions();
+    let reply = host.request_with_payload(
+        "write_image",
+        json!({
+            "path": output.path,
+            "format": "jpeg",
+            "quality": 92,
+            "color_space": "sRGB",
+            "width": width,
+            "height": height,
+            "overwrite": false,
+        }),
+        payload,
+        std::time::Duration::from_secs(300),
+    )?;
+    if reply["path"].as_str().is_none() {
+        return Err(Failure::failed("The engine returned an invalid preview path"));
+    }
+    Ok(output)
 }
 
 #[cfg(test)]

@@ -51,6 +51,7 @@ def check_composite_masks(image, cli, good):
         cli('edit', str(image), '--patch', json.dumps({'adjustments': full}))
         base = good('analyze_image', args)['analytics']['checksum']
         layer['components'] = [cutout]
+        good('compare_preview', {'path': str(image), 'patch': {'adjustments': full}, 'preview': False})
         good('edit_image', {'path': str(image), 'patch': {'adjustments': full}, 'preview': False})
         reopened = cli('get', str(image))['adjustments'][key][0]
         assert reopened['components'][0]['op'] == 'subtract'

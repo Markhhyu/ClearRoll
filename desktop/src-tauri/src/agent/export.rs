@@ -273,7 +273,7 @@ fn write_export(
                 if !payload.is_empty() {
                     return Err(Failure::failed(
                         "export_frame unexpectedly returned image data.",
-                    ));
+                    ).with_details(export_unknown("export_frame unexpectedly returned image data.")));
                 }
                 if !reply["path"].is_string()
                     || ["width", "height"]
@@ -282,12 +282,43 @@ fn write_export(
                 {
                     return Err(Failure::failed(
                         "The engine returned invalid export dimensions.",
-                    ));
+                    ).with_details(export_unknown("The engine returned invalid export dimensions.")));
                 }
-                return Ok(json!({"files": [reply["path"]], "outcome": {
-                    "kind": "written", "path": reply["path"], "width": reply["width"],
-                    "height": reply["height"], "carriesEdits": method != "export_cineon",
-                }})
+                let written_path = reply["path"].as_str().unwrap_or_default();
+                let read_back = match fs::metadata(written_path) {
+                    Ok(meta) if meta.is_file() => json!({
+                        "state": "verified",
+                        "exists": true,
+                        "size": meta.len(),
+                    }),
+                    _ => {
+                        return Err(Failure::failed("Exported file could not be read back")
+                            .with_details(json!({
+                                "write": {"state": "unknown"},
+                                "export": {"state": "unknown", "path": written_path},
+                                "registration": {"state": "not_applicable"},
+                            })));
+                    }
+                };
+                return Ok(json!({
+                    "files": [reply["path"]],
+                    "write": {"state": "saved"},
+                    "outcome": {
+                        "kind": "written", "path": reply["path"], "width": reply["width"],
+                        "height": reply["height"], "carriesEdits": method != "export_cineon",
+                    },
+                    "export": {
+                        "state": "written",
+                        "path": reply["path"],
+                        "width": reply["width"],
+                        "height": reply["height"],
+                        "readBack": read_back.clone(),
+                    },
+                    "readBack": {
+                        "export": read_back,
+                        "registration": {"state": "pending"},
+                    },
+                })
                 .into());
             }
             Err(err) if !overwrite && conflicts < 8 && destination_exists(&err) => {
@@ -300,10 +331,48 @@ fn write_export(
                 }
                 // For overwrite, retry this same name with the source guard.
             }
-            Err(err) => return Err(err),
+            Err(err) => {
+                let unknown = err.code.is_none()
+                    || err.code.as_deref() == Some("io_error")
+                        && err.message.contains("cannot stat written");
+                return Err(if unknown {
+                    Failure::failed(err.message).with_details(export_unknown("Export result is unknown."))
+                } else {
+                    let message = err.message.clone();
+                    let mut failure = if err.refused {
+                        Failure::refused(message.clone())
+                    } else {
+                        Failure::failed(message.clone())
+                    };
+                    failure.details = Some(Box::new(json!({
+                        "write": {"state": "not_written"},
+                        "export": {"state": "not_written", "error": message},
+                        "registration": {"state": "not_applicable"},
+                    })));
+                    failure
+                });
+            }
         }
     }
-    Ok(json!({"files": [], "outcome": {"kind": "skipped", "path": first}}).into())
+    Ok(json!({
+        "files": [],
+        "write": {"state": "not_written"},
+        "outcome": {"kind": "skipped", "path": first},
+        "export": {"state": "skipped", "path": first},
+        "readBack": {
+            "export": {"state": "skipped", "path": first},
+            "registration": {"state": "not_applicable"},
+        },
+    })
+    .into())
+}
+
+fn export_unknown(error: &str) -> Value {
+    json!({
+        "write": {"state": "unknown"},
+        "export": {"state": "unknown", "error": error},
+        "registration": {"state": "not_applicable"},
+    })
 }
 
 fn destination_exists(error: &Failure) -> bool {

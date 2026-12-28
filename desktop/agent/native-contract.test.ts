@@ -10,7 +10,7 @@ import { newSidecar } from '../src/shared/sidecar';
 import { LOCAL_MASK_KINDS } from '../src/shared/params.generated';
 import { DODGE_BURN_EV_RANGE, DODGE_BURN_MAX_LAYERS, LOCAL_GRADE_RANGE, LOCAL_MAX_LAYERS, LOCAL_OPTION_RANGE } from '../src/shared/localAdjust';
 import { document, fields } from './schema';
-import { editPrompt, instructions, photoTools } from './tools';
+import { editPrompt, instructions, photoTools, promptTemplate } from './tools';
 
 describe('native agent contract', () => {
   it('matches the existing CLI and MCP contract', () => {
@@ -21,6 +21,7 @@ describe('native agent contract', () => {
       tools: photoTools,
       prompt: editPrompt,
       instructions,
+      promptTemplate,
       fields: fields(EMPTY_CATALOG),
       photoDefaults: document(newSidecar()),
       maskKinds: LOCAL_MASK_KINDS,

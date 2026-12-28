@@ -91,6 +91,28 @@ impl PhotoHost {
                 self.manager
                     .request(method, params, Vec::new(), timeout, None),
             );
+        self.reply(reply)
+    }
+
+    pub(super) fn request_with_payload(
+        &self,
+        method: &str,
+        params: Value,
+        payload: Vec<u8>,
+        timeout: Duration,
+    ) -> Result<Value, Failure> {
+        let reply =
+            self.runtime.block_on(
+                self.manager
+                    .request(method, params, payload, timeout, None),
+            );
+        self.reply(reply).map(|(result, _)| result)
+    }
+
+    fn reply(
+        &self,
+        reply: Result<(Value, FramePayload), host::HostError>,
+    ) -> Result<(Value, FramePayload), Failure> {
         match reply {
             Ok((header, payload)) if header["ok"] == true => {
                 Ok((header["result"].clone(), payload))

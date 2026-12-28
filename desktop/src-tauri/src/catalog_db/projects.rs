@@ -281,16 +281,25 @@ fn path_key(s: &str) -> String {
     }
 }
 
-pub(crate) fn record(root: &Path, mut output: Value) -> Result<()> {
+pub(crate) fn record(root: &Path, mut output: Value) -> Result<Value> {
     if !root.join("Catalog/catalog.sqlite").is_file() {
-        return Ok(());
+        return Ok(json!({
+            "state": "not_applicable",
+            "reason": "no_catalog",
+            "readBack": {"state": "not_applicable"},
+        }));
     }
     let mut conn = connect(root)?;
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| e.to_string())?;
-    let path = path_key(string(&output["path"])?);
+    let output_path = string(&output["path"])?.to_owned();
+    let path = path_key(&output_path);
     let source = path_key(string(&output["source"])?);
+    let grade = output["grade"].clone();
+    let file = output.get("file").cloned().unwrap_or(Value::Null);
+    let width = output["width"].clone();
+    let height = output["height"].clone();
     let mut changed = vec![];
     let projects = collections(&tx, &Value::Null)?;
     let same = |v: &Value| v["path"].as_str().is_some_and(|s| path_key(s) == path);
@@ -301,7 +310,8 @@ pub(crate) fn record(root: &Path, mut output: Value) -> Result<()> {
         .filter_map(|o| o["exportedAt"].as_i64())
         .max()
         .unwrap_or(0);
-    output["exportedAt"] = json!(now().max(last.saturating_add(1)));
+    let exported_at = now().max(last.saturating_add(1));
+    let mut recorded = vec![];
     for mut c in projects {
         let member = array(&c, "paths")
             .iter()
@@ -311,10 +321,35 @@ pub(crate) fn record(root: &Path, mut output: Value) -> Result<()> {
         if member.is_none() && !outputs.iter().any(same) {
             continue;
         }
+        let existing = outputs.iter().find(|o| same(o)).cloned();
+        let idempotent = member.is_some()
+            && existing.as_ref().is_some_and(|item| {
+                item["source"]
+                    .as_str()
+                    .is_some_and(|value| path_key(value) == source)
+                    && item["grade"] == grade
+                    && item["width"] == width
+                    && item["height"] == height
+                    && item["path"] == output_path
+                    && !file.is_null()
+                    && item.get("file") == Some(&file)
+            });
+        if idempotent {
+            recorded.push(json!({
+                "projectId": c["id"],
+                "exportedAt": existing.unwrap()["exportedAt"],
+            }));
+            continue;
+        }
+        output["exportedAt"] = json!(exported_at);
         outputs.retain(|o| !same(o));
         if let Some(member) = member {
             output["source"] = member;
             outputs.insert(0, output.clone());
+            recorded.push(json!({
+                "projectId": c["id"],
+                "exportedAt": exported_at,
+            }));
         }
         if let Some(drafts) = c["project"]
             .get_mut("drafts")
@@ -328,11 +363,47 @@ pub(crate) fn record(root: &Path, mut output: Value) -> Result<()> {
         }
         changed.push(c);
     }
+    if recorded.is_empty() && changed.is_empty() {
+        tx.commit().map_err(|e| e.to_string())?;
+        return Ok(json!({
+            "state": "not_applicable",
+            "reason": "no_linked_project",
+            "readBack": {"state": "not_applicable"},
+        }));
+    }
     if !changed.is_empty() {
         upsert_rows(&tx, "collections", "id", &changed)?;
         bump(&tx)?;
     }
-    tx.commit().map_err(|e| e.to_string())
+    tx.commit().map_err(|e| e.to_string())?;
+    let after = collections(&conn, &Value::Null)?;
+    let mut found = vec![];
+    for c in after {
+        for item in array(&c["project"], "outputs") {
+            if same(item)
+                && recorded.iter().any(|row| {
+                    row["projectId"] == c["id"] && row["exportedAt"] == item["exportedAt"]
+                })
+            {
+                found.push(json!({
+                    "projectId": c["id"],
+                    "path": item["path"],
+                    "exportedAt": item["exportedAt"],
+                    "source": item["source"],
+                    "grade": item["grade"],
+                }));
+            }
+        }
+    }
+    let verified = found.len() == recorded.len();
+    Ok(json!({
+        "state": if verified { "recorded" } else { "unknown" },
+        "projects": recorded,
+        "readBack": {
+            "state": if verified { "verified" } else { "failed" },
+            "outputs": found,
+        },
+    }))
 }
 
 #[cfg(test)]

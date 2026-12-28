@@ -21,7 +21,7 @@ vi.mock('./io', () => ({
   absolute: (p: string) => p, here: 'D:/agent',
 }));
 vi.mock('node:fs/promises', async (original) => ({
-  ...await original<typeof FsModule>(), stat: vi.fn(async () => ({ size: 10, mtimeMs: 1 })),
+  ...await original<typeof FsModule>(), stat: vi.fn(async () => ({ size: 10, mtimeMs: 1, isFile: () => true })),
 }));
 vi.mock('../src/ports/exportHost', () => ({ exportHostPort: () => ({ endpoint: () => ({ request: fake.request }) }) }));
 vi.mock('../src/platform', async (original) => ({
@@ -31,11 +31,11 @@ const catalog = new StockCatalog([
   { id: 'film', name: 'Film', stage: 'filming', use: 'still', hasPreviewLUT: false },
   { id: 'paper', name: 'Paper', stage: 'printing', use: 'still', hasPreviewLUT: false },
 ]);
-let saved = structuredClone(newSidecar()), supportsNoFilm = true;
+let saved = structuredClone(newSidecar()), supportsNoFilm = true, includeWriteImage = true;
 const path = 'D:/photos/a.NEF';
 function workspace() { const w = new Workspace(); w.catalog = catalog; return w; }
 beforeEach(() => {
-  vi.resetAllMocks(); supportsNoFilm = true;
+  vi.resetAllMocks(); supportsNoFilm = true; includeWriteImage = true;
   saved = structuredClone(newSidecar()); saved.noFilm = true;
   saved.params.filmStock = 'film'; saved.params.printStock = 'paper';
   saved.params.filmEdge.active = true; saved.params.dateBack.active = true;
@@ -46,10 +46,19 @@ beforeEach(() => {
     if (method === 'profile_stocks') return [];
     if (method === 'sidecar_load') return encodeSidecar(saved);
     if (method === 'recipes') return DEFAULT_RECIPES;
+    if (method === 'compare_binding') return { token: 'test-preview-token', binding: { version: 1 } };
+    if (method === 'verify_binding') return { ok: true };
+    if (method === 'sidecar_save') return {
+      path: 'D:/data/Sidecars/test.json',
+      state: 'saved',
+      sidecar: { state: 'saved', path: 'D:/data/Sidecars/test.json', readBack: true },
+      journal: { state: 'written', path: 'D:/data/Agents/changed.json' },
+    };
+    if (method === 'track_export') return { state: 'not_applicable', readBack: { state: 'not_applicable' } };
     return undefined;
   });
   fake.result.mockImplementation(async (method: string) => {
-    if (method === 'hello') return { capabilities: { backend: {} }, view_options: supportsNoFilm ? ['no_film'] : [], methods: ['render_view', 'export_frame', 'export_cineon'] };
+    if (method === 'hello') return { capabilities: { backend: {} }, view_options: supportsNoFilm ? ['no_film'] : [], methods: ['render_view', 'export_frame', 'export_cineon', ...(includeWriteImage ? ['write_image'] : [])] };
     if (method === 'probe') return { width: 6000, height: 4000, metadata: {} };
     if (method === 'open') return { session: 'agent', width: 6000, height: 4000 };
     return {};
@@ -81,6 +90,7 @@ describe('agent saved display mode', () => {
       payload: Buffer.from([10, 20, 30, 255]),
     });
     try {
+      if (failure === 'restore') includeWriteImage = false;
       const task = failure === 'restore'
         ? workspace().call('compare_preview', { path, patch: { decode: { temperature: 4700 } } })
         : workspace().call('preview_image', { path });
@@ -309,14 +319,12 @@ describe('agent saved display mode', () => {
     if (fail) fake.request.mockRejectedValueOnce(new Error('candidate failed'));
     else fake.request.mockResolvedValueOnce(pixels);
     const result = workspace().call('compare_preview', {
-      path, patch: { decode: { temperature: 4700 } }, output: 'D:/out/candidate.jpg',
+      path, patch: { decode: { temperature: 4700 } }, output: 'D:/out/candidate.jpg', baseline_output: 'D:/out/baseline.jpg',
     });
     if (fail) await expect(result).rejects.toThrow('candidate failed');
     else await result;
     const calls = fake.result.mock.calls.filter(([method]) => ['open', 'close', 'redecode', 'export_frame'].includes(method));
-    expect(calls.map(([method]) => method)).toEqual(fail
-      ? ['open', 'close', 'open', 'close', 'open']
-      : ['open', 'close', 'open', 'export_frame', 'close', 'open']);
+    expect(calls.map(([method]) => method)).toEqual(['open', 'close', 'open', 'close', 'open']);
     const decodes = calls.filter(([method]) => method === 'open').map(([, request]) => request.decode);
     expect(decodes[1]).not.toEqual(decodes[0]);
     expect(decodes.at(-1)).toEqual(decodes[0]);

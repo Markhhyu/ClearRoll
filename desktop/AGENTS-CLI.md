@@ -38,6 +38,66 @@ through the engine Fit. Decode changes use the same LibRaw/Lensfun path, and
 exports use the same immutable snapshot, ProPhoto/GPU processing and native
 encoders as the window. JPEG previews are sRGB; actual export follows its recipe.
 
+### Bound compare previews and write outcomes
+
+`compare_preview` / `compare` is non-destructive and returns `token`,
+`previewToken` and a compact `binding`. The binding covers the canonical source
+identity and revision (including both holes of a half-frame pair), the active
+variant, the complete base sidecar revision and file stamp, the validated
+candidate patch/effective recipe/resolved pack pins, agent access, rendering
+preferences, and resolved profile, Look LUT and retouch pack material.
+`edit_image` / `edit` accepts `previewToken` or `token` (`--token` or
+`--preview-token` on the CLI). Within one MCP session, a later edit on a photo
+that has a `compare_preview` binding is verified implicitly even when no token
+is passed; changing the patch, a stale sidecar or source, switching the active
+variant, swapping, disabling or tampering with a pack, changing rendering
+preferences or revoking access fails closed. A consumed token is rejected and a
+retry cannot fall back to a direct edit. Direct edits in a fresh session with
+no prior `compare_preview` on that photo, and standalone CLI edits without a
+token, remain supported. The implicit session state is not shared between OS
+processes: a separate CLI `edit` must pass the explicit token to bind a
+previous compare, and without it is a direct edit against the current disk
+state. Tokens are verified again under the workspace write lock immediately
+before the sidecar commit and are not persisted.
+
+Write tools (`edit_image`, `reset_edit`, `process_image`, `place_scene`,
+`save_photo_version`) return a structured `write` object with `state` equal to
+`saved`, `not_written` or `unknown`, plus separate `sidecar`, `journal` and
+`preview` states. A committed sidecar whose journal or follow-up preview fails
+still reports `saved` and the specific failure. `save_photo_version` returns
+the updated revision and a retry with the old revision is refused. Refusals
+before a write, including invalid patches, unsupported schema versions,
+disabled access, missing packs and source overwrite protection, report
+`not_written` with no sidecar or journal change. A transport or readback
+failure across the write boundary reports `unknown`; read back with `get` /
+`get_edit` or `photo_versions` before retrying.
+
+`export_image` reports the file write as `export.state` (`written`, `skipped`,
+`not_written` or `unknown`) with the exact path when written, and project
+registration separately as `registration.state` (`recorded`, `not_applicable`,
+`failed` or `unknown`). `readBack.export` and `readBack.registration` are
+independent; the legacy `files`, `outcome` and `projectWarning` fields remain.
+When the file is written but registration fails, inspect the reported path and
+catalog instead of blindly retrying into a suffixed duplicate. Retries are
+per-operation; inspect the reported state before repeating an export.
+
+### Comparison previews and diffs
+
+`compare_preview` resolves one `long_edge` (default 512) for baseline and
+candidate analytics, diff, and previews. Both sides are rendered under the same
+conditions; the engine encodes the compared pixel buffers directly when
+`write_image` is available, otherwise both sides use the same preview render
+configuration. The JSON body keeps the candidate path in `preview` and adds
+`baselinePreview`, `previews` metadata and `previewOrder` (`candidate`,
+`baseline`). MCP returns both JPEG image blocks in that order; the CLI keeps
+`-o`/`--output` for the candidate and adds `--baseline-output` for an explicit
+baseline path, so no extra permanent file is created implicitly. Temporary MCP
+previews are removed after reading or on error. `diff` reports `comparable`,
+`reason`, baseline and candidate dimensions, and `sampleCount`. Different
+dimensions, zero samples, invalid or truncated buffers, invalid dimensions or
+stride, and format mismatch are incomparable and emit `null` diff metrics
+instead of numeric zeroes.
+
 For single photographs, preview, analysis, comparison and export apply the
 saved pre-film retouch stack in order. Clone and heal keep their sampled source
 coordinates. As in the desktop, a sampled stroke with an invalid donor is
@@ -83,6 +143,14 @@ follows the saved recipe, and the original photograph is always protected.
 one call at a time and retains only one engine session. Returned previews are
 small JPEGs or project PNG contact sheets. Full exports stay in the backend. A tool error is `isError: true`.
 Temporary MCP previews are removed after their image payload is read.
+MCP `initialize.instructions` and the `edit_photo` prompt start read-only and
+direct users to `describe_image`, `get_edit`, `get_schema`, `analyze_image`,
+`preview_image`, `compare_preview` and `measure_latitude`. `process_image` is a
+mutating write that develops, solves the print filter pack, saves the sidecar,
+sets `solvedEV` and clears `Y/M` offsets; MCP prompts explicitly forbid running
+it automatically during read-only inspection and call it only on an explicit
+user request. Both runtimes expose the same instructions, prompt text and
+35-tool schema.
 
 Sidecar reads and writes run through the app executable's narrow file service,
 using the exact GUI `SidecarStore` identity, move recovery and atomic writes.
@@ -236,6 +304,11 @@ use two synthetic packs with the native client and a LUT-capable host. Regenerat
 after changing photo tool descriptors, edit fields or built-in export choices.
 Both runtimes read the project descriptors directly from `agent/project-tools.json`.
 Run the same command with `--check` to verify the snapshot without rewriting it.
+Run `agent/safety.py --exe <clearroll-exe> --reference <agent.mjs> --host <host-exe>
+--resources <engine-dir> --node <node>` to exercise the compare binding negatives,
+pack/variant/source staleness, real journal and preview faults, export/registration
+readback, skipped exports, dual-preview alignment and incomparable diffs against
+both runtimes in isolated synthetic app data.
 Desktop CI checks the snapshot and runs the CLI/MCP parity suite against
 the Linux release binary on lavapipe with a generated Bayer DNG. For local
 camera validation, pass a RAW to `--raw`. The suite works on a temporary copy
