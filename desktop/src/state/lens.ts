@@ -97,18 +97,15 @@ export function resetLensRecents(): void {
   recents.splice(0, recents.length);
 }
 
-function candidateKey(c: { lens?: string; camera?: string }): string {
-  return `${c.lens ?? ''}\u0000${c.camera ?? ''}`;
-}
-
 /** Manual-pick rows for the lens field: this file's EXIF lens, the matched profile, recent picks. */
 export function lensCandidates(metadata: FileMetadata | null | undefined, history = recents): LensCandidate[] {
   const out: LensCandidate[] = [];
   const seen = new Set<string>();
   const add = (row: LensCandidate) => {
-    const key = candidateKey(row);
-    if (!row.lens || seen.has(key)) return;
-    seen.add(key);
+    // The picker keys and commits only the lens name. Keep the first row's
+    // details and offer recent camera bodies in the separate camera picker.
+    if (!row.lens || seen.has(row.lens)) return;
+    seen.add(row.lens);
     out.push(row);
   };
   if (metadata?.lens) {

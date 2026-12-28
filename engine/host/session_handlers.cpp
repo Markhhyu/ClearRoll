@@ -556,6 +556,17 @@ bool gpu_lens_enabled() {
 #endif
 }
 
+// Reject an unavailable automatic match before unpacking the RAW. For manual
+// picks the planner distinguishes a recoverable lookup miss from a real error.
+static void check_automatic_lens(const Probe& probe) {
+    if (probe.lens_selection) return;
+    const auto& info = probe.metadata.lens_correction;
+    if (!info || !info->available) {
+        const std::string reason = info && !info->reason.empty() ? info->reason : "lens profile unavailable";
+        throw HostError{"unsupported", "lens correction: " + reason};
+    }
+}
+
 // A probe is sufficient to reject an oversized speculative RGB allocation.
 // Foreground decoding uses the same boundaries for cooperative cancellation.
 using DecodeCheckpoint = std::function<void(const Probe*, bool)>;
@@ -592,15 +603,7 @@ StagedDecode decode_frame_staged_impl(const fs::path& path, const DecodeOptions&
                 probe.lens_effects = options.lens_effects;
                 probe.metadata.lens_correction = spkhost::inspect_lens(probe);
             }
-            if (want_gpu_lens) {
-                const auto& info = probe.metadata.lens_correction;
-                if (!info || !info->available) {
-                    const std::string reason = info && !info->reason.empty()
-                                                   ? info->reason
-                                                   : "lens profile unavailable";
-                    throw HostError{"unsupported", "lens correction: " + reason};
-                }
-            }
+            if (want_gpu_lens) check_automatic_lens(probe);
             const auto t_bayer = Clock::now();
             std::array<float, 4> user_mul{};
             bool have_mul = true;
@@ -658,13 +661,7 @@ StagedDecode decode_frame_staged_impl(const fs::path& path, const DecodeOptions&
                 probe.lens_effects = options.lens_effects;
                 probe.metadata.lens_correction = spkhost::inspect_lens(probe);
             }
-            const auto& info = probe.metadata.lens_correction;
-            if (!info || !info->available) {
-                const std::string reason = info && !info->reason.empty()
-                                               ? info->reason
-                                               : "lens profile unavailable";
-                throw HostError{"unsupported", "lens correction: " + reason};
-            }
+            check_automatic_lens(probe);
             DecodeOptions cpu_opts = options;
             cpu_opts.lens_correction = false;
             staged.decoded = decode_frame_cpu(path, cpu_opts, trim_engine, prepared ? &*prepared : nullptr);
@@ -1155,9 +1152,10 @@ spk_session* engine_open_staged(HostContext& host, StagedDecode& staged, const s
         double raw_open_ms = 0;
         handle = engine_open(host, staged.decoded.frame, delta, opened, raw_open_ms);
     }
-    if (staged.gpu_lens && staged.gpu_lens->info.applied) {
+    if (staged.gpu_lens) {
         std::string lens_err;
-        if (!apply_gpu_lens_if_requested(handle, staged.gpu_lens->params, lens_err)) {
+        if (staged.gpu_lens->info.applied &&
+            !apply_gpu_lens_if_requested(handle, staged.gpu_lens->params, lens_err)) {
             spk_session_release(handle);
             throw HostError{"engine_error", "gpu lens: " + lens_err};
         }
@@ -1316,7 +1314,8 @@ Json m_open(HostContext& host, const Request& q) {
         raw_threads = " openmp " + std::string(d.frame.raw_timings->openmp_enabled ? "on" : "off") +
                       " workers " + std::to_string(d.frame.raw_timings->workers);
     const char* mode_label = staged.bayer
-                                 ? (staged.gpu_lens ? " gpu-bayer+gpu-lens unpack " : " gpu-bayer unpack ")
+                                 ? (staged.gpu_lens && staged.gpu_lens->info.applied
+                                        ? " gpu-bayer+gpu-lens unpack " : " gpu-bayer unpack ")
                                  : " decode ";
     log_line(1, "open " + s->id + " " + s->path + " " + std::to_string(d.frame.width) + "x" +
                     std::to_string(d.frame.height) + mode_label + std::to_string(int(d.decode_ms)) +
@@ -1488,11 +1487,6 @@ static Json redecode_session(HostContext& host, const std::shared_ptr<Session>& 
         lens_probe.lens_effects = options.lens_effects;
         const bool lens_active = options.lens_correction && !options.lens_effects_all_off();
         if (lens_active) {
-            const auto info = spkhost::inspect_lens(lens_probe);
-            if (!info.available) {
-                const std::string reason = info.reason.empty() ? "lens profile unavailable" : info.reason;
-                throw HostError{"unsupported", "lens correction: " + reason};
-            }
             spkhost::GpuLensPlan plan;
             std::string lens_err;
             if (!spkhost::prepare_lens_gpu(lens_probe, &*s->raw_metadata, plan, lens_err)) {
@@ -1524,13 +1518,14 @@ static Json redecode_session(HostContext& host, const std::shared_ptr<Session>& 
         }
         if (lens_plan) {
             std::string lens_err;
-            if (!apply_gpu_lens_if_requested(s->handle, lens_plan->params, lens_err)) {
+            if (lens_plan->info.applied &&
+                !apply_gpu_lens_if_requested(s->handle, lens_plan->params, lens_err)) {
                 throw HostError{"engine_error", "gpu lens: " + lens_err};
             }
             s->metadata.lens_correction = lens_plan->info;
-        } else if (lens_request_non_default(options)) {
+        } else if (lens_request_non_default(options) || lens_request_non_default(s->decode)) {
             // Manual selection / sub-switches still steer the metadata block
-            // even when nothing is applied to this frame.
+            // when disabled. Clearing them must restore the automatic match.
             lens_probe.width = s->width;
             lens_probe.height = s->height;
             s->metadata.lens_correction = spkhost::inspect_lens(lens_probe);
@@ -1585,7 +1580,7 @@ static Json redecode_session(HostContext& host, const std::shared_ptr<Session>& 
         d.probe.metadata = s->metadata;
         d.decode_ms = 0.0;
         log_line(1, "redecode " + s->id +
-                        (lens_plan ? " gpu-bayer rebalance+gpu-lens " : " gpu-bayer rebalance ") +
+                        (lens_plan && lens_plan->info.applied ? " gpu-bayer rebalance+gpu-lens " : " gpu-bayer rebalance ") +
                         std::to_string(rebalance_ms) + " ms");
         return open_reply(*s, d, opened, rebalance_ms, false, !options.half_size);
     }

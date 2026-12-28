@@ -6,6 +6,8 @@ import { isChinese, t, type StringKey } from './index';
 const EXACT_KEYS = [
   'hostMessage.exact.cameraProfileWasNotMatchedUniquely',
   'hostMessage.exact.lensProfileWasNotMatchedUniquely',
+  'hostMessage.exact.manuallySelectedCameraIsNotInTheLensDatabase',
+  'hostMessage.exact.manuallySelectedLensIsNotInTheLensDatabase',
   'hostMessage.exact.cameraLensOrFocalLengthMetadataIs',
   'hostMessage.exact.imageIsTooSmallForLensCorrection',
   'hostMessage.exact.profileHasNoCalibrationAtThisFocal',

@@ -84,6 +84,38 @@ int main(int argc,char**argv) {
             require(!prepare_lens_gpu(missing, &*original.raw_metadata, plan, gerr), "prepare_lens_gpu rejects unmatched lens");
         }
 
+        // A persisted manual miss can follow a successful automatic match.
+        // Both paths must discard that correction and leave the selection editable.
+        for (bool camera_miss : {false, true}) {
+            auto manual = p;
+            auto& pick = manual.lens_selection.emplace();
+            pick.camera = camera_miss ? "Unknown Body" : p.metadata.model;
+            pick.lens = camera_miss ? p.metadata.lens : "Unknown Lens 12mm";
+            manual.lens_effects.tca = false;
+            const auto expected = inspect_lens(manual);
+            require(!expected.available && !expected.reason.empty(), "fixture must miss the manual match");
+            const auto check_miss = [&](const LensCorrectionInfo& result) {
+                require(!result.applied && !result.available && result.profile.empty(),
+                        "manual miss must not fall back to EXIF");
+                require(result.selection == "manual" && result.requested_lens == pick.lens &&
+                        result.requested_camera == pick.camera && result.reason == expected.reason,
+                        "manual miss must preserve the selection and diagnostic");
+            };
+            auto image = original;
+            std::string err;
+            require(correct_lens(image, manual, err), "manual miss must not block CPU decode");
+            require(err.empty() && image.rgb == original.rgb, "manual miss changed CPU pixels");
+            check_miss(manual.metadata.lens_correction.value());
+            GpuLensPlan plan;
+            require(prepare_lens_gpu(p, &*original.raw_metadata, plan, err) && plan.info.applied,
+                    "seed applied GPU lens");
+            require(prepare_lens_gpu(manual, &*original.raw_metadata, plan, err) && err.empty(),
+                    "manual miss must not block GPU decode");
+            check_miss(plan.info);
+            require(!plan.params.dist_model && !plan.params.tca_model && !plan.params.vig_model,
+                    "manual miss reused the previous GPU correction");
+        }
+
         // Expanded tests: direct analytical verification of lensdb::Database + Modifier models.
         {
             lensdb::Database db;
@@ -277,7 +309,19 @@ int main(int argc,char**argv) {
             }
         }
 
-        std::cout<<"lens matching, EXIF distance, TCA colour transform, float range, 8 orientations, all distortion/TCA/vignetting models and rejection passed\n";
+        // A missing database is an operational failure, even for a manual request.
+        lens_database(dir / "not-installed");
+        auto manual = p;
+        manual.lens_selection.emplace().lens = p.metadata.lens;
+        auto image = original;
+        GpuLensPlan plan;
+        std::string db_error;
+        require(!correct_lens(image, manual, db_error) && image.rgb == original.rgb,
+                "missing database must still fail CPU correction");
+        require(!prepare_lens_gpu(manual, &*original.raw_metadata, plan, db_error),
+                "missing database must still fail GPU correction");
+
+        std::cout<<"lens matching, manual misses, EXIF distance, TCA colour transform, float range, 8 orientations, all distortion/TCA/vignetting models and rejection passed\n";
         return 0;
     }catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}
 }
