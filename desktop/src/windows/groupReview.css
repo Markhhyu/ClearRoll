@@ -1,0 +1,58 @@
+.group-review {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  flex: none;
+  width: 10.75em;
+  gap: 4px;
+  padding: 0 8px;
+  border-inline-start: 1px solid var(--rule);
+  color: var(--text);
+  font-size: clamp(11px, var(--fs-body), 15px);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+}
+
+.group-review-count, .group-review-hidden {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px;
+}
+.group-review-count b { color: var(--accent-text); }
+.group-review-hidden { font-size: .92em; color: var(--dim); }
+.group-review progress {
+  width: 100%;
+  height: 4px;
+  margin: 0 0 2px;
+  accent-color: var(--accent);
+}
+.group-review button {
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  min-height: 2em;
+  padding: 2px 4px;
+  background: var(--ground);
+  font-size: inherit;
+  color: var(--text);
+}
+.group-review button[data-reviewed='true'], .group-review button:enabled:hover {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.group-review button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.group-review button:disabled { opacity: .55; }
+.reviewed-badge {
+  position: absolute;
+  right: 3px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  color: white;
+  background: #101114cc;
+  pointer-events: none;
+}
+.reviewed-badge svg { width: 15px; fill: none; stroke: currentColor; stroke-width: 1.4; }
