@@ -1,5 +1,7 @@
 # 从选片到交片 · 整组摄影工作流
 
+> 现行验收见[第四版摄影工作流](PHOTO-WORKFLOW-4.md)。下文保留第三版的样本定义与任务对照。
+
 **第 3 版 · 2026-12-28**　[产品计划](ROADMAP.md) · [12 月 27 日原设计与完整验收矩阵](https://github.com/Markhhyu/ClearRoll/blob/9fb5914738629f3b8fcb694dab0809423faeda4b/docs/product/PHOTO-WORKFLOW.md) · [现行命令](../../desktop/AGENTS-CLI.md)
 
 ## 先做三张照片的验收
