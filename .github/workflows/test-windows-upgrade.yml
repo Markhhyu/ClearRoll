@@ -1,4 +1,4 @@
-name: Test Windows upgrade for 813cf06f
+name: Test Windows upgrade for 410f7e7b
 
 on:
   pull_request:
@@ -28,12 +28,12 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Get the exact Windows test artifact built on main
+      - name: Get the exact Windows test artifact from the fix branch for PR 428
         uses: actions/download-artifact@v8
         with:
           github-token: ${{ github.token }}
-          run-id: '52187583959'
-          artifact-ids: '18006673876'
+          run-id: '52203017041'
+          artifact-ids: '18014025912'
           merge-multiple: true
           path: ${{ runner.temp }}/candidate
 

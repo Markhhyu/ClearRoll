@@ -1,4 +1,4 @@
-# A one-off acceptance test for the 813cf06f Windows installer.
+# A one-off acceptance test for the 410f7e7b Windows installer.
 # A local invocation only checks hashes. Installation requires a fresh
 # GitHub-hosted Windows runner and an explicit switch.
 [CmdletBinding()]
@@ -26,11 +26,11 @@ $expected = @{
         host  = '2D41065AB7452683C5932D060FDBFD52AA1204FF393128297F3E0A4BF46A051D'
         cli   = '8663788CB089C8EFD04419716CF74B74025A0F11710079D4942ED8883FA5AF6D'
     }
-    '813cf06f' = @{
-        setup = '8f959ace1922131c6094e31dcc8ee16ace96ef8b681d180997f456825993122a'
-        app   = '409E0B0191298C078EEBE730260FB77386CFDBB370E92A52B71C7D9502C1A594'
-        host  = '6EBBC6B0CF39C76F4139B92AF333AAE8700E39AEEEC59208A3957A266F407806'
-        cli   = '60E2C8B4EA941B9989C1BBA7CD22EA922B44007DC3FFA9EDC7E6E8C66CBBF41E'
+    '410f7e7b' = @{
+        setup = 'a86d863f0af1449953a2757a1a7d4f086d6597a1819e9f4c8d047e2e3e72c1c4'
+        app   = '7AB2D39BBF2F5F95CB83EC278AACB764E6669BA1813ACC866E0B51266974D60C'
+        host  = 'B20D5BBDBC5D3C2CE9E6801410B2DECA156414E848D6FD21ABB8B2521222757A'
+        cli   = '672046596BF5C500F55F1C94B7404B9A88426F5479E468B2B5A34CE41AC62E0E'
     }
 }
 
@@ -42,10 +42,10 @@ function Assert-Digest([string]$File, [string]$Digest) {
 }
 
 Assert-Digest $Old $expected[$From].setup
-Assert-Digest $Candidate $expected['813cf06f'].setup
-Assert-Digest "$Candidate.sha256" '5f8cdfa9d3bbc108dd5b7d3a9a21cb2efb4e3ab1565c2248daf4dd95f00bef13'
+Assert-Digest $Candidate $expected['410f7e7b'].setup
+Assert-Digest "$Candidate.sha256" 'c3732453027bb3f683e68b0311bb9440cd0fdc38cf6549a2905302e366ad2764'
 if (!$RunOnHostedRunner) {
-    Write-Host "Digest check only for $From and 813cf06f. No installer launched."
+    Write-Host "Digest check only for $From and 410f7e7b. No installer launched."
     return
 }
 if (!$IsWindows -or $env:UPGRADE_RUNNER_KIND -cne 'github-hosted' -or
@@ -103,7 +103,7 @@ function Confirm-Installed([string]$Label) {
     $entries = @($keys | Where-Object { Test-Path -LiteralPath $_ })
     if ($entries.Count -ne 1) { throw "Uninstall entries found: $($entries.Count)" }
     $version = (Get-ItemProperty -LiteralPath $entries[0]).DisplayVersion
-    $expectedVersion = if ($Label -eq '813cf06f') { '4.0.2' } else { $Label }
+    $expectedVersion = if ($Label -eq '410f7e7b') { '4.0.2' } else { $Label }
     if ($version -ne $expectedVersion) {
         throw "Unexpected registered version $version"
     }
@@ -192,17 +192,17 @@ $prior = Confirm-Installed $From
 if ($CheckDesktop) { Test-Window $prior }
 [void][IO.Directory]::CreateDirectory("$data\Sidecars")
 $marker = Join-Path $data "Sidecars\upgrade-check-$([guid]::NewGuid().ToString('n')).txt"
-[IO.File]::WriteAllText($marker, "旧版数据 $From 813cf06f")
+[IO.File]::WriteAllText($marker, "旧版数据 $From 410f7e7b")
 $original = (Get-FileHash -LiteralPath $marker).Hash
 
-Assert-Digest $Candidate $expected['813cf06f'].setup
+Assert-Digest $Candidate $expected['410f7e7b'].setup
 Invoke-Setup $Candidate
-$here = Confirm-Installed '813cf06f'
+$here = Confirm-Installed '410f7e7b'
 if ($here -cne $prior) { throw 'Installation path changed' }
 Assert-Digest $marker $original
 if ($CheckDesktop) { Test-Window $here }
 Assert-Digest $marker $original
-Write-Host "PASS $From to 813cf06f in the same folder. User data marker retained."
+Write-Host "PASS $From to 410f7e7b in the same folder. User data marker retained."
 
 $uninstall = Get-Item -LiteralPath "$here\uninstall.exe"
 if ($uninstall.LinkType -or $uninstall.DirectoryName -ne $here) { throw 'Unexpected uninstaller path' }
