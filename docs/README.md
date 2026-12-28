@@ -10,7 +10,7 @@
 
 ---
 
-**产品开发**　[八周落地计划](product/ROADMAP.md) · [整组人像修图与界面验收](product/PHOTO-WORKFLOW.md)。先验证保存与同步安全，界面原型独立比较。
+**产品与研究分工**　[MCP 实验边界与单项回迁](imaging-next/MCP-BOUNDARY.md) · [12 月 27 日产品计划存档](product/ROADMAP.md) · [原整组修图验收](product/PHOTO-WORKFLOW.md)。现行产品方案随 `main` 的 `docs/product/` 维护。
 
 **成像研究**　[12 月 27 日评审增补与下两轮安排](imaging-next/REVIEW-20261227.md) · [同日早期增补存档](imaging-next/CYCLE-20261227.md)。沿用第三版的逐项验收和停止条件。
 
