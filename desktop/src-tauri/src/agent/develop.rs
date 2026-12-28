@@ -149,13 +149,14 @@ fn commit(
     raw: &Value,
     mut edit: Value,
     state: &str,
-    body: Value,
+    mut body: Value,
     args: &Value,
 ) -> Result<ToolOutput, Failure> {
     let prepared = task.prepare(raw, &edit)?;
     save::writable(raw)?;
     render::pixels(task.host, prepared.request.clone(), 64)?;
     edit["params"] = prepared.params;
-    save::persist(task.root, task.path, raw, &edit, state)?;
+    let outcome = save::persist(task.root, task.path, raw, &edit, state, None)?;
+    body["write"] = outcome;
     task.finish(body, prepared.request, args)
 }

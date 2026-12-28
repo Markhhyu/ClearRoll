@@ -47,6 +47,10 @@ export async function parse(
       args.preview = true;
     } else if ((flag === '-o' || flag === '--output') && (tool.name === 'preview_image' || tool.name === 'compare_preview')) {
       args.output = absolute(v);
+    } else if (flag === '--baseline-output' && tool.name === 'compare_preview') {
+      args.baseline_output = absolute(v);
+    } else if ((flag === '--token' || flag === '--preview-token') && tool.name === 'edit_image') {
+      args.previewToken = v;
     } else if (flag === '--long-edge' && 'long_edge' in tool.inputSchema.properties) {
       args.long_edge = Number(v);
     } else if ((flag === '--highlight' || flag === '--shadow') && tool.name === 'place_scene') {

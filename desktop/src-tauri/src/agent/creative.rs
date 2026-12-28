@@ -159,9 +159,13 @@ pub(super) fn track(
     raw: &Value,
     edit: &Value,
     out: &Value,
-) -> Result<(), String> {
+) -> Result<Value, String> {
     if !root.join("Catalog/catalog.sqlite").is_file() {
-        return Ok(());
+        return Ok(json!({
+            "state": "not_applicable",
+            "reason": "no_catalog",
+            "readBack": {"state": "not_applicable"},
+        }));
     }
     if out["kind"] != "written"
         || !out["path"]
@@ -190,6 +194,7 @@ fn revision(raw: &Value) -> String {
 fn versions(root: &Path, name: &str, a: &Value) -> Result<Value, Failure> {
     let path = photo::absolute_photo(a["photo"].as_str().unwrap())?;
     let mut raw = photo::load_sidecar(root, &path)?;
+    let mut write_outcome = None;
     if name == "save_photo_version" {
         if a["revision"] != revision(&raw) {
             return Err(Failure::refused("Stale edit. Read photo_versions again."));
@@ -198,7 +203,7 @@ fn versions(root: &Path, name: &str, a: &Value) -> Result<Value, Failure> {
         if !agent_files::enabled(root) {
             return Err(Failure::refused("Agent access is off"));
         }
-        agent_files::save_agent_sidecar(
+        let outcome = agent_files::save_agent_sidecar(
             root,
             &SidecarStore {
                 dir: root.join("Sidecars"),
@@ -207,7 +212,27 @@ fn versions(root: &Path, name: &str, a: &Value) -> Result<Value, Failure> {
             &raw,
         )
         .map_err(Failure::refused)?;
-        raw = photo::load_sidecar(root, &path)?;
+        if outcome["state"] == "unknown" {
+            return Err(Failure::failed(
+                outcome["sidecar"]["error"]
+                    .as_str()
+                    .unwrap_or("Sidecar persistence could not be verified"),
+            )
+            .with_details(json!({"write": outcome})));
+        }
+        raw = match photo::load_sidecar(root, &path) {
+            Ok(value) => value,
+            Err(error) => {
+                return Err(Failure::failed(error.message).with_details(json!({
+                    "write": {
+                        "state": "unknown",
+                        "sidecar": {"state": "unknown", "readBack": false},
+                        "journal": outcome["journal"].clone(),
+                    }
+                })));
+            }
+        };
+        write_outcome = Some(outcome);
     }
     let list = |k: &str| -> Vec<Value> {
         raw[k]
@@ -229,9 +254,12 @@ fn versions(root: &Path, name: &str, a: &Value) -> Result<Value, Failure> {
     if variants.is_empty() {
         variants.push(json!({"id":"original","name":""}));
     }
-    Ok(
-        json!({"revision":revision(&raw),"activeVariantId":active(&raw).0,"variants":variants,"snapshots":list("snapshots")}),
-    )
+    let mut body = json!({"revision":revision(&raw),"activeVariantId":active(&raw).0,"variants":variants,"snapshots":list("snapshots")});
+    if let Some(mut outcome) = write_outcome {
+        outcome["preview"] = json!({"state": "skipped"});
+        body["write"] = outcome;
+    }
+    Ok(body)
 }
 
 fn supported(raw: &Value) -> Result<(), Failure> {

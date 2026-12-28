@@ -1,6 +1,7 @@
 //! Headless Rust CLI and MCP over stdio.
 
 mod creative;
+pub(crate) mod binding;
 mod curve;
 mod develop;
 mod edit_patch;
@@ -49,6 +50,7 @@ struct Failure {
     refused: bool,
     message: String,
     code: Option<String>,
+    details: Option<Box<Value>>,
 }
 
 impl Failure {
@@ -57,6 +59,7 @@ impl Failure {
             refused: true,
             message: message.into(),
             code: None,
+            details: None,
         }
     }
 
@@ -65,6 +68,7 @@ impl Failure {
             refused: false,
             message: message.into(),
             code: None,
+            details: None,
         }
     }
 
@@ -75,6 +79,11 @@ impl Failure {
     fn tool_text(&self) -> String {
         let prefix = if self.refused { "Refused" } else { "Failed" };
         format!("{prefix}: {}", self.message)
+    }
+
+    fn with_details(mut self, details: Value) -> Self {
+        self.details = Some(Box::new(details));
+        self
     }
 }
 
@@ -142,11 +151,26 @@ struct Workspace<'a> {
     root: &'a Path,
     photo: Option<photo::PhotoHost>,
     next_local_id: u64,
+    pending_previews: std::collections::HashMap<String, PendingPreview>,
+    consumed_tokens: std::collections::HashSet<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PendingStatus {
+    Active,
+    Consumed,
+    Blocked,
+}
+
+struct PendingPreview {
+    token: String,
+    status: PendingStatus,
 }
 
 struct ToolOutput {
     body: Value,
     preview: Option<render::Preview>,
+    extra_previews: Vec<(String, render::Preview)>,
 }
 
 impl From<Value> for ToolOutput {
@@ -154,8 +178,70 @@ impl From<Value> for ToolOutput {
         Self {
             body,
             preview: None,
+            extra_previews: Vec::new(),
         }
     }
+}
+
+fn preview_key(path: &Path) -> String {
+    let value = crate::files::standardized(path).to_string_lossy().into_owned();
+    if cfg!(windows) { value.to_lowercase() } else { value }
+}
+
+fn explicit_token(args: &Value) -> Result<Option<String>, Failure> {
+    let preview_token = args["previewToken"].as_str().filter(|v| !v.is_empty());
+    let token = args["token"].as_str().filter(|v| !v.is_empty());
+    if let (Some(left), Some(right)) = (preview_token, token)
+        && left != right
+    {
+        return Err(Failure::refused(
+            "previewToken and token must refer to the same compare preview.",
+        ));
+    }
+    Ok(preview_token.or(token).map(str::to_owned))
+}
+
+fn candidate_norm(
+    patch: &Value,
+    edit: &Value,
+    raw: &Value,
+    leaves: &[String],
+) -> Value {
+    json!({
+        "patch": patch,
+        "edit": edit,
+        "packs": raw.get("packs").cloned().unwrap_or(Value::Null),
+        "retouch": raw.get("retouch").cloned().unwrap_or(Value::Null),
+        "leaves": leaves,
+        "processVersion": raw.get("processVersion").cloned().unwrap_or(json!(1)),
+    })
+}
+
+fn write_not_written() -> Value {
+    json!({
+        "write": {
+            "state": "not_written",
+            "sidecar": {"state": "not_written"},
+            "journal": {"state": "not_written"},
+            "preview": {"state": "not_written"},
+        }
+    })
+}
+
+fn export_not_written() -> Value {
+    json!({
+        "write": {"state": "not_written"},
+        "export": {"state": "not_written"},
+        "registration": {"state": "not_applicable"},
+    })
+}
+
+fn write_state(result: &Result<ToolOutput, Failure>) -> Option<String> {
+    let value: &Value = match result {
+        Ok(output) => &output.body,
+        Err(error) => error.details.as_deref()?,
+    };
+    value["write"]["state"].as_str().map(str::to_owned)
 }
 
 impl<'a> Workspace<'a> {
@@ -164,10 +250,36 @@ impl<'a> Workspace<'a> {
             root,
             photo: None,
             next_local_id: 1,
+            pending_previews: std::collections::HashMap::new(),
+            consumed_tokens: std::collections::HashSet::new(),
         }
     }
 
     fn call(&mut self, name: &str, args: &Value) -> Result<ToolOutput, Failure> {
+        let result = self.call_inner(name, args);
+        let write_tool = matches!(
+            name,
+            "edit_image"
+                | "reset_edit"
+                | "process_image"
+                | "place_scene"
+                | "save_photo_version"
+                | "export_image"
+        );
+        match result {
+            Err(mut error) if write_tool && error.details.is_none() => {
+                error.details = Some(Box::new(if name == "export_image" {
+                    export_not_written()
+                } else {
+                    write_not_written()
+                }));
+                Err(error)
+            }
+            other => other,
+        }
+    }
+
+    fn call_inner(&mut self, name: &str, args: &Value) -> Result<ToolOutput, Failure> {
         let tool = tool_descriptors()
             .find(|tool| tool["name"] == name)
             .ok_or_else(|| Failure::refused(format!("Unknown tool: {name}")))?;
@@ -194,6 +306,21 @@ impl<'a> Workspace<'a> {
             let path = photo::absolute_photo(args["path"].as_str().unwrap())?;
             let raw = photo::load_sidecar(self.root, &path)?;
             let edit = recipe::editable(&raw, &mut self.next_local_id);
+            let compare_base = if name == "compare_preview" {
+                self.pending_previews.insert(
+                    preview_key(&path),
+                    PendingPreview {
+                        token: String::new(),
+                        status: PendingStatus::Blocked,
+                    },
+                );
+                Some(
+                    binding::compute_base(self.root, &path, &raw, &edit, &preferences)
+                        .map_err(Failure::refused)?,
+                )
+            } else {
+                None
+            };
             if self.photo.is_none() {
                 self.photo = Some(photo::PhotoHost::start(self.root)?);
             }
@@ -208,7 +335,39 @@ impl<'a> Workspace<'a> {
                 "describe_image" => Ok(photo::describe(&raw, &edit, &path, info).into()),
                 "edit_image" | "reset_edit" | "process_image" | "measure_latitude"
                 | "place_scene" | "export_image" => {
+                    let key = preview_key(&path);
                     let host = self.photo.as_ref().unwrap();
+                    let guard = if name == "edit_image" {
+                        if let Some(token) = explicit_token(args)? {
+                            if self.consumed_tokens.contains(&token) {
+                                return Err(Failure::refused(
+                                    "Compare preview token was already used. Run compare_preview again.",
+                                )
+                                .with_details(write_not_written()));
+                            }
+                            Some(token)
+                        } else if let Some(pending) = self.pending_previews.get(&key) {
+                            match pending.status {
+                                PendingStatus::Active => Some(pending.token.clone()),
+                                PendingStatus::Consumed => {
+                                    return Err(Failure::refused(
+                                        "Compare preview was already applied. Run compare_preview again before editing.",
+                                    )
+                                    .with_details(write_not_written()));
+                                }
+                                PendingStatus::Blocked => {
+                                    return Err(Failure::refused(
+                                        "Compare preview did not complete. Run compare_preview again before editing.",
+                                    )
+                                    .with_details(write_not_written()));
+                                }
+                            }
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
                     let task = save::PhotoTask {
                         root: self.root,
                         path: &path,
@@ -217,20 +376,47 @@ impl<'a> Workspace<'a> {
                         preferences: &preferences,
                     };
                     let result = match name {
-                        "edit_image" | "reset_edit" => save::apply(&task, &raw, &edit, name, args),
+                        "edit_image" | "reset_edit" => {
+                            save::apply(&task, &raw, &edit, name, args, guard.as_deref())
+                        }
                         "process_image" => develop::process(&task, raw, edit, args),
                         "export_image" => {
                             export::run(&task, &raw, &edit, args).map(|mut result| {
-                                if result.body["outcome"]["kind"] == "written"
-                                    && let Err(err) = creative::track(
+                                if result.body["export"]["state"] == "written" {
+                                    let registration = match creative::track(
                                         task.root,
                                         task.path,
                                         &raw,
                                         &edit,
                                         &result.body["outcome"],
-                                    )
-                                {
-                                    result.body["projectWarning"] = json!(err);
+                                    ) {
+                                        Ok(value) => value,
+                                        Err(err) => json!({
+                                            "state": "failed",
+                                            "error": err,
+                                            "readBack": {"state": "failed", "error": err},
+                                        }),
+                                    };
+                                    result.body["readBack"]["registration"] =
+                                        registration.get("readBack").cloned().unwrap_or_else(
+                                            || json!({"state": registration["state"].clone()}),
+                                        );
+                                    if matches!(
+                                        registration["state"].as_str(),
+                                        Some("failed" | "unknown")
+                                    ) {
+                                        result.body["projectWarning"] = json!(
+                                            registration["error"]
+                                                .as_str()
+                                                .unwrap_or("Project registration failed")
+                                        );
+                                    }
+                                    result.body["registration"] = registration;
+                                } else {
+                                    result.body["registration"] =
+                                        json!({"state": "not_applicable"});
+                                    result.body["readBack"]["registration"] =
+                                        json!({"state": "not_applicable"});
                                 }
                                 result
                             })
@@ -240,11 +426,25 @@ impl<'a> Workspace<'a> {
                     if host.stopped() {
                         self.photo = None;
                     }
+                    if let Some(token) = guard
+                        && matches!(
+                            write_state(&result).as_deref(),
+                            Some("saved" | "unknown")
+                        )
+                    {
+                        self.consumed_tokens.insert(token.clone());
+                        if let Some(pending) = self.pending_previews.get_mut(&key)
+                            && pending.token == token
+                        {
+                            pending.status = PendingStatus::Consumed;
+                        }
+                    }
                     result
                 }
                 "preview_image" | "analyze_image" | "compare_preview" => {
                     let host = self.photo.as_ref().unwrap();
                     let hello = host.hello();
+                    let mut pending_token: Option<String> = None;
                     let prepare = |raw: &Value, edit: &Value| {
                         render::request(self.root, &path, raw, edit, &info, &hello, &preferences)
                     };
@@ -255,12 +455,18 @@ impl<'a> Workspace<'a> {
                             return Ok(ToolOutput {
                                 body: json!({"preview": preview.path}),
                                 preview: Some(preview),
+                                extra_previews: Vec::new(),
                             });
                         }
                         let edge = args["long_edge"].as_f64().unwrap_or(512.0) as u64;
                         if name == "analyze_image" {
                             let (result, pixels) =
                                 render::pixels(host, prepare(&raw, &edit)?, edge)?;
+                            if let Some(reason) = pixels.invalid_reason() {
+                                return Err(Failure::failed(format!(
+                                    "Invalid preview buffer: {reason}"
+                                )));
+                            }
                             return Ok(json!({
                                 "path": path, "tier": result["tier"], "timings_ms": result["timings_ms"],
                                 "analytics": pixels.analytics(),
@@ -276,7 +482,28 @@ impl<'a> Workspace<'a> {
                         )?;
                         let baseline = prepare(&raw, &edit)?;
                         let candidate_request = prepare(&candidate.raw, &candidate.edit)?;
-                        render::compare(
+                        let candidate_norm = candidate_norm(
+                            &args["patch"],
+                            &candidate.edit,
+                            &candidate.raw,
+                            &candidate.leaves,
+                        );
+                        let base_snapshot = compare_base
+                            .as_ref()
+                            .ok_or_else(|| Failure::failed("Missing compare binding snapshot"))?;
+                        let binding = binding::compute_with_base(
+                            self.root,
+                            &path,
+                            base_snapshot,
+                            &candidate_norm,
+                        )
+                        .map_err(Failure::failed)?;
+                        let token = binding::token_for(&binding);
+                        let verify_token = token.clone();
+                        let verify_candidate = candidate_norm.clone();
+                        let verify_path = path.clone();
+                        let root = self.root;
+                        let output = render::compare(
                             host,
                             baseline,
                             candidate_request,
@@ -284,10 +511,33 @@ impl<'a> Workspace<'a> {
                             &path,
                             candidate.leaves,
                             edge,
-                        )
+                            &token,
+                            &binding,
+                            move || {
+                                binding::verify_token(
+                                    root,
+                                    &verify_path,
+                                    &verify_token,
+                                    &verify_candidate,
+                                )
+                                .map(|_| ())
+                                .map_err(Failure::refused)
+                            },
+                        )?;
+                        pending_token = Some(token);
+                        Ok(output)
                     })();
                     if host.stopped() {
                         self.photo = None;
+                    }
+                    if let Some(token) = pending_token {
+                        self.pending_previews.insert(
+                            preview_key(&path),
+                            PendingPreview {
+                                token,
+                                status: PendingStatus::Active,
+                            },
+                        );
                     }
                     result
                 }
@@ -322,30 +572,61 @@ pub(crate) fn live_call(root: &Path, name: &str, args: &Value) -> Result<Value, 
     crate::live::send(root, name, args)
 }
 
-pub(crate) fn creative_call(root: &Path, p: &Value) -> Result<Value, String> {
-    let name = p["name"].as_str().ok_or("Missing tool")?;
-    creative::call(&mut Workspace::new(root), name, &p["args"]).map_err(|e| e.message)
+pub(crate) fn creative_call(root: &Path, p: &Value) -> Result<Value, Value> {
+    let name = p["name"]
+        .as_str()
+        .ok_or_else(|| json!({"message": "Missing tool", "refused": true}))?;
+    creative::call(&mut Workspace::new(root), name, &p["args"]).map_err(|error| {
+        let mut value = json!({"message": error.message, "refused": error.refused});
+        if let Some(Value::Object(details)) = error.details.as_deref() {
+            for (key, item) in details {
+                value[key.as_str()] = item.clone();
+            }
+        }
+        value
+    })
 }
 
 pub(crate) fn track_export(root: &Path, p: &Value) -> Result<Value, String> {
-    let path = photo::absolute_photo(p["path"].as_str().ok_or("Missing source")?)
-        .map_err(|e| e.message)?;
+    let Some(raw_path) = p["path"].as_str() else {
+        return Ok(json!({
+            "state": "failed",
+            "error": "Missing source",
+            "readBack": {"state": "failed", "error": "Missing source"},
+        }));
+    };
+    let path = match photo::absolute_photo(raw_path) {
+        Ok(path) => path,
+        Err(error) => {
+            return Ok(json!({
+                "state": "failed",
+                "error": error.message,
+                "readBack": {"state": "failed", "error": error.message},
+            }));
+        }
+    };
     let raw = &p["raw"];
-    creative::track(
+    match creative::track(
         root,
         &path,
         raw,
         &recipe::editable(raw, &mut 1),
         &p["outcome"],
-    )?;
-    Ok(json!({}))
+    ) {
+        Ok(value) => Ok(value),
+        Err(error) => Ok(json!({
+            "state": "failed",
+            "error": error,
+            "readBack": {"state": "failed", "error": error},
+        })),
+    }
 }
 
 pub fn run(args: Vec<String>) -> i32 {
     let command = args.first().map(String::as_str).unwrap_or("help");
     if matches!(command, "help" | "--help" | "-h") {
         println!(
-            "ClearRoll agent: status | schema | stocks | recipes | info|get|analyze|reset|process|latitude FILE | place FILE --highlight EV --shadow EV | preview FILE -o OUT.jpg | compare|edit FILE --patch JSON|@FILE|- | export FILE [--recipe NAME] [--to FOLDER] | mcp"
+            "ClearRoll agent: status | schema | stocks | recipes | info|get|analyze|reset|process|latitude FILE | place FILE --highlight EV --shadow EV | preview FILE -o OUT.jpg | compare FILE --patch JSON|@FILE|- [-o OUT.jpg] [--baseline-output BASE.jpg] | edit FILE --patch JSON|@FILE|- [--token TOKEN] | export FILE [--recipe NAME] [--to FOLDER] | mcp"
         );
         println!(
             "Projects: {} [--json JSON|@FILE|-]",
@@ -401,6 +682,12 @@ pub fn run(args: Vec<String>) -> i32 {
                         arguments["output"] = json!(value)
                     }
                     ("compare" | "edit", "--patch") => arguments["patch"] = cli_patch(value)?,
+                    ("compare", "--baseline-output") => {
+                        arguments["baseline_output"] = json!(value)
+                    }
+                    ("edit", "--token" | "--preview-token") => {
+                        arguments["previewToken"] = json!(value)
+                    }
                     ("compare" | "edit" | "reset" | "process" | "place", "--preview") => {
                         preview_out = Some(photo::absolute(value)?);
                         arguments["preview"] = json!(true);
@@ -439,8 +726,17 @@ pub fn run(args: Vec<String>) -> i32 {
             let mut output =
                 Workspace::new(&root).call(tool["name"].as_str().unwrap(), &arguments)?;
             if let (Some(destination), Some(preview)) = (preview_out, output.preview.as_ref()) {
-                preview.copy_to(&destination)?;
-                output.body["preview"] = json!(destination);
+                match preview.copy_to(&destination) {
+                    Ok(()) => output.body["preview"] = json!(destination),
+                    Err(error) if output.body.get("write").is_some() => {
+                        output.body["write"]["preview"] = json!({
+                            "state": "failed",
+                            "path": destination,
+                            "error": error.message,
+                        });
+                    }
+                    Err(error) => return Err(error),
+                }
             }
             output.body
         };
@@ -455,9 +751,15 @@ pub fn run(args: Vec<String>) -> i32 {
         }
         Ok(None) => 0,
         Err(error) => {
+            let mut value = json!({"ok": false, "refused": error.refused, "error": error.message});
+            if let Some(Value::Object(details)) = error.details.as_deref() {
+                for (key, item) in details {
+                    value[key.clone()] = item.clone();
+                }
+            }
             println!(
                 "{}",
-                json!({"ok": false, "refused": error.refused, "error": error.message})
+                value
             );
             error.exit_code()
         }

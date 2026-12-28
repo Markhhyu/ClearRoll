@@ -5,7 +5,7 @@ import { StockCatalog } from '../src/shared/stocks';
 import { createDodgeBurnLayer, createLocalAdjustment, createMaskComponent, DODGE_BURN_MAX_LAYERS } from '../src/shared/localAdjust';
 import { parse } from './cli';
 import { Refused, document, fields, merge, validate } from './schema';
-import { checkTool, mcp, tools } from './tools';
+import { checkTool, instructions, mcp, promptTemplate, tools } from './tools';
 import { RENDER_PREFERENCES_DEFAULT, renderPreferences } from '../src/shared/renderPreferences';
 
 const catalog = new StockCatalog([
@@ -370,6 +370,12 @@ describe('User CLI/MCP shared tools', () => {
       name: 'compare_preview',
       args: { patch: { params: { enlargerLensBlur: 2 } }, long_edge: 512 },
     });
+    expect(
+      await parse(['compare', 'photo.ARW', '--patch', '{}', '--baseline-output', 'base.jpg']),
+    ).toMatchObject({ name: 'compare_preview', args: { baseline_output: expect.stringMatching(/base\.jpg$/) } });
+    expect(
+      await parse(['edit', 'photo.ARW', '--patch', '{}', '--token', 'T']),
+    ).toMatchObject({ name: 'edit_image', args: { previewToken: 'T' } });
     await expect(parse(['preview', 'photo.ARW'])).rejects.toThrow('needs -o');
     await expect(parse(['edit', 'photo.ARW', '--patch', '{bad}'])).rejects.toThrow('valid JSON');
     await expect(parse(['place', 'photo.ARW', '--highlight', 'NaN', '--shadow', '0'])).rejects.toThrow();
@@ -420,5 +426,30 @@ describe('User CLI/MCP shared tools', () => {
     expect(await mcp({ jsonrpc: '2.0', method: 'notifications/initialized' }, call, image)).toBeNull();
     expect(await rpc('bad')).toMatchObject({ error: { code: -32601 } });
     expect(await rpc('prompts/get', { name: 'edit_photo', arguments: { path: 'a' } })).toHaveProperty('result.messages');
+  });
+
+  it('forbids automatic process_image in read-only MCP prompts and labels it as a write', async () => {
+    expect(instructions).not.toContain('process_image' + ' once');
+    expect(promptTemplate).not.toContain('Read describe_image, get_schema and ' + 'process_image');
+    expect(instructions).toMatch(/process_image is a mutating write/i);
+    expect(instructions).toMatch(/never run it automatically/i);
+    expect(promptTemplate).toMatch(/Do not run process_image automatically/i);
+    const processTool = tools.find((tool) => tool.name === 'process_image');
+    expect(processTool?.description).toMatch(/Mutating write/i);
+    expect(processTool?.description).toMatch(/Do not run automatically/i);
+    const editTool = tools.find((tool) => tool.name === 'edit_image');
+    expect(Object.keys(editTool!.inputSchema.properties)).toEqual(expect.arrayContaining(['previewToken', 'token']));
+    const compareTool = tools.find((tool) => tool.name === 'compare_preview');
+    expect(Object.keys(compareTool!.inputSchema.properties)).toContain('baseline_output');
+    expect(tools).toHaveLength(35);
+  });
+
+  it('returns machine-readable write status on refused write tool errors', async () => {
+    const refusal = Object.assign(new Refused('Invalid patch'), { outcome: { write: { state: 'not_written' } } });
+    const call = vi.fn().mockRejectedValue(refusal);
+    const image = vi.fn();
+    const reply = await mcp({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'edit_image', arguments: { path: 'a', patch: {} } } }, call, image);
+    const text = (reply as { result: { content: Array<{ text: string }> } }).result.content[0]!.text;
+    expect(JSON.parse(text)).toMatchObject({ ok: false, refused: true, error: 'Invalid patch', write: { state: 'not_written' } });
   });
 });

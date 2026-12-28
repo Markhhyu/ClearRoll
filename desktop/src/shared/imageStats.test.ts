@@ -60,16 +60,63 @@ describe('imageStats', () => {
       { width: 2, height: 2, data: b, format: 'rgba8' },
     );
     expect(d.sameDimensions).toBe(true);
+    expect(d.comparable).toBe(true);
+    expect(d.reason).toBe('ok');
+    expect(d.baselineWidth).toBe(2);
+    expect(d.candidateWidth).toBe(2);
     expect(d.changedPixelFraction).toBeCloseTo(0.5, 4);
-    expect(d.meanAbsDiffRgb[0]).toBeCloseTo(0.5, 4);
-    expect(d.maxAbsDiffRgb[2]).toBeCloseTo(1.0, 4);
+    expect(d.meanAbsDiffRgb?.[0]).toBeCloseTo(0.5, 4);
+    expect(d.maxAbsDiffRgb?.[2]).toBeCloseTo(1.0, 4);
     expect(d.meanLumaDelta).toBeGreaterThan(0);
 
     const mismatch = diffPixels(
       { width: 2, height: 2, data: a, format: 'rgba8' },
-      { width: 4, height: 2, data: b, format: 'rgba8' },
+      { width: 4, height: 2, data: new Uint8Array(32), format: 'rgba8' },
     );
     expect(mismatch.sameDimensions).toBe(false);
+    expect(mismatch.comparable).toBe(false);
+    expect(mismatch.reason).toBe('dimensions_differ');
     expect(mismatch.sampleCount).toBe(0);
+    expect(mismatch.meanAbsDiffRgb).toBeNull();
+    expect(mismatch.maxAbsDiffRgb).toBeNull();
+    expect(mismatch.meanLumaDelta).toBeNull();
+    expect(mismatch.changedPixelFraction).toBeNull();
+  });
+
+  it('marks zero-sample, truncated and invalid buffers incomparable without numeric zeroes', () => {
+    const empty = diffPixels(
+      { width: 2, height: 2, data: new Uint8Array(0), format: 'rgba8' },
+      { width: 2, height: 2, data: new Uint8Array(16), format: 'rgba8' },
+    );
+    expect(empty).toMatchObject({ comparable: false, sampleCount: 0, meanAbsDiffRgb: null, maxAbsDiffRgb: null });
+    expect(empty.reason.length).toBeGreaterThan(0);
+
+    const zero = diffPixels(
+      { width: 0, height: 0, data: new Uint8Array(0), format: 'rgba8' },
+      { width: 0, height: 0, data: new Uint8Array(0), format: 'rgba8' },
+    );
+    expect(zero).toMatchObject({ comparable: false, sampleCount: 0, changedPixelFraction: null });
+    expect(zero.reason.length).toBeGreaterThan(0);
+
+    const truncated = diffPixels(
+      { width: 2, height: 2, data: new Uint8Array(8), format: 'rgba8' },
+      { width: 2, height: 2, data: new Uint8Array(16), format: 'rgba8' },
+    );
+    expect(truncated.comparable).toBe(false);
+    expect(truncated.meanAbsDiffRgb).toBeNull();
+
+    for (const width of [-1, Number.NaN, 5000]) {
+      const bad = diffPixels(
+        { width, height: 2, data: new Uint8Array(16), format: 'rgba8' },
+        { width: 2, height: 2, data: new Uint8Array(16), format: 'rgba8' },
+      );
+      expect(bad.comparable).toBe(false);
+      expect(bad.meanAbsDiffRgb).toBeNull();
+    }
+    const badStride = diffPixels(
+      { width: 2, height: 2, data: new Uint8Array(16), format: 'rgba8', rowBytes: 4 },
+      { width: 2, height: 2, data: new Uint8Array(16), format: 'rgba8' },
+    );
+    expect(badStride).toMatchObject({ comparable: false, reason: 'invalid_stride', meanAbsDiffRgb: null });
   });
 });

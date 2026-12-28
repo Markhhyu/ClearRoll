@@ -199,6 +199,43 @@ pub(crate) fn source_matches(a: &Value, b: &Value) -> bool {
     keys.iter().all(|k| a.get(*k).is_some_and(|v| !v.is_null()) && a.get(*k) == b.get(*k))
 }
 
+fn canonical_compare_path(path: &Path) -> Result<PathBuf, String> {
+    if path.exists() {
+        return fs::canonicalize(path).map_err(|e| format!("Cannot resolve {}: {e}", path.display()));
+    }
+    let parent = path.parent().ok_or_else(|| "Export target has no parent folder".to_string())?;
+    let name = path.file_name().ok_or_else(|| "Export target has no file name".to_string())?;
+    let parent = fs::canonicalize(parent)
+        .map_err(|e| format!("Cannot resolve export folder {}: {e}", parent.display()))?;
+    Ok(parent.join(name))
+}
+
+fn path_identity_key(path: &Path) -> Result<String, String> {
+    let resolved = canonical_compare_path(path)?;
+    let text = resolved.to_string_lossy().replace('\\', "/");
+    Ok(if cfg!(windows) { text.to_lowercase() } else { text })
+}
+
+/// Compare a prospective export target with every protected source (the photo,
+/// pair document and both pair holes), resolving aliases, symlinks and file IDs.
+pub(crate) fn target_conflicts_source(target: &Path, sources: &[PathBuf]) -> Result<bool, String> {
+    let target_key = path_identity_key(target)?;
+    let target_identity = target.exists().then(|| identity(target));
+    for source in sources {
+        let source_path = source.as_path();
+        if path_identity_key(source_path)? == target_key {
+            return Ok(true);
+        }
+        if let Some(target_id) = &target_identity {
+            let source_id = identity(source_path);
+            if source_matches(target_id, &source_id) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 // Only a missing file permits creating a new edit or looking for a fallback.
 // A corrupt document must not be replaced by a neighbouring copy.
 fn read_sidecar(path: &Path) -> Result<Option<Value>, String> {

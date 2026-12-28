@@ -17,11 +17,11 @@ import type * as FsModule from 'node:fs/promises';
 
 const fake = vi.hoisted(() => ({ call: vi.fn(), result: vi.fn(), request: vi.fn(), ensureDir: vi.fn(), pathExists: vi.fn() }));
 vi.mock('./io', () => ({
-  FileService: class { call = fake.call; }, NativeHost: class { result = fake.result; request = fake.request; },
+  FileService: class { call = fake.call; stop = vi.fn(); }, NativeHost: class { result = fake.result; request = fake.request; dead = false; stop = vi.fn(); },
   absolute: (p: string) => p, here: 'D:/agent',
 }));
 vi.mock('node:fs/promises', async (original) => ({
-  ...await original<typeof FsModule>(), stat: vi.fn(async () => ({ size: 10, mtimeMs: 1 })),
+  ...await original<typeof FsModule>(), stat: vi.fn(async () => ({ size: 10, mtimeMs: 1, isFile: () => true })),
 }));
 vi.mock('../src/ports/exportHost', () => ({ exportHostPort: () => ({ endpoint: () => ({ request: fake.request }) }) }));
 vi.mock('../src/platform', async (original) => ({
@@ -31,11 +31,11 @@ const catalog = new StockCatalog([
   { id: 'film', name: 'Film', stage: 'filming', use: 'still', hasPreviewLUT: false },
   { id: 'paper', name: 'Paper', stage: 'printing', use: 'still', hasPreviewLUT: false },
 ]);
-let saved = structuredClone(newSidecar()), supportsNoFilm = true;
+let saved = structuredClone(newSidecar()), supportsNoFilm = true, includeWriteImage = true;
 const path = 'D:/photos/a.NEF';
 function workspace() { const w = new Workspace(); w.catalog = catalog; return w; }
 beforeEach(() => {
-  vi.resetAllMocks(); supportsNoFilm = true;
+  vi.resetAllMocks(); supportsNoFilm = true; includeWriteImage = true;
   saved = structuredClone(newSidecar()); saved.noFilm = true;
   saved.params.filmStock = 'film'; saved.params.printStock = 'paper';
   saved.params.filmEdge.active = true; saved.params.dateBack.active = true;
@@ -46,15 +46,33 @@ beforeEach(() => {
     if (method === 'profile_stocks') return [];
     if (method === 'sidecar_load') return encodeSidecar(saved);
     if (method === 'recipes') return DEFAULT_RECIPES;
+    if (method === 'binding_snapshot') return { version: 1, source: { path }, base: {}, context: {} };
+    if (method === 'compare_binding') return { token: 'test-preview-token', binding: { version: 1 } };
+    if (method === 'verify_binding') return { ok: true };
+    if (method === 'export_target_check') return { conflict: false };
+    if (method === 'sidecar_save') return {
+      path: 'D:/data/Sidecars/test.json',
+      state: 'saved',
+      sidecar: { state: 'saved', path: 'D:/data/Sidecars/test.json', readBack: true },
+      journal: { state: 'written', path: 'D:/data/Agents/changed.json' },
+    };
+    if (method === 'track_export') return { state: 'not_applicable', readBack: { state: 'not_applicable' } };
     return undefined;
   });
   fake.result.mockImplementation(async (method: string) => {
-    if (method === 'hello') return { capabilities: { backend: {} }, view_options: supportsNoFilm ? ['no_film'] : [], methods: ['render_view', 'export_frame', 'export_cineon'] };
+    if (method === 'hello') return { capabilities: { backend: {} }, view_options: supportsNoFilm ? ['no_film'] : [], methods: ['render_view', 'export_frame', 'export_cineon', ...(includeWriteImage ? ['write_image'] : [])] };
     if (method === 'probe') return { width: 6000, height: 4000, metadata: {} };
     if (method === 'open') return { session: 'agent', width: 6000, height: 4000 };
     return {};
   });
-  fake.request.mockResolvedValue({ result: { path: 'D:/out/export.tif', width: 3000, height: 2000 }, payload: new Uint8Array() });
+  fake.request.mockImplementation(async (method: string, params: Record<string, unknown>) => ({
+    result: {
+      path: method === 'export_frame' || method === 'export_cineon' ? params.path : 'D:/out/export.tif',
+      width: 3000,
+      height: 2000,
+    },
+    payload: new Uint8Array(),
+  }));
   fake.pathExists.mockResolvedValue(false);
 });
 
@@ -81,6 +99,7 @@ describe('agent saved display mode', () => {
       payload: Buffer.from([10, 20, 30, 255]),
     });
     try {
+      if (failure === 'restore') includeWriteImage = false;
       const task = failure === 'restore'
         ? workspace().call('compare_preview', { path, patch: { decode: { temperature: 4700 } } })
         : workspace().call('preview_image', { path });
@@ -309,14 +328,12 @@ describe('agent saved display mode', () => {
     if (fail) fake.request.mockRejectedValueOnce(new Error('candidate failed'));
     else fake.request.mockResolvedValueOnce(pixels);
     const result = workspace().call('compare_preview', {
-      path, patch: { decode: { temperature: 4700 } }, output: 'D:/out/candidate.jpg',
+      path, patch: { decode: { temperature: 4700 } }, output: 'D:/out/candidate.jpg', baseline_output: 'D:/out/baseline.jpg',
     });
     if (fail) await expect(result).rejects.toThrow('candidate failed');
     else await result;
     const calls = fake.result.mock.calls.filter(([method]) => ['open', 'close', 'redecode', 'export_frame'].includes(method));
-    expect(calls.map(([method]) => method)).toEqual(fail
-      ? ['open', 'close', 'open', 'close', 'open']
-      : ['open', 'close', 'open', 'export_frame', 'close', 'open']);
+    expect(calls.map(([method]) => method)).toEqual(['open', 'close', 'open', 'close', 'open']);
     const decodes = calls.filter(([method]) => method === 'open').map(([, request]) => request.decode);
     expect(decodes[1]).not.toEqual(decodes[0]);
     expect(decodes.at(-1)).toEqual(decodes[0]);
@@ -355,5 +372,197 @@ describe('agent saved display mode', () => {
     expect(body.diff.changedPixelFraction).toBe(1);
     expect(body.diff.meanLumaDelta).toBeGreaterThan(0.3);
     expect(fake.call.mock.calls.some(([method]) => method === 'sidecar_save')).toBe(false);
+  });
+
+  it('freezes the compare snapshot and blocks implicit edits after compare failure or consumption', async () => {
+    const base = fake.call.getMockImplementation()!;
+    const w = workspace();
+    fake.call.mockImplementation(async (method: string, params: Record<string, unknown>) => {
+      if (method === 'verify_binding') return { ok: false, error: 'Compare preview state changed during comparison.' };
+      return base(method, params);
+    });
+    await expect(w.call('compare_preview', {
+      path, patch: { adjustments: { exposure: 0.3 } }, preview: false,
+    })).rejects.toThrow(/changed during comparison/);
+    fake.call.mockClear();
+    await expect(w.call('edit_image', {
+      path, patch: { adjustments: { exposure: 0.3 } }, preview: false,
+    })).rejects.toThrow(/Compare preview did not complete/);
+    expect(fake.call.mock.calls.some(([method]) => method === 'sidecar_save')).toBe(false);
+
+    const w2 = workspace();
+    let compareParams: Record<string, unknown> | undefined;
+    fake.call.mockImplementation(async (method: string, params: Record<string, unknown>) => {
+      if (method === 'compare_binding') compareParams = params;
+      return base(method, params);
+    });
+    await w2.call('compare_preview', {
+      path, patch: { adjustments: { exposure: 0.3 } }, preview: false,
+    });
+    expect(compareParams?.snapshot).toBeDefined();
+    const first = await w2.call('edit_image', {
+      path, patch: { adjustments: { exposure: 0.3 } }, preview: false,
+    });
+    expect((first.body as { write: { state: string } }).write.state).toBe('saved');
+    fake.call.mockClear();
+    await expect(w2.call('edit_image', {
+      path, patch: { adjustments: { exposure: 0.31 } }, preview: false,
+    })).rejects.toThrow(/already applied/);
+    expect(fake.call.mock.calls.some(([method]) => method === 'sidecar_save')).toBe(false);
+  });
+
+  it('checks every export target against protected sources before contacting the host', async () => {
+    const base = fake.call.getMockImplementation()!;
+    const w = workspace();
+    fake.call.mockImplementation(async (method: string, params: Record<string, unknown>) => {
+      if (method === 'export_target_check') return { conflict: true };
+      return base(method, params);
+    });
+    fake.request.mockClear();
+    await expect(w.call('export_image', { path, folder: 'D:/out' })).rejects.toThrow(/source photograph cannot be overwritten/);
+    expect(fake.request.mock.calls.some(([method]) => method === 'export_frame' || method === 'export_cineon')).toBe(false);
+    expect(fake.call.mock.calls.some(([method]) => method === 'track_export')).toBe(false);
+  });
+
+  it('reports unknown exports with the attempted target for empty readback or lost replies', async () => {
+    const base = fake.call.getMockImplementation()!;
+    const fs = await import('node:fs/promises');
+    const w = workspace();
+    fake.request.mockImplementationOnce(async (method: string, params: Record<string, unknown>) => ({
+      result: {
+        path: method === 'export_frame' || method === 'export_cineon' ? params.path : 'D:/out/export.tif',
+        width: 3000,
+        height: 2000,
+      },
+      payload: Buffer.alloc(0),
+    }));
+    vi.mocked(fs.stat).mockImplementation(async (file: unknown) => (
+      String(file).startsWith('D:/out/')
+        ? { size: 0, isFile: () => true }
+        : { size: 10, mtimeMs: 1, isFile: () => true }
+    ) as never);
+    let failure: (Error & { outcome?: { export?: { state?: string; path?: string }; registration?: { state?: string } } }) | undefined;
+    try {
+      await w.call('export_image', { path, folder: 'D:/out' });
+    } catch (error) {
+      failure = error as typeof failure;
+    }
+    expect(failure?.outcome?.export?.state).toBe('unknown');
+    expect(failure?.outcome?.export?.path).toMatch(/D:[\\/]out[\\/]/);
+    expect(failure?.outcome?.registration?.state).toBe('not_applicable');
+    expect(fake.call.mock.calls.some(([method]) => method === 'track_export')).toBe(false);
+
+    const w2 = workspace();
+    fake.call.mockImplementation(base);
+    fake.request.mockRejectedValueOnce(new Error('__transport__: ClearRoll service exited.'));
+    let lost: (Error & { outcome?: { export?: { state?: string; path?: string; error?: string } } }) | undefined;
+    try {
+      await w2.call('export_image', { path, folder: 'D:/out' });
+    } catch (error) {
+      lost = error as typeof lost;
+    }
+    expect(lost?.outcome?.export?.state).toBe('unknown');
+    expect(String(lost?.outcome?.export?.error)).not.toContain('__transport__');
+    const lostPath = String(lost?.outcome?.export?.path);
+    expect(lostPath).toContain('out');
+    expect(lostPath).not.toContain('__transport__');
+    if (process.platform === 'win32') expect(lostPath).not.toContain('/');
+  });
+
+  it('keeps a confirmed sidecar save when lease release loses its reply', async () => {
+    const base = fake.call.getMockImplementation()!;
+    const w = workspace();
+    fake.call.mockImplementation(async (method: string, params: Record<string, unknown>) => {
+      if (method === 'end') throw Object.assign(new Error('ClearRoll service exited. Reconnect the MCP session or restart the CLI to continue.'), { code: 'unknown' });
+      return base(method, params);
+    });
+    const result = await w.call('edit_image', { path, patch: { adjustments: { exposure: 0.2 } }, preview: false });
+    expect((result.body as { write: { state: string } }).write.state).toBe('saved');
+  });
+
+  it('classifies an unconfirmed sidecar reply as unknown and keeps written export with unknown registration', async () => {
+    const base = fake.call.getMockImplementation()!;
+    const w = workspace();
+    fake.call.mockImplementation(async (method: string, params: Record<string, unknown>) => {
+      if (method === 'sidecar_save') throw Object.assign(new Error('ClearRoll service exited. Reconnect the MCP session or restart the CLI to continue.'), { code: 'unknown' });
+      return base(method, params);
+    });
+    let unknownWrite: (Error & { outcome?: { write?: { state?: string } } }) | undefined;
+    try {
+      await w.call('edit_image', { path, patch: { adjustments: { exposure: 0.2 } }, preview: false });
+    } catch (error) {
+      unknownWrite = error as typeof unknownWrite;
+    }
+    expect(unknownWrite?.outcome?.write?.state).toBe('unknown');
+
+    const w2 = workspace();
+    fake.call.mockImplementation(async (method: string, params: Record<string, unknown>) => {
+      if (method === 'track_export') throw Object.assign(new Error('ClearRoll service exited. Reconnect the MCP session or restart the CLI to continue.'), { code: 'unknown' });
+      return base(method, params);
+    });
+    const exported = await w2.call('export_image', { path, folder: 'D:/out' });
+    const body = exported.body as {
+      files: string[];
+      export: { state: string; path: string };
+      registration: { state: string };
+      readBack: { export: { state: string }; registration: { state: string } };
+    };
+    expect(body.export.state).toBe('written');
+    expect(body.export.path).toBe(body.files[0]);
+    expect(body.registration.state).toBe('unknown');
+    expect(body.readBack.export.state).toBe('verified');
+    expect(body.readBack.registration.state).toBe('unknown');
+  });
+
+  it('freezes Node compare base before preferences, hello, stocks and sidecar, and binds candidate before renders', async () => {
+    const order: string[] = [];
+    const baseCall = fake.call.getMockImplementation()!;
+    fake.call.mockImplementation(async (method: string, params: Record<string, unknown>) => {
+      if (['binding_snapshot', 'rendering', 'profile_stocks', 'sidecar_load', 'compare_binding', 'verify_binding'].includes(method)) {
+        order.push(method);
+      }
+      return baseCall(method, params);
+    });
+    const baseResult = fake.result.getMockImplementation()!;
+    fake.result.mockImplementation(async (method: string, params: Record<string, unknown>) => {
+      if (method === 'hello' || method === 'probe') order.push(method);
+      return baseResult(method, params);
+    });
+    const baseRequest = fake.request.getMockImplementation()!;
+    fake.request.mockImplementation(async (method: string, params: Record<string, unknown>) => {
+      if (method === 'render_view') order.push('render_view');
+      return baseRequest(method, params);
+    });
+    const w = workspace();
+    await w.call('compare_preview', { path, patch: { adjustments: { exposure: 0.2 } }, preview: false });
+    const snapshot = order.indexOf('binding_snapshot');
+    expect(snapshot).toBeGreaterThanOrEqual(0);
+    for (const later of ['rendering', 'hello', 'profile_stocks', 'sidecar_load']) {
+      expect(snapshot).toBeLessThan(order.indexOf(later));
+    }
+    const renders = order.map((value, index) => value === 'render_view' ? index : -1).filter((index) => index >= 0);
+    expect(renders).toHaveLength(2);
+    expect(order.indexOf('compare_binding')).toBeLessThan(renders[0]!);
+    expect(order.indexOf('verify_binding')).toBeGreaterThan(renders[1]!);
+  });
+
+  it('clears a dead renderer and its session caches on the next request while preserving preview state', async () => {
+    const w = workspace();
+    await w.call('compare_preview', { path, patch: { adjustments: { exposure: 0.3 } }, preview: false });
+    const old = w.engine!;
+    old.dead = true;
+    const internals = w as unknown as { sid: string; sessionKey: string; retouchKey: string };
+    internals.sid = 'stale-sid';
+    internals.sessionKey = 'stale-key';
+    internals.retouchKey = 'stale-retouch';
+    const described = await w.call('describe_image', { path });
+    expect((described.body as { path: string }).path).toBe(path);
+    expect(w.engine).not.toBe(old);
+    expect(internals.sid).toBe('');
+    expect(internals.sessionKey).toBe('');
+    expect(internals.retouchKey).toBe('');
+    expect(fake.result.mock.calls.filter(([method]) => method === 'hello')).toHaveLength(2);
+    const edited = await w.call('edit_image', { path, patch: { adjustments: { exposure: 0.3 } }, preview: false });
+    expect((edited.body as { write: { state: string } }).write.state).toBe('saved');
   });
 });

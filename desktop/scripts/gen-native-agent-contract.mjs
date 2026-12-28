@@ -8,7 +8,7 @@ const desktop = dirname(dirname(fileURLToPath(import.meta.url)));
 const { outputFiles: [bundle] } = await build({
   stdin: {
     contents: [
-      "export { photoTools as tools, editPrompt, instructions } from './agent/tools';",
+      "export { photoTools as tools, editPrompt, instructions, promptTemplate } from './agent/tools';",
       "import { document, fields } from './agent/schema';",
       "import { EMPTY_CATALOG } from './src/shared/stocks';",
       "import { newSidecar } from './src/shared/sidecar';",
@@ -31,7 +31,7 @@ const { outputFiles: [bundle] } = await build({
   format: 'esm',
   tsconfig: join(desktop, 'tsconfig.base.json'),
 });
-const { tools, editPrompt, instructions, editFields, photoDefaults, maskKinds, edgeFormats, edgeText,
+const { tools, editPrompt, instructions, promptTemplate, editFields, photoDefaults, maskKinds, edgeFormats, edgeText,
   LOCAL_GRADE_RANGE, LOCAL_OPTION_RANGE, LOCAL_MAX_LAYERS, DODGE_BURN_EV_RANGE, DODGE_BURN_MAX_LAYERS,
   effectRanges, edrCalibrationFilm, ownGrain, filmFrames, whiteBalanceKelvin, DEFAULT_RECIPES, NAME_TOKENS,
   instantFrameFamily, INSTANT_PAPER_STYLES } = await import(
@@ -53,6 +53,7 @@ const contract = ['{',
   '  "tools": ' + rows(tools) + ',',
   '  "prompt": ' + JSON.stringify(editPrompt) + ',',
   '  "instructions": ' + JSON.stringify(instructions) + ',',
+  '  "promptTemplate": ' + JSON.stringify(promptTemplate) + ',',
   '  "fields": ' + rows(editFields) + ',',
   '  "photoDefaults": ' + JSON.stringify(photoDefaults) + ',',
   '  "maskKinds": ' + JSON.stringify(maskKinds) + ',',

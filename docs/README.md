@@ -23,6 +23,8 @@
 
 ## 二、架构与协议契约（Active Specs）
 
+**产品开发**　[产品计划第 3 版](product/ROADMAP.md) · [整组摄影工作流与验收](product/PHOTO-WORKFLOW.md) · [CLI / MCP 命令](../desktop/AGENTS-CLI.md)
+
 | 文档 | 说明 |
 | --- | --- |
 | [`desktop/HOST-PROTOCOL.md`](../desktop/HOST-PROTOCOL.md) | Tauri 前端 ↔ `clearroll-host` 子进程二进制帧协议与全部方法契约 |

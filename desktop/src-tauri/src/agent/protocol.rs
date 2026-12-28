@@ -71,7 +71,25 @@ fn route(workspace: &mut Workspace<'_>, request: Value) -> Option<Value> {
             match workspace.call(name, args).and_then(content) {
                 Ok(content) => json!({"content": content, "isError": false}),
                 Err(error) => {
-                    json!({"content": [{"type": "text", "text": error.tool_text()}], "isError": true})
+                    if let Some(details) = error.details {
+                        let mut value = json!({
+                            "ok": false,
+                            "refused": error.refused,
+                            "error": error.message,
+                        });
+                        if let Value::Object(details) = *details {
+                            for (key, item) in details {
+                                value[key] = item;
+                            }
+                        }
+                        json!({
+                            "content": [{"type": "text", "text": value.to_string()}],
+                            "structuredContent": value,
+                            "isError": true,
+                        })
+                    } else {
+                        json!({"content": [{"type": "text", "text": error.tool_text()}], "isError": true})
+                    }
                 }
             }
         }
@@ -93,9 +111,11 @@ fn route(workspace: &mut Workspace<'_>, request: Value) -> Option<Value> {
             };
             json!({
                 "description": CONTRACT["prompt"]["description"],
-                "messages": [{"role": "user", "content": {"type": "text", "text": format!(
-                    "Edit {path} to match: {instruction}. Read describe_image, get_schema and process_image. Prefer film, paper, exposure and Scene Placement; inspect each preview before refining."
-                )}}],
+                "messages": [{"role": "user", "content": {"type": "text", "text": CONTRACT["promptTemplate"]
+                    .as_str()
+                    .unwrap_or("")
+                    .replace("{path}", &path)
+                    .replace("{instruction}", &instruction)}}],
             })
         }
         _ => return Some(error(id, -32601, "Method not found")),
@@ -103,25 +123,59 @@ fn route(workspace: &mut Workspace<'_>, request: Value) -> Option<Value> {
     Some(json!({"jsonrpc": "2.0", "id": id, "result": result}))
 }
 
-fn content(mut output: ToolOutput) -> Result<Vec<Value>, Failure> {
-    let sheet = output.body.as_object_mut().and_then(|o| o.shift_remove("contactSheet"));
-    let mut content = vec![json!({"type": "text", "text": output.body.to_string()})];
+fn content(output: ToolOutput) -> Result<Vec<Value>, Failure> {
+    let ToolOutput {
+        mut body,
+        preview,
+        extra_previews,
+    } = output;
+    let sheet = body.as_object_mut().and_then(|o| o.shift_remove("contactSheet"));
+    const MAX_PREVIEW: u64 = 32 * 1024 * 1024;
+    let mut kept = Vec::new();
+    let mut paths = Vec::new();
+    if let Some(preview) = preview {
+        paths.push(preview.path.clone());
+        kept.push(preview);
+    }
+    for (_, preview) in extra_previews {
+        paths.push(preview.path.clone());
+        kept.push(preview);
+    }
+    let mut images = Vec::new();
+    for path in paths {
+        let read = (|| -> Result<Vec<u8>, String> {
+            let file = std::fs::File::open(&path).map_err(|err| err.to_string())?;
+            let mut bytes = Vec::new();
+            file.take(MAX_PREVIEW + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|err| err.to_string())?;
+            if bytes.len() as u64 > MAX_PREVIEW {
+                return Err("Preview exceeds32MiB".into());
+            }
+            Ok(bytes)
+        })();
+        match read {
+            Ok(bytes) => images.push(json!({
+                "type": "image",
+                "mimeType": "image/jpeg",
+                "data": base64::engine::general_purpose::STANDARD.encode(bytes),
+            })),
+            Err(error) => {
+                if let Some(write) = body.get_mut("write") {
+                    write["preview"] = json!({"state": "failed", "error": error});
+                } else {
+                    drop(kept);
+                    return Err(Failure::failed(error));
+                }
+            }
+        }
+    }
+    let mut content = vec![json!({"type": "text", "text": body.to_string()})];
     if let Some(data) = sheet {
         content.push(json!({"type":"image","mimeType":"image/png","data":data}));
     }
-    if let Some(preview) = output.preview {
-        const MAX_PREVIEW: u64 = 32 * 1024 * 1024;
-        let file =
-            std::fs::File::open(&preview.path).map_err(|err| Failure::failed(err.to_string()))?;
-        let mut bytes = Vec::new();
-        file.take(MAX_PREVIEW + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|err| Failure::failed(err.to_string()))?;
-        if bytes.len() as u64 > MAX_PREVIEW {
-            return Err(Failure::failed("Preview exceeds32MiB"));
-        }
-        content.push(json!({"type": "image", "mimeType": "image/jpeg", "data": base64::engine::general_purpose::STANDARD.encode(bytes)}));
-    }
+    content.extend(images);
+    drop(kept);
     Ok(content)
 }
 
