@@ -28,26 +28,93 @@ pub(crate) fn saved_recipes(root: &Path) -> Value {
         .and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or(Value::Null)
 }
 
-/// Called while holding the OS workspace lease, including by the native
-/// agent. The GUI uses the journal to pick up external sidecar updates.
-pub(crate) fn save_agent_sidecar(root: &Path, store: &SidecarStore, path: &Path, value: &Value) -> Result<PathBuf, String> {
-    if !value.is_object() { return Err("Sidecar must be an object".into()); }
-    // A direct agent write can arrive without a prior read. Check the
-    // current document before replacing it or publishing a journal entry.
-    store.load(path)?;
-    let dest = store.save(path, value)?;
+fn write_journal(root: &Path, path: &Path) -> Result<(), String> {
     let journal = root.join("Agents/changed.json");
-    let prior = fs::read(&journal).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).unwrap_or(Value::Null);
+    let prior = fs::read(&journal)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .unwrap_or(Value::Null);
     let mut paths = prior["paths"].as_array().cloned().unwrap_or_default();
     let current = json!(path);
     paths.retain(|v| v != &current);
     paths.push(current);
     let overflow = prior["all"].as_bool().unwrap_or(false) || paths.len() > 64;
-    if paths.len() > 64 { paths.drain(..paths.len() - 64); }
-    let revision = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos().to_string();
-    let record = serde_json::to_vec(&json!({"paths": paths, "all": overflow, "revision": revision})).map_err(|e| e.to_string())?;
-    files::write_atomic(&journal, &record)?;
-    Ok(dest)
+    if paths.len() > 64 {
+        paths.drain(..paths.len() - 64);
+    }
+    let revision = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos()
+        .to_string();
+    let record = serde_json::to_vec(&json!({"paths": paths, "all": overflow, "revision": revision}))
+        .map_err(|e| e.to_string())?;
+    files::write_atomic(&journal, &record)
+}
+
+/// Called while holding the OS workspace lease, including by the native
+/// agent. The GUI uses the journal to pick up external sidecar updates.
+/// Returns Err only before any sidecar mutation; a committed sidecar with a
+/// failed journal or readback is reported in the structured outcome.
+pub(crate) fn save_agent_sidecar(
+    root: &Path,
+    store: &SidecarStore,
+    path: &Path,
+    value: &Value,
+) -> Result<Value, String> {
+    if !value.is_object() {
+        return Err("Sidecar must be an object".into());
+    }
+    // A direct agent write can arrive without a prior read. Check the
+    // current document before replacing it or publishing a journal entry.
+    store.load(path)?;
+    let mut expected = value.clone();
+    expected["source"] = files::identity(path);
+    let dest = store.save(path, value)?;
+    let journal_path = root.join("Agents/changed.json");
+    let mut outcome = json!({
+        "path": dest.to_string_lossy(),
+        "state": "saved",
+        "sidecar": {
+            "state": "saved",
+            "path": dest.to_string_lossy(),
+            "readBack": true,
+        },
+        "journal": {
+            "state": "not_written",
+            "path": journal_path.to_string_lossy(),
+        },
+    });
+    let readback = fs::read(&dest)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+    match readback {
+        Some(applied) if applied == expected => {}
+        Some(_) => {
+            outcome["state"] = json!("unknown");
+            outcome["sidecar"]["state"] = json!("unknown");
+            outcome["sidecar"]["readBack"] = json!(false);
+            outcome["sidecar"]["error"] = json!("Saved sidecar readback did not match the committed edit");
+            return Ok(outcome);
+        }
+        None => {
+            outcome["state"] = json!("unknown");
+            outcome["sidecar"]["state"] = json!("unknown");
+            outcome["sidecar"]["readBack"] = json!(false);
+            outcome["sidecar"]["error"] = json!("Cannot read back the saved sidecar");
+            return Ok(outcome);
+        }
+    }
+    match write_journal(root, path) {
+        Ok(()) => {
+            outcome["journal"]["state"] = json!("written");
+        }
+        Err(error) => {
+            outcome["journal"]["state"] = json!("failed");
+            outcome["journal"]["error"] = json!(error);
+        }
+    }
+    Ok(outcome)
 }
 #[tauri::command]
 pub fn agent_rendering_set(app: AppHandle, preferences: RenderPreferences) -> Result<(), String> {
@@ -194,38 +261,115 @@ pub fn serve() -> i32 {
         let line=match line {Ok(s)=>s,Err(_)=>return 1};
         if line.len()>2*1024*1024 {return 2}
         let q:Value=match serde_json::from_str(&line){Ok(v)=>v,Err(_)=>{println!("{{\"ok\":false,\"error\":\"Invalid JSON\"}}");continue}};
-        let result=(||->Result<Value,String>{
-            let method=q["method"].as_str().ok_or("Missing method")?; let p=&q["params"];
-            if method=="status" {let mut s=status(&root)?;s["appData"]=json!(root);return Ok(s)}
-            if method=="end" {lease=None;return Ok(json!({}))}
-            if !enabled(&root) {return Err("Command line and agent access is off. Enable Settings > Agents.".into())}
-            if method=="begin" {if lease.is_some(){return Err("A workspace lease is already held".into())} lease=Some(acquire(&root)?);return Ok(json!({}))}
-            if method=="live" && lease.is_none() {
-                return crate::agent::live_call(&root,p["name"].as_str().ok_or("Missing tool")?,&p["args"]);
+        let method = q["method"].as_str().unwrap_or_default();
+        let p = &q["params"];
+        let result: Result<Value, Value> = if method == "creative" {
+            if !enabled(&root) {
+                Err(json!({"message": "Command line and agent access is off. Enable Settings > Agents.", "refused": true}))
+            } else if lease.is_none() {
+                Err(json!({"message": "A workspace operation lease is required", "refused": true}))
+            } else {
+                crate::agent::creative_call(&root, p)
             }
-            if lease.is_none(){return Err("A workspace operation lease is required".into())}
-            match method {
-                "creative" => crate::agent::creative_call(&root,p),
-                "track_export" => crate::agent::track_export(&root,p),
-                "rendering" => serde_json::to_value(rendering_preferences(&root)?).map_err(|e|e.to_string()),
-                "profile_stocks" => Ok(json!(packs::active_profile_stocks(&root.join("Packs"))?)),
-                "profile_roots" => {
-                    let refs: Vec<PackRefInput> = serde_json::from_value(p["refs"].clone())
-                        .map_err(|e| format!("Invalid profile pack references: {e}"))?;
-                    // A recipe references at most one film and one paper.
-                    if refs.len() > 2 { return Err("At most two profile pack references are allowed".into()); }
-                    Ok(json!(packs::profile_roots(&root.join("Packs"), &refs)?))
+        } else {
+            (|| -> Result<Value, String> {
+                if method=="status" {let mut s=status(&root)?;s["appData"]=json!(root);return Ok(s)}
+                if method=="end" {lease=None;return Ok(json!({}))}
+                if !enabled(&root) {return Err("Command line and agent access is off. Enable Settings > Agents.".into())}
+                if method=="begin" {if lease.is_some(){return Err("A workspace lease is already held".into())} lease=Some(acquire(&root)?);return Ok(json!({}))}
+                if method=="live" && lease.is_none() {
+                    return crate::agent::live_call(&root,p["name"].as_str().ok_or("Missing tool")?,&p["args"]);
                 }
-                "sidecar_load"|"sidecar_save" => {
-                    let path=PathBuf::from(p["path"].as_str().ok_or("Missing image path")?);
-                    if !path.is_absolute()||!path.is_file()||(!files::is_image(&path)&&!crate::pairs::is_pair(&path)){return Err("An existing absolute image path is required".into())}
-                    if method=="sidecar_load" {Ok(store.load(&path)?.unwrap_or(Value::Null))}
-                    else {Ok(json!(save_agent_sidecar(&root, &store, &path, &p["value"])?))}
-                },
-                "recipes" => Ok(saved_recipes(&root)),
-                _=>Err("Unknown agent file operation".into())
-            }
-        })();
+                if lease.is_none(){return Err("A workspace operation lease is required".into())}
+                match method {
+                    "track_export" => crate::agent::track_export(&root,p),
+                    "rendering" => serde_json::to_value(rendering_preferences(&root)?).map_err(|e|e.to_string()),
+                    "profile_stocks" => Ok(json!(packs::active_profile_stocks(&root.join("Packs"))?)),
+                    "profile_roots" => {
+                        let refs: Vec<PackRefInput> = serde_json::from_value(p["refs"].clone())
+                            .map_err(|e| format!("Invalid profile pack references: {e}"))?;
+                        // A recipe references at most one film and one paper.
+                        if refs.len() > 2 { return Err("At most two profile pack references are allowed".into()); }
+                        Ok(json!(packs::profile_roots(&root.join("Packs"), &refs)?))
+                    }
+                    "sidecar_load" => {
+                        let path=PathBuf::from(p["path"].as_str().ok_or("Missing image path")?);
+                        if !path.is_absolute()||!path.is_file()||(!files::is_image(&path)&&!crate::pairs::is_pair(&path)){return Err("An existing absolute image path is required".into())}
+                        Ok(store.load(&path)?.unwrap_or(Value::Null))
+                    }
+                    "sidecar_save" => {
+                        let path=PathBuf::from(p["path"].as_str().ok_or("Missing image path")?);
+                        if !path.is_absolute()||!path.is_file()||(!files::is_image(&path)&&!crate::pairs::is_pair(&path)){return Err("An existing absolute image path is required".into())}
+                        let token = p["token"].as_str().filter(|value| !value.is_empty());
+                        if let Some(token) = token {
+                            let candidate = p.get("candidate").cloned().unwrap_or(Value::Null);
+                            if let Err(error) = crate::agent::binding::verify_token(&root, &path, token, &candidate) {
+                                return Ok(json!({
+                                    "state": "not_written",
+                                    "code": "stale_preview",
+                                    "error": error,
+                                    "sidecar": {"state": "not_written"},
+                                    "journal": {"state": "not_written"},
+                                }));
+                            }
+                        }
+                        Ok(match save_agent_sidecar(&root, &store, &path, &p["value"]) {
+                            Ok(outcome) => outcome,
+                            Err(error) => json!({
+                                "state": "not_written",
+                                "error": error,
+                                "sidecar": {"state": "not_written"},
+                                "journal": {"state": "not_written"},
+                            }),
+                        })
+                    }
+                    "compare_binding" => {
+                        let path=PathBuf::from(p["path"].as_str().ok_or("Missing image path")?);
+                        if !path.is_absolute()||!path.is_file()||(!files::is_image(&path)&&!crate::pairs::is_pair(&path)){return Err("An existing absolute image path is required".into())}
+                        let candidate = p.get("candidate").cloned().unwrap_or(Value::Null);
+                        let (token, binding) = if let Some(snapshot) = p.get("snapshot").filter(|value| value.is_object()) {
+                            let binding = crate::agent::binding::compute_with_base(&root, &path, snapshot, &candidate)?;
+                            (crate::agent::binding::token_for(&binding), binding)
+                        } else {
+                            crate::agent::binding::compute_from_disk(&root, &path, &candidate)?
+                        };
+                        Ok(json!({"token": token, "binding": binding}))
+                    }
+                    "binding_snapshot" => {
+                        let path=PathBuf::from(p["path"].as_str().ok_or("Missing image path")?);
+                        if !path.is_absolute()||!path.is_file()||(!files::is_image(&path)&&!crate::pairs::is_pair(&path)){return Err("An existing absolute image path is required".into())}
+                        crate::agent::binding::snapshot_from_disk(&root, &path)
+                    }
+                    "verify_binding" => {
+                        let path=PathBuf::from(p["path"].as_str().ok_or("Missing image path")?);
+                        if !path.is_absolute()||!path.is_file()||(!files::is_image(&path)&&!crate::pairs::is_pair(&path)){return Err("An existing absolute image path is required".into())}
+                        let token = p["token"].as_str().ok_or("Missing compare preview token")?;
+                        let candidate = p.get("candidate").cloned().unwrap_or(Value::Null);
+                        match crate::agent::binding::verify_token(&root, &path, token, &candidate) {
+                            Ok(_) => Ok(json!({"ok": true})),
+                            Err(error) => Ok(json!({"ok": false, "code": "stale_preview", "error": error})),
+                        }
+                    }
+                    "recipes" => Ok(saved_recipes(&root)),
+                    "export_target_check" => {
+                        let target = PathBuf::from(p["target"].as_str().ok_or("Missing export target")?);
+                        if !target.is_absolute() { return Err("Export target must be absolute".into()); }
+                        let sources = p["sources"].as_array().ok_or("Missing protected sources")?;
+                        let mut protected = Vec::new();
+                        for source in sources {
+                            let raw = source.as_str().ok_or("Invalid protected source")?;
+                            let path = PathBuf::from(raw);
+                            if !path.is_absolute() { return Err("Protected source must be absolute".into()); }
+                            protected.push(path);
+                        }
+                        if protected.is_empty() { return Err("Missing protected sources".into()); }
+                        let conflict = files::target_conflicts_source(&target, &protected)?;
+                        Ok(json!({"conflict": conflict}))
+                    }
+                    _=>Err("Unknown agent file operation".into())
+                }
+            })().map_err(|message| json!({"message": message, "refused": true}))
+        };
         let response=match result{Ok(v)=>json!({"id":q["id"],"ok":true,"result":v}),Err(e)=>json!({"id":q["id"],"ok":false,"error":e})};
         println!("{response}");let _=std::io::stdout().flush();
     }
@@ -248,5 +392,38 @@ mod tests {
         }
         fs::remove_file(&file).unwrap();fs::create_dir(&file).unwrap();assert!(rendering_preferences(&root).is_err());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn journal_directory_fault_keeps_the_saved_sidecar_and_reports_it() {
+        let root = std::env::temp_dir().join(format!(
+            "spk-agent-journal-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let photos = root.join("photos");
+        fs::create_dir_all(&photos).unwrap();
+        let image = photos.join("frame.png");
+        fs::write(&image, b"fixture").unwrap();
+        let agents = root.join("Agents");
+        fs::create_dir_all(&agents).unwrap();
+        fs::create_dir(agents.join("changed.json")).unwrap();
+        let store = SidecarStore {
+            dir: root.join("Sidecars"),
+        };
+        let value = json!({"schemaVersion": 3, "params": {"exposureCompensationEV": 0.5}});
+        let outcome = save_agent_sidecar(&root, &store, &image, &value).unwrap();
+        assert_eq!(outcome["state"], "saved");
+        assert_eq!(outcome["sidecar"]["state"], "saved");
+        assert_eq!(outcome["sidecar"]["readBack"], true);
+        assert_eq!(outcome["journal"]["state"], "failed");
+        assert!(outcome["journal"]["error"].is_string());
+        let saved = store.load(&image).unwrap().unwrap();
+        assert_eq!(saved["params"]["exposureCompensationEV"], 0.5);
+        assert!(!image.with_file_name("frame.png.spektra.json").exists());
+        let _ = fs::remove_dir_all(root);
     }
 }

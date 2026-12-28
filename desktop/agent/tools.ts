@@ -12,6 +12,9 @@ export interface ToolArgs {
   long_edge?: number;
   recipe?: string;
   folder?: string;
+  previewToken?: string;
+  token?: string;
+  baseline_output?: string;
 }
 
 interface Property {
@@ -39,15 +42,24 @@ export const photoTools = [
   [
     'edit_image',
     'edit',
-    'Strict JSON merge patch. Invalid fields are refused without writing. Originals are preserved.',
-    { path, patch: { type: 'object' }, preview },
+    'Strict JSON merge patch. Invalid fields are refused without writing. Originals are preserved. Pass previewToken or token from compare_preview to apply that bound candidate; direct edits remain available.',
+    {
+      path,
+      patch: { type: 'object' },
+      preview,
+      previewToken: {
+        type: 'string',
+        description: 'Opaque compare_preview binding token. Required to bind a compare from another process; validated again under the workspace lock.',
+      },
+      token: { type: 'string', description: 'Alias of previewToken.' },
+    },
     ['path', 'patch'],
   ],
   ['reset_edit', 'reset', 'Reset film, print, grade and geometry; preserve decode.', { path, preview }, ['path']],
   [
     'process_image',
     'process',
-    'Develop, meter and solve the print filter pack; clear Y/M offsets.',
+    'Mutating write: develop, meter and solve the print filter pack; saves the sidecar, sets solvedEV and clears Y/M offsets. Do not run automatically for read-only inspection; call only when the user explicitly asks.',
     { path, preview },
     ['path'],
   ],
@@ -74,11 +86,12 @@ export const photoTools = [
   [
     'compare_preview',
     'compare',
-    'Non-destructive A/B comparison of current edits vs a candidate JSON merge patch without saving.',
+    'Non-destructive A/B comparison of current edits vs a candidate JSON merge patch without saving. Returns a binding token, a comparable diff and matched baseline/candidate previews.',
     {
       path,
       patch: { type: 'object' },
       output: { type: 'string' },
+      baseline_output: { type: 'string', description: 'Optional explicit path for the baseline preview. The candidate preview keeps output/-o; no extra permanent file is created unless this is set.' },
       long_edge: { type: 'integer', minimum: 64, maximum: 2048 },
       preview,
     },
@@ -171,7 +184,10 @@ export function checkTool(name: string, args: unknown): ToolArgs {
 }
 
 export const instructions =
-  'ClearRoll develops film and prints onto paper. Read describe_image and get_schema, process_image once, then use small physical edits and analyze_image / compare_preview / previews. Scene Placement must pass place_scene. Nothing overwrites an original. Export only when requested. Agent access is controlled by Settings > Agents; turning it off refuses the next call.';
+  'ClearRoll develops film and prints onto paper. Start read-only: read describe_image, get_edit and get_schema, and use analyze_image, preview_image, compare_preview and measure_latitude. process_image is a mutating write that develops, solves the print filter pack, saves the sidecar, sets solvedEV and clears Y/M offsets; never run it automatically during inspection or review, and call it only when the user explicitly asks. compare_preview returns a binding token for source, active variant, sidecar revision, candidate, permissions and resolved materials; edit_image accepts previewToken or token, and a separate CLI process needs the explicit token to bind a previous compare. Scene Placement must pass place_scene. Nothing overwrites an original. Export only when requested. Agent access is controlled by Settings > Agents; turning it off refuses the next call.';
+
+export const promptTemplate =
+  'Edit {path} to match: {instruction}. Read describe_image, get_edit and get_schema; inspect with analyze_image, preview_image, compare_preview and measure_latitude. Do not run process_image automatically because it writes the sidecar; call it only when the user explicitly asks to develop, meter or solve. Inspect each preview before refining and pass the compare_preview token for a bound edit.';
 
 export const editPrompt = {
   name: 'edit_photo',
@@ -216,6 +232,25 @@ export async function mcp<R>(
         const r = await call(p.name, a);
         return result({ content: await image(r), isError: false });
       } catch (e) {
+        const candidateDetails = (e as Error & { outcome?: Record<string, unknown>; details?: Record<string, unknown> }).outcome
+          ?? (e as Error & { details?: Record<string, unknown> }).details;
+        const details = candidateDetails && typeof candidateDetails === 'object' && !Array.isArray(candidateDetails)
+          && ('write' in candidateDetails || 'export' in candidateDetails || 'registration' in candidateDetails)
+          ? candidateDetails
+          : undefined;
+        if (details && typeof details === 'object' && !Array.isArray(details)) {
+          const value = {
+            ok: false,
+            refused: e instanceof Refused,
+            error: (e as Error).message,
+            ...details,
+          };
+          return result({
+            content: [{ type: 'text', text: JSON.stringify(value) }],
+            structuredContent: value,
+            isError: true,
+          });
+        }
         return result({
           content: [{ type: 'text', text: (e instanceof Refused ? 'Refused: ' : 'Failed: ') + (e as Error).message }],
           isError: true,
@@ -233,7 +268,9 @@ export async function mcp<R>(
             role: 'user',
             content: {
               type: 'text',
-              text: `Edit ${a.path ?? '<path>'} to match: ${a.instruction ?? ''}. Read describe_image, get_schema and process_image. Prefer film, paper, exposure and Scene Placement; inspect each preview before refining.`,
+              text: promptTemplate
+                .replaceAll('{path}', String(a.path ?? '<path>'))
+                .replaceAll('{instruction}', String(a.instruction ?? '')),
             },
           },
         ],

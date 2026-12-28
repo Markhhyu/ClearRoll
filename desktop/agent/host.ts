@@ -7,7 +7,18 @@ export function setHost(h:NativeHost){connection=h}
 export const exportHostPort = (): Pick<ExportHostPort, 'endpoint' | 'probe'> => ({
   endpoint: () => ({
     async request(method, params, options) {
-      const { result, payload } = await connection.request(method, params, options);
+      let reply;
+      try {
+        reply = await connection.request(method, params, options);
+      } catch (error) {
+        const failure = error as Error & { code?: string };
+        if (failure.code === 'transport' || failure.code === 'unknown' || /exited|Timed out/i.test(failure.message)) {
+          const marked = failure.message.startsWith('__transport__:') ? failure.message : '__transport__: ' + failure.message;
+          throw new Error(marked, { cause: error });
+        }
+        throw error;
+      }
+      const { result, payload } = reply;
       if (!result || typeof result !== 'object' || Array.isArray(result)) {
         throw new Error(`Invalid ${method} response from the engine`);
       }

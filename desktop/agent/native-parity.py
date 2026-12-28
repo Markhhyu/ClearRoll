@@ -239,6 +239,9 @@ def run(exe, reference, host, resources, node, raw=None):
                 equal_fields(report["baseline"]["analytics"], original, at="raw/baseline")
             equal_fields(*[r["candidate"]["analytics"] for r in reports], at="raw/candidate")
             assert contents[0][1]["data"] == contents[1][1]["data"]
+            assert contents[0][1]["mimeType"] == "image/jpeg"
+            assert contents[0][2]["mimeType"] == "image/jpeg"
+            assert contents[0][2]["data"] == contents[1][2]["data"]
             print("RAW compare checksums:", [reports[0][s]["analytics"]["checksum"]
                                              for s in ("baseline", "candidate")], flush=True)
 
@@ -356,7 +359,8 @@ def run(exe, reference, host, resources, node, raw=None):
                         },
                     })
                     assert saved["ok"], saved
-                    saved_path = Path(saved["result"])
+                    saved_result = saved["result"]
+                    saved_path = Path(saved_result["path"] if isinstance(saved_result, dict) else saved_result)
                 finally:
                     sidecar_service.stop()
                 raw_sidecar = saved_path.read_bytes()
@@ -649,6 +653,8 @@ def run(exe, reference, host, resources, node, raw=None):
                             assert (next_file == written) == (recipe["existing"] == "overwrite")
                         first["files"] = [written.name]
                         first["outcome"]["path"] = written.name
+                        if isinstance(first.get("export"), dict):
+                            first["export"]["path"] = written.name
                         results.append((first, export_digest(payload)))
                     equal_fields(*[item[0] for item in results], at=f"export/{name}")
                     assert results[0][1] == results[1][1], (name, results)

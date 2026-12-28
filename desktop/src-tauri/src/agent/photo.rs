@@ -16,7 +16,7 @@ pub(super) struct PhotoHost {
 
 impl PhotoHost {
     pub(super) fn stopped(&self) -> bool {
-        self.manager.state()["phase"] == "failed"
+        self.manager.state()["phase"] != "ready"
     }
 
     pub(super) fn start(root: &Path) -> Result<Self, Failure> {
@@ -91,6 +91,28 @@ impl PhotoHost {
                 self.manager
                     .request(method, params, Vec::new(), timeout, None),
             );
+        self.reply(reply)
+    }
+
+    pub(super) fn request_with_payload(
+        &self,
+        method: &str,
+        params: Value,
+        payload: Vec<u8>,
+        timeout: Duration,
+    ) -> Result<Value, Failure> {
+        let reply =
+            self.runtime.block_on(
+                self.manager
+                    .request(method, params, payload, timeout, None),
+            );
+        self.reply(reply).map(|(result, _)| result)
+    }
+
+    fn reply(
+        &self,
+        reply: Result<(Value, FramePayload), host::HostError>,
+    ) -> Result<(Value, FramePayload), Failure> {
         match reply {
             Ok((header, payload)) if header["ok"] == true => {
                 Ok((header["result"].clone(), payload))
@@ -104,11 +126,17 @@ impl PhotoHost {
             }
             // A rejected LUT was never dispatched. Keep the MCP session alive
             // so the caller can reset the look or retry after installing it.
-            Err(error) if error.code == "bad_request" => Err(Failure::refused(error.message)),
+            Err(error) if error.code == "bad_request" => Err(Failure {
+                code: Some("bad_request".into()),
+                ..Failure::refused(error.message)
+            }),
             Err(error) => {
                 // Hold the caller's workspace lease until the child is reaped.
                 self.runtime.block_on(self.manager.shutdown());
-                Err(Failure::failed(error.message))
+                Err(Failure {
+                    code: Some(error.code),
+                    ..Failure::failed(error.message)
+                })
             }
         }
     }
@@ -116,7 +144,8 @@ impl PhotoHost {
 
 impl Drop for PhotoHost {
     fn drop(&mut self) {
-        if self.manager.state()["phase"] != "failed" {
+        let phase = self.manager.state()["phase"].clone();
+        if phase != "failed" && phase != "stopped" {
             self.runtime.block_on(self.manager.shutdown());
         }
     }

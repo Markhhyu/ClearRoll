@@ -281,16 +281,25 @@ fn path_key(s: &str) -> String {
     }
 }
 
-pub(crate) fn record(root: &Path, mut output: Value) -> Result<()> {
+pub(crate) fn record(root: &Path, mut output: Value) -> Result<Value> {
     if !root.join("Catalog/catalog.sqlite").is_file() {
-        return Ok(());
+        return Ok(json!({
+            "state": "not_applicable",
+            "reason": "no_catalog",
+            "readBack": {"state": "not_applicable"},
+        }));
+    }
+    if let Some(object) = output.as_object_mut() {
+        object.remove("file");
     }
     let mut conn = connect(root)?;
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| e.to_string())?;
-    let path = path_key(string(&output["path"])?);
+    let output_path = string(&output["path"])?.to_owned();
+    let path = path_key(&output_path);
     let source = path_key(string(&output["source"])?);
+    let grade = output["grade"].clone();
     let mut changed = vec![];
     let projects = collections(&tx, &Value::Null)?;
     let same = |v: &Value| v["path"].as_str().is_some_and(|s| path_key(s) == path);
@@ -301,7 +310,9 @@ pub(crate) fn record(root: &Path, mut output: Value) -> Result<()> {
         .filter_map(|o| o["exportedAt"].as_i64())
         .max()
         .unwrap_or(0);
-    output["exportedAt"] = json!(now().max(last.saturating_add(1)));
+    let exported_at = now().max(last.saturating_add(1));
+    let mut recorded = vec![];
+    let mut expected: Vec<(String, String, i64)> = vec![];
     for mut c in projects {
         let member = array(&c, "paths")
             .iter()
@@ -311,10 +322,21 @@ pub(crate) fn record(root: &Path, mut output: Value) -> Result<()> {
         if member.is_none() && !outputs.iter().any(same) {
             continue;
         }
+        output["exportedAt"] = json!(exported_at);
         outputs.retain(|o| !same(o));
         if let Some(member) = member {
+            let member_key = member.as_str().map(path_key).unwrap_or_default();
             output["source"] = member;
             outputs.insert(0, output.clone());
+            recorded.push(json!({
+                "projectId": c["id"],
+                "exportedAt": exported_at,
+            }));
+            expected.push((
+                c["id"].as_str().unwrap_or_default().to_owned(),
+                member_key,
+                exported_at,
+            ));
         }
         if let Some(drafts) = c["project"]
             .get_mut("drafts")
@@ -328,11 +350,80 @@ pub(crate) fn record(root: &Path, mut output: Value) -> Result<()> {
         }
         changed.push(c);
     }
+    if changed.is_empty() {
+        tx.commit().map_err(|e| e.to_string())?;
+        return Ok(json!({
+            "state": "not_applicable",
+            "reason": "no_linked_project",
+            "readBack": {"state": "not_applicable"},
+        }));
+    }
     if !changed.is_empty() {
         upsert_rows(&tx, "collections", "id", &changed)?;
         bump(&tx)?;
     }
-    tx.commit().map_err(|e| e.to_string())
+    tx.commit().map_err(|e| e.to_string())?;
+    if recorded.is_empty() {
+        return Ok(json!({
+            "state": "not_applicable",
+            "reason": "no_linked_project",
+            "readBack": {"state": "not_applicable"},
+        }));
+    }
+    let after = match collections(&conn, &Value::Null) {
+        Ok(value) => value,
+        Err(error) => {
+            return Ok(json!({
+                "state": "unknown",
+                "projects": recorded,
+                "error": error,
+                "readBack": {"state": "unknown", "error": error},
+            }));
+        }
+    };
+    let mut found = vec![];
+    let mut verified = true;
+    for (project_id, source_key, exported_at) in &expected {
+        let Some(c) = after
+            .iter()
+            .find(|c| c["id"].as_str() == Some(project_id.as_str()))
+        else {
+            verified = false;
+            continue;
+        };
+        let mut matched = false;
+        for item in array(&c["project"], "outputs") {
+            if path_key(item["path"].as_str().unwrap_or_default()) == path
+                && item["exportedAt"].as_i64() == Some(*exported_at)
+                && path_key(item["source"].as_str().unwrap_or_default()) == *source_key
+                && item["grade"] == grade
+            {
+                matched = true;
+                found.push(json!({
+                    "projectId": project_id,
+                    "path": item["path"],
+                    "exportedAt": item["exportedAt"],
+                    "source": item["source"],
+                    "grade": item["grade"],
+                }));
+            }
+        }
+        if !matched {
+            verified = false;
+        }
+    }
+    let mut body = json!({
+        "state": if verified { "recorded" } else { "unknown" },
+        "projects": recorded,
+        "readBack": {
+            "state": if verified { "verified" } else { "unknown" },
+            "outputs": found,
+        },
+    });
+    if !verified {
+        body["error"] = json!("Project registration readback did not match the written output");
+    }
+    Ok(body)
 }
 
 #[cfg(test)]
@@ -364,5 +455,51 @@ mod tests {
                 json!({"title":"Keep me","media":[]})
             );
         }
+    }
+
+    #[test]
+    fn record_keeps_existing_project_shape_and_does_not_report_removal_only_as_recorded() {
+        let root = tempfile::tempdir().unwrap();
+        let mut conn = connect(root.path()).unwrap();
+        let collection = |id: &str, source: &str| {
+            json!({
+                "id": id, "name": id, "paths": [source],
+                "project": {
+                    "shots": [{"id": "s", "title": "S", "paths": [source]}],
+                    "outputs": [{"path": "A.jpg", "exportedAt": 123, "source": source}],
+                    "drafts": {"rednote": {"title": "Keep", "media": [{"path": "A.jpg", "exportedAt": 123}]}},
+                }
+            })
+        };
+        super::super::save_into(
+            &mut conn,
+            &json!({"collections": [collection("a", "a.raw")]}),
+        )
+        .unwrap();
+        let recorded = record(
+            root.path(),
+            json!({
+                "path": "A.jpg", "source": "a.raw", "width": 10, "height": 20,
+                "grade": {"id": "original", "name": "", "film": "film", "paper": "paper"},
+            }),
+        )
+        .unwrap();
+        assert_eq!(recorded["state"], "recorded");
+        let items = collections(&conn, &Value::Null).unwrap();
+        let output = &items[0]["project"]["outputs"][0];
+        assert!(output.get("file").is_none());
+        assert_eq!(items[0]["project"]["drafts"]["rednote"]["media"], json!([]));
+
+        let removed = record(
+            root.path(),
+            json!({
+                "path": "A.jpg", "source": "unlinked.raw", "width": 10, "height": 20,
+                "grade": {"id": "original", "name": "", "film": "film", "paper": "paper"},
+            }),
+        )
+        .unwrap();
+        assert_eq!(removed["state"], "not_applicable");
+        let items = collections(&conn, &Value::Null).unwrap();
+        assert_eq!(items[0]["project"]["outputs"], json!([]));
     }
 }

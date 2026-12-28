@@ -52,12 +52,18 @@ export interface ImageAnalytics {
 export interface ImageDiffMetrics {
   width: number;
   height: number;
+  baselineWidth: number | null;
+  baselineHeight: number | null;
+  candidateWidth: number | null;
+  candidateHeight: number | null;
   sameDimensions: boolean;
+  comparable: boolean;
+  reason: string;
   sampleCount: number;
-  meanAbsDiffRgb: [number, number, number];
-  maxAbsDiffRgb: [number, number, number];
-  meanLumaDelta: number;
-  changedPixelFraction: number;
+  meanAbsDiffRgb: [number, number, number] | null;
+  maxAbsDiffRgb: [number, number, number] | null;
+  meanLumaDelta: number | null;
+  changedPixelFraction: number | null;
 }
 
 const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v);
@@ -317,16 +323,69 @@ export function diffPixels(
   b: PixelBufferLike,
   opts: { roi?: NormalizedRoi; maxSamples?: number } = {},
 ): ImageDiffMetrics {
-  if (a.width !== b.width || a.height !== b.height || a.width <= 0 || a.height <= 0) {
+  const inspect = (buf: PixelBufferLike) => {
+    const width = buf.width;
+    const height = buf.height;
+    const safeWidth = typeof width === 'number' && Number.isFinite(width) ? width : null;
+    const safeHeight = typeof height === 'number' && Number.isFinite(height) ? height : null;
+    let reason: string | null = null;
+    if (
+      typeof width !== 'number' || typeof height !== 'number' ||
+      !Number.isInteger(width) || !Number.isInteger(height) ||
+      width < 0 || height < 0 || width > 4096 || height > 4096
+    ) {
+      reason = 'invalid_dimensions';
+    } else if (width === 0 || height === 0) {
+      reason = 'zero_samples';
+    }
+    const format = buf.format ?? 'rgba8';
+    if (!reason && format !== 'rgba8' && format !== 'rgba16') reason = 'invalid_format';
+    if (!reason && !(buf.data instanceof Uint8Array)) reason = 'invalid_buffer';
+    const pixelBytes = format === 'rgba16' ? 8 : 4;
+    const requiredRowBytes = reason ? 0 : (width as number) * pixelBytes;
+    const rowBytes = buf.rowBytes ?? requiredRowBytes;
+    if (!reason && (!Number.isInteger(rowBytes) || rowBytes < requiredRowBytes)) reason = 'invalid_stride';
+    if (!reason && rowBytes * (height as number) > buf.data.byteLength) reason = 'truncated_buffer';
+    if (!reason && buf.data.byteLength === 0) reason = 'zero_samples';
     return {
-      width: b.width,
-      height: b.height,
-      sameDimensions: false,
+      width: safeWidth,
+      height: safeHeight,
+      format,
+      rowBytes,
+      reason,
+      validDimensions: reason !== 'invalid_dimensions' && reason !== 'zero_samples',
+    };
+  };
+  const left = inspect(a);
+  const right = inspect(b);
+  const sameDimensions =
+    left.validDimensions && right.validDimensions &&
+    left.width === right.width && left.height === right.height;
+  const invalidReason =
+    left.reason === 'invalid_dimensions' || left.reason === 'invalid_format' || left.reason === 'invalid_buffer' || left.reason === 'invalid_stride' || left.reason === 'truncated_buffer'
+      ? left.reason
+      : right.reason === 'invalid_dimensions' || right.reason === 'invalid_format' || right.reason === 'invalid_buffer' || right.reason === 'invalid_stride' || right.reason === 'truncated_buffer'
+        ? right.reason
+        : left.reason === 'zero_samples' || right.reason === 'zero_samples'
+          ? 'zero_samples'
+          : null;
+  const reason = invalidReason ?? (!sameDimensions ? 'dimensions_differ' : left.format !== right.format ? 'format_mismatch' : null);
+  if (reason) {
+    return {
+      width: typeof b.width === 'number' ? b.width : 0,
+      height: typeof b.height === 'number' ? b.height : 0,
+      baselineWidth: left.width,
+      baselineHeight: left.height,
+      candidateWidth: right.width,
+      candidateHeight: right.height,
+      sameDimensions,
+      comparable: false,
+      reason,
       sampleCount: 0,
-      meanAbsDiffRgb: [0, 0, 0],
-      maxAbsDiffRgb: [0, 0, 0],
-      meanLumaDelta: 0,
-      changedPixelFraction: 0,
+      meanAbsDiffRgb: null,
+      maxAbsDiffRgb: null,
+      meanLumaDelta: null,
+      changedPixelFraction: null,
     };
   }
   const ra = pixelReader(a);
@@ -335,7 +394,7 @@ export function diffPixels(
   const roiW = x1 - x0;
   const roiH = y1 - y0;
   const roiPixels = roiW * roiH;
-  const maxSamples = Math.max(1, Math.floor(opts.maxSamples ?? 4096));
+  const maxSamples = Math.max(1, Math.floor(opts.maxSamples ?? 8192));
   const step = Math.max(1, Math.floor(roiPixels / maxSamples));
 
   let sampleCount = 0;
@@ -375,12 +434,18 @@ export function diffPixels(
     return {
       width: b.width,
       height: b.height,
+      baselineWidth: left.width,
+      baselineHeight: left.height,
+      candidateWidth: right.width,
+      candidateHeight: right.height,
       sameDimensions: true,
+      comparable: false,
+      reason: 'zero_samples',
       sampleCount: 0,
-      meanAbsDiffRgb: [0, 0, 0],
-      maxAbsDiffRgb: [0, 0, 0],
-      meanLumaDelta: 0,
-      changedPixelFraction: 0,
+      meanAbsDiffRgb: null,
+      maxAbsDiffRgb: null,
+      meanLumaDelta: null,
+      changedPixelFraction: null,
     };
   }
 
@@ -388,7 +453,13 @@ export function diffPixels(
   return {
     width: b.width,
     height: b.height,
+    baselineWidth: left.width,
+    baselineHeight: left.height,
+    candidateWidth: right.width,
+    candidateHeight: right.height,
     sameDimensions: true,
+    comparable: true,
+    reason: 'ok',
     sampleCount,
     meanAbsDiffRgb: [absR * inv, absG * inv, absB * inv],
     maxAbsDiffRgb: [maxR, maxG, maxB],

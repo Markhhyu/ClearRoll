@@ -51,6 +51,7 @@ def check_composite_masks(image, cli, good):
         cli('edit', str(image), '--patch', json.dumps({'adjustments': full}))
         base = good('analyze_image', args)['analytics']['checksum']
         layer['components'] = [cutout]
+        good('compare_preview', {'path': str(image), 'patch': {'adjustments': full}, 'preview': False})
         good('edit_image', {'path': str(image), 'patch': {'adjustments': full}, 'preview': False})
         reopened = cli('get', str(image))['adjustments'][key][0]
         assert reopened['components'][0]['op'] == 'subtract'
@@ -170,6 +171,7 @@ def check_projects(root, cli, good, tool):
     assert tool('save_photo_version', {'photo': path, 'action': 'copy', 'name': 'stale', 'revision': versions['revision']})['isError']
     saved = version('snapshot', copy, name='before')
     assert copy['activeVariantId'] != 'original' and len(saved['variants']) == 2
+    good('compare_preview', {'path': path, 'patch': {'adjustments': {'exposure': .3}}, 'preview': False})
     good('edit_image', {'path': path, 'patch': {'adjustments': {'exposure': .3}}, 'preview': False})
     assert good('get_edit', {'path': path})['adjustments']['exposure'] == .3
     exported = good('export_image', {'path': path, 'folder': str(root/'project export')})
