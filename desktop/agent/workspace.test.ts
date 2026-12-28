@@ -17,7 +17,7 @@ import type * as FsModule from 'node:fs/promises';
 
 const fake = vi.hoisted(() => ({ call: vi.fn(), result: vi.fn(), request: vi.fn(), ensureDir: vi.fn(), pathExists: vi.fn() }));
 vi.mock('./io', () => ({
-  FileService: class { call = fake.call; }, NativeHost: class { result = fake.result; request = fake.request; },
+  FileService: class { call = fake.call; stop = vi.fn(); }, NativeHost: class { result = fake.result; request = fake.request; dead = false; stop = vi.fn(); },
   absolute: (p: string) => p, here: 'D:/agent',
 }));
 vi.mock('node:fs/promises', async (original) => ({
@@ -448,21 +448,25 @@ describe('agent saved display mode', () => {
       failure = error as typeof failure;
     }
     expect(failure?.outcome?.export?.state).toBe('unknown');
-    expect(failure?.outcome?.export?.path).toMatch(/D:\/out\//);
+    expect(failure?.outcome?.export?.path).toMatch(/D:[\\/]out[\\/]/);
     expect(failure?.outcome?.registration?.state).toBe('not_applicable');
     expect(fake.call.mock.calls.some(([method]) => method === 'track_export')).toBe(false);
 
     const w2 = workspace();
     fake.call.mockImplementation(base);
-    fake.request.mockRejectedValueOnce(new Error('ClearRoll service exited.'));
-    let lost: (Error & { outcome?: { export?: { state?: string; path?: string } } }) | undefined;
+    fake.request.mockRejectedValueOnce(new Error('__transport__: ClearRoll service exited.'));
+    let lost: (Error & { outcome?: { export?: { state?: string; path?: string; error?: string } } }) | undefined;
     try {
       await w2.call('export_image', { path, folder: 'D:/out' });
     } catch (error) {
       lost = error as typeof lost;
     }
     expect(lost?.outcome?.export?.state).toBe('unknown');
-    expect(lost?.outcome?.export?.path).toMatch(/D:\/out\//);
+    expect(String(lost?.outcome?.export?.error)).not.toContain('__transport__');
+    const lostPath = String(lost?.outcome?.export?.path);
+    expect(lostPath).toContain('out');
+    expect(lostPath).not.toContain('__transport__');
+    if (process.platform === 'win32') expect(lostPath).not.toContain('/');
   });
 
   it('keeps a confirmed sidecar save when lease release loses its reply', async () => {
@@ -508,5 +512,57 @@ describe('agent saved display mode', () => {
     expect(body.registration.state).toBe('unknown');
     expect(body.readBack.export.state).toBe('verified');
     expect(body.readBack.registration.state).toBe('unknown');
+  });
+
+  it('freezes Node compare base before preferences, hello, stocks and sidecar, and binds candidate before renders', async () => {
+    const order: string[] = [];
+    const baseCall = fake.call.getMockImplementation()!;
+    fake.call.mockImplementation(async (method: string, params: Record<string, unknown>) => {
+      if (['binding_snapshot', 'rendering', 'profile_stocks', 'sidecar_load', 'compare_binding', 'verify_binding'].includes(method)) {
+        order.push(method);
+      }
+      return baseCall(method, params);
+    });
+    const baseResult = fake.result.getMockImplementation()!;
+    fake.result.mockImplementation(async (method: string, params: Record<string, unknown>) => {
+      if (method === 'hello' || method === 'probe') order.push(method);
+      return baseResult(method, params);
+    });
+    const baseRequest = fake.request.getMockImplementation()!;
+    fake.request.mockImplementation(async (method: string, params: Record<string, unknown>) => {
+      if (method === 'render_view') order.push('render_view');
+      return baseRequest(method, params);
+    });
+    const w = workspace();
+    await w.call('compare_preview', { path, patch: { adjustments: { exposure: 0.2 } }, preview: false });
+    const snapshot = order.indexOf('binding_snapshot');
+    expect(snapshot).toBeGreaterThanOrEqual(0);
+    for (const later of ['rendering', 'hello', 'profile_stocks', 'sidecar_load']) {
+      expect(snapshot).toBeLessThan(order.indexOf(later));
+    }
+    const renders = order.map((value, index) => value === 'render_view' ? index : -1).filter((index) => index >= 0);
+    expect(renders).toHaveLength(2);
+    expect(order.indexOf('compare_binding')).toBeLessThan(renders[0]!);
+    expect(order.indexOf('verify_binding')).toBeGreaterThan(renders[1]!);
+  });
+
+  it('clears a dead renderer and its session caches on the next request while preserving preview state', async () => {
+    const w = workspace();
+    await w.call('compare_preview', { path, patch: { adjustments: { exposure: 0.3 } }, preview: false });
+    const old = w.engine!;
+    old.dead = true;
+    const internals = w as unknown as { sid: string; sessionKey: string; retouchKey: string };
+    internals.sid = 'stale-sid';
+    internals.sessionKey = 'stale-key';
+    internals.retouchKey = 'stale-retouch';
+    const described = await w.call('describe_image', { path });
+    expect((described.body as { path: string }).path).toBe(path);
+    expect(w.engine).not.toBe(old);
+    expect(internals.sid).toBe('');
+    expect(internals.sessionKey).toBe('');
+    expect(internals.retouchKey).toBe('');
+    expect(fake.result.mock.calls.filter(([method]) => method === 'hello')).toHaveLength(2);
+    const edited = await w.call('edit_image', { path, patch: { adjustments: { exposure: 0.3 } }, preview: false });
+    expect((edited.body as { write: { state: string } }).write.state).toBe('saved');
   });
 });

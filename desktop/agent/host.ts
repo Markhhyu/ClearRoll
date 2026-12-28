@@ -13,7 +13,8 @@ export const exportHostPort = (): Pick<ExportHostPort, 'endpoint' | 'probe'> => 
       } catch (error) {
         const failure = error as Error & { code?: string };
         if (failure.code === 'transport' || failure.code === 'unknown' || /exited|Timed out/i.test(failure.message)) {
-          throw new Error('__transport__: ' + failure.message, { cause: error });
+          const marked = failure.message.startsWith('__transport__:') ? failure.message : '__transport__: ' + failure.message;
+          throw new Error(marked, { cause: error });
         }
         throw error;
       }

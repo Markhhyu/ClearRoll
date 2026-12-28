@@ -68,7 +68,12 @@ CLI edits without a token, remain supported. The implicit session state is not
 shared between OS processes: a separate CLI `edit` must pass the explicit token
 to bind a previous compare, and without it is a direct edit against the current
 disk state. Tokens are verified again under the workspace write lock immediately
-before the sidecar commit and are not persisted.
+before the sidecar commit and are not persisted. The base snapshot is frozen
+before reading rendering preferences, starting the renderer or reading the pack
+catalogue and old sidecar; the candidate dependency binding is computed before
+the baseline and candidate renders, then verified again after rendering. Pack or
+preference changes during the comparison window reject the comparison and leave
+the photo blocked.
 
 Write tools (`edit_image`, `reset_edit`, `process_image`, `place_scene`,
 `save_photo_version`) return a structured `write` object with `state` equal to
@@ -83,7 +88,11 @@ failure across the write boundary reports `unknown`; read back with `get` /
 `get_edit` or `photo_versions` before retrying. If the file service exits,
 unconfirmed sidecar/journal results are `unknown` while a confirmed `saved`
 result is preserved; later calls fail immediately and ask to reconnect instead
-of waiting on the dead channel.
+of waiting on the dead channel. When the renderer host itself is lost, only the
+dead renderer reference and its session/session-key/retouch caches are cleared;
+preview bindings and consumed tokens are retained, and the next explicit user
+request starts a new renderer through the existing lazy start path without
+automatic restart or replay.
 
 `export_image` reports the file write as `export.state` (`written`, `skipped`,
 `not_written` or `unknown`) with the exact path when written, and project
@@ -97,7 +106,8 @@ refuse `not_written` without registration, while authorized overwrite of other
 targets remains allowed. A written export is verified at the requested target
 as a non-empty regular file before registration; a missing, empty or mismatched
 file or a lost host reply is `unknown` and retains the attempted `path` for
-inspection. Registration readback verifies each linked project and output
+inspection; on Windows the path is shown in normalized native separators and
+transport-internal markers are removed from caller-facing errors. Registration readback verifies each linked project and output
 relation, reports post-commit readback failures as `unknown`, and never reports
 `recorded` when an old link was merely cleared. Existing project output shape is
 unchanged; no file fingerprint field is persisted.
@@ -121,6 +131,9 @@ previews are removed after reading or on error. `diff` reports `comparable`,
 dimensions, zero samples, invalid or truncated buffers, invalid dimensions or
 stride, and format mismatch are incomparable and emit `null` diff metrics
 instead of numeric zeroes.
+Explicit preview destinations always use `overwrite: false`; an existing source
+photograph, hard-link or alias, or half-frame hole is refused without changing
+its bytes.
 
 For single photographs, preview, analysis, comparison and export apply the
 saved pre-film retouch stack in order. Clone and heal keep their sampled source

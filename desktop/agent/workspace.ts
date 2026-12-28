@@ -187,7 +187,17 @@ export class Workspace {
     return this.files.call<Record<string, unknown>>('status');
   }
 
+  private clearDeadRenderer() {
+    if (this.engine?.dead) {
+      this.engine = null;
+      this.sid = '';
+      this.sessionKey = '';
+      this.retouchKey = '';
+    }
+  }
+
   async start() {
+    this.clearDeadRenderer();
     if (!this.catalog) {
       const file = process.env.CLEARROLL_AGENT_CATALOG || process.env.SPEKTRALAB_AGENT_CATALOG || join(here, 'StockCatalog.json');
       this.catalog = new StockCatalog(JSON.parse(await readFile(file, 'utf8')).stocks);
@@ -637,17 +647,17 @@ export class Workspace {
   private async compare(args: ToolArgs, snapshot: unknown): Promise<Result> {
     const edge = args.long_edge ?? 512;
     const { leaves, next } = this.applyValidatedPatch(this.sidecar, args.patch);
+    const candidateBinding = candidateNorm(args.patch, next, leaves);
+    const binding = await this.files.call<{ token: string; binding: unknown }>('compare_binding', {
+      path: this.path,
+      patch: args.patch,
+      candidate: candidateBinding,
+      snapshot,
+    });
+    const token = binding.token;
     const baseline = await this.renderPixelsFor(this.sidecar, edge);
     try {
       const candidate = await this.renderPixelsFor(next, edge);
-      const binding = await this.files.call<{ token: string; binding: unknown }>('compare_binding', {
-        path: this.path,
-        patch: args.patch,
-        candidate: candidateNorm(args.patch, next, leaves),
-        snapshot,
-      });
-      const token = binding.token;
-      const candidateBinding = candidateNorm(args.patch, next, leaves);
       const verified = await this.files.call<{ ok?: boolean; error?: string }>('verify_binding', {
         path: this.path,
         token,
@@ -765,6 +775,7 @@ export class Workspace {
       failed = true;
       failure = error;
     }
+    this.clearDeadRenderer();
     try {
       await this.files.call('end');
     } catch (error) {
@@ -780,6 +791,12 @@ export class Workspace {
   }
 
   private async callWithLeaseBody(name: string, args: ToolArgs, preview: PreviewWriter): Promise<Result> {
+      let compareSnapshot: unknown;
+      if (name === 'compare_preview' && typeof args.path === 'string') {
+        const comparePath = absolute(args.path);
+        this.pendingPreviews.set(previewKey(comparePath), { token: '', status: 'blocked' });
+        compareSnapshot = await this.files.call('binding_snapshot', { path: comparePath });
+      }
       if (projectTools.some((tool) => tool.name === name)) {
         return { body: await this.files.call('creative', { name, args }) };
       }
@@ -805,14 +822,7 @@ export class Workspace {
       }
       if (name === 'list_stocks') return { body: { films: this.catalog!.films, papers: this.catalog!.papers } };
       if (name === 'list_recipes') return { body: { recipes: decodeRecipes(await this.files.call('recipes')) } };
-      if (name === 'compare_preview' && typeof args.path === 'string') {
-        this.pendingPreviews.set(previewKey(absolute(args.path)), { token: '', status: 'blocked' });
-      }
       if (name === 'edit_image' || name === 'compare_preview') validate(args.patch, this.catalog!);
-      let compareSnapshot: unknown;
-      if (name === 'compare_preview' && typeof args.path === 'string') {
-        compareSnapshot = await this.files.call('binding_snapshot', { path: absolute(args.path) });
-      }
       await this.load(args.path!);
       if (!choosesStocks && this.sidecar.packs) await this.refreshProfileStocks();
       let body: unknown;
@@ -951,15 +961,17 @@ export class Workspace {
           transport: guardedTransport,
         });
         if (written.kind === 'failed' || written.kind === 'cancelled') {
-          const message = written.kind === 'cancelled' ? 'Export cancelled' : written.message;
-          const unknown = /__transport__:|cannot stat written|Timed out:|service exited|host exited|not running/i.test(message);
+          const rawMessage = written.kind === 'cancelled' ? 'Export cancelled' : written.message;
+          const unknown = /__transport__:|cannot stat written|Timed out:|service exited|host exited|not running/i.test(rawMessage);
+          const message = rawMessage.replace(/^(?:__transport__:\s*)+/, '');
+          const attempted = attemptedPath ? resolve(attemptedPath) : undefined;
           const outcome = unknown
             ? {
                 write: { state: 'unknown' },
-                export: { state: 'unknown', ...(attemptedPath ? { path: attemptedPath } : {}), error: message },
+                export: { state: 'unknown', ...(attempted ? { path: attempted } : {}), error: message },
                 registration: { state: 'not_applicable' },
                 readBack: {
-                  export: { state: 'unknown', ...(attemptedPath ? { path: attemptedPath } : {}) },
+                  export: { state: 'unknown', ...(attempted ? { path: attempted } : {}) },
                   registration: { state: 'not_applicable' },
                 },
               }
@@ -994,12 +1006,13 @@ export class Workspace {
           exportReadBack = { state: 'verified', exists: true, size: info.size };
         } catch (error) {
           const message = (error as Error).message;
+          const normalized = resolve(written.path);
           throw withOutcome(new Error(`Exported file could not be read back: ${message}`), {
             write: { state: 'unknown' },
-            export: { state: 'unknown', path: written.path, error: message },
+            export: { state: 'unknown', path: normalized, error: message },
             registration: { state: 'not_applicable' },
             readBack: {
-              export: { state: 'unknown', path: written.path },
+              export: { state: 'unknown', path: normalized },
               registration: { state: 'not_applicable' },
             },
           });
@@ -1068,6 +1081,7 @@ export class Workspace {
   }
 
   async stop() {
+    this.clearDeadRenderer();
     if (this.engine) {
       try {
         await this.engine.result('shutdown');

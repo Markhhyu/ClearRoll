@@ -456,6 +456,45 @@ def check_runtime(label, cmd, exe, host, resources):
         finally:
             r10.close()
 
+        # Explicit preview destinations never overwrite a source, alias or pair hole.
+        r11 = Run(label + '-preview-source', cmd, exe, host, resources, None)
+        try:
+            left = r11.img
+            right = r11.root / 'right.png'
+            png(right)
+            alias = r11.root / 'alias.png'
+            os.link(left, alias)
+            pair = r11.root / 'pair.spektrapair'
+            pair.write_text(json.dumps({
+                'schemaVersion': 1, 'folder': str(r11.root),
+                'left': {'path': str(left)}, 'right': {'path': str(right)},
+            }), encoding='utf-8')
+            original = {p: p.read_bytes() for p in (left, right, alias)}
+            m = r11.mcp()
+            try:
+                for target in (left, right, alias):
+                    res = r11.tool(m, 'preview_image', {'path': str(left), 'output': str(target), 'long_edge': 64})
+                    assert res['isError'], (target, res)
+                    assert target.read_bytes() == original[target]
+                res = r11.tool(m, 'preview_image', {'path': str(pair), 'output': str(left), 'long_edge': 64})
+                assert res['isError'], res
+                assert left.read_bytes() == original[left]
+                res = r11.tool(m, 'compare_preview', {
+                    'path': str(left), 'patch': {'adjustments': {'exposure': 0.2}},
+                    'preview': True, 'output': str(alias), 'baseline_output': str(right), 'long_edge': 64,
+                })
+                assert res['isError'], res
+                assert left.read_bytes() == original[left] and right.read_bytes() == original[right] and alias.read_bytes() == original[alias]
+            finally:
+                stop(m)
+            for target in (left, alias):
+                code, out = r11.cli('preview', str(left), '-o', str(target), '--long-edge', '64')
+                assert code in (1, 2), (target, code, out)
+                assert target.read_bytes() == original[target]
+            assert left.read_bytes() == original[left] and alias.read_bytes() == original[alias]
+        finally:
+            r11.close()
+
         # Pre-write refusals report not_written and leave sidecars untouched.
         r7 = Run(label + '-refuse', cmd, exe, host, resources, None)
         try:

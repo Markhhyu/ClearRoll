@@ -16,7 +16,7 @@ pub(super) struct PhotoHost {
 
 impl PhotoHost {
     pub(super) fn stopped(&self) -> bool {
-        self.manager.state()["phase"] == "failed"
+        self.manager.state()["phase"] != "ready"
     }
 
     pub(super) fn start(root: &Path) -> Result<Self, Failure> {
@@ -144,7 +144,8 @@ impl PhotoHost {
 
 impl Drop for PhotoHost {
     fn drop(&mut self) {
-        if self.manager.state()["phase"] != "failed" {
+        let phase = self.manager.state()["phase"].clone();
+        if phase != "failed" && phase != "stopped" {
             self.runtime.block_on(self.manager.shutdown());
         }
     }
