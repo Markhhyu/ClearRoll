@@ -14,10 +14,12 @@ import { installFrameDrag } from './frameDrag';
 import { thumbs } from '../state/thumbs';
 import { type Geometry, GEOMETRY_DEFAULT } from '@shared/geometry';
 import { thumbnailGeometryPlan } from '@shared/surfaces';
-import { t } from '../i18n';
+import { localizedName, t } from '../i18n';
+import messages from '../../../assets/i18n/groupReview.json';
 import { platform } from '../platform';
 import { setColorLabel, setFlag, setRating, useLibrary } from '../state/library';
-import { flowStore, useFlow } from '../state/photoFlow';
+import { flowStore, stripReview, useFlow } from '../state/photoFlow';
+import { ReviewControls, ReviewedBadge } from './GroupReview';
 import { type FrameMark, frameMatchesMark } from '@shared/filmstripFilter';
 import type { ColorLabel, Flag, Rating } from '@shared/catalog';
 
@@ -29,9 +31,9 @@ export function Filmstrip() {
   const saved = useSession((s) => s.savedGeometry);
   const batch = useSession((s) => s.batchExporting);
   const strip = useRef<HTMLDivElement>(null);
-  const filter = useFlow(s => s.filter);
-  const source = useFlow(s => s.source?.path);
-  const members = useFlow(s => s.members);
+  const flow = useFlow(s => s);
+  const { filter, members } = flow;
+  const source = flow.source?.path;
   const setFilter = (next: typeof filter) => flowStore.setState({ filter: next });
   const catalogEntries = useLibrary((s) => s.catalog.entries);
   const marks = useMemo(() => {
@@ -48,12 +50,17 @@ export function Filmstrip() {
     return shown.filter(f => active.has(f.path)).map(f => f.path);
   }, [shown, source, members, picked]);
   const marksInView = useMemo(() => new Set(markedPaths), [markedPaths]);
+  const review = useMemo(() => flow.source ? stripReview(selection, shown.map(f => f.path), flow) : null,
+    [selection, shown, flow]);
+  const reviewed = useMemo(() => new Set(review?.done), [review]);
   // Windowed rendering: only the visible cells and a small overscan mount.
   // Widths are learned when a cell first draws; an unmeasured cell uses an
   // estimate, so a roll never needs 1,000 canvases to open.
   const [widths, setWidths] = useState(() => new Map<string, number>());
-  // Width measurement re-renders the strip; only a selection change may scroll it.
-  const scrolledSelection = useRef<string | null>(null);
+  // The review panel can take space from the current cell. Recheck it
+  // once when the panel appears, never on a mark or thumbnail measurement.
+  const reviewing = !!review;
+  const scrolledSelection = useRef<{ path: string; reviewing: boolean } | null>(null);
   const [scrollLeft, setScrollLeft] = useState(0);
   const [viewport, setViewport] = useState(0);
   // One subscription serves the whole strip; each cell memoizes on its URL.
@@ -133,8 +140,9 @@ export function Filmstrip() {
   useEffect(() => {
     const el = strip.current;
     if (!el || !selection) { scrolledSelection.current = null; return; }
-    if (scrolledSelection.current === selection) return;
-    scrolledSelection.current = selection;
+    const previous = scrolledSelection.current;
+    scrolledSelection.current = { path: selection, reviewing };
+    if (previous?.path === selection && (!reviewing || previous.reviewing)) return;
     const index = shown.findIndex((frame) => frame.path === selection);
     if (index < 0) return;
     const left = offsets[index]!;
@@ -143,7 +151,7 @@ export function Filmstrip() {
     if (left < el.scrollLeft || right > el.scrollLeft + el.clientWidth) {
       el.scrollLeft = Math.max(0, left - Math.max(0, (el.clientWidth - width) / 2));
     }
-  }, [selection, shown, offsets, widths]);
+  }, [selection, shown, offsets, widths, reviewing]);
   return (
     <div className="filmstrip" data-testid="filmstrip">
       <div className="filmstrip-filter" data-testid="filmstrip-filter">
@@ -194,6 +202,7 @@ export function Filmstrip() {
         {visible.map((f) => {
           const active = f.path === selection;
           const marked = marksInView.has(f.path);
+          const checked = reviewed.has(f.path);
           return (
             <ContextMenu.Root key={f.path} modal={false}>
               <ContextMenu.Trigger asChild disabled={batch}>
@@ -209,7 +218,9 @@ export function Filmstrip() {
                   }}
                   draggable={false}
                   style={{ touchAction: 'none', width: widths.get(f.path) ?? ESTIMATED_CELL_W }}
-                  title={f.name}
+                  title={checked ? f.name + ' · ' + localizedName(messages.reviewed) : f.name}
+                  aria-description={checked ? localizedName(messages.reviewed) : undefined}
+                  data-reviewed={checked || undefined}
                   data-path={f.path}
                 >
                   <ThumbView
@@ -221,6 +232,7 @@ export function Filmstrip() {
                   <MarkBadges mark={marks.get(f.path.toLowerCase())} />
                   {source === f.path ? <span className="flow-badge">{t('flow.source')}</span>
                     : source && marked && <span className="flow-badge" aria-label={t('flow.target')}>✓</span>}
+                  {checked && <ReviewedBadge />}
                   <span className="thumb-name">{f.name}</span>
                 </div>
               </ContextMenu.Trigger>
@@ -235,6 +247,7 @@ export function Filmstrip() {
       <button className="strip-chevron" onClick={() => selectRelative(1)} disabled={batch} aria-label="Next">
         <ChevronRight />
       </button>
+      {review && <ReviewControls progress={review} />}
     </div>
   );
 }

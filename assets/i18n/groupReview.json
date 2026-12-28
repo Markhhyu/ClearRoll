@@ -1,0 +1,11 @@
+{
+ "reviewed": { "en": "Reviewed", "zh": "已审" },
+ "progress": { "en": "Group review", "zh": "组内审片" },
+ "note": { "en": "Manual checks for the pinned photo and selected group members. Ending this group clears them. Ratings and edits stay unchanged.", "zh": "手动标记定调片和已选组员的审片进度。结束定调后清除，不影响星级和编辑。" },
+ "mark": { "en": "Mark reviewed", "zh": "标为已审" },
+ "reopen": { "en": "Mark pending", "zh": "改回待审" },
+ "next": { "en": "Next pending", "zh": "下一张待审" },
+ "hidden": { "en": "Hidden pending", "zh": "隐藏待审" },
+ "outside": { "en": "Select a visible group photo to mark it.", "zh": "请选中可见的组内照片再标记。" },
+ "filtered": { "en": "Some pending photos are hidden. Check the filmstrip filters and the open photos.", "zh": "有待审照片当前不可见，请检查胶片条筛选和已打开的照片。" }
+}
