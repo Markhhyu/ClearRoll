@@ -6,7 +6,8 @@ param(
     [Parameter(Mandatory)][ValidateSet('4.0.1', '4.0.2')][string]$From,
     [Parameter(Mandatory)][string]$Old,
     [Parameter(Mandatory)][string]$Candidate,
-    [switch]$RunOnHostedRunner
+    [switch]$RunOnHostedRunner,
+    [switch]$CheckDesktop
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -127,6 +128,8 @@ function Confirm-Installed([string]$Label) {
 
 function Test-Window([string]$Folder) {
     $link = @(Get-StartLinks)[0]
+    $runtime = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft\EdgeWebView\Application'
+    Write-Host "Machine WebView2 installation present: $(Test-Path -LiteralPath $runtime)"
     Start-Process -FilePath $link.FullName -WindowStyle Hidden
     $limit = (Get-Date).AddSeconds(60)
     do {
@@ -142,8 +145,30 @@ function Test-Window([string]$Folder) {
     try {
         $null = $process.Handle
         $session = Join-Path $data 'diagnostic-session.json'
-        $null = $process.WaitForInputIdle(15000)
-        Start-Sleep -Seconds 5
+        $limit = (Get-Date).AddSeconds(60)
+        do {
+            Start-Sleep -Milliseconds 500
+            $process.Refresh()
+            if ($process.HasExited) { throw "Exited during startup, code $($process.ExitCode)" }
+            if (Test-Path -LiteralPath $session) {
+                $record = Get-Content -LiteralPath $session -Raw | ConvertFrom-Json
+                if ($record.clean_exit -eq $false) { break }
+            }
+        } while ((Get-Date) -lt $limit)
+        if (!(Test-Path -LiteralPath $session)) {
+            $views = @(Get-Process msedgewebview2 -ErrorAction SilentlyContinue)
+            Write-Host "Startup timed out. WebView2 processes: $($views.Count). Window: $($process.MainWindowTitle)"
+            Add-Type -AssemblyName UIAutomationClient
+            $window = [Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle)
+            if ($window.Current.ClassName -eq '#32770') {
+                $children = $window.FindAll([Windows.Automation.TreeScope]::Children, [Windows.Automation.Condition]::TrueCondition)
+                foreach ($child in $children) {
+                    if ($child.Current.ClassName -eq 'Static') { Write-Host $child.Current.Name }
+                }
+            }
+            throw 'No desktop startup record within one minute'
+        }
+        Start-Sleep -Seconds 3
         $process.Refresh()
         $before = Get-Content -LiteralPath $session -Raw | ConvertFrom-Json
         if ($process.HasExited -or !$process.Responding -or $before.clean_exit -ne $false) {
@@ -164,7 +189,7 @@ function Test-Window([string]$Folder) {
 
 Invoke-Setup $Old
 $prior = Confirm-Installed $From
-Test-Window $prior
+if ($CheckDesktop) { Test-Window $prior }
 [void][IO.Directory]::CreateDirectory("$data\Sidecars")
 $marker = Join-Path $data "Sidecars\upgrade-check-$([guid]::NewGuid().ToString('n')).txt"
 [IO.File]::WriteAllText($marker, "旧版数据 $From 813cf06f")
@@ -175,7 +200,7 @@ Invoke-Setup $Candidate
 $here = Confirm-Installed '813cf06f'
 if ($here -cne $prior) { throw 'Installation path changed' }
 Assert-Digest $marker $original
-Test-Window $here
+if ($CheckDesktop) { Test-Window $here }
 Assert-Digest $marker $original
 Write-Host "PASS $From to 813cf06f in the same folder. User data marker retained."
 

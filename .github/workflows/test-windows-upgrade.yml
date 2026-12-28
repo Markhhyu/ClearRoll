@@ -16,9 +16,11 @@ jobs:
     if: github.repository == 'Markhhyu/ClearRoll' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/rc-windows-upgrade-0b79'
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
+        mode: [setup, desktop]
         previous: ['4.0.1', '4.0.2']
-    name: Upgrade from ${{ matrix.previous }} and uninstall
+    name: Upgrade from ${{ matrix.previous }} and uninstall (${{ matrix.mode }})
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -39,6 +41,7 @@ jobs:
         shell: pwsh
         env:
           PREVIOUS: ${{ matrix.previous }}
+          CHECK_MODE: ${{ matrix.mode }}
           UPGRADE_RUNNER_KIND: ${{ runner.environment }}
         run: |
           $ErrorActionPreference = 'Stop'
@@ -46,4 +49,4 @@ jobs:
           $old = Join-Path $env:RUNNER_TEMP $name
           Invoke-WebRequest -Uri "https://github.com/Markhhyu/ClearRoll/releases/download/v$env:PREVIOUS/$name" -OutFile $old
           $candidate = Join-Path $env:RUNNER_TEMP 'candidate/ClearRoll-4.0.2-x64-setup.exe'
-          ./scripts/verify-windows-upgrade.ps1 -From $env:PREVIOUS -Old $old -Candidate $candidate -RunOnHostedRunner
+          ./scripts/verify-windows-upgrade.ps1 -From $env:PREVIOUS -Old $old -Candidate $candidate -RunOnHostedRunner -CheckDesktop:($env:CHECK_MODE -eq 'desktop')
