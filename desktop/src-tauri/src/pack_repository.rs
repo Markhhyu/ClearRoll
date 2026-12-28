@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::{fs, sync::Arc, time::{Duration, SystemTime, UNIX_EPOCH}};
 
 use ed25519_dalek::{Signature, VerifyingKey};
-use reqwest::{redirect::Policy, Client, Url};
+use reqwest::{header::RETRY_AFTER, redirect::Policy, Client, Response, StatusCode, Url};
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -115,28 +115,49 @@ impl Repository {
             .build().map_err(|e| e.to_string())
     }
 
-    async fn get(&self, client: &Client, url: Url, cap: u64, control: Option<&InstallControl>) -> Result<Vec<u8>, String> {
-        if !allowed_url(&self.index_url, &url) { return Err("pack download URL is off-origin".into()); }
-        let mut response = client.get(url).send().await.map_err(|e| e.to_string())?;
-        if !response.status().is_success() { return Err(format!("pack repository returned HTTP {}", response.status())); }
-        if !allowed_redirect_url(&self.index_url, response.url()) { return Err("pack download left the configured origin".into()); }
+    fn http_error(&self, stage: &str, response: &Response) -> String {
+        // Never include a signed release URL or a private repository address.
+        let host = match response.url().host_str() {
+            Some(host) if host == "github.com" || GITHUB_REDIRECT_HOSTS.contains(&host) => host,
+            _ => "configured repository",
+        };
+        format!("pack repository {stage} returned HTTP {} ({host})", response.status())
+    }
+
+    async fn metadata<F: Future<Output = reqwest::Result<Response>>>(
+        &self,
+        url: &Url,
+        cap: u64,
+        send: &mut impl FnMut(Url) -> F,
+        delays: &mut impl Iterator<Item = u64>,
+    ) -> Result<Vec<u8>, String> {
+        if !allowed_url(&self.index_url, url) { return Err("pack download URL is off-origin".into()); }
+        let stage = if url == &self.index_url { "index" } else { "signature" };
+        let mut response = loop {
+            let response = send(url.clone()).await.map_err(|e| format!("pack repository {stage}: {}", e.without_url()))?;
+            if !allowed_redirect_url(&self.index_url, response.url()) { return Err("pack download left the configured origin".into()); }
+            if response.status().is_success() { break response; }
+            let error = self.http_error(stage, &response);
+            if response.status() != StatusCode::SERVICE_UNAVAILABLE { return Err(error); }
+            let Some(delay) = delays.next() else { return Err(error); };
+            // A date, malformed hint or longer wait needs a later manual attempt.
+            for value in response.headers().get_all(RETRY_AFTER) {
+                let seconds = value.to_str().ok().and_then(|v| v.parse::<u64>().ok());
+                if seconds.is_none_or(|s| s > delay) { return Err(error); }
+            }
+            drop(response);
+            log::warn!(target: "packs", "{error}, retrying in {delay}s");
+            tokio::time::sleep(Duration::from_secs(delay)).await;
+        };
         if response.content_length().is_some_and(|length| length > cap) {
             return Err("pack repository response exceeds its byte limit".into());
         }
         let mut bytes = Vec::new();
-        let mut reported = 0;
-        while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
+        while let Some(chunk) = response.chunk().await.map_err(|e| format!("pack repository {stage}: {}", e.without_url()))? {
             if bytes.len() as u64 + chunk.len() as u64 > cap {
                 return Err("pack repository response exceeds its byte limit".into());
             }
             bytes.extend_from_slice(&chunk);
-            if let Some(control) = control {
-                control.check()?;
-                if bytes.len() - reported >= 1024 * 1024 || bytes.len() as u64 == cap {
-                    reported = bytes.len();
-                    control.progress(ProgressStage::Downloading, Some(reported as u64), Some(cap))?;
-                }
-            }
         }
         Ok(bytes)
     }
@@ -150,9 +171,9 @@ impl Repository {
         control: &InstallControl,
     ) -> Result<(u64, String), String> {
         if !allowed_url(&self.index_url, &url) { return Err("pack download URL is off-origin".into()); }
-        let mut response = client.get(url).send().await.map_err(|e| e.to_string())?;
-        if !response.status().is_success() { return Err(format!("pack repository returned HTTP {}", response.status())); }
+        let mut response = client.get(url).send().await.map_err(|e| format!("pack repository archive: {}", e.without_url()))?;
         if !allowed_redirect_url(&self.index_url, response.url()) { return Err("pack download left the configured origin".into()); }
+        if !response.status().is_success() { return Err(self.http_error("archive", &response)); }
         if response.content_length().is_some_and(|length| length > cap) {
             return Err("pack repository response exceeds its byte limit".into());
         }
@@ -163,7 +184,7 @@ impl Repository {
         let mut hasher = Sha256::new();
         let mut written = 0u64;
         let mut reported = 0u64;
-        while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
+        while let Some(chunk) = response.chunk().await.map_err(|e| format!("pack repository archive: {}", e.without_url()))? {
             let next = written.saturating_add(chunk.len() as u64);
             if next > cap {
                 return Err("pack repository response exceeds its byte limit".into());
@@ -183,8 +204,17 @@ impl Repository {
     }
 
     async fn get_index(&self, client: &Client) -> Result<RepositoryIndex, String> {
-        let index = self.get(client, self.index_url.clone(), MAX_INDEX, None).await?;
-        let signature = self.get(client, self.signature_url.clone(), 64, None).await?;
+        self.get_index_with(|url| client.get(url).send()).await
+    }
+
+    async fn get_index_with<F: Future<Output = reqwest::Result<Response>>>(
+        &self, mut send: impl FnMut(Url) -> F,
+    ) -> Result<RepositoryIndex, String> {
+        // One budget per user action, shared across both files. No detached retries:
+        // cancelling the install drops the request or sleep along with this future.
+        let mut delays = [1, 3].into_iter();
+        let index = self.metadata(&self.index_url, MAX_INDEX, &mut send, &mut delays).await?;
+        let signature = self.metadata(&self.signature_url, 64, &mut send, &mut delays).await?;
         verified_index(&index, &signature, &self.key)
     }
 }
@@ -388,6 +418,88 @@ mod tests {
     use ed25519_dalek::{Signer, SigningKey};
 
     fn origin() -> Url { Url::parse("https://packs.example.invalid/index.json").unwrap() }
+
+    fn fixture_repo() -> Repository {
+        repository_from(Some(DEFAULT_PACK_INDEX_URL), Some(DEFAULT_PACK_INDEX_PUBLIC_KEY)).unwrap().unwrap()
+    }
+
+    async fn fetch(repo: &Repository, mut mock: impl FnMut(Url) -> Response) -> Result<RepositoryIndex, String> {
+        repo.get_index_with(|url| std::future::ready(Ok(mock(url)))).await
+    }
+
+    fn reply(url: Url, status: u16, retry: Option<&str>, bytes: &[u8]) -> Response {
+        use reqwest::ResponseBuilderExt;
+        let mut builder = tauri::http::Response::builder().url(url).status(status);
+        if let Some(value) = retry { builder = builder.header(RETRY_AFTER, value); }
+        builder.body(bytes.to_vec()).unwrap().into()
+    }
+
+    #[tokio::test]
+    async fn transient_metadata_failures_retry_only_the_failed_file_and_verify_both() {
+        let repo = fixture_repo();
+        let mut calls = Vec::new();
+        let index = include_bytes!("../../../packs/index.json");
+        let signature = include_bytes!("../../../packs/index.json.sig");
+        let result = fetch(&repo, |url| {
+            calls.push(url.clone());
+            match calls.len() {
+                1 | 3 => reply(url, 503, Some("1"), b"unavailable"),
+                2 => reply(url, 200, None, index),
+                4 => reply(url, 200, None, signature),
+                _ => panic!("unexpected request"),
+            }
+        }).await.unwrap();
+        assert!(!result.packs.is_empty());
+        assert_eq!(calls, [repo.index_url.clone(), repo.index_url, repo.signature_url.clone(), repo.signature_url]);
+    }
+
+    #[tokio::test]
+    async fn metadata_retry_budget_is_shared_and_errors_identify_the_failing_hop() {
+        let repo = fixture_repo();
+        let mut calls = 0;
+        let error = fetch(&repo, |url| {
+            calls += 1;
+            if calls == 2 { return reply(url, 200, None, b"{}"); }
+            assert!(calls <= 4);
+            let redirected = Url::parse("https://raw.githubusercontent.com/catalog?token=private").unwrap();
+            reply(redirected, 503, None, b"")
+        }).await.err().unwrap();
+        assert_eq!(calls, 4);
+        assert_eq!(error, "pack repository signature returned HTTP 503 Service Unavailable (raw.githubusercontent.com)");
+    }
+
+    #[tokio::test]
+    async fn permanent_failures_server_waits_and_untrusted_data_are_not_retried() {
+        let repo = fixture_repo();
+        for (status, wait) in [(404, None), (429, None), (503, Some("60")), (503, Some("Wed, 21 Oct 2037 07:28:00 GMT"))] {
+            let mut calls = 0;
+            let error = fetch(&repo, |url| {
+                calls += 1;
+                reply(url, status, wait, b"")
+            }).await.err().unwrap();
+            assert_eq!(calls, 1);
+            assert!(error.contains(&format!("index returned HTTP {status}")));
+        }
+        let mut calls = 0;
+        let error = fetch(&repo, |url| {
+            calls += 1;
+            reply(url, 200, None, &[0; 64])
+        }).await.err().unwrap();
+        assert_eq!(calls, 2);
+        assert!(error.contains("signature verification failed"));
+    }
+
+    #[tokio::test]
+    async fn dropping_the_catalog_request_cancels_its_backoff() {
+        let repo = fixture_repo();
+        let mut calls = 0;
+        let request = fetch(&repo, |url| {
+            calls += 1;
+            reply(url, 503, None, b"")
+        });
+        assert!(tokio::time::timeout(Duration::from_millis(30), request).await.is_err());
+        assert_eq!(calls, 1);
+    }
 
     #[test]
     fn configuration_requires_a_separately_pinned_public_key() {
