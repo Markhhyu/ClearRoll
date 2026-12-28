@@ -848,7 +848,11 @@ export function decodeFilmParams(raw: unknown): FilmParams {
   base.sceneLatitudeOther = decodeShape(o.sceneLatitudeOther, SCENE_LATITUDE_DEFAULT);
   base.effects = decodeShape(o.effects, EFFECTS_DEFAULT);
   base.filmEdge = decodeShape(o.filmEdge, FILM_EDGE_DEFAULT);
-  base.dateBack = decodeShape(o.dateBack, DATE_BACK_DEFAULT);
+  const dateBack = obj(o.dateBack);
+  base.dateBack = decodeShape(dateBack, DATE_BACK_DEFAULT);
+  // resolveFilmEdgeParams writes null when no camera format fits the photo.
+  // Preserve that choice across saves even when the date imprint is off.
+  if (Object.hasOwn(dateBack, 'camera') && dateBack.camera === null) base.dateBack.camera = null;
   if (o.filmEdge && !('seeded' in obj(o.filmEdge))) base.filmEdge.seeded = 'frameSeed' in obj(o.filmEdge);
   return base;
 }
