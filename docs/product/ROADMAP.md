@@ -1,5 +1,7 @@
 # ClearRoll 产品开发计划
 
+> **2026-12-28 起作为存档。** 下文记录 12 月 27 日的判断，保留原基线与反例。现行版本由产品线在 `main:docs/product/ROADMAP.md` 维护，合入前核对应产品 PR。研究只维护[实验边界和回迁条件](../imaging-next/MCP-BOUNDARY.md)。
+
 **2026-12-27 进度。** [本轮 13 项研究记录](../imaging-next/REVISION-3.md#research-20261227)已合入研究线。第一轮产品修复 [#405](https://github.com/Markhhyu/ClearRoll/pull/405) 仍在草稿阶段。受控桌面操作下，旧版和撤回版各出现 5 次误清零，修复版为 0 次。返修版大 RAW 复验因资源保护中止，待稳定准入后整批复核。去掉配光操作仍能复现的保存冲突单列在第二轮，不随配光修复关闭。
 
 2026-12-27 评审修订 · [初稿对照](https://github.com/Markhhyu/ClearRoll/blob/60f6557eab5c286b9ca1e08999b051ff6877186b/docs/product/ROADMAP.md) · [整组修图设计与验收](PHOTO-WORKFLOW.md) · [研究续篇](../imaging-next/REVIEW-20261227.md) · [第三版研究规划](../imaging-next/REVISION-3.md)

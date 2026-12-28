@@ -1,5 +1,7 @@
 # 从选片到交片 · 整组人像工作流
 
+> **2026-12-28 起作为存档。** 下文记录 12 月 27 日的判断，保留原基线与反例。现行版本由产品线在 `main:docs/product/PHOTO-WORKFLOW.md` 维护，合入前核对应产品 PR。研究只维护[实验边界和回迁条件](../imaging-next/MCP-BOUNDARY.md)。
+
 2026-12-27 评审修订 · [产品计划](ROADMAP.md) · [初稿对照](https://github.com/Markhhyu/ClearRoll/blob/60f6557eab5c286b9ca1e08999b051ff6877186b/docs/product/PHOTO-WORKFLOW.md)
 
 **先用只读原型验证界面，再验证实际写入。** 复用现有选片、比较、试片台、印放试条、人像配光和逐项撤销。仅在产品计划的写入与恢复条件通过后，才用隔离副本验收完整同步。首页保留「图库、编辑、导出」。定调、试片、同步和逐张调整都在编辑区内完成。
