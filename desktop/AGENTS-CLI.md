@@ -46,18 +46,28 @@ identity and revision (including both holes of a half-frame pair), the active
 variant, the complete base sidecar revision and file stamp, the validated
 candidate patch/effective recipe/resolved pack pins, agent access, rendering
 preferences, and resolved profile, Look LUT and retouch pack material.
+Material binding covers only the packs actually used by the frame (pinned
+film/paper, active profile packs supplying selected stocks, active Look LUT and
+required retouch models), validates pack ids/versions and installed manifests,
+rejects traversal or link escapes, and hashes the manifest-listed payload files;
+an unverifiable dependency refuses the binding. Equivalent empty pack pins,
+leaf ordering and integer process versions normalize identically in both
+runtimes so explicit compare tokens can cross between the Node and Rust CLIs.
 `edit_image` / `edit` accepts `previewToken` or `token` (`--token` or
 `--preview-token` on the CLI). Within one MCP session, a later edit on a photo
 that has a `compare_preview` binding is verified implicitly even when no token
 is passed; changing the patch, a stale sidecar or source, switching the active
 variant, swapping, disabling or tampering with a pack, changing rendering
-preferences or revoking access fails closed. A consumed token is rejected and a
-retry cannot fall back to a direct edit. Direct edits in a fresh session with
-no prior `compare_preview` on that photo, and standalone CLI edits without a
-token, remain supported. The implicit session state is not shared between OS
-processes: a separate CLI `edit` must pass the explicit token to bind a
-previous compare, and without it is a direct edit against the current disk
-state. Tokens are verified again under the workspace write lock immediately
+preferences or revoking access fails closed. Once `compare_preview` has been
+attempted on a photo in the session, any failed comparison leaves that photo
+blocked and any consumed binding rejects later implicit edits, even with a
+different patch or key order or after an intervening version switch; run a new
+successful `compare_preview` before editing again in that session. Direct edits
+in a fresh session with no prior `compare_preview` on that photo, and standalone
+CLI edits without a token, remain supported. The implicit session state is not
+shared between OS processes: a separate CLI `edit` must pass the explicit token
+to bind a previous compare, and without it is a direct edit against the current
+disk state. Tokens are verified again under the workspace write lock immediately
 before the sidecar commit and are not persisted.
 
 Write tools (`edit_image`, `reset_edit`, `process_image`, `place_scene`,
@@ -70,13 +80,27 @@ before a write, including invalid patches, unsupported schema versions,
 disabled access, missing packs and source overwrite protection, report
 `not_written` with no sidecar or journal change. A transport or readback
 failure across the write boundary reports `unknown`; read back with `get` /
-`get_edit` or `photo_versions` before retrying.
+`get_edit` or `photo_versions` before retrying. If the file service exits,
+unconfirmed sidecar/journal results are `unknown` while a confirmed `saved`
+result is preserved; later calls fail immediately and ask to reconnect instead
+of waiting on the dead channel.
 
 `export_image` reports the file write as `export.state` (`written`, `skipped`,
 `not_written` or `unknown`) with the exact path when written, and project
 registration separately as `registration.state` (`recorded`, `not_applicable`,
 `failed` or `unknown`). `readBack.export` and `readBack.registration` are
 independent; the legacy `files`, `outcome` and `projectWarning` fields remain.
+Every candidate target, including suffix retries and Cineon DI, is checked
+against the photograph, pair document and both pair holes using canonical
+paths, case/slash normalization and file identity; conflicts or unsafe checks
+refuse `not_written` without registration, while authorized overwrite of other
+targets remains allowed. A written export is verified at the requested target
+as a non-empty regular file before registration; a missing, empty or mismatched
+file or a lost host reply is `unknown` and retains the attempted `path` for
+inspection. Registration readback verifies each linked project and output
+relation, reports post-commit readback failures as `unknown`, and never reports
+`recorded` when an old link was merely cleared. Existing project output shape is
+unchanged; no file fingerprint field is persisted.
 When the file is written but registration fails, inspect the reported path and
 catalog instead of blindly retrying into a suffixed duplicate. Retries are
 per-operation; inspect the reported state before repeating an export.

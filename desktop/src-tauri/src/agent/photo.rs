@@ -126,11 +126,17 @@ impl PhotoHost {
             }
             // A rejected LUT was never dispatched. Keep the MCP session alive
             // so the caller can reset the look or retry after installing it.
-            Err(error) if error.code == "bad_request" => Err(Failure::refused(error.message)),
+            Err(error) if error.code == "bad_request" => Err(Failure {
+                code: Some("bad_request".into()),
+                ..Failure::refused(error.message)
+            }),
             Err(error) => {
                 // Hold the caller's workspace lease until the child is reaped.
                 self.runtime.block_on(self.manager.shutdown());
-                Err(Failure::failed(error.message))
+                Err(Failure {
+                    code: Some(error.code),
+                    ..Failure::failed(error.message)
+                })
             }
         }
     }

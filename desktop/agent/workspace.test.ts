@@ -46,8 +46,10 @@ beforeEach(() => {
     if (method === 'profile_stocks') return [];
     if (method === 'sidecar_load') return encodeSidecar(saved);
     if (method === 'recipes') return DEFAULT_RECIPES;
+    if (method === 'binding_snapshot') return { version: 1, source: { path }, base: {}, context: {} };
     if (method === 'compare_binding') return { token: 'test-preview-token', binding: { version: 1 } };
     if (method === 'verify_binding') return { ok: true };
+    if (method === 'export_target_check') return { conflict: false };
     if (method === 'sidecar_save') return {
       path: 'D:/data/Sidecars/test.json',
       state: 'saved',
@@ -63,7 +65,14 @@ beforeEach(() => {
     if (method === 'open') return { session: 'agent', width: 6000, height: 4000 };
     return {};
   });
-  fake.request.mockResolvedValue({ result: { path: 'D:/out/export.tif', width: 3000, height: 2000 }, payload: new Uint8Array() });
+  fake.request.mockImplementation(async (method: string, params: Record<string, unknown>) => ({
+    result: {
+      path: method === 'export_frame' || method === 'export_cineon' ? params.path : 'D:/out/export.tif',
+      width: 3000,
+      height: 2000,
+    },
+    payload: new Uint8Array(),
+  }));
   fake.pathExists.mockResolvedValue(false);
 });
 
@@ -363,5 +372,141 @@ describe('agent saved display mode', () => {
     expect(body.diff.changedPixelFraction).toBe(1);
     expect(body.diff.meanLumaDelta).toBeGreaterThan(0.3);
     expect(fake.call.mock.calls.some(([method]) => method === 'sidecar_save')).toBe(false);
+  });
+
+  it('freezes the compare snapshot and blocks implicit edits after compare failure or consumption', async () => {
+    const base = fake.call.getMockImplementation()!;
+    const w = workspace();
+    fake.call.mockImplementation(async (method: string, params: Record<string, unknown>) => {
+      if (method === 'verify_binding') return { ok: false, error: 'Compare preview state changed during comparison.' };
+      return base(method, params);
+    });
+    await expect(w.call('compare_preview', {
+      path, patch: { adjustments: { exposure: 0.3 } }, preview: false,
+    })).rejects.toThrow(/changed during comparison/);
+    fake.call.mockClear();
+    await expect(w.call('edit_image', {
+      path, patch: { adjustments: { exposure: 0.3 } }, preview: false,
+    })).rejects.toThrow(/Compare preview did not complete/);
+    expect(fake.call.mock.calls.some(([method]) => method === 'sidecar_save')).toBe(false);
+
+    const w2 = workspace();
+    let compareParams: Record<string, unknown> | undefined;
+    fake.call.mockImplementation(async (method: string, params: Record<string, unknown>) => {
+      if (method === 'compare_binding') compareParams = params;
+      return base(method, params);
+    });
+    await w2.call('compare_preview', {
+      path, patch: { adjustments: { exposure: 0.3 } }, preview: false,
+    });
+    expect(compareParams?.snapshot).toBeDefined();
+    const first = await w2.call('edit_image', {
+      path, patch: { adjustments: { exposure: 0.3 } }, preview: false,
+    });
+    expect((first.body as { write: { state: string } }).write.state).toBe('saved');
+    fake.call.mockClear();
+    await expect(w2.call('edit_image', {
+      path, patch: { adjustments: { exposure: 0.31 } }, preview: false,
+    })).rejects.toThrow(/already applied/);
+    expect(fake.call.mock.calls.some(([method]) => method === 'sidecar_save')).toBe(false);
+  });
+
+  it('checks every export target against protected sources before contacting the host', async () => {
+    const base = fake.call.getMockImplementation()!;
+    const w = workspace();
+    fake.call.mockImplementation(async (method: string, params: Record<string, unknown>) => {
+      if (method === 'export_target_check') return { conflict: true };
+      return base(method, params);
+    });
+    fake.request.mockClear();
+    await expect(w.call('export_image', { path, folder: 'D:/out' })).rejects.toThrow(/source photograph cannot be overwritten/);
+    expect(fake.request.mock.calls.some(([method]) => method === 'export_frame' || method === 'export_cineon')).toBe(false);
+    expect(fake.call.mock.calls.some(([method]) => method === 'track_export')).toBe(false);
+  });
+
+  it('reports unknown exports with the attempted target for empty readback or lost replies', async () => {
+    const base = fake.call.getMockImplementation()!;
+    const fs = await import('node:fs/promises');
+    const w = workspace();
+    fake.request.mockImplementationOnce(async (method: string, params: Record<string, unknown>) => ({
+      result: {
+        path: method === 'export_frame' || method === 'export_cineon' ? params.path : 'D:/out/export.tif',
+        width: 3000,
+        height: 2000,
+      },
+      payload: Buffer.alloc(0),
+    }));
+    vi.mocked(fs.stat).mockImplementation(async (file: unknown) => (
+      String(file).startsWith('D:/out/')
+        ? { size: 0, isFile: () => true }
+        : { size: 10, mtimeMs: 1, isFile: () => true }
+    ) as never);
+    let failure: (Error & { outcome?: { export?: { state?: string; path?: string }; registration?: { state?: string } } }) | undefined;
+    try {
+      await w.call('export_image', { path, folder: 'D:/out' });
+    } catch (error) {
+      failure = error as typeof failure;
+    }
+    expect(failure?.outcome?.export?.state).toBe('unknown');
+    expect(failure?.outcome?.export?.path).toMatch(/D:\/out\//);
+    expect(failure?.outcome?.registration?.state).toBe('not_applicable');
+    expect(fake.call.mock.calls.some(([method]) => method === 'track_export')).toBe(false);
+
+    const w2 = workspace();
+    fake.call.mockImplementation(base);
+    fake.request.mockRejectedValueOnce(new Error('ClearRoll service exited.'));
+    let lost: (Error & { outcome?: { export?: { state?: string; path?: string } } }) | undefined;
+    try {
+      await w2.call('export_image', { path, folder: 'D:/out' });
+    } catch (error) {
+      lost = error as typeof lost;
+    }
+    expect(lost?.outcome?.export?.state).toBe('unknown');
+    expect(lost?.outcome?.export?.path).toMatch(/D:\/out\//);
+  });
+
+  it('keeps a confirmed sidecar save when lease release loses its reply', async () => {
+    const base = fake.call.getMockImplementation()!;
+    const w = workspace();
+    fake.call.mockImplementation(async (method: string, params: Record<string, unknown>) => {
+      if (method === 'end') throw Object.assign(new Error('ClearRoll service exited. Reconnect the MCP session or restart the CLI to continue.'), { code: 'unknown' });
+      return base(method, params);
+    });
+    const result = await w.call('edit_image', { path, patch: { adjustments: { exposure: 0.2 } }, preview: false });
+    expect((result.body as { write: { state: string } }).write.state).toBe('saved');
+  });
+
+  it('classifies an unconfirmed sidecar reply as unknown and keeps written export with unknown registration', async () => {
+    const base = fake.call.getMockImplementation()!;
+    const w = workspace();
+    fake.call.mockImplementation(async (method: string, params: Record<string, unknown>) => {
+      if (method === 'sidecar_save') throw Object.assign(new Error('ClearRoll service exited. Reconnect the MCP session or restart the CLI to continue.'), { code: 'unknown' });
+      return base(method, params);
+    });
+    let unknownWrite: (Error & { outcome?: { write?: { state?: string } } }) | undefined;
+    try {
+      await w.call('edit_image', { path, patch: { adjustments: { exposure: 0.2 } }, preview: false });
+    } catch (error) {
+      unknownWrite = error as typeof unknownWrite;
+    }
+    expect(unknownWrite?.outcome?.write?.state).toBe('unknown');
+
+    const w2 = workspace();
+    fake.call.mockImplementation(async (method: string, params: Record<string, unknown>) => {
+      if (method === 'track_export') throw Object.assign(new Error('ClearRoll service exited. Reconnect the MCP session or restart the CLI to continue.'), { code: 'unknown' });
+      return base(method, params);
+    });
+    const exported = await w2.call('export_image', { path, folder: 'D:/out' });
+    const body = exported.body as {
+      files: string[];
+      export: { state: string; path: string };
+      registration: { state: string };
+      readBack: { export: { state: string }; registration: { state: string } };
+    };
+    expect(body.export.state).toBe('written');
+    expect(body.export.path).toBe(body.files[0]);
+    expect(body.registration.state).toBe('unknown');
+    expect(body.readBack.export.state).toBe('verified');
+    expect(body.readBack.registration.state).toBe('unknown');
   });
 });

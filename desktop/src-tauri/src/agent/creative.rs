@@ -180,15 +180,9 @@ pub(super) fn track(
     let (id, name) = active(raw);
     let film = edit["noFilm"] != true;
     let paper = film && edit["params"]["scanFilm"] != true && out["carriesEdits"] == true;
-    let output_path = Path::new(out["path"].as_str().unwrap_or_default());
-    let file = json!({
-        "size": std::fs::metadata(output_path).map(|meta| meta.len()).unwrap_or(0),
-        "stamp": crate::source_revision::read(output_path),
-    });
     projects::record(
         root,
         json!({"source":path.to_string_lossy().to_lowercase(),"path":out["path"],"width":out["width"],"height":out["height"],
-        "file":file,
         "grade":{"id":id,"name":name,"film":film.then_some(&edit["params"]["filmStock"]),"paper":paper.then_some(&edit["params"]["printStock"])}}),
     )
 }

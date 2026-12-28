@@ -327,8 +327,18 @@ pub fn serve() -> i32 {
                         let path=PathBuf::from(p["path"].as_str().ok_or("Missing image path")?);
                         if !path.is_absolute()||!path.is_file()||(!files::is_image(&path)&&!crate::pairs::is_pair(&path)){return Err("An existing absolute image path is required".into())}
                         let candidate = p.get("candidate").cloned().unwrap_or(Value::Null);
-                        let (token, binding) = crate::agent::binding::compute_from_disk(&root, &path, &candidate)?;
+                        let (token, binding) = if let Some(snapshot) = p.get("snapshot").filter(|value| value.is_object()) {
+                            let binding = crate::agent::binding::compute_with_base(&root, &path, snapshot, &candidate)?;
+                            (crate::agent::binding::token_for(&binding), binding)
+                        } else {
+                            crate::agent::binding::compute_from_disk(&root, &path, &candidate)?
+                        };
                         Ok(json!({"token": token, "binding": binding}))
+                    }
+                    "binding_snapshot" => {
+                        let path=PathBuf::from(p["path"].as_str().ok_or("Missing image path")?);
+                        if !path.is_absolute()||!path.is_file()||(!files::is_image(&path)&&!crate::pairs::is_pair(&path)){return Err("An existing absolute image path is required".into())}
+                        crate::agent::binding::snapshot_from_disk(&root, &path)
                     }
                     "verify_binding" => {
                         let path=PathBuf::from(p["path"].as_str().ok_or("Missing image path")?);
@@ -341,6 +351,21 @@ pub fn serve() -> i32 {
                         }
                     }
                     "recipes" => Ok(saved_recipes(&root)),
+                    "export_target_check" => {
+                        let target = PathBuf::from(p["target"].as_str().ok_or("Missing export target")?);
+                        if !target.is_absolute() { return Err("Export target must be absolute".into()); }
+                        let sources = p["sources"].as_array().ok_or("Missing protected sources")?;
+                        let mut protected = Vec::new();
+                        for source in sources {
+                            let raw = source.as_str().ok_or("Invalid protected source")?;
+                            let path = PathBuf::from(raw);
+                            if !path.is_absolute() { return Err("Protected source must be absolute".into()); }
+                            protected.push(path);
+                        }
+                        if protected.is_empty() { return Err("Missing protected sources".into()); }
+                        let conflict = files::target_conflicts_source(&target, &protected)?;
+                        Ok(json!({"conflict": conflict}))
+                    }
                     _=>Err("Unknown agent file operation".into())
                 }
             })().map_err(|message| json!({"message": message, "refused": true}))

@@ -400,6 +400,7 @@ pub(super) fn compare(
     edge: u64,
     token: &str,
     binding: &Value,
+    verify: impl FnOnce() -> Result<(), Failure>,
 ) -> Result<super::ToolOutput, Failure> {
     let (baseline_result, before) = pixels(host, baseline.clone(), edge)?;
     let (candidate_result, after) = pixels(host, candidate.clone(), edge)?;
@@ -411,6 +412,7 @@ pub(super) fn compare(
         "candidate": {"timings_ms": candidate_result["timings_ms"], "analytics": after.analytics()},
         "diff": before.diff(&after),
     });
+    verify()?;
     if args["preview"] == false && args["output"].is_null() && args["baseline_output"].is_null() {
         return Ok(body.into());
     }

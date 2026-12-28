@@ -6,6 +6,7 @@ import projectTools from './project-tools.json';
 import { decodeRecipes, type ExportRecipe } from '../src/export/recipes';
 import { catalogForRecipe, prepareSessionForRecipe } from '../src/export/recipePrep';
 import { installPackPort, packPort, type PackStock } from '../src/ports/packs';
+import type { ExportEndpoint } from '../src/ports/exportHost';
 import { curveTables, syncParametric, wireAdjustments } from '../src/shared/adjustments';
 import { gateFramed, edgeEffective } from '../src/shared/filmEdge';
 import { fitted } from '../src/shared/geometry';
@@ -25,7 +26,7 @@ import { RENDER_PREFERENCES_DEFAULT, renderPreferences, type RenderPreferences }
 import { canSaveSidecar, decodeSidecar, encodeSidecar, legacyProcessVersions, newSidecar, renderProcessVersion, type PackRef, type Sidecar } from '../src/shared/sidecar';
 import { StockCatalog } from '../src/shared/stocks';
 import { isRawPath, WB_KELVIN } from '../src/shared/whiteBalance';
-import { setHost } from './host';
+import { exportHostPort, setHost } from './host';
 import { FileService, NativeHost, absolute, here } from './io';
 import { setFiles } from './platform';
 import { Refused, document, fields, merge, validate } from './schema';
@@ -95,12 +96,16 @@ function refusal(message: string, outcome: Record<string, unknown>): Error {
 }
 
 function candidateNorm(patch: unknown, sidecar: Sidecar, leaves: string[]) {
+  const packs = sidecar.packs && Object.keys(sidecar.packs).length ? sidecar.packs : null;
+  const retouchValue = sidecar.retouch ?? (sidecar.raw?.retouch ?? null);
+  const retouch = Array.isArray(retouchValue) && retouchValue.length === 0 ? null : retouchValue;
   return {
     patch,
     edit: document(sidecar),
-    packs: sidecar.packs ?? null,
-    retouch: sidecar.retouch ?? (sidecar.raw?.retouch ?? null),
+    packs,
+    retouch,
     leaves,
+    processVersion: sidecar.processVersion ?? (sidecar.raw?.processVersion as number | undefined) ?? 1,
   };
 }
 
@@ -166,7 +171,7 @@ export class Workspace {
   private retouchKey: string | undefined = '';
   sourceStamp = '';
   rendering: RenderPreferences = { ...RENDER_PREFERENCES_DEFAULT };
-  private pendingPreviews = new Map<string, { token: string; status: 'active' | 'consumed'; candidateKey: string }>();
+  private pendingPreviews = new Map<string, { token: string; status: 'active' | 'consumed' | 'blocked' }>();
   private consumedTokens = new Set<string>();
   private transientDirs = new Set<string>();
 
@@ -518,8 +523,12 @@ export class Workspace {
       if (pending) {
         if (pending.status === 'active') {
           guard = pending.token;
-        } else if (JSON.stringify(candidate) === pending.candidateKey) {
+        } else if (pending.status === 'consumed') {
           throw refusal('Compare preview was already applied. Run compare_preview again before editing.', {
+            write: notWrittenWrite(),
+          });
+        } else {
+          throw refusal('Compare preview did not complete. Run compare_preview again before editing.', {
             write: notWrittenWrite(),
           });
         }
@@ -625,7 +634,7 @@ export class Workspace {
     });
   }
 
-  private async compare(args: ToolArgs): Promise<Result> {
+  private async compare(args: ToolArgs, snapshot: unknown): Promise<Result> {
     const edge = args.long_edge ?? 512;
     const { leaves, next } = this.applyValidatedPatch(this.sidecar, args.patch);
     const baseline = await this.renderPixelsFor(this.sidecar, edge);
@@ -635,8 +644,18 @@ export class Workspace {
         path: this.path,
         patch: args.patch,
         candidate: candidateNorm(args.patch, next, leaves),
+        snapshot,
       });
       const token = binding.token;
+      const candidateBinding = candidateNorm(args.patch, next, leaves);
+      const verified = await this.files.call<{ ok?: boolean; error?: string }>('verify_binding', {
+        path: this.path,
+        token,
+        candidate: candidateBinding,
+      });
+      if (!verified || verified.ok !== true) {
+        throw new Refused(String(verified?.error ?? 'Compare preview state changed during comparison. Run compare_preview again.'));
+      }
       const body: Record<string, unknown> = {
         path: this.path,
         candidateLeaves: leaves,
@@ -649,11 +668,7 @@ export class Workspace {
         diff: diffPixels(baseline.buffer, candidate.buffer, { maxSamples: 8192 }),
       };
       if (args.preview === false && !args.output && !args.baseline_output) {
-        this.pendingPreviews.set(previewKey(this.path), {
-          token,
-          status: 'active',
-          candidateKey: JSON.stringify(candidateNorm(args.patch, next, leaves)),
-        });
+        this.pendingPreviews.set(previewKey(this.path), { token, status: 'active' });
         return { body };
       }
       let tempDir: string | undefined;
@@ -680,11 +695,7 @@ export class Workspace {
         candidate: { side: 'candidate', path: candidatePath, long_edge: edge, width: candidate.buffer.width, height: candidate.buffer.height },
       };
       body.previewOrder = ['candidate', 'baseline'];
-      this.pendingPreviews.set(previewKey(this.path), {
-        token,
-        status: 'active',
-        candidateKey: JSON.stringify(candidateNorm(args.patch, next, leaves)),
-      });
+      this.pendingPreviews.set(previewKey(this.path), { token, status: 'active' });
       const result: Result = {
         body,
         preview: candidatePath,
@@ -745,7 +756,30 @@ export class Workspace {
   private async callWithLease(name: string, args: ToolArgs, preview: PreviewWriter): Promise<Result> {
     if (name.startsWith('live_')) return { body: await this.files.call('live', { name, args }) };
     await this.files.call('begin');
+    let result: Result | undefined;
+    let failure: unknown;
+    let failed = false;
     try {
+      result = await this.callWithLeaseBody(name, args, preview);
+    } catch (error) {
+      failed = true;
+      failure = error;
+    }
+    try {
+      await this.files.call('end');
+    } catch (error) {
+      const writeTool = ['edit_image', 'reset_edit', 'process_image', 'place_scene', 'save_photo_version', 'export_image'].includes(name);
+      // Keep an already confirmed write result; a dead service rejects later calls quickly.
+      if (!failed && !writeTool) {
+        failed = true;
+        failure = error;
+      }
+    }
+    if (failed) throw failure;
+    return result as Result;
+  }
+
+  private async callWithLeaseBody(name: string, args: ToolArgs, preview: PreviewWriter): Promise<Result> {
       if (projectTools.some((tool) => tool.name === name)) {
         return { body: await this.files.call('creative', { name, args }) };
       }
@@ -771,7 +805,14 @@ export class Workspace {
       }
       if (name === 'list_stocks') return { body: { films: this.catalog!.films, papers: this.catalog!.papers } };
       if (name === 'list_recipes') return { body: { recipes: decodeRecipes(await this.files.call('recipes')) } };
+      if (name === 'compare_preview' && typeof args.path === 'string') {
+        this.pendingPreviews.set(previewKey(absolute(args.path)), { token: '', status: 'blocked' });
+      }
       if (name === 'edit_image' || name === 'compare_preview') validate(args.patch, this.catalog!);
+      let compareSnapshot: unknown;
+      if (name === 'compare_preview' && typeof args.path === 'string') {
+        compareSnapshot = await this.files.call('binding_snapshot', { path: absolute(args.path) });
+      }
       await this.load(args.path!);
       if (!choosesStocks && this.sidecar.packs) await this.refreshProfileStocks();
       let body: unknown;
@@ -800,7 +841,7 @@ export class Workspace {
           },
         };
       }
-      if (name === 'compare_preview') return await this.compare(args);
+      if (name === 'compare_preview') return await this.compare(args, compareSnapshot);
       if (name === 'edit_image') body = await this.edit(args.patch, args);
       else if (name === 'reset_edit') {
         const defaults = structuredClone(newSidecar());
@@ -873,18 +914,57 @@ export class Workspace {
           recipe.folder = { kind: 'fixed', path: absolute(args.folder) };
           recipe.subfolder = '';
         }
+        let attemptedPath: string | undefined;
+        const baseEndpoint = exportHostPort().endpoint();
+        const guardedTransport: ExportEndpoint = {
+          request: async (method, params, options) => {
+            if (method === 'export_frame' || method === 'export_cineon') {
+              const target = typeof params.path === 'string' ? params.path : '';
+              attemptedPath = target || attemptedPath;
+              const sources = [this.path];
+              if (this.pair) {
+                for (const side of ['left', 'right'] as const) {
+                  const hole = this.pair[side]?.path;
+                  if (hole) sources.push(hole);
+                }
+              }
+              let checked: { conflict?: boolean } | undefined;
+              try {
+                checked = await this.files.call<{ conflict?: boolean }>('export_target_check', {
+                  sources,
+                  target,
+                });
+              } catch (error) {
+                throw new Refused('Cannot verify export target safety: ' + (error as Error).message);
+              }
+              if (!checked || checked.conflict !== false) {
+                throw new Refused('The source photograph cannot be overwritten.');
+              }
+            }
+            return baseEndpoint.request(method, params, options);
+          },
+        };
         const written = await exportFrame(recipe, this.frame, this.catalog!, this.hello.methods, {
           tiffOptions: this.hello.tiff_options,
           processVersions: this.hello.process_versions,
           outputFormats: this.hello.output_formats,
+          transport: guardedTransport,
         });
         if (written.kind === 'failed' || written.kind === 'cancelled') {
           const message = written.kind === 'cancelled' ? 'Export cancelled' : written.message;
-          const unknown = /__transport__:|cannot stat written|Timed out:|service exited/i.test(message);
+          const unknown = /__transport__:|cannot stat written|Timed out:|service exited|host exited|not running/i.test(message);
           const outcome = unknown
-            ? { write: { state: 'unknown' }, export: { state: 'unknown', error: message }, registration: { state: 'not_applicable' } }
+            ? {
+                write: { state: 'unknown' },
+                export: { state: 'unknown', ...(attemptedPath ? { path: attemptedPath } : {}), error: message },
+                registration: { state: 'not_applicable' },
+                readBack: {
+                  export: { state: 'unknown', ...(attemptedPath ? { path: attemptedPath } : {}) },
+                  registration: { state: 'not_applicable' },
+                },
+              }
             : { write: { state: 'not_written' }, export: { state: 'not_written', error: message }, registration: { state: 'not_applicable' } };
-          const refused = /source photograph cannot be overwritten/i.test(message);
+          const refused = /source photograph cannot be overwritten|Cannot verify export target safety/i.test(message);
           throw withOutcome(refused ? new Refused(message) : new Error(message), outcome);
         }
         if (written.kind === 'skipped') {
@@ -904,6 +984,11 @@ export class Workspace {
         }
         let exportReadBack: Record<string, unknown>;
         try {
+          const expectedTarget = attemptedPath ?? written.path;
+          const sameTarget = process.platform === 'win32'
+            ? resolve(written.path).toLowerCase() === resolve(expectedTarget).toLowerCase()
+            : resolve(written.path) === resolve(expectedTarget);
+          if (!sameTarget) throw new Error('Exported file path does not match the requested target');
           const info = await stat(written.path);
           if (!info.isFile() || info.size <= 0) throw new Error('Exported file is missing or empty');
           exportReadBack = { state: 'verified', exists: true, size: info.size };
@@ -913,6 +998,10 @@ export class Workspace {
             write: { state: 'unknown' },
             export: { state: 'unknown', path: written.path, error: message },
             registration: { state: 'not_applicable' },
+            readBack: {
+              export: { state: 'unknown', path: written.path },
+              registration: { state: 'not_applicable' },
+            },
           });
         }
         let registration: RegistrationResult;
@@ -976,9 +1065,6 @@ export class Workspace {
         return { ...p, body };
       }
       return { body };
-    } finally {
-      await this.files.call('end');
-    }
   }
 
   async stop() {

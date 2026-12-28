@@ -155,10 +155,16 @@ struct Workspace<'a> {
     consumed_tokens: std::collections::HashSet<String>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PendingStatus {
+    Active,
+    Consumed,
+    Blocked,
+}
+
 struct PendingPreview {
     token: String,
-    consumed: bool,
-    candidate_hash: String,
+    status: PendingStatus,
 }
 
 struct ToolOutput {
@@ -207,6 +213,7 @@ fn candidate_norm(
         "packs": raw.get("packs").cloned().unwrap_or(Value::Null),
         "retouch": raw.get("retouch").cloned().unwrap_or(Value::Null),
         "leaves": leaves,
+        "processVersion": raw.get("processVersion").cloned().unwrap_or(json!(1)),
     })
 }
 
@@ -299,6 +306,21 @@ impl<'a> Workspace<'a> {
             let path = photo::absolute_photo(args["path"].as_str().unwrap())?;
             let raw = photo::load_sidecar(self.root, &path)?;
             let edit = recipe::editable(&raw, &mut self.next_local_id);
+            let compare_base = if name == "compare_preview" {
+                self.pending_previews.insert(
+                    preview_key(&path),
+                    PendingPreview {
+                        token: String::new(),
+                        status: PendingStatus::Blocked,
+                    },
+                );
+                Some(
+                    binding::compute_base(self.root, &path, &raw, &edit, &preferences)
+                        .map_err(Failure::refused)?,
+                )
+            } else {
+                None
+            };
             if self.photo.is_none() {
                 self.photo = Some(photo::PhotoHost::start(self.root)?);
             }
@@ -325,30 +347,20 @@ impl<'a> Workspace<'a> {
                             }
                             Some(token)
                         } else if let Some(pending) = self.pending_previews.get(&key) {
-                            if pending.consumed {
-                                let candidate = edit_patch::apply(
-                                    self.root,
-                                    &raw,
-                                    &edit,
-                                    &args["patch"],
-                                    &info,
-                                    &host.hello(),
-                                )?;
-                                let norm = candidate_norm(
-                                    &args["patch"],
-                                    &candidate.edit,
-                                    &candidate.raw,
-                                    &candidate.leaves,
-                                );
-                                if binding::candidate_digest(&norm) == pending.candidate_hash {
+                            match pending.status {
+                                PendingStatus::Active => Some(pending.token.clone()),
+                                PendingStatus::Consumed => {
                                     return Err(Failure::refused(
                                         "Compare preview was already applied. Run compare_preview again before editing.",
                                     )
                                     .with_details(write_not_written()));
                                 }
-                                None
-                            } else {
-                                Some(pending.token.clone())
+                                PendingStatus::Blocked => {
+                                    return Err(Failure::refused(
+                                        "Compare preview did not complete. Run compare_preview again before editing.",
+                                    )
+                                    .with_details(write_not_written()));
+                                }
                             }
                         } else {
                             None
@@ -424,7 +436,7 @@ impl<'a> Workspace<'a> {
                         if let Some(pending) = self.pending_previews.get_mut(&key)
                             && pending.token == token
                         {
-                            pending.consumed = true;
+                            pending.status = PendingStatus::Consumed;
                         }
                     }
                     result
@@ -433,7 +445,6 @@ impl<'a> Workspace<'a> {
                     let host = self.photo.as_ref().unwrap();
                     let hello = host.hello();
                     let mut pending_token: Option<String> = None;
-                    let mut pending_hash: Option<String> = None;
                     let prepare = |raw: &Value, edit: &Value| {
                         render::request(self.root, &path, raw, edit, &info, &hello, &preferences)
                     };
@@ -477,10 +488,21 @@ impl<'a> Workspace<'a> {
                             &candidate.raw,
                             &candidate.leaves,
                         );
-                        let candidate_hash = binding::candidate_digest(&candidate_norm);
-                        let (token, binding) =
-                            binding::compute_from_disk(self.root, &path, &candidate_norm)
-                                .map_err(Failure::failed)?;
+                        let base_snapshot = compare_base
+                            .as_ref()
+                            .ok_or_else(|| Failure::failed("Missing compare binding snapshot"))?;
+                        let binding = binding::compute_with_base(
+                            self.root,
+                            &path,
+                            base_snapshot,
+                            &candidate_norm,
+                        )
+                        .map_err(Failure::failed)?;
+                        let token = binding::token_for(&binding);
+                        let verify_token = token.clone();
+                        let verify_candidate = candidate_norm.clone();
+                        let verify_path = path.clone();
+                        let root = self.root;
                         let output = render::compare(
                             host,
                             baseline,
@@ -491,9 +513,18 @@ impl<'a> Workspace<'a> {
                             edge,
                             &token,
                             &binding,
+                            move || {
+                                binding::verify_token(
+                                    root,
+                                    &verify_path,
+                                    &verify_token,
+                                    &verify_candidate,
+                                )
+                                .map(|_| ())
+                                .map_err(Failure::refused)
+                            },
                         )?;
                         pending_token = Some(token);
-                        pending_hash = Some(candidate_hash);
                         Ok(output)
                     })();
                     if host.stopped() {
@@ -504,8 +535,7 @@ impl<'a> Workspace<'a> {
                             preview_key(&path),
                             PendingPreview {
                                 token,
-                                consumed: false,
-                                candidate_hash: pending_hash.unwrap_or_default(),
+                                status: PendingStatus::Active,
                             },
                         );
                     }

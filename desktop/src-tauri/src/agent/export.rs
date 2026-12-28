@@ -226,9 +226,8 @@ fn write_export(
 ) -> Result<ToolOutput, Failure> {
     fs::create_dir_all(dir).map_err(|err| Failure::failed(err.to_string()))?;
     let first = dir.join(format!("{stem}.{ext}"));
-    let sources = std::iter::once(task.path)
-        .chain(pair_paths.iter().map(PathBuf::as_path))
-        .map(|path| (path, files::identity(path)))
+    let sources = std::iter::once(task.path.to_path_buf())
+        .chain(pair_paths.iter().cloned())
         .collect::<Vec<_>>();
     let policy = recipe["existing"].as_str().unwrap_or("addSuffix");
     let mut conflicts = 0;
@@ -239,6 +238,20 @@ fn write_export(
         } else {
             dir.join(format!("{stem}-{number}.{ext}"))
         };
+        match files::target_conflicts_source(&path, &sources) {
+            Ok(true) => {
+                return Err(Failure::refused("The source photograph cannot be overwritten.")
+                    .with_details(export_not_written_error(
+                        "The source photograph cannot be overwritten.",
+                    )));
+            }
+            Err(error) => {
+                let message = format!("Cannot verify export target safety: {error}");
+                return Err(Failure::refused(message.clone())
+                    .with_details(export_not_written_error(&message)));
+            }
+            Ok(false) => {}
+        }
         let exists = path.exists();
         if exists && policy == "skip" {
             break;
@@ -248,21 +261,6 @@ fn write_export(
             continue;
         }
         let overwrite = exists && policy == "overwrite";
-        if overwrite {
-            let identity = files::identity(&path);
-            let normalized = files::standardized(&path);
-            if sources.iter().any(|(source, prior)| {
-                let a = normalized.to_string_lossy();
-                let b = source.to_string_lossy();
-                a == b
-                    || cfg!(windows) && a.eq_ignore_ascii_case(&b)
-                    || files::source_matches(&identity, prior)
-            }) {
-                return Err(Failure::refused(
-                    "The source photograph cannot be overwritten.",
-                ));
-            }
-        }
         request["path"] = json!(path);
         request["overwrite"] = json!(overwrite);
         match task
@@ -273,7 +271,7 @@ fn write_export(
                 if !payload.is_empty() {
                     return Err(Failure::failed(
                         "export_frame unexpectedly returned image data.",
-                    ).with_details(export_unknown("export_frame unexpectedly returned image data.")));
+                    ).with_details(export_unknown("export_frame unexpectedly returned image data.", Some(&path))));
                 }
                 if !reply["path"].is_string()
                     || ["width", "height"]
@@ -282,22 +280,38 @@ fn write_export(
                 {
                     return Err(Failure::failed(
                         "The engine returned invalid export dimensions.",
-                    ).with_details(export_unknown("The engine returned invalid export dimensions.")));
+                    ).with_details(export_unknown("The engine returned invalid export dimensions.", Some(&path))));
                 }
                 let written_path = reply["path"].as_str().unwrap_or_default();
-                let read_back = match fs::metadata(written_path) {
-                    Ok(meta) if meta.is_file() => json!({
+                let requested = files::standardized(&path);
+                let returned = files::standardized(Path::new(written_path));
+                let same_target = requested == returned
+                    || (cfg!(windows)
+                        && requested
+                            .to_string_lossy()
+                            .eq_ignore_ascii_case(&returned.to_string_lossy()));
+                let read_back = if !same_target {
+                    return Err(Failure::failed(
+                        "Exported file path does not match the requested target",
+                    )
+                    .with_details(export_unknown(
+                        "Exported file path does not match the requested target",
+                        Some(Path::new(written_path)),
+                    )));
+                } else {
+                    match fs::metadata(written_path) {
+                    Ok(meta) if meta.is_file() && meta.len() > 0 => json!({
                         "state": "verified",
                         "exists": true,
                         "size": meta.len(),
                     }),
                     _ => {
-                        return Err(Failure::failed("Exported file could not be read back")
-                            .with_details(json!({
-                                "write": {"state": "unknown"},
-                                "export": {"state": "unknown", "path": written_path},
-                                "registration": {"state": "not_applicable"},
-                            })));
+                        return Err(Failure::failed("Exported file is missing or empty")
+                            .with_details(export_unknown(
+                                "Exported file is missing or empty",
+                                Some(Path::new(written_path)),
+                            )));
+                    }
                     }
                 };
                 return Ok(json!({
@@ -332,25 +346,7 @@ fn write_export(
                 // For overwrite, retry this same name with the source guard.
             }
             Err(err) => {
-                let unknown = err.code.is_none()
-                    || err.code.as_deref() == Some("io_error")
-                        && err.message.contains("cannot stat written");
-                return Err(if unknown {
-                    Failure::failed(err.message).with_details(export_unknown("Export result is unknown."))
-                } else {
-                    let message = err.message.clone();
-                    let mut failure = if err.refused {
-                        Failure::refused(message.clone())
-                    } else {
-                        Failure::failed(message.clone())
-                    };
-                    failure.details = Some(Box::new(json!({
-                        "write": {"state": "not_written"},
-                        "export": {"state": "not_written", "error": message},
-                        "registration": {"state": "not_applicable"},
-                    })));
-                    failure
-                });
+                return Err(classify_export_failure(err, &path));
             }
         }
     }
@@ -367,12 +363,56 @@ fn write_export(
     .into())
 }
 
-fn export_unknown(error: &str) -> Value {
+fn export_unknown(error: &str, path: Option<&Path>) -> Value {
+    let mut export = json!({"state": "unknown", "error": error});
+    let mut read_back = json!({"state": "unknown"});
+    if let Some(path) = path {
+        let path = path.to_string_lossy().into_owned();
+        export["path"] = json!(path);
+        read_back["path"] = json!(path);
+    }
     json!({
         "write": {"state": "unknown"},
-        "export": {"state": "unknown", "error": error},
+        "export": export,
+        "registration": {"state": "not_applicable"},
+        "readBack": {
+            "export": read_back,
+            "registration": {"state": "not_applicable"},
+        },
+    })
+}
+
+fn export_not_written_error(error: &str) -> Value {
+    json!({
+        "write": {"state": "not_written"},
+        "export": {"state": "not_written", "error": error},
         "registration": {"state": "not_applicable"},
     })
+}
+
+fn classify_export_failure(err: Failure, path: &Path) -> Failure {
+    let unknown = err
+        .code
+        .as_deref()
+        .map_or(true, |code| {
+            matches!(
+                code,
+                "host_exited" | "timeout" | "not_running" | "internal"
+            )
+        })
+        || (err.code.as_deref() == Some("io_error") && err.message.contains("cannot stat written"));
+    if unknown {
+        return Failure::failed(err.message)
+            .with_details(export_unknown("Export result is unknown.", Some(path)));
+    }
+    let message = err.message.clone();
+    let mut failure = if err.refused || err.code.as_deref() == Some("bad_request") {
+        Failure::refused(message.clone())
+    } else {
+        Failure::failed(message.clone())
+    };
+    failure.details = Some(Box::new(export_not_written_error(&message)));
+    failure
 }
 
 fn destination_exists(error: &Failure) -> bool {
@@ -472,4 +512,36 @@ fn target<'a>(
         dir.join(subfolder.trim_start_matches(['/', '\\']))
     };
     Ok((dir, stem))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pre_write_bad_request_is_refused_not_written_while_transport_is_unknown() {
+        let path = Path::new("C:/out/frame.jpg");
+        let bad = Failure {
+            code: Some("bad_request".into()),
+            ..Failure::refused("rejected LUT")
+        };
+        let failure = classify_export_failure(bad, path);
+        assert!(failure.refused);
+        assert_eq!(failure.exit_code(), 2);
+        assert_eq!(failure.details.as_deref().unwrap()["export"]["state"], "not_written");
+        assert_eq!(failure.details.as_deref().unwrap()["registration"]["state"], "not_applicable");
+
+        let crashed = Failure {
+            code: Some("host_exited".into()),
+            ..Failure::failed("host exited")
+        };
+        let failure = classify_export_failure(crashed, path);
+        assert!(!failure.refused);
+        assert_eq!(failure.exit_code(), 1);
+        assert_eq!(failure.details.as_deref().unwrap()["export"]["state"], "unknown");
+        assert_eq!(
+            failure.details.as_deref().unwrap()["export"]["path"],
+            "C:/out/frame.jpg"
+        );
+    }
 }

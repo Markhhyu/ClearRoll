@@ -207,7 +207,7 @@ def check_runtime(label, cmd, exe, host, resources):
             rv.close()
 
         # Pack swap, disable, tamper and rendering preference drift refuse edits.
-        for fault in ('swap', 'disable', 'tamper', 'rendering'):
+        for fault in ('swap', 'disable', 'tamper', 'payload', 'rendering'):
             rp = Run(label + '-pack-' + fault, cmd, exe, host, resources, None)
             try:
                 packs_root = rp.data / 'Packs'
@@ -246,6 +246,11 @@ def check_runtime(label, cmd, exe, host, resources):
                         data = json.loads(manifest.read_text(encoding='utf-8'))
                         data['name'] = 'Tampered'
                         manifest.write_text(json.dumps(data), encoding='utf-8')
+                    elif fault == 'payload':
+                        profile = packs_root / pack_id / '1.0.0' / 'files/profiles/pack_film.json'
+                        data = json.loads(profile.read_text(encoding='utf-8'))
+                        data['info']['name'] = 'Swapped payload'
+                        profile.write_text(json.dumps(data), encoding='utf-8')
                     else:
                         (rp.data / 'Agents/rendering.json').write_text(
                             '{"recalculateEffectsAfterCrop":true,"diBlueCompensation":true}', encoding='utf-8')
@@ -267,6 +272,10 @@ def check_runtime(label, cmd, exe, host, resources):
                 P = {'adjustments': {'exposure': 0.5}}
                 r3.good(m, 'compare_preview', {'path': str(r3.img), 'patch': P, 'preview': False})
                 (r3.data / 'Agents/access.json').write_text('{"enabled":false}', encoding='utf-8')
+                res = r3.tool(m, 'edit_image', {'path': str(r3.img), 'patch': P, 'preview': False})
+                assert res['isError']
+                assert r3.sidecar().read_bytes() == before
+                (r3.data / 'Agents/access.json').write_text('{"enabled":true}', encoding='utf-8')
                 res = r3.tool(m, 'edit_image', {'path': str(r3.img), 'patch': P, 'preview': False})
                 assert res['isError']
                 assert r3.sidecar().read_bytes() == before
@@ -340,7 +349,8 @@ def check_runtime(label, cmd, exe, host, resources):
                 assert out['export']['state'] == 'written' and out['registration']['state'] == 'recorded', out
                 assert Path(out['files'][0]).is_file()
                 listing = r6.good(m, 'project_media', {'projectId': created['projectId'], 'kind': 'outputs'})
-                assert any(o['path'] == out['files'][0] for o in listing['items'])
+                matched = [o for o in listing['items'] if o['path'] == out['files'][0]]
+                assert matched and 'file' not in matched[0], matched
             finally:
                 stop(m)
             db = r6.data / 'Catalog' / 'catalog.sqlite'
@@ -370,6 +380,81 @@ def check_runtime(label, cmd, exe, host, resources):
                 stop(m)
         finally:
             r6.close()
+
+        # Source overwrite protection through every export target and recipe policy.
+        r9 = Run(label + '-source', cmd, exe, host, resources, None)
+        try:
+            r9.cli('edit', str(r9.img), '--patch', json.dumps({'adjustments': {'exposure': 0.1}}), code=0)
+            before = r9.img.read_bytes()
+            recipes = r9.data / 'Export' / 'recipes.json'
+            recipes.parent.mkdir(parents=True, exist_ok=True)
+            recipes.write_text(json.dumps([{
+                'id': 'png-overwrite', 'name': 'PNG Overwrite', 'format': 'png', 'bitDepth': 8,
+                'existing': 'overwrite',
+                'naming': {'order': ['originalName'], 'tokens': ['originalName']},
+            }]), encoding='utf-8')
+            m = r9.mcp()
+            try:
+                res = r9.tool(m, 'export_image', {'path': str(r9.img), 'recipe': 'PNG Overwrite', 'folder': str(r9.img.parent)})
+                assert res['isError'], res
+                detail = json.loads(res['content'][0]['text'])
+                assert detail['write']['state'] == 'not_written' and detail['export']['state'] == 'not_written'
+                assert detail['registration']['state'] == 'not_applicable'
+                assert r9.img.read_bytes() == before
+                if os.name == 'nt':
+                    alias = str(r9.img.parent).replace('\\', '/')
+                    res = r9.tool(m, 'export_image', {'path': str(r9.img), 'recipe': 'PNG Overwrite', 'folder': alias})
+                    assert res['isError'], res
+                    assert r9.img.read_bytes() == before
+                out = r9.root / 'authorized'
+                out.mkdir()
+                first = r9.good(m, 'export_image', {'path': str(r9.img), 'recipe': 'PNG Overwrite', 'folder': str(out)})
+                assert first['export']['state'] == 'written' and Path(first['files'][0]).is_file()
+                second = r9.good(m, 'export_image', {'path': str(r9.img), 'recipe': 'PNG Overwrite', 'folder': str(out)})
+                assert second['export']['state'] == 'written' and second['files'][0] == first['files'][0]
+                assert r9.img.read_bytes() == before
+                hole = r9.root / 'pair.png'
+                png(hole)
+                hole_before = hole.read_bytes()
+                pair = r9.root / 'pair.spektrapair'
+                pair.write_text(json.dumps({
+                    'schemaVersion': 1, 'folder': str(r9.root),
+                    'left': {'path': str(hole)}, 'right': {'path': str(hole)},
+                }), encoding='utf-8')
+                res = r9.tool(m, 'export_image', {'path': str(pair), 'recipe': 'PNG Overwrite', 'folder': str(r9.root)})
+                assert res['isError'], res
+                assert hole.read_bytes() == hole_before
+            finally:
+                stop(m)
+        finally:
+            r9.close()
+
+        # Consumed preview bindings never fall back to direct edits, including key reordering and version switches.
+        r10 = Run(label + '-retry', cmd, exe, host, resources, None)
+        try:
+            m = r10.mcp()
+            try:
+                P = {'adjustments': {'exposure': 0.30}}
+                r10.good(m, 'compare_preview', {'path': str(r10.img), 'patch': P, 'preview': False})
+                assert r10.good(m, 'edit_image', {'path': str(r10.img), 'patch': P, 'preview': False})['write']['state'] == 'saved'
+                reordered = {'adjustments': {'contrast': 12, 'exposure': 0.31}}
+                r10.good(m, 'compare_preview', {'path': str(r10.img), 'patch': reordered, 'preview': False})
+                assert r10.good(m, 'edit_image', {'path': str(r10.img), 'patch': reordered, 'preview': False})['write']['state'] == 'saved'
+                before = r10.sidecar().read_bytes()
+                swapped = {'adjustments': {'exposure': 0.31, 'contrast': 12}}
+                assert r10.tool(m, 'edit_image', {'path': str(r10.img), 'patch': swapped, 'preview': False})['isError']
+                assert r10.sidecar().read_bytes() == before
+                previous = r10.good(m, 'photo_versions', {'photo': str(r10.img)})
+                r10.good(m, 'save_photo_version', {'photo': str(r10.img), 'revision': previous['revision'], 'action': 'copy', 'name': 'second'})
+                r10.cli('edit', str(r10.img), '--patch', json.dumps({'adjustments': {'saturation': -30, 'exposure': 0.85}}), code=0)
+                before = r10.sidecar().read_bytes()
+                assert r10.tool(m, 'edit_image', {'path': str(r10.img), 'patch': P, 'preview': False})['isError']
+                assert r10.sidecar().read_bytes() == before
+                assert r10.good(m, 'get_edit', {'path': str(r10.img)})['adjustments']['exposure'] == 0.85
+            finally:
+                stop(m)
+        finally:
+            r10.close()
 
         # Pre-write refusals report not_written and leave sidecars untouched.
         r7 = Run(label + '-refuse', cmd, exe, host, resources, None)
@@ -446,7 +531,67 @@ def main():
     a = parser.parse_args()
     check_runtime('rust', [str(a.exe), '--agent-native'], a.exe, a.host, a.resources)
     check_runtime('node', [str(a.node), str(a.reference)], a.exe, a.host, a.resources)
+    cross_runtime(a.exe, a.reference, a.host, a.resources, a.node)
     print('CLI/MCP write-safety regression PASS')
+
+
+def cross_runtime(exe, reference, host, resources, node):
+    root = Path(tempfile.mkdtemp(prefix='clearroll-safety-cross-'))
+    profile = root / 'profile'
+    data = profile / 'app.clearroll.desktop'
+    (data / 'Agents').mkdir(parents=True)
+    (data / 'Agents/access.json').write_text('{"enabled":true}', encoding='utf-8')
+    tempdir = root / 'temp'
+    tempdir.mkdir()
+    env = dict(os.environ, APPDATA=str(profile), LOCALAPPDATA=str(root / 'local'),
+               XDG_DATA_HOME=str(profile), CLEARROLL_TEST_DATA_DIR=str(root / 'testdata'),
+               WEBVIEW2_USER_DATA_FOLDER=str(root / 'webview'), TEMP=str(tempdir), TMP=str(tempdir),
+               CLEARROLL_AGENT_APP=str(exe), CLEARROLL_AGENT_HOST=str(host),
+               CLEARROLL_AGENT_RESOURCES=str(resources))
+    rust = [str(exe), '--agent-native']
+    node_cmd = [str(node), str(reference)]
+    log = (root / 'stderr.log').open('w', encoding='utf-8')
+
+    def cli(cmd, *args, code=0):
+        p = subprocess.run(cmd + list(args), env=env, text=True, encoding='utf-8', capture_output=True, timeout=240)
+        assert p.returncode == code, (args, p.returncode, p.stdout, p.stderr)
+        return json.loads(p.stdout)
+
+    try:
+        img = root / 'frame.png'
+        png(img)
+        patch = {'adjustments': {'exposure': 0.15}}
+        rust_cmp = cli(rust, 'compare', str(img), '--patch', json.dumps(patch))
+        node_cmp = cli(node_cmd, 'compare', str(img), '--patch', json.dumps(patch))
+        assert rust_cmp['previewToken'] == node_cmp['previewToken'], (rust_cmp['binding'], node_cmp['binding'])
+        result = cli(node_cmd, 'edit', str(img), '--patch', json.dumps(patch), '--token', rust_cmp['previewToken'])
+        assert result['write']['state'] == 'saved'
+        assert cli(rust, 'get', str(img))['adjustments']['exposure'] == 0.15
+
+        img2 = root / 'frame2.png'
+        png(img2)
+        patch2 = {'adjustments': {'exposure': 0.25}}
+        node_cmp2 = cli(node_cmd, 'compare', str(img2), '--patch', json.dumps(patch2))
+        result2 = cli(rust, 'edit', str(img2), '--patch', json.dumps(patch2), '--token', node_cmp2['previewToken'])
+        assert result2['write']['state'] == 'saved'
+        assert cli(node_cmd, 'get', str(img2))['adjustments']['exposure'] == 0.25
+
+        img3 = root / 'frame3.png'
+        png(img3)
+        cli(rust, 'edit', str(img3), '--patch', json.dumps({'adjustments': {'exposure': 0.1}}))
+        token = cli(node_cmd, 'compare', str(img3), '--patch', json.dumps({'adjustments': {'exposure': 0.3}}))['previewToken']
+        side = next((data / 'Sidecars').glob('frame3.png-*.spektra.json'))
+        raw = json.loads(side.read_bytes())
+        raw['adjustments']['exposure'] = 0.11
+        side.write_text(json.dumps(raw), encoding='utf-8')
+        before = side.read_bytes()
+        denied = cli(rust, 'edit', str(img3), '--patch', json.dumps({'adjustments': {'exposure': 0.3}}),
+                     '--token', token, code=2)
+        assert denied['write']['state'] == 'not_written'
+        assert side.read_bytes() == before
+    finally:
+        log.close()
+        shutil.rmtree(root, ignore_errors=True)
 
 
 if __name__ == '__main__':
