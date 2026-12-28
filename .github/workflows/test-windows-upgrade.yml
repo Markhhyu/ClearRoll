@@ -1,0 +1,49 @@
+name: Test Windows upgrade for 813cf06f
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/test-windows-upgrade.yml
+      - scripts/verify-windows-upgrade.ps1
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  upgrade:
+    if: github.repository == 'Markhhyu/ClearRoll' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/rc-windows-upgrade-0b79'
+    strategy:
+      fail-fast: false
+      matrix:
+        previous: ['4.0.1', '4.0.2']
+    name: Upgrade from ${{ matrix.previous }} and uninstall
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Get the exact Windows test artifact built on main
+        uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: '52187583959'
+          artifact-ids: '18006673876'
+          merge-multiple: true
+          path: ${{ runner.temp }}/candidate
+
+      - name: Verify installers and exercise the upgrade on a fresh runner
+        shell: pwsh
+        env:
+          PREVIOUS: ${{ matrix.previous }}
+          UPGRADE_RUNNER_KIND: ${{ runner.environment }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $name = "ClearRoll-$env:PREVIOUS-x64-setup.exe"
+          $old = Join-Path $env:RUNNER_TEMP $name
+          Invoke-WebRequest -Uri "https://github.com/Markhhyu/ClearRoll/releases/download/v$env:PREVIOUS/$name" -OutFile $old
+          $candidate = Join-Path $env:RUNNER_TEMP 'candidate/ClearRoll-4.0.2-x64-setup.exe'
+          ./scripts/verify-windows-upgrade.ps1 -From $env:PREVIOUS -Old $old -Candidate $candidate -RunOnHostedRunner

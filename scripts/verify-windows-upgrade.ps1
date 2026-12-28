@@ -1,0 +1,169 @@
+# A one-off acceptance test for the 813cf06f Windows installer.
+# A local invocation only checks hashes. Installation requires a fresh
+# GitHub-hosted Windows runner and an explicit switch.
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][ValidateSet('4.0.1', '4.0.2')][string]$From,
+    [Parameter(Mandatory)][string]$Old,
+    [Parameter(Mandatory)][string]$Candidate,
+    [switch]$RunOnHostedRunner
+)
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+# The last release and the candidate share a version. Check installed bytes.
+$expected = @{
+    '4.0.1' = @{
+        setup = '30f9794ee64e98c17a869f688a7a3d7a31707af80d6d524bb087c6b00a11130c'
+        app   = '52F9E6129EB961AE412BEF6747D7662D38A4CC1BC7C582AC69565E806458C914'
+        host  = '0D21BC3113021987948AE9241F560101A588CF3B6A7DA23CFDDAF2CF0B37792F'
+        cli   = 'A14C96350BBAE407FFE90A2C68CD32768FB6BC25D16C0F5B8DAA90C45C192CFB'
+    }
+    '4.0.2' = @{
+        setup = 'ae61e1c0db5834d1910f2a2db753c6c121d5251dd9d258587f1088d5b95e55a0'
+        app   = 'B10EFA52D31BA0F8BDD6F9A6049C6DA1253F21F09FE67E43B2B937CA09819845'
+        host  = '2D41065AB7452683C5932D060FDBFD52AA1204FF393128297F3E0A4BF46A051D'
+        cli   = '8663788CB089C8EFD04419716CF74B74025A0F11710079D4942ED8883FA5AF6D'
+    }
+    '813cf06f' = @{
+        setup = '8f959ace1922131c6094e31dcc8ee16ace96ef8b681d180997f456825993122a'
+        app   = '409E0B0191298C078EEBE730260FB77386CFDBB370E92A52B71C7D9502C1A594'
+        host  = '6EBBC6B0CF39C76F4139B92AF333AAE8700E39AEEEC59208A3957A266F407806'
+        cli   = '60E2C8B4EA941B9989C1BBA7CD22EA922B44007DC3FFA9EDC7E6E8C66CBBF41E'
+    }
+}
+
+function Assert-Digest([string]$File, [string]$Digest) {
+    $item = Get-Item -LiteralPath $File
+    if ($item.PSIsContainer -or $item.LinkType -or (Get-FileHash -LiteralPath $File).Hash -ne $Digest) {
+        throw "Unexpected file or digest at $File"
+    }
+}
+
+Assert-Digest $Old $expected[$From].setup
+Assert-Digest $Candidate $expected['813cf06f'].setup
+Assert-Digest "$Candidate.sha256" '5f8cdfa9d3bbc108dd5b7d3a9a21cb2efb4e3ab1565c2248daf4dd95f00bef13'
+if (!$RunOnHostedRunner) {
+    Write-Host "Digest check only for $From and 813cf06f. No installer launched."
+    return
+}
+if (!$IsWindows -or $env:UPGRADE_RUNNER_KIND -cne 'github-hosted' -or
+    $env:GITHUB_ACTIONS -cne 'true' -or $env:GITHUB_EVENT_NAME -cne 'pull_request' -or
+    $env:GITHUB_REPOSITORY -cne 'Markhhyu/ClearRoll' -or $env:GITHUB_HEAD_REF -cne 'test/rc-windows-upgrade-0b79') {
+    throw 'Installation is restricted to the isolated upgrade PR on a GitHub-hosted Windows runner'
+}
+
+$roots = @("$env:LOCALAPPDATA\ClearRoll", "$env:ProgramFiles\ClearRoll")
+$data = "$env:APPDATA\app.clearroll.desktop"
+$keys = @(
+    'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ClearRoll'
+    'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ClearRoll'
+    'HKLM:\Software\Wow6432Node\Microsoft\Windows\CurrentVersion\Uninstall\ClearRoll'
+)
+function Get-StartLinks {
+    foreach ($name in 'Programs', 'CommonPrograms') {
+        $menu = [Environment]::GetFolderPath($name)
+        Get-ChildItem -LiteralPath $menu -Filter 'ClearRoll.lnk' -File -Recurse
+    }
+}
+function Test-Installed {
+    foreach ($path in ($keys + $roots)) {
+        if (Test-Path -LiteralPath $path) { return $true }
+    }
+    return @(Get-StartLinks).Count -gt 0
+}
+if ((Test-Installed) -or (Get-Process 'clearroll*' -ErrorAction SilentlyContinue) -or
+    (Test-Path -LiteralPath $data) -or (Test-Path -LiteralPath "$env:LOCALAPPDATA\app.clearroll.desktop")) {
+    throw 'Use a clean runner without a previous installation or user data'
+}
+
+function Invoke-Setup([string]$File) {
+    $proc = Start-Process -FilePath $File -ArgumentList '/S' -PassThru -WindowStyle Hidden
+    if (!$proc.WaitForExit(180000) -or $proc.ExitCode -ne 0) {
+        throw 'The installer did not exit successfully within three minutes'
+    }
+}
+
+function Confirm-Installed([string]$Label) {
+    $found = @($roots | Where-Object { Test-Path -LiteralPath "$_\clearroll.exe" })
+    if ($found.Count -ne 1) { throw "Expected one install directory, found $($found.Count)" }
+    $folder = $found[0]
+    if ((Get-Item -LiteralPath $folder).LinkType) { throw 'Unexpected install link' }
+    Assert-Digest "$folder\clearroll.exe" $expected[$Label].app
+    Assert-Digest "$folder\clearroll-host.exe" $expected[$Label].host
+    Assert-Digest "$folder\clearroll-cli.exe" $expected[$Label].cli
+    foreach ($name in 'clearroll-cli.cmd', 'host\clearroll-inpaint-worker.exe', 'uninstall.exe') {
+        if (!(Test-Path -LiteralPath "$folder\$name" -PathType Leaf)) { throw "Missing $name" }
+    }
+    $engine = "$folder\host\engine"
+    if (@(Get-ChildItem -LiteralPath "$engine\vulkan" -Filter '*.spv' -File -Recurse).Count -ne 205) {
+        throw 'Unexpected shader count'
+    }
+    $entries = @($keys | Where-Object { Test-Path -LiteralPath $_ })
+    if ($entries.Count -ne 1) { throw "Uninstall entries found: $($entries.Count)" }
+    $version = (Get-ItemProperty -LiteralPath $entries[0]).DisplayVersion
+    $expectedVersion = if ($Label -eq '813cf06f') { '4.0.2' } else { $Label }
+    if ($version -ne $expectedVersion) {
+        throw "Unexpected registered version $version"
+    }
+
+    $links = @(Get-StartLinks)
+    if ($links.Count -ne 1) { throw "Start menu entries found: $($links.Count)" }
+    $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($links[0].FullName)
+    if ($shortcut.TargetPath -ne "$folder\clearroll.exe") { throw 'Broken Start menu shortcut' }
+
+    $cli = "$folder\clearroll-cli.exe"
+    $status = & $cli status | ConvertFrom-Json
+    if ($LASTEXITCODE -or !$status.runtime_available -or $status.mcp_config.mcpServers.clearroll.args[0] -cne '--mcp') {
+        throw 'The installed CLI could not find its runtime'
+    }
+    $reply = '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' | & $cli --mcp | ConvertFrom-Json
+    if ($LASTEXITCODE -or @($reply.result.tools).Count -ne 35) { throw 'Unexpected MCP tool list' }
+    python .github/scripts/host_hello.py --host "$folder\clearroll-host.exe" --resources $engine | Out-Host
+    if ($LASTEXITCODE) { throw 'The installed host did not respond' }
+    Write-Host "Verified $Label in $folder, registered $version, 205 shaders, CLI and 35 MCP tools"
+    return $folder
+}
+
+function Test-Window([string]$Folder) {
+    $link = @(Get-StartLinks)[0]
+    Start-Process -FilePath $link.FullName -WindowStyle Hidden
+    $limit = (Get-Date).AddSeconds(60)
+    do {
+        Start-Sleep -Milliseconds 500
+        $app = Get-Process -Name clearroll -ErrorAction SilentlyContinue |
+            Where-Object { $_.Path -eq "$Folder\clearroll.exe" -and $_.MainWindowHandle -ne 0 }
+        if ($app -and $app.Responding) { break }
+    } while ((Get-Date) -lt $limit)
+    if (!$app -or !$app.Responding) { throw 'No responsive application window after shortcut launch' }
+    Write-Host "Start menu launch: $($app.MainWindowTitle)"
+    if (!$app.CloseMainWindow() -or !$app.WaitForExit(30000) -or $app.ExitCode -ne 0) {
+        throw 'The application did not close normally'
+    }
+}
+
+Invoke-Setup $Old
+$prior = Confirm-Installed $From
+Test-Window $prior
+[void][IO.Directory]::CreateDirectory("$data\Sidecars")
+$marker = Join-Path $data "Sidecars\upgrade-check-$([guid]::NewGuid().ToString('n')).txt"
+[IO.File]::WriteAllText($marker, "旧版数据 $From 813cf06f")
+$original = (Get-FileHash -LiteralPath $marker).Hash
+
+Assert-Digest $Candidate $expected['813cf06f'].setup
+Invoke-Setup $Candidate
+$here = Confirm-Installed '813cf06f'
+if ($here -cne $prior) { throw 'Installation path changed' }
+Assert-Digest $marker $original
+Test-Window $here
+Assert-Digest $marker $original
+Write-Host "PASS $From to 813cf06f in the same folder. User data marker retained."
+
+$uninstall = Get-Item -LiteralPath "$here\uninstall.exe"
+if ($uninstall.LinkType -or $uninstall.DirectoryName -ne $here) { throw 'Unexpected uninstaller path' }
+Invoke-Setup $uninstall.FullName
+$until = (Get-Date).AddSeconds(60)
+while ((Test-Installed) -and (Get-Date) -lt $until) { Start-Sleep -Seconds 1 }
+if (Test-Installed) { throw 'Install folder, registration or shortcut survived uninstall' }
+Assert-Digest $marker $original
+Write-Host 'PASS uninstall removed the application, registration and shortcut. User data marker retained.'
