@@ -1,4 +1,4 @@
-name: Test Windows upgrade for bad0de46
+name: Test Windows upgrade for 9aadb849
 
 on:
   pull_request:
@@ -32,8 +32,8 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           github-token: ${{ github.token }}
-          run-id: '52229649091'
-          artifact-ids: '18023454270'
+          run-id: '52242590204'
+          artifact-ids: '18027793913'
           merge-multiple: true
           path: ${{ runner.temp }}/candidate
 
