@@ -5,6 +5,7 @@ import { useStore } from 'zustand';
 import { FILMSTRIP_FILTER_DEFAULT, frameMatchesMark, type FilmstripFilter } from '@shared/filmstripFilter';
 import type { CatalogEntry } from '@shared/catalog';
 import { previewPhotoScope } from '@shared/photoScope';
+import { groupReview } from '@shared/groupReview';
 import type { Sidecar } from '@shared/sidecar';
 import type { DisplayRender } from '@shared/displayImage';
 import { preview8, type PreviewPixels } from '../image/colorSpace';
@@ -29,14 +30,16 @@ interface PhotoFlow {
   members: readonly string[];
   group: readonly string[];
   roll: readonly string[];
-  // The last reviewed set is an upper bound, including when empty.
+  // The last sync preview is an upper bound, including when empty.
   reviewed: readonly string[] | null;
+  // Manual photo checks outlive strip remounts, but never a review group.
+  reviewDone: ReadonlySet<string>;
   open: boolean;
 }
 
 const initial: PhotoFlow = {
   filter: FILMSTRIP_FILTER_DEFAULT, source: null, reference: null,
-  comparing: false, members: [], group: [], roll: [], reviewed: null, open: false,
+  comparing: false, members: [], group: [], roll: [], reviewed: null, reviewDone: new Set(), open: false,
 };
 
 export const flowStore = createStore<PhotoFlow>(() => initial);
@@ -52,6 +55,13 @@ export function changeMembers(paths: readonly string[]) {
   if (!source) return flowStore.setState({ members });
   const allowed = new Set([...group, ...members]);
   flowStore.setState({ members, group: roll.filter(path => allowed.has(path)) });
+}
+
+export function stripReview(current: string | null, visible: readonly string[], flow = flowStore.getState()) {
+  if (!flow.source) return null;
+  return groupReview({
+    group: flow.group, source: flow.source.path, picked: flow.members, current, visible,
+  }, flow.reviewDone);
 }
 
 export function visibleStrip(frames: readonly { path: string }[], filter = flowStore.getState().filter, entries?: readonly CatalogEntry[]) {

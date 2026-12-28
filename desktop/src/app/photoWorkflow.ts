@@ -1,6 +1,6 @@
 import { libraryStore, visibleEntries } from '../state/library';
 import { sessionStore } from '../state/session';
-import { flowScope, flowStore } from '../state/photoFlow';
+import { flowScope, flowStore, stripReview, visibleStrip } from '../state/photoFlow';
 
 /** Shared by the gallery and editor. A restored filter cannot silently
  * add a target to an already reviewed list. No paths here authorize edits. */
@@ -14,6 +14,7 @@ export function reviewScope() {
 
 export function readPhotoFlow() {
   const state = flowStore.getState(), scope = reviewScope();
+  const editor = sessionStore.getState();
   return {
     current: scope.current,
     source: scope.source,
@@ -25,6 +26,8 @@ export function readPhotoFlow() {
     hidden: scope.hiddenPicks,
     targets: scope.targets,
     preview: state.reviewed ? scope.targets : null,
+    stripReview: state.source ? stripReview(editor.selection,
+      visibleStrip(editor.frames, state.filter, libraryStore.getState().catalog.entries), state) : null,
   };
 }
 

@@ -27,7 +27,7 @@ export function createTauriHostPort(): HostPort {
     aiRuntimeStatus: () => host().aiRuntimeStatus(),
     aiUnload: (task) => host().aiUnload(task),
     async setProfileRoots(roots) { if (inTauri()) await invoke('host_set_profile_roots', { roots }); },
-    open: (path, params, decode, processVersion) => host().open(path, params, decode, processVersion),
+    open: (...args) => host().open(...args),
     openPair: (path, params, pair, processVersion) => host().openPair(path, params, pair, processVersion),
     close: (session) => host().close(session),
     async render(session, tier, opts: RenderOptions = {}) {
@@ -45,13 +45,13 @@ export function createTauriHostPort(): HostPort {
     },
     updatePair: (session, pair, params, processVersion) => host().updatePair(session, pair, params, processVersion),
     setParams: (session, delta) => host().setParams(session, delta),
-    redecode: (session, decode, processVersion) => host().redecode(session, decode, processVersion),
+    redecode: (...args) => host().redecode(...args),
     sceneLatitude: (session, request, snapshot) => host().sceneLatitude(session, request, snapshot),
     solve: (session, target) => host().solve(session, target),
     pickNeutral: (session, x, y, side) => host().pickNeutral(session, x, y, side),
     sampleLinearPrint: (session, x, y, radius) => host().sampleLinearPrint(session, x, y, radius),
-    async thumbnail(path, longEdge, embeddedOnly) {
-      return image(await host().thumbnail(path, longEdge, embeddedOnly));
+    async thumbnail(...args) {
+      return image(await host().thumbnail(...args));
     },
     probe: (path) => host().probe(path),
     prefetch: (items) => host().prefetch(items),

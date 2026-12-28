@@ -49,6 +49,16 @@ const mac = {
 };
 
 describe('sidecar', () => {
+  it('distinguishes an unmatched date back from a missing or malformed camera on reload', () => {
+    const reload = (dateBack: object) => encodeSidecar(decodeSidecar({ params: { dateBack } }));
+    expect(reload({ camera: null, futureFace: ['a'] })).toMatchObject({
+      params: { dateBack: { camera: null, futureFace: ['a'] } },
+    });
+    expect(reload({ camera: '120_645' })).toMatchObject({ params: { dateBack: { camera: '120_645' } } });
+    expect(reload({})).toMatchObject({ params: { dateBack: { camera: '135' } } });
+    expect(reload({ camera: 42 })).toMatchObject({ params: { dateBack: { camera: '135' } } });
+  });
+
   it('round-trips per-photo film bypass and removes the old true value when switched off', () => {
     expect(newSidecar().noFilm).toBe(false);
     expect(decodeSidecar(mac).noFilm).toBe(false);

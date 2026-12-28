@@ -1,0 +1,15 @@
+.trial-view-tools { flex-wrap: wrap; }
+.trial-view-tools .stock-search { min-width: 10em; }
+.trial-quality { color: var(--dim); font-size: var(--fs-small); margin-inline-start: auto; }
+.trial-compare figure { min-width: 0; }
+.trial-compare .trial-image { position: relative; }
+.trial-compare [data-inspect='detail'] canvas { cursor: zoom-in; }
+.trial-compare [data-inspect='wait'] { cursor: progress; }
+.trial-compare [data-inspect='fit'] { cursor: zoom-out; }
+.trial-compare [data-inspect='fit'] canvas {
+  position: absolute;
+  image-rendering: pixelated;
+  max-width: none;
+  max-height: none;
+}
+.trial-compare[data-quality='native'] + .trial-view-tools .trial-quality { color: var(--text); }
