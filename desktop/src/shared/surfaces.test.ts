@@ -26,6 +26,25 @@ function coordinateImage(): Uint8Array {
 }
 
 describe('every surface shows the canvas frame', () => {
+  it('a trial comparison requests the clicked region in the cropped, turned canvas grid', async () => {
+    const { trialPoint, trialRegion } = await import('../panels/trialDetail');
+    const out = outputSize(g, image);
+    expect(out).toEqual({ width: 24, height: 30 }); // 60 × .5 by 40 × .6, then a quarter turn
+    const rect = { left: 23, top: 44, width: 192, height: 240 };
+    const point = trialPoint(rect, 167, 104)!;
+    expect(point).toEqual({ x: .75, y: .25 });
+    const tile = trialRegion(g, image, { width: 6, height: 7 }, point);
+    expect(tile).toEqual({ x: 15, y: 4, width: 6, height: 7 });
+    const pixels = resampleOutput(coordinateImage(), image, g, out.width, out.height, n => new Float32Array(n));
+    const u = uniform(g, image);
+    for (const [x, y] of [[tile.x, tile.y], [tile.x + tile.width - 1, tile.y + tile.height - 1]] as const) {
+      const p = shaderMap(u, { x: (x + .5) / out.width, y: (y + .5) / out.height });
+      const i = 4 * (y * out.width + x);
+      expect(pixels[i]! / 4).toBeCloseTo(p.x * image.width - .5, 0);
+      expect(pixels[i + 1]! / 6).toBeCloseTo(p.y * image.height - .5, 0);
+    }
+  });
+
   it('the exported pixels are the canvas map (shader) sampled', () => {
     const out = outputSize(g, image);
     const px = resampleOutput(coordinateImage(), image, g, out.width, out.height, (n) => new Float32Array(n));
