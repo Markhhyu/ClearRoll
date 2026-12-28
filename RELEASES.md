@@ -92,6 +92,140 @@ created as a draft prerelease and then published with `--prerelease` and
 
 ## History
 
+### v4.1.0 — 整组选片和连续试片 / Group review and film comparisons
+
+### 中文
+
+ClearRoll 4.1.0 支持从一组照片里选出定调片，固定参考图，再逐张检查剩下的照片。选片时可以看清焦点，试片时可以在同一位置对比两套胶片效果。保存、粘贴和导出也增加了检查，减少换片后写错照片的风险。
+
+#### 新增功能
+
+##### &emsp;选片和审片
+
+- 在图库多选照片后，单张打标只影响当前照片。定调片和只读参考图可以分别固定。同步前可预览曲线和 HSL 的差异，并单独查看被筛选隐藏的目标。 ([#408](https://github.com/Markhhyu/ClearRoll/pull/408), [#419](https://github.com/Markhhyu/ClearRoll/pull/419))
+- 在胶片条上标记「已审」，用「下一张待审」跳到组内还没看过的照片。筛选隐藏的待审照片单独计数。结束定调后进度清空，星级和编辑记录保持不变。 ([#427](https://github.com/Markhhyu/ClearRoll/pull/427))
+- 在图库单图、对比和多图筛选中，点击眼睛或发丝就能查看该处的原始尺寸细节。再次点击局部或选择「适合窗口」即可返回。 ([#420](https://github.com/Markhhyu/ClearRoll/pull/420))
+
+##### &emsp;胶片试片
+
+- 普通单张负片可以连续试胶片、相纸和印放曝光。固定 A，带着 B 的选择切换页面。一次采用整套组合，也能一步撤销。 ([#415](https://github.com/Markhhyu/ClearRoll/pull/415))
+- 在试片台点击 A 或 B 画面中的一个细节，两边会按各自的设置显示同一位置的原始尺寸画面，方便比较颗粒和纹理。 ([#424](https://github.com/Markhhyu/ClearRoll/pull/424))
+
+#### 体验优化
+
+##### &emsp;图库布局
+
+- 图库的左右侧栏可以单独收起并记住布局。网格重排时尽量让正在看的照片留在视野内，编辑页的侧栏布局独立保存。 ([#365](https://github.com/Markhhyu/ClearRoll/pull/365))
+
+##### &emsp;打样和导出
+
+- 打样和导出前逐张检查处理版本。遇到 PV2 不兼容的 Cineon、数字中间片或半格拼接，其他兼容照片仍可继续。被拦下的照片可以单独刷新设置，确认后重新导出。 ([#414](https://github.com/Markhhyu/ClearRoll/pull/414))
+
+#### 问题修复
+
+##### &emsp;编辑和保存
+
+- 换片或继续手动调整后，迟到的自动配光结果不会再覆盖当前编辑。 ([#405](https://github.com/Markhhyu/ClearRoll/pull/405))
+- 同一张照片被其他编辑更新后，过期的保存请求不会再覆盖新记录。半格照片保存时也会检查对应的编辑记录。 ([#411](https://github.com/Markhhyu/ClearRoll/pull/411))
+- 粘贴和同步设置时保留未选图层、其他版本和快照。修复部分照片保存并重开后，因日期后背没有匹配画幅而跳过粘贴的问题。 ([#417](https://github.com/Markhhyu/ClearRoll/pull/417), [#428](https://github.com/Markhhyu/ClearRoll/pull/428))
+
+##### &emsp;RAW 和输出
+
+- 快速换片或退出原始尺寸查看时，取消请求现在能传到相应的 RAW 打开、重新解码或缩略图任务。 ([#429](https://github.com/Markhhyu/ClearRoll/pull/429))
+- 手动指定的机身或镜头没有匹配项时，保留输入并提示校正不可用。照片可以重新打开，也不会继续套用上次的校正。 ([#430](https://github.com/Markhhyu/ClearRoll/pull/430))
+- 修复筛选后「导出当前照片」可能写出另一张照片的问题。定调组或筛选范围发生变化时，旧的批量选择不会直接用于导出。 ([#422](https://github.com/Markhhyu/ClearRoll/pull/422))
+
+##### &emsp;CLI 和 MCP
+
+- MCP 保存前会复核同一次会话中已比较的照片。双图比较统一尺寸，并返回候选图和基准图。写入回执区分已保存、未写入和结果未知，便于判断是否需要复核。 ([#434](https://github.com/Markhhyu/ClearRoll/pull/434))
+
+##### &emsp;模型下载
+
+- 打开可用模型列表或安装模型时，如果目录或签名服务短时返回 503，应用会自动重试，最多两次。出错时可分辨是目录、签名还是模型文件下载失败。 ([#437](https://github.com/Markhhyu/ClearRoll/pull/437))
+
+#### 其他变更
+
+##### &emsp;验证和原型
+
+- 补充试片、同步目标、字段保护和竞争保存的回归用例，改进小窗口布局和相机预览测试的稳定性。 ([#409](https://github.com/Markhhyu/ClearRoll/pull/409), [#423](https://github.com/Markhhyu/ClearRoll/pull/423))
+- 补充导出队列与当前设置的差异检查，以及逐张判断批量同步能否撤销的内部逻辑。桌面端尚未提供批量撤销入口。 ([#410](https://github.com/Markhhyu/ClearRoll/pull/410), [#412](https://github.com/Markhhyu/ClearRoll/pull/412))
+- 文档中加入两套可离线体验的人像工作区原型，用于比较单图和固定参考图布局。正式界面保持不变。 ([#413](https://github.com/Markhhyu/ClearRoll/pull/413))
+
+##### &emsp;文档和社区
+
+- 更新摄影工作流规划和贡献指南，明确实拍样本选择、写入安全和整组照片的 MCP 验收方法。 ([#431](https://github.com/Markhhyu/ClearRoll/pull/431), [#435](https://github.com/Markhhyu/ClearRoll/pull/435))
+- 更新中英文 README 中的微信群二维码和有效期。 ([#377](https://github.com/Markhhyu/ClearRoll/pull/377))
+
+##### &emsp;版本和发布
+
+- 同步 4.1.0 的应用版本、安装包版本和发布说明。 ([#439](https://github.com/Markhhyu/ClearRoll/pull/439))
+
+### English
+
+ClearRoll 4.1.0 lets you pick a key image for a set, pin a reference and work through the remaining photos. Check focus in the library and compare two film looks at the same spot at 100%. New checks help keep saves, pasted settings and exports tied to the intended photo.
+
+#### New features
+
+##### &emsp;Photo selection and review
+
+- When several photos are selected, a single-photo flag applies only to the current image. Pin a key image and a read-only reference independently. Preview curves and HSL differences before syncing, with filtered-out targets listed separately. ([#408](https://github.com/Markhhyu/ClearRoll/pull/408), [#419](https://github.com/Markhhyu/ClearRoll/pull/419))
+- Mark photos as reviewed on the filmstrip and use the next-unreviewed action to move through the group. Hidden pending photos have a separate count. Ending the session clears review progress and leaves ratings and edits intact. ([#427](https://github.com/Markhhyu/ClearRoll/pull/427))
+- Click an eye or a strand of hair to inspect it at 100% in single-photo, comparison and survey views. Click the detail again or choose Fit to return. ([#420](https://github.com/Markhhyu/ClearRoll/pull/420))
+
+##### &emsp;Film comparisons
+
+- For a single negative, keep A fixed and carry B across film, paper and print exposure choices. Apply the combination in one step and undo it in one step. ([#415](https://github.com/Markhhyu/ClearRoll/pull/415))
+- Click a detail in either A or B to see the same area rendered at 100% with each set of settings. Compare grain and texture side by side. ([#424](https://github.com/Markhhyu/ClearRoll/pull/424))
+
+#### Improvements
+
+##### &emsp;Library layout
+
+- Collapse either library sidebar independently. The library remembers its layout separately from the editor and keeps the current photo in view where possible as the grid reflows. ([#365](https://github.com/Markhhyu/ClearRoll/pull/365))
+
+##### &emsp;Proofing and export
+
+- Proofing and export check the process version for each photo. If PV2 is incompatible with Cineon, a digital intermediate or a half-frame composite, compatible photos can still proceed. Refresh the blocked photo’s settings and confirm them before exporting it separately. ([#414](https://github.com/Markhhyu/ClearRoll/pull/414))
+
+#### Bug fixes
+
+##### &emsp;Editing and saving
+
+- Late auto-balancing results no longer overwrite edits after you switch photos or make further adjustments. ([#405](https://github.com/Markhhyu/ClearRoll/pull/405))
+- Stale saves can no longer overwrite newer edits to the same photo. Half-frame saves also check that they still belong to the intended edit. ([#411](https://github.com/Markhhyu/ClearRoll/pull/411))
+- Paste and sync preserve unselected layers, other versions and snapshots. Reopening a saved photo with no matching date-back format no longer causes settings to be skipped on paste. ([#417](https://github.com/Markhhyu/ClearRoll/pull/417), [#428](https://github.com/Markhhyu/ClearRoll/pull/428))
+
+##### &emsp;RAW and output
+
+- When you switch photos quickly or leave the 100% view, cancellation now reaches the matching RAW open, re-decode or thumbnail task. ([#429](https://github.com/Markhhyu/ClearRoll/pull/429))
+- If a manually entered camera or lens has no match, ClearRoll keeps your entry and reports that correction is unavailable. The photo reopens without reusing the previous correction. ([#430](https://github.com/Markhhyu/ClearRoll/pull/430))
+- Export Current Photo now writes the photo you are viewing even after filtering. Changing the group or filter prevents an outdated batch selection from being used for export. ([#422](https://github.com/Markhhyu/ClearRoll/pull/422))
+
+##### &emsp;CLI and MCP
+
+- MCP rechecks photos compared in the same session before saving. Comparisons use matching dimensions and return both candidate and baseline images. Write receipts distinguish saved, not written and unknown outcomes. ([#434](https://github.com/Markhhyu/ClearRoll/pull/434))
+
+##### &emsp;Model downloads
+
+- When listing or installing models, ClearRoll retries up to twice if the catalog or signature request returns HTTP 503. Errors identify whether the catalog, signature or model file failed. ([#437](https://github.com/Markhhyu/ClearRoll/pull/437))
+
+#### Other changes
+
+##### &emsp;Testing and prototypes
+
+- Added regression cases for film comparisons, sync targets, field preservation and competing saves. Stabilized small-window layout and camera preview tests. ([#409](https://github.com/Markhhyu/ClearRoll/pull/409), [#423](https://github.com/Markhhyu/ClearRoll/pull/423))
+- Added internal checks for differences between queued and current export settings and for whether a sync could be undone per photo. Batch undo is not yet available in the desktop interface. ([#410](https://github.com/Markhhyu/ClearRoll/pull/410), [#412](https://github.com/Markhhyu/ClearRoll/pull/412))
+- The documentation includes two offline portrait workspace prototypes for comparing single-image and pinned-reference layouts. The shipping interface is unchanged. ([#413](https://github.com/Markhhyu/ClearRoll/pull/413))
+
+##### &emsp;Documentation and community
+
+- Updated the photography roadmap and contributor guidance on camera selection, safe writes and MCP testing across a set of photos. ([#431](https://github.com/Markhhyu/ClearRoll/pull/431), [#435](https://github.com/Markhhyu/ClearRoll/pull/435))
+- Updated the WeChat group QR code and expiry date in both READMEs. ([#377](https://github.com/Markhhyu/ClearRoll/pull/377))
+
+##### &emsp;Release
+
+- Synchronized the app version, installer version and release notes for 4.1.0. ([#439](https://github.com/Markhhyu/ClearRoll/pull/439))
+
 ### v4.0.2 — 图库与 RAW 浏览 / Library and RAW browsing
 
 ### 中文
