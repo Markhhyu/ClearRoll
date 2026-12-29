@@ -92,11 +92,13 @@ def write_png(path, w, h):
     open(path, "wb").write(data)
 
 
-def write_tiff16(path, w, h):
-    """Uncompressed 16-bit RGB, untagged -> the host must read it as linear ProPhoto."""
+def write_tiff16(path, w, h, *, deflate=False):
+    """Untagged 16-bit RGB -> the host must read it as linear ProPhoto."""
     pix = b"".join(struct.pack("<HHH", int(65535 * x / (w - 1)) // 4, int(65535 * y / (h - 1)) // 4, 8000)
                    for y in range(h) for x in range(w))
-    entries = [(256, 4, 1, w), (257, 4, 1, h), (258, 3, 3, None), (259, 3, 1, 1), (262, 3, 1, 2),
+    if deflate:
+        pix = zlib.compress(pix)
+    entries = [(256, 4, 1, w), (257, 4, 1, h), (258, 3, 3, None), (259, 3, 1, 8 if deflate else 1), (262, 3, 1, 2),
                (273, 4, 1, None), (277, 3, 1, 3), (278, 4, 1, h), (279, 4, 1, len(pix))]
     ifd_at = 8
     extra_at = ifd_at + 2 + 12 * len(entries) + 4
@@ -256,6 +258,28 @@ def exercise(host, path, tmp, label, raw):
     host.call("close", {"session": sid})
     h, _ = host.call("render", {"session": sid, "tier": "live"})
     check(not h["ok"] and h["error"]["code"] == "not_found", f"{label}: closed session is gone")
+
+
+def check_compressed_input(host, path, label, profile):
+    # Exercise both users of stb's zlib allocator: PNG iCCP even during
+    # header inspection, and TIFF Deflate strips during pixel decode.
+    h, _ = host.call("probe", {"path": path})
+    if not check(h["ok"], f"{label}: probe", h.get("error")):
+        return None
+    size = h["result"]["width"], h["result"]["height"]
+    h, px = host.call("thumbnail", {"path": path, "long_edge": 160})
+    if check(h["ok"], f"{label}: thumbnail", h.get("error")):
+        im = h["result"]["image"]
+        check((im["width"], im["height"]) == size and len(px) == size[0] * size[1] * 4,
+              f"{label}: native-size RGBA thumbnail")
+    h, _ = host.call("open", {"path": path})
+    if check(h["ok"], f"{label}: open", h.get("error")):
+        result = h["result"]
+        check(result.get("input_profile", {}).get("source") == profile,
+              f"{label}: input profile", result.get("input_profile"))
+        closed, _ = host.call("close", {"session": result["session"]})
+        check(closed["ok"], f"{label}: close", closed.get("error"))
+    return px
 
 
 def mean_rgb(px):
@@ -557,6 +581,8 @@ def main():
           and "no usable embedded preview" in h["error"]["message"] and not px,
           "embedded-only RAW without preview does not fall back to decoding", h.get("error"))
     exercise(host, png, tmp, "png", False)
+    # Reopen the host's own tagged export. The original ramp has no iCCP.
+    check_compressed_input(host, os.path.join(tmp, "png-png.png"), "PNG iCCP", "embedded-icc")
     # A folder and file named outside ASCII: the wire is UTF-8, Windows needs
     # wide APIs underneath (platform.cpp), and a regression there is silent.
     uni = os.path.join(tmp, "相片 Ünïcode")
@@ -583,6 +609,11 @@ def main():
     tif = os.path.join(tmp, "ramp16.tif")
     write_tiff16(tif, 80, 120)
     exercise(host, tif, tmp, "tiff16", False)
+    compressed = os.path.join(tmp, "ramp16-deflate.tif")
+    write_tiff16(compressed, 80, 120, deflate=True)
+    pixels = check_compressed_input(host, compressed, "TIFF Deflate", "assumed-linear-prophoto")
+    h, plain = host.call("thumbnail", {"path": tif, "long_edge": 160})
+    check(h["ok"] and plain and pixels == plain, "TIFF Deflate matches uncompressed pixels")
     for i, raw in enumerate([] if a.quick else a.raws):
         exercise(host, raw, tmp, f"raw{i}-{os.path.basename(raw)}", True)
 
