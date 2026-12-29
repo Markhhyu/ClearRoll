@@ -4,7 +4,9 @@
 
 截至研究线 [80f4948a](https://github.com/Markhhyu/ClearRoll/tree/80f4948a133890659f41d3896f5d0146ffb386e0/docs/imaging-next)，表内研究文档相对于此目录。PR 中的后续材料单列，产品改动以产品台账为准。数字均来自各项冻结版本的历史记录，本次未重跑实验。R 系列编号仅供本表追踪。
 
-近期顺序以 [第四版](https://github.com/Markhhyu/ClearRoll/blob/80f4948a133890659f41d3896f5d0146ffb386e0/docs/imaging-next/REVISION-4.md) 和后续实验记录为准。第一、二轮已完成限定验证，分别只建议评议清零同步和构图缓存键。第三轮换版优先核对现有 [#457](https://github.com/Markhhyu/ClearRoll/pull/457)。其中 RAW-01 与 C1 只做静态准备。另见 [#459](https://github.com/Markhhyu/ClearRoll/pull/459)，`d8c41249` 为设计，[`6cd330c6` 的 F01 对照](https://github.com/Markhhyu/ClearRoll/blob/6cd330c6/scripts/camera-redecode/README.md#L3)已登记单个合成机型的宿主试验。整套 C1 仍未通过。产品设备优先，每轮只占一个主要研究时段。两轮同一阻塞、预算耗尽即停止追加，连续两个双周评审周期无新判别证据即暂停。重启须说明新条件与预算并独立复核。
+近期顺序见[产品首批任务](../product/ROADMAP-5.md#first)和[第五版研究计划 #476](https://github.com/Markhhyu/ClearRoll/pull/476)。[六项验证 #480](https://github.com/Markhhyu/ClearRoll/blob/0c6a503970112ce47ad566fb434d2c257ecc9fd5/docs/imaging-next/DECISION-STUDY.md)将拒绝后恢复、构图错位、文件归属交产品分案处理。并行完整解包只保留限定候选。同帧画质先核能否比较，无新增实测授权。保留 R-41 至 R-45 的原条件与停批理由。
+
+以下记录依据 [第四版](https://github.com/Markhhyu/ClearRoll/blob/80f4948a133890659f41d3896f5d0146ffb386e0/docs/imaging-next/REVISION-4.md)及当时的实验记录。第一、二轮已完成限定验证，分别只建议评议清零同步和构图缓存键。第三轮换版优先核对现有 [#457](https://github.com/Markhhyu/ClearRoll/pull/457)。其中 RAW-01 与 C1 只做静态准备。另见 [#459](https://github.com/Markhhyu/ClearRoll/pull/459)，`d8c41249` 为设计，[`6cd330c6` 的 F01 对照](https://github.com/Markhhyu/ClearRoll/blob/6cd330c6/scripts/camera-redecode/README.md#L3)已登记单个合成机型的宿主试验。整套 C1 仍未通过。产品设备优先，每轮只占一个主要研究时段。两轮同一阻塞、预算耗尽即停止追加，连续两个双周评审周期无新判别证据即暂停。重启须说明新条件与预算并独立复核。
 
 ## 正确性排查与 RAW 画质
 

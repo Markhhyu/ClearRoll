@@ -2,7 +2,9 @@
 
 [回到台账](README.md) · [近期交付和增量](DELIVERY.md) · [质量与风险](QUALITY.md)
 
-计划与源代码底稿取自 `main@af74e93d`。后续开发以[交付表](DELIVERY.md)为准。证据路径相对 `docs/`，`9fb59147@` 指向 [12 月 27 日原计划](https://github.com/Markhhyu/ClearRoll/blob/9fb5914738629f3b8fcb694dab0809423faeda4b/docs/product/ROADMAP.md)及[原工作流](https://github.com/Markhhyu/ClearRoll/blob/9fb5914738629f3b8fcb694dab0809423faeda4b/docs/product/PHOTO-WORKFLOW.md)。现行优先级见 [第四版计划](../product/ROADMAP-4.md)。旧版反例、画质和回退要求按 [第三版计划](../product/ROADMAP.md) 第 9 行保留，但不沿用旧排期。
+计划与源代码底稿取自 `main@af74e93d`。后续开发以[交付表](DELIVERY.md)为准。证据路径相对 `docs/`，`9fb59147@` 指向 [12 月 27 日原计划](https://github.com/Markhhyu/ClearRoll/blob/9fb5914738629f3b8fcb694dab0809423faeda4b/docs/product/ROADMAP.md)及[原工作流](https://github.com/Markhhyu/ClearRoll/blob/9fb5914738629f3b8fcb694dab0809423faeda4b/docs/product/PHOTO-WORKFLOW.md)。现行优先级见[第五版总规划](../product/ROADMAP-5.md)和[摄影任务](../product/PHOTO-WORKFLOW-5.md)。旧版反例、画质和回退要求按 [第三版计划](../product/ROADMAP.md) 第 9 行保留，但不沿用旧排期。
+
+**第五版接手**　[首项与分工](../product/ROADMAP-5.md#first)更新优先级。[编辑被拒后再提交](../product/PHOTO-WORKFLOW-5.md#rejected-edit)单独修复，P-39 与 P-13 分别验收。下表旧版状态只对原提交有效。
 
 “已实现”限于该行描述的范围。“待核”表示先检查原证据适用的提交、环境和用例，仅补缺项。“有限定实测”引用历史记录。本表没有重新执行测试。P0 仅阻断受影响的路径和依赖项，排入台账不授予写入、数据访问、实验、合并或发布权限。
 
@@ -24,7 +26,7 @@
 | P-10 | P0 保存结果与后续通知分开 | 已实现待核 | [#434](https://github.com/Markhhyu/ClearRoll/pull/434) · [product/ROADMAP.md:20](https://github.com/Markhhyu/ClearRoll/blob/af74e93d3f453565ee05bae02a3161218c322cb5/docs/product/ROADMAP.md#L20) · [product/PHOTO-WORKFLOW-4.md:32](https://github.com/Markhhyu/ClearRoll/blob/af74e93d3f453565ee05bae02a3161218c322cb5/docs/product/PHOTO-WORKFLOW-4.md#L32) | 落盘前、通知、后续预览或响应失败分别注入。读回区分已写、未写和未知，未知先对账，不自动重写。 |
 | P-11 | P0 打样与排队导出使用确认版本 | 已实现待核 | [#410](https://github.com/Markhhyu/ClearRoll/pull/410) [#422](https://github.com/Markhhyu/ClearRoll/pull/422) · [9fb59147@product/PHOTO-WORKFLOW.md:60](https://github.com/Markhhyu/ClearRoll/blob/9fb5914738629f3b8fcb694dab0809423faeda4b/docs/product/PHOTO-WORKFLOW.md#L60) | 入队和执行前分别核版本、材料、滤色及输出设置。拒绝旧 PV2 不兼容快照，保护现有文件，重新获取后须再确认。 |
 | P-12 | P0 逐张与队列导出对账 | 已实现待核 | [#422](https://github.com/Markhhyu/ClearRoll/pull/422) [#440](https://github.com/Markhhyu/ClearRoll/pull/440) [#463](https://github.com/Markhhyu/ClearRoll/pull/463) · [product/ROADMAP-4.md:23](https://github.com/Markhhyu/ClearRoll/blob/af74e93d3f453565ee05bae02a3161218c322cb5/docs/product/ROADMAP-4.md#L23) | 核当前、所选、拼图与隐藏项，再测同名、取消、丢回执、重试。文件可读，版本和配方对应，登记失败保留文件，零误覆盖或重复导出。 |
-| P-13 | 项目登记、草稿和发布记录 | 已实现待核 | [#453](https://github.com/Markhhyu/ClearRoll/pull/453) · [product/PHOTO-WORKFLOW.md:16–18](https://github.com/Markhhyu/ClearRoll/blob/af74e93d3f453565ee05bae02a3161218c322cb5/docs/product/PHOTO-WORKFLOW.md#L16) | 同名文件被替换后旧发布记录和草稿引用失效。按最新导出与实际文件逐项核对，项目草稿不算已发布。 |
+| P-13 | 项目登记、草稿和发布记录 | 安装版替换后仍关联，待修 | [#453](https://github.com/Markhhyu/ClearRoll/pull/453) · [product/PHOTO-WORKFLOW.md:16–18](https://github.com/Markhhyu/ClearRoll/blob/af74e93d3f453565ee05bae02a3161218c322cb5/docs/product/PHOTO-WORKFLOW.md#L16) | [同名替换反例](https://github.com/Markhhyu/ClearRoll/blob/0c6a503970112ce47ad566fb434d2c257ecc9fd5/docs/imaging-next/DECISION-STUDY.md)。保留历史交付，禁止旧草稿与发布标记认领新内容。按最新导出与实际文件逐项核对，项目草稿不算已发布。 |
 
 ### 选片、定调与逐张调整
 
@@ -72,7 +74,7 @@
 | 编号 | 目标 | 状态 | 证据 | 下一步与通过条件 |
 | --- | --- | --- | --- | --- |
 | P-38 | Vulkan 清零后读取同步 | 研究有据，待单项评议 | [#438](https://github.com/Markhhyu/ClearRoll/pull/438) · [9fb59147@product/ROADMAP.md:58](https://github.com/Markhhyu/ClearRoll/blob/9fb5914738629f3b8fcb694dab0809423faeda4b/docs/product/ROADMAP.md#L58) | 保留原验证层负例，单独评议清零屏障。核 Windows 真机、Linux、Vulkan 1.0/1.2、普通批处理、取消与导出。不得据 Linux 软件设备结果推断 Windows 根因。 |
-| P-39 | 构图缓存错帧与冷开网格 | 缓存键待评议，网格独立留证 | [#447](https://github.com/Markhhyu/ClearRoll/pull/447) · [9fb59147@product/ROADMAP.md:59](https://github.com/Markhhyu/ClearRoll/blob/9fb5914738629f3b8fcb694dab0809423faeda4b/docs/product/ROADMAP.md#L59) | 分开验证翻转、等尺寸平移、清除再开和换片。默认调度下同目标冷暖一致，补运行中取消与实际上屏，勿夹带缩略图调度改动。 |
+| P-39 | 构图缓存错帧与冷开网格 | 安装版热冷不一致，网格另验 | [#447](https://github.com/Markhhyu/ClearRoll/pull/447) · [9fb59147@product/ROADMAP.md:59](https://github.com/Markhhyu/ClearRoll/blob/9fb5914738629f3b8fcb694dab0809423faeda4b/docs/product/ROADMAP.md#L59) | 按[双输出对照](../product/PHOTO-WORKFLOW-5.md#geometry)分开验证翻转、等尺寸平移、清除再开和换片。默认调度下同目标冷暖一致，补运行中取消与实际上屏，勿夹带缩略图调度改动。 |
 | P-40 | 取色、线性采样与原图缓存 | 待产品复现 | [9fb59147@product/ROADMAP.md:60](https://github.com/Markhhyu/ClearRoll/blob/9fb5914738629f3b8fcb694dab0809423faeda4b/docs/product/ROADMAP.md#L60) · [#429](https://github.com/Markhhyu/ClearRoll/pull/429) | 核三条请求的源与版本、内存与磁盘、切版后迟到响应。保留导航取消及 Bayer 复用，数字中间片与半格单列。 |
 | P-41 | 主体模型回退与局部笔画 | 分项待评议 | [9fb59147@product/ROADMAP.md:61](https://github.com/Markhhyu/ClearRoll/blob/9fb5914738629f3b8fcb694dab0809423faeda4b/docs/product/ROADMAP.md#L61) · [VERIFY-CHECKLIST.md:613–630](https://github.com/Markhhyu/ClearRoll/blob/af74e93d3f453565ee05bae02a3161218c322cb5/docs/VERIFY-CHECKLIST.md#L613) | 区分缺模型、无效设备、估算、真实推理和两级缓存。CPU 光学与 GPU 图层分别验证空笔、远处不变及近处差异，核小主体、多人、逆光、发丝、撤销和输出。 |
 | P-42 | 同名材料切换的参考光缓存 | 待证真实触发 | [#404](https://github.com/Markhhyu/ClearRoll/pull/404) · [9fb59147@product/ROADMAP.md:62](https://github.com/Markhhyu/ClearRoll/blob/9fb5914738629f3b8fcb694dab0809423faeda4b/docs/product/ROADMAP.md#L62) | 先证真实内容包可达，再核同名往返、参考光别名、建表输入、全幅与导出。不以研究反例推定内置 50D 已出错。 |

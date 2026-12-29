@@ -1,5 +1,7 @@
 # ClearRoll 项目台账
 
+**从这里接手第五版。** 先查[首批任务](../product/ROADMAP-5.md#first)和[拒绝编辑后的验收](../product/PHOTO-WORKFLOW-5.md#rejected-edit)。以下统计保留原快照，当前状态须对照目标提交、开放 PR 和实际验证记录。
+
 **2026-12-29 16:47:52 UTC+8**　产品 [0aa751fc](https://github.com/Markhhyu/ClearRoll/commit/0aa751fca2204a0946e768cb3a487e7b38789bfb) · 研究 [80f4948a](https://github.com/Markhhyu/ClearRoll/commit/80f4948a133890659f41d3896f5d0146ffb386e0) · [最近正式版 4.1.0](https://github.com/Markhhyu/ClearRoll/releases/tag/v4.1.0)
 
 先证明每张照片都对应用户确认的版本，失败时能知道哪些文件已经写成。整组自动写入仍缺持久恢复和对照证据。研究结果按单项评议，当前没有 V1 提名。
@@ -14,9 +16,9 @@
 | 质量风险在哪里 | [代码与验收缺口](QUALITY.md) | 11 项风险与复核任务，含代码位置、反例与预期结果。 |
 | 谁在改，已合入什么，证据够吗 | [分支与交付](DELIVERY.md) | 全部 463 个 PR 分类对账，逐项列出 14 个开放 PR、标签后 18 次主线合入和 16 条远端分支。 |
 
-115 条记录按决定编号。单项可能对应多个 PR，研究源头和产品复现各保留一条，不能直接加总成未完成需求或按数量计算进度。产品排期沿用[第四版](../product/ROADMAP-4.md)，[第三版](../product/ROADMAP.md)及[旧工作流](../product/PHOTO-WORKFLOW.md)保留原反例。计划中的“尚未开工”是成文时状态，交付进度按提交和验收记录核对。
+115 条记录按决定编号。单项可能对应多个 PR，研究源头和产品复现各保留一条，不能直接加总成未完成需求或按数量计算进度。现行决策见[第五版总规划](../product/ROADMAP-5.md)和[摄影任务](../product/PHOTO-WORKFLOW-5.md)。[第四版](../product/ROADMAP-4.md)、[第三版](../product/ROADMAP.md)及[旧工作流](../product/PHOTO-WORKFLOW.md)保留原反例。计划中的“尚未开工”是成文时状态，交付进度按提交和验收记录核对。
 
-## 下一轮先关掉哪些缺口
+## 第四版当时的缺口排序
 
 下表是排序建议。责任列给出承接角色，具体接单以原任务或 PR 回执为准。每项先对账已有证据，仅补差异。外部发布、真机数据、持久化和扩大写入仍需各自授权。
 
