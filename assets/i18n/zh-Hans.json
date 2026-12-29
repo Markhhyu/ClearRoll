@@ -1150,6 +1150,7 @@
  "syncPreview.field.curves": "曲线",
  "syncPreview.field.colorBalance": "色彩平衡",
  "syncPreview.field.vignette": "暗角",
+ "syncPreview.field.midpoint": "中点",
  "syncPreview.field.film": "胶片包",
  "syncPreview.field.print": "相纸包",
  "syncPreview.field.lut": "LUT 包",
