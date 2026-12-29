@@ -185,7 +185,8 @@ async function grade(a: Args, access: string) {
     const rows = resolveRows(a.paths);
     const batch = await scanPortraits(rows.map(row => row.path), a.autoPortrait);
     const token = uid();
-    if (batch.rows.length) plan = { token, async apply(paths) {
+    let pending: Plan | undefined;
+    if (batch.rows.length) pending = { token, async apply(paths) {
       const chosen = paths ? batch.rows.filter(r => paths.includes(r.path)) : batch.rows;
       ensure(chosen.length && (!paths || chosen.length === paths.length));
       resolveRows(chosen.map(r => r.path));
@@ -205,9 +206,12 @@ async function grade(a: Args, access: string) {
         images.push(canvas);
       }
     }
-    return { token: plan?.token ?? null, skipped: batch.skipped,
+    const response = { token: pending?.token ?? null, skipped: batch.skipped,
       previews: batch.rows.map(({ path, report }) => ({ path, ...report })),
       ...(images.length && sheet(images, undefined, true)) };
+    // Do not leave a usable plan if decoding or constructing the sheet fails.
+    plan = pending;
+    return response;
   }
   const s = gradeReady();
   const base = s.sidecar.adjustments;
@@ -243,7 +247,8 @@ async function grade(a: Args, access: string) {
   const next = best.next;
   const token = uid();
   const unchanged = JSON.stringify(base) === JSON.stringify(next);
-  if (!unchanged) plan = { token, async apply(paths) {
+  let pending: Plan | undefined;
+  if (!unchanged) pending = { token, async apply(paths) {
     ensure(!paths, 'Grade applies to the previewed photo only');
     validate();
     await checkGradeRevision(s, access);
@@ -268,9 +273,11 @@ async function grade(a: Args, access: string) {
       return { current: s.selection, grade: sliders(base), portrait: portraitLayers(base) };
     } };
   } };
-  return { token: plan?.token ?? null, current: s.selection, original: sliders(base), proposed: sliders(next),
+  const response = { token: pending?.token ?? null, current: s.selection, original: sliders(base), proposed: sliders(next),
     target: goal, errorBefore: baseline, errorAfter: best.error, improved: goal ? best.error! < baseline! : null,
     portrait: portrait?.report, ...sheet([source(before), source(best.image)]) };
+  plan = pending;
+  return response;
 }
 
 async function commit(a: Args) {
