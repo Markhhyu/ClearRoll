@@ -130,6 +130,22 @@ pub(super) fn review(tx: &Connection, c: &Value, entries: &mut Entries, a: &Valu
     Ok(())
 }
 
+fn verified(project: &Value, files: &[Value]) -> Result<()> {
+    let mut seen = HashSet::new();
+    for file in files {
+        if !seen.insert(content::key(string(&file["path"])?)) {
+            return Err("Duplicate project export".into());
+        }
+        let state = content::output(project, file).map_or(content::UNKNOWN, content::status);
+        if state != content::MATCHED {
+            return Err(format!(
+                "Project output content is {state}. Read project_media again."
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn draft(c: &mut Value, a: &Value) -> Result<()> {
     let channel = string(&a["channel"])?;
     let project = &mut c["project"];
@@ -147,18 +163,7 @@ pub(super) fn draft(c: &mut Value, a: &Value) -> Result<()> {
         }
         draft[key] = v.clone();
     }
-    let mut seen = HashSet::new();
-    for file in array(&draft, "media") {
-        let path = string(&file["path"])?;
-        if !seen.insert(path.to_lowercase())
-            || !array(project, "outputs")
-                .iter()
-                .any(|o| o["path"] == file["path"] && o["exportedAt"] == file["exportedAt"])
-            || !Path::new(path).is_file()
-        {
-            return Err("Duplicate, stale or missing project export".into());
-        }
-    }
+    verified(project, array(&draft, "media"))?;
     if !project["drafts"].is_null() && !project["drafts"].is_object() {
         return Err("Invalid stored drafts".into());
     }
@@ -169,32 +174,17 @@ pub(super) fn draft(c: &mut Value, a: &Value) -> Result<()> {
 /// Record the exact exported version, independently of any editable draft.
 /// Collages may have several source rows for the same output.
 pub(super) fn publication(c: &mut Value, a: &Value) -> Result<()> {
-    let mut pending = HashMap::new();
-    for file in array(a, "media") {
-        if pending
-            .insert(string(&file["path"])?, &file["exportedAt"])
-            .is_some()
-        {
-            return Err("Duplicate project export".into());
-        }
+    let media = array(a, "media");
+    if media.is_empty() {
+        return Err("Missing project exports".into());
     }
+    verified(&c["project"], media)?;
     let outputs = rows(&mut c["project"]["outputs"])?;
-    let mut matched = HashSet::new();
-    let mut targets = Vec::new();
-    for output in outputs {
-        let path = string(&output["path"])?;
-        if pending
-            .get(path)
-            .is_some_and(|time| **time == output["exportedAt"])
-        {
-            matched.insert(path.to_owned());
-            targets.push(output);
-        }
-    }
-    if matched.len() != pending.len() || pending.is_empty() {
-        return Err("Stale or unrelated project export".into());
-    }
-    for output in targets {
+    for output in outputs.iter_mut().filter(|o| {
+        media
+            .iter()
+            .any(|file| file["path"] == o["path"] && file["exportedAt"] == o["exportedAt"])
+    }) {
         let mut channels = array(output, "publishedOn").to_vec();
         if a["status"] == "published" {
             if !channels.contains(&a["channel"]) {
@@ -215,17 +205,69 @@ pub(super) fn publication(c: &mut Value, a: &Value) -> Result<()> {
     Ok(())
 }
 
+/// Superseded versions keep their channel links, separate from current media.
+pub(super) fn replace(project: &mut Value, output: &Value) -> Result<()> {
+    let key = content::key(string(&output["path"])?);
+    let same = |v: &Value| v["path"].as_str().is_some_and(|s| content::key(s) == key);
+    let outputs = rows(&mut project["outputs"])?;
+    let mut previous = Vec::new();
+    outputs.retain(|o| {
+        if !same(o) {
+            return true;
+        }
+        previous.push(o.clone());
+        false
+    });
+    outputs.insert(0, output.clone());
+    if previous.is_empty() {
+        return Ok(());
+    }
+    if let Some(drafts) = project.get_mut("drafts").and_then(Value::as_object_mut) {
+        for (channel, draft) in drafts {
+            if let Some(media) = draft.get_mut("media").and_then(Value::as_array_mut) {
+                media.retain(|file| {
+                    if !same(file) {
+                        return true;
+                    }
+                    let mut archived = false;
+                    for old in &mut previous {
+                        if old["exportedAt"] == file["exportedAt"] {
+                            let mut links = array(old, "draftChannels").to_vec();
+                            let name = json!(channel);
+                            if !links.contains(&name) {
+                                links.push(name)
+                            }
+                            old["draftChannels"] = Value::Array(links);
+                            archived = true;
+                        }
+                    }
+                    !archived
+                })
+            }
+        }
+    }
+    if project["outputHistory"].is_null() {
+        project["outputHistory"] = json!([])
+    }
+    rows(&mut project["outputHistory"])?.splice(0..0, previous);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn publication_checks_every_version_before_marking_all_collage_rows() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("a.jpg");
+        std::fs::write(&path, b"abc").unwrap();
+        let hash = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
         let mut c = json!({"project":{"outputs":[
-            {"path":"a.jpg","source":"a","exportedAt":1},
-            {"path":"a.jpg","source":"b","exportedAt":1}
+            {"path":path,"source":"a","exportedAt":1,"contentSha256":hash},
+            {"path":path,"source":"b","exportedAt":1,"contentSha256":hash}
         ]}});
-        let mut args = json!({"media":[{"path":"a.jpg","exportedAt":1},{"path":"b.jpg","exportedAt":2}],
+        let mut args = json!({"media":[{"path":path,"exportedAt":1},{"path":"b.jpg","exportedAt":2}],
             "status":"published","channel":"douyin"});
         let before = c.clone();
         assert!(publication(&mut c, &args).is_err());

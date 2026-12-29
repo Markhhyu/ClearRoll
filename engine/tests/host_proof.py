@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Real host proof/export contract; owned fixtures, standard library only."""
 import argparse
+import hashlib
 import os
 from pathlib import Path
 import struct
@@ -13,6 +14,12 @@ def good(host, method, params=None, payload=b""):
     header, pixels = host.call(method, params, payload)
     assert header.get("ok"), (method, header)
     return header["result"], pixels
+
+
+def check_digest(result, path):
+    data = path.read_bytes()
+    assert len(data) == result["bytes"] > 0
+    assert result["content_sha256"] == hashlib.sha256(data).hexdigest()
 
 
 def tiff_pixels(path):
@@ -102,6 +109,7 @@ def exercise(host, directory):
                 assert 0 <= proof["stats"][key] <= 1
             path = directory / f"{space}-{fmt}.tif"
             written, payload = good(host, "export_frame", {**request, "path": str(path)})
+            check_digest(written, path)
             assert not payload and written["width"] == w and written["height"] == h
             if space == "display-p3":
                 # The monitor encoding can change without changing the file target.
@@ -119,6 +127,7 @@ def exercise(host, directory):
     png_path = directory / "display-p3-16.png"
     png_options = {**base, "color_space": "display-p3", "format": "png16", "path": str(png_path)}
     written, payload = good(host, "export_frame", png_options)
+    check_digest(written, png_path)
     assert not payload and written["width"] * written["height"] > 0
     proof, png_proof = good(host, "render_proof", png_options)
     reference_proof, tiff_proof = good(host, "render_proof", {**png_options, "format": "tiff16"})
@@ -137,6 +146,7 @@ def exercise(host, directory):
     webp_path = directory / "srgb-lossless.webp"
     webp_options = {**base, "color_space": "sRGB", "format": "webp", "path": str(webp_path)}
     webp_result, payload = good(host, "export_frame", webp_options)
+    check_digest(webp_result, webp_path)
     assert not payload
     webp_proof, pixels = good(host, "render_proof", webp_options)
     reference, rgb8 = good(host, "render_proof", {**webp_options, "format": "tiff8"})
@@ -154,6 +164,7 @@ def exercise(host, directory):
     avif_path = directory / "p3-lossless.avif"
     avif = {**base, "color_space": "display-p3", "format": "avif", "path": str(avif_path)}
     avif_result, _ = good(host, "export_frame", avif)
+    check_digest(avif_result, avif_path)
     avif_proof, avif_pixels = good(host, "render_proof", avif)
     assert avif_proof["bit_depth"] == 12 and not avif_proof["compression_simulated"]
     assert avif_path.read_bytes()[4:12] == b"ftypavif"
@@ -161,13 +172,15 @@ def exercise(host, directory):
     assert len(avif_pixels) == avif_result["width"] * avif_result["height"] * 4
     jxl_path = directory / "16bit-lossless.jxl"
     jxl = {**png_options, "format": "jxl", "path": str(jxl_path)}
-    good(host, "export_frame", jxl)
+    jxl_result, _ = good(host, "export_frame", jxl)
+    check_digest(jxl_result, jxl_path)
     jxl_proof, jxl_pixels = good(host, "render_proof", jxl)
     assert jxl_proof["bit_depth"] == 16 and jxl_pixels == png_proof
     assert jxl_path.read_bytes()[:12] == b"\0\0\0\x0cJXL \r\n\x87\n"
     exr_path = directory / "linear.exr"
     exr = {**base, "color_space": "sRGB", "format": "exr", "path": str(exr_path)}
     exr_result, _ = good(host, "export_frame", exr)
+    check_digest(exr_result, exr_path)
     exr_proof, pixels = good(host, "render_proof", exr)
     assert exr_result["encoding"] == "linear" and exr_proof["encoding"] == "linear"
     assert exr_proof["bit_depth"] == 32 and exr_proof["stats"]["clipped_fraction"] == 0
@@ -198,6 +211,7 @@ def exercise(host, directory):
         path = directory / f"preview-{compression}.tif"
         result, payload = good(host, "export_frame", {**base, "format": "tiff16", "path": str(path),
             "tiff_compression": compression, "embed_preview": True})
+        check_digest(result, path)
         assert not payload
         data = path.read_bytes()
         offset = struct.unpack_from("<I", data, 4)[0]
@@ -268,6 +282,7 @@ def exercise(host, directory):
     card_png = directory / "card-rounded.png"
     written, payload = good(host, "export_frame", {**card_base, "format": "png", "path": str(card_png),
         "instant_frame": {"family": "polaroid600", "paper": "classic"}})
+    check_digest(written, card_png)
     assert not payload and written["width"] == 104 and written["height"] == 87, written
     png = card_png.read_bytes()
     assert png[:8] == b"\x89PNG\r\n\x1a\n" and png[12:16] == b"IHDR", "PNG header"

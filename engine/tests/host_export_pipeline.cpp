@@ -1,5 +1,6 @@
 // host_export_pipeline.cpp -- verifies 3-stage pipeline concurrency, GPU serialization,
 // backpressure bounding, and per-item exception isolation.
+#include "export_digest.hpp"
 #include "export_pipeline.hpp"
 #include "platform.hpp"
 
@@ -139,6 +140,33 @@ void test_output_collision(const std::filesystem::path& directory) {
     require(std::filesystem::is_empty(directory), "temporary output must be cleaned up after a collision");
 }
 
+void test_encoded_identity(const std::filesystem::path& directory) {
+    const auto path = directory / "encoded.bin";
+    std::string error;
+    spkhost::ExportDigest digest;
+    const bool saved = spkhost::write_file_atomic(path, [&](std::FILE* file, std::string& why) {
+        // Simulate a codec backpatching a header. The final offset is 1,
+        // but the complete bytes are "abc", not "xbc" or "xbca".
+        require(std::fwrite("xbc", 1, 3, file) == 3 && !std::fseek(file, 0, SEEK_SET) &&
+                std::fputc('a', file) != EOF, "backpatch fixture failed");
+        return spkhost::digest_export(file, digest, why);
+    }, false, error);
+    require(saved, "encoding or commit failed");
+    require(digest.bytes == 3 &&
+            digest.sha256 == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            "receipt must describe the entire backpatched file");
+    std::string content;
+    std::ifstream(path, std::ios::binary) >> content;
+    require(content == "abc", "digest changed output");
+    const bool empty = spkhost::write_file_atomic(path, [&](std::FILE* file, std::string& why) {
+        return spkhost::digest_export(file, digest, why);
+    }, true, error);
+    require(!empty && !digest.bytes && digest.sha256.empty(), "failed verification retained a stale receipt");
+    require(std::filesystem::file_size(path) == 3, "failed verification must preserve the original");
+    std::filesystem::remove(path);
+    require(std::filesystem::is_empty(directory), "failed verification leaked a partial");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -147,6 +175,7 @@ int main(int argc, char** argv) {
     test_overlap_serialization_and_backpressure();
     test_cpu_pool();
     test_output_collision(spkhost::utf8_path(args[1]));
+    test_encoded_identity(spkhost::utf8_path(args[1]));
     std::cout << "host export pipeline: stage concurrency, GPU serialization, isolation and output collision passed\n";
     return 0;
 }

@@ -108,14 +108,15 @@ targets remains allowed. With `overwrite`, only a target that already exists
 when the name is chosen can be replaced. If another writer takes a free name
 during export, `overwrite` stops with `not_written` and no registration,
 `skip` reports `skipped`, and only `addSuffix` tries a different name.
-A written export is verified at the requested target
-as a non-empty regular file before registration; a missing, empty or mismatched
-file or a lost host reply is `unknown` and retains the attempted `path` for
-inspection; on Windows the path is shown in normalized native separators and
-transport-internal markers are removed from caller-facing errors. Registration readback verifies each linked project and output
-relation, reports post-commit readback failures as `unknown`, and never reports
-`recorded` when an old link was merely cleared. Existing project output shape is
-unchanged; no file fingerprint field is persisted.
+A lost host reply or a missing, empty or unexpected destination gives `unknown`
+with the attempted path for inspection. Registration compares the actual local
+file against the SHA-256 receipt from the writer before updating linked
+projects. The digest stays in the project record and is omitted from tool
+results. When registration is `not_applicable`, a verified export readback
+checks only the destination and file metadata and omits `contentStatus`.
+For linked projects, a successful write may have an unconfirmed registration.
+Check `readBack.export.contentStatus` and the registration readback. A failed
+post-commit readback makes the registration `unknown`.
 When the file is written but registration fails, inspect the reported path and
 catalog instead of blindly retrying into a suffixed duplicate. Retries are
 per-operation; inspect the reported state before repeating an export.
@@ -435,7 +436,7 @@ Send the following arguments in order, substituting returned IDs and revisions.
 5. On request, use `export_image` as usual. A successful write records the active grade and dimensions
    in all linked projects. A skipped export adds nothing. If `projectWarning` is returned, the file was written
    but tracking failed. Check the destination before retrying. Read `project_media` with `kind:"outputs"` again.
-6. Use exact path and timestamp pairs from that result. For example, pass
+6. Use exact path and timestamp pairs from outputs whose `contentStatus` is `matched`. For example, pass
    `{"projectId":"P","revision":"R2","channel":"douyin","draft":{"title":"After class","body":"One more take","music":"106 BPM, cut every four beats","media":[{"path":"D:\\Out\\A.jpg","exportedAt":1797200000000}]}}`.
    Omitted fields and other channels are preserved. Supported channels are `rednote`, `douyin`, `wechat`, `instagram`, `zhihu`.
    Music and timing are private notes, excluded from copied text. No social account access, music licensing check, upload or publication is performed.
@@ -443,12 +444,28 @@ Send the following arguments in order, substituting returned IDs and revisions.
 7. After the user confirms an external post, record it with `set_publication_status` and
    `{"projectId":"P","revision":"R3","channel":"douyin","status":"published","media":[{"path":"D:\\Out\\A.jpg","exportedAt":1797200000000}]}`.
    Read `project_media` for outputs. Each `publishedOn` lists recorded channels in this project.
-   An empty array means no publication recorded. Use `unpublished` to undo only that channel.
-   Changing drafts leaves these marks alone. Replacing an export starts a new, unmarked version.
+   For a matched file, an empty array means no publication recorded. Use `unpublished` to undo only that channel.
+   Changing drafts leaves these marks alone.
    These local records never create or delete posts on any platform.
 
 Read the latest revision before changing an existing project or photo. Project and photo tokens are separate.
-Re-read after conflicts or exports. Replacing a file at the same path removes its old draft references.
+Re-read after conflicts or exports. A revision covers the catalog only. The output
+state is checked against disk on each read, before and after contact sheet generation,
+and before accepting draft media or a publication change.
+
+- `matched` means the bytes checked at that instant agree with the original writer.
+- `changed` means a different file occupies the path, even with identical size and timestamp.
+- `unknown` includes legacy records without a receipt, missing or unreadable files
+  and unsupported paths such as links. Never infer ownership from the current file.
+
+Only matched exports are usable. Otherwise `project_media` shows `publishedOn: []`
+and keeps earlier marks in `historicalPublishedOn`. `get_project` separates those
+draft references into `historicalMedia` with their status. Neither observation
+changes the saved project. A new registered version starts unmarked and moves
+the previous record to `outputHistory`, including `draftChannels` and previous
+publication marks. The project summary returns the most recent 50 history rows,
+their total and a truncation flag. Repeating a registration for the same file,
+source, grade and dimensions preserves its timestamp, marks and draft links.
 The desktop refreshes clean library snapshots in the background. Finish or close open forms before agent edits.
 The agent tools return local paths and requested previews to the calling client. Only use a remote client
 when the user permits sharing those photos.

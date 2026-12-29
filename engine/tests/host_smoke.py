@@ -14,6 +14,7 @@ any RAW files given on the command line (camera files are never committed).
 Exit status 0 only if every check passed; each check prints one line.
 """
 import argparse
+import hashlib
 import json
 import os
 import struct
@@ -236,6 +237,9 @@ def exercise(host, path, tmp, label, raw):
                                           "long_edge": 1200 if raw else 0})
         if check(h["ok"] and os.path.getsize(out) == h["result"]["bytes"], f"{label}: export {fmt} {cs}",
                  h.get("error") or f'{h["result"]["width"]}x{h["result"]["height"]} {h["result"]["bytes"]} B'):
+            with open(out, "rb") as image:
+                check(h["result"].get("content_sha256") == hashlib.sha256(image.read()).hexdigest(),
+                      f"{label}: {fmt} receipt matches encoded file")
             if fmt.startswith("tiff"):
                 tags = tiff_info(out)
                 check(tags is not None and 34675 in tags and tags[256][2] == h["result"]["width"],

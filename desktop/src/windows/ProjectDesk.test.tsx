@@ -6,8 +6,9 @@ import type { FinishedPhoto } from '@shared/creativeProject';
 import { ProjectDesk } from './ProjectDesk';
 
 const api = vi.hoisted(() => ({
-  pathExists: vi.fn(), reveal: vi.fn(), sidecarLoad: vi.fn(), remove: vi.fn(), hold: vi.fn(),
+  status: vi.fn(), pathExists: vi.fn(), reveal: vi.fn(), sidecarLoad: vi.fn(), remove: vi.fn(), hold: vi.fn(),
 }));
+vi.mock('../ports/catalog', () => ({ catalogPort: () => ({ outputStatus: api.status }) }));
 vi.mock('../platform', () => ({ platform: () => api, baseName: (path: string) => path.split('/').at(-1) }));
 vi.mock('../state/library', () => ({
   useLibrary: (select: (s: typeof library) => unknown) => select(library),
@@ -23,7 +24,7 @@ vi.mock('./PlanFiles', () => ({ PlanFiles: () => null }));
 const a = 'd:/one/001.raw', b = 'd:/two/001.raw';
 const first = 'D:/web/print.jpg', second = 'D:/album/print.jpg';
 function receipt(source: string, path: string, exportedAt: number): FinishedPhoto {
-  return { source, path, exportedAt, width: 1200, height: 800,
+  return { source, path, exportedAt, contentSha256: 'a'.repeat(64), width: 1200, height: 800,
     grade: { id: 'one', name: 'Morning', film: null, paper: null } };
 }
 const project = { brief: '', shots: [{ id: 'shot', title: 'Portrait', paths: [a, b] }], outputs: [] as FinishedPhoto[] };
@@ -49,6 +50,7 @@ function pendingCheck() {
 }
 beforeEach(() => {
   vi.resetAllMocks();
+  api.status.mockImplementation(async (_id: string, files: unknown[]) => files.map(() => 'matched'));
   vi.stubGlobal('React', React);
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   api.pathExists.mockResolvedValue(true);
@@ -153,4 +155,19 @@ it('matches output paths and counts within the publication filter while retainin
   await search('two/001');
   expect(sources()).toHaveLength(1);
   expect(outputs()).toHaveLength(0);
+});
+
+it('shows file conflicts and old receipts as history only, including after a filter recheck', async () => {
+  const recorded = { ...receipt(a, first, 11), publishedOn: ['rednote' as const] };
+  await render(recorded, { ...recorded, path: second, contentSha256: undefined });
+  expect(outputs().map(o => o.dataset.contentStatus)).toEqual(['matched', 'unknown']);
+  api.status.mockResolvedValue(['changed']);
+  await publication('rednote');
+  expect(outputs()).toHaveLength(0);
+  await publication('unpublished');
+  expect(outputs()).toHaveLength(0);
+  await publication('');
+  expect(outputs().map(o => o.dataset.contentStatus)).toEqual(['changed', 'unknown']);
+  expect(document.querySelector('[data-testid=project-history]')).not.toBeNull();
+  expect(document.querySelector('[data-testid=project-publication]')).toBeNull();
 });

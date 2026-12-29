@@ -320,6 +320,7 @@ fn write_export(
                     "write": {"state": "saved"},
                     "outcome": {
                         "kind": "written", "path": reply["path"], "width": reply["width"],
+                        "contentSha256": reply["content_sha256"],
                         "height": reply["height"], "carriesEdits": method != "export_cineon",
                     },
                     "export": {

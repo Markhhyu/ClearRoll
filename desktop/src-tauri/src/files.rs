@@ -310,7 +310,9 @@ pub fn save_image(path: String, data: String) -> Result<(), String> {
     if !matches!(extension.as_str(), "png" | "jpg" | "jpeg") {
         return Err("collage must be saved as PNG or JPEG".into());
     }
-    write_atomic(&target, &bytes)
+    write_atomic(&target, &bytes)?;
+    crate::catalog_db::projects::pending::from_collage(&path, &bytes);
+    Ok(())
 }
 
 pub struct SidecarStore {

@@ -34,7 +34,7 @@
   {
     "name": "get_project",
     "command": "project",
-    "description": "Read plan, stable shot IDs, revision and local drafts, including ordered media. Use project_media for files.",
+    "description": "Read the plan, shot IDs, revision and local drafts. Only matched files appear in media. historicalMedia retains changed or unknown references. outputHistory shows up to 50 superseded rows with total and truncated. Use project_media to check files.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -120,7 +120,7 @@
   {
     "name": "project_media",
     "command": "project-media",
-    "description": "Page original entries or finished exports with source, grade and export timestamp. Optionally filter by shot. Each output includes publishedOn (channel IDs, empty if unpublished).",
+    "description": "Page originals or finished exports, optionally by shot. Only use outputs with contentStatus matched. For changed or unknown files publishedOn is empty and prior marks appear in historicalPublishedOn. Recheck before using a path.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -155,7 +155,7 @@
   {
     "name": "preview_project",
     "command": "project-preview",
-    "description": "View 1–9 project originals or actual exports as an ordered PNG contact sheet. Use current paths from project_media.",
+    "description": "View 1–9 project originals or matched exports as an ordered PNG contact sheet. Use current paths from project_media. Refuses changed or unknown outputs.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -248,7 +248,7 @@
   {
     "name": "save_post_draft",
     "command": "post-save",
-    "description": "Patch a local draft. First media item is the cover. Use music for BGM and timing, detail for a scene to write about. No publishing.",
+    "description": "Patch a local draft with matched project exports. First media item is the cover. Use music for BGM and timing, detail for a scene to write about. No publishing.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -337,7 +337,7 @@
   {
     "name": "set_publication_status",
     "command": "post-status",
-    "description": "Record or undo confirmed external publication for these exact exports on one channel in this project. Never posts online. Do not infer publication from a draft, export or clipboard copy.",
+    "description": "Record or undo confirmed external publication for matched exports on one channel in this project. Never posts online. Do not infer publication from a draft, export or clipboard copy.",
     "inputSchema": {
       "type": "object",
       "properties": {

@@ -1,3 +1,5 @@
+import { inspectOutputs, verifyMedia } from './projectContent';
+import { pathKey, sameReceipt, type ContentStatus, type OutputRef } from '@shared/outputIdentity';
 // library.ts — the persistent catalog behind the Library view.
 //
 // v1 keeps this deliberately small: the catalog is one JSON store entry
@@ -37,7 +39,7 @@ import {
   sourceEntries,
   updateEntries,
 } from '@shared/catalog';
-import { readDrafts, type Channel, type PostDraft, type PostDrafts } from '@shared/publication';
+import { availableMedia, CHANNELS, readDrafts, type Channel, type PostDraft, type PostDrafts } from '@shared/publication';
 import { linkShot, markPublication, recordOutputs, type CreativeProject, type FinishedPhoto, type ProjectTarget } from '@shared/creativeProject';
 import { type FileEntry, baseName, joinPath, platform } from '../platform';
 import { hostPort } from '../ports/host';
@@ -505,18 +507,30 @@ export async function assignProjectPhotos(target: ProjectTarget, paths = store()
   await saveProjects(linkShot(store().catalog, target, paths));
 }
 
-export function savePostDrafts(id: string, drafts: PostDrafts) {
-  return updatePost(id, (project) => ({ ...project, drafts: readDrafts(drafts, project.outputs) }));
+export async function savePostDrafts(id: string, drafts: PostDrafts, visible?: FinishedPhoto[]) {
+  const prior = store().catalog.collections.find(c => c.id === id)?.project?.drafts;
+  const shown = visible && new Map(visible.map(o => [o.path, o.exportedAt]));
+  const refs: OutputRef[] = [];
+  for (const channel of CHANNELS) {
+    for (const file of drafts[channel]?.media ?? []) {
+      // An already saved, unavailable reference may be retained with its
+      // original caption. It cannot be added to any other channel.
+      if (shown && shown.get(file.path) !== file.exportedAt && prior?.[channel]?.media.some(
+        old => old.path === file.path && old.exportedAt === file.exportedAt)) continue;
+      refs.push(file);
+    }
+  }
+  return updatePost(id, refs, project => ({ ...project, drafts: readDrafts(drafts, project.outputs) }));
 }
 
 export function savePublication(id: string, files: PostDraft['media'], channel: Channel, published: boolean) {
-  return updatePost(id, (project) => markPublication(project, files, channel, published));
+  return updatePost(id, files, (project) => markPublication(project, files, channel, published));
 }
 
-async function updatePost(id: string, change: (current: CreativeProject) => CreativeProject | null) {
+async function updatePost(id: string, refs: OutputRef[], change: (current: CreativeProject) => CreativeProject | null) {
   const catalog = store().catalog;
   const current = catalog.collections.find((c) => c.id === id);
-  if (!current?.project) return false;
+  if (!current?.project || !await verifyMedia(id, current.project, refs) || catalog !== store().catalog) return false;
   const project = change(current.project);
   if (!project) return false;
   await saveProjects({ ...catalog, collections: catalog.collections.map((c) => c.id === id ? { ...c, project } : c) });
@@ -524,15 +538,54 @@ async function updatePost(id: string, change: (current: CreativeProject) => Crea
 }
 
 /** Load only the selected export for layout review. Never substitute the RAW thumbnail. */
-export async function previewOutput(path: string, edge = 640) {
-  if (!await platform().pathExists(path)) return null;
-  const image = await hostPort().thumbnail(path, edge, false);
+export async function previewOutput(id: string, output: FinishedPhoto,
+  onMismatch: (path: string, state: ContentStatus) => void, edge = 640) {
+  const check = async () => {
+    const state = (await inspectOutputs(id, [output])).get(output.path) ?? 'unknown';
+    if (state !== 'matched') onMismatch(output.path, state);
+    return state === 'matched';
+  };
+  if (!await check()) return null;
+  const image = await hostPort().thumbnail(output.path, edge, false).catch(() => null);
+  if (!await check() || !image) return null;
   return image.format === 'rgba8' && image.width > 0 && image.height > 0
     && image.data.length === image.width * image.height * 4 ? image : null;
 }
 
+// Keep batches in receipt order even when file checks finish out of order.
+let registrations = Promise.resolve();
 export function saveProjectOutputs(outputs: readonly FinishedPhoto[]) {
-  return saveProjects(recordOutputs(store().catalog, outputs));
+  const result = registrations.then(() => registerProjectOutputs(outputs));
+  registrations = result.then(() => {}, () => {});
+  return result;
+}
+
+async function registerProjectOutputs(outputs: readonly FinishedPhoto[]) {
+  const { catalog } = store();
+  const members = new Set(catalog.collections.flatMap(c => c.project ? c.paths : []));
+  const files = availableMedia([...outputs].reverse());
+  const latest = new Map(files.map(o => [pathKey(o.path), o]));
+  const linked = outputs.filter(o => members.has(o.source) && sameReceipt(o, latest.get(pathKey(o.path))));
+  if (!linked.length) return 'unchanged' as const;
+
+  // Check the writer's receipt before replacing any previous association.
+  // Never fall back to an earlier lane at a conflicting destination.
+  const pending = await inspectOutputs(null, availableMedia(linked));
+  if (store().catalog !== catalog) return 'unconfirmed' as const;
+  const accepted = linked.filter(o => pending.get(o.path) === 'matched');
+  if (!accepted.length) return 'unconfirmed' as const;
+  const next = recordOutputs(catalog, accepted);
+  const result = await saveProjects(next);
+  if (result === 'unconfirmed') return result;
+  // Do not treat a previous optimistic save or a file changed during persistence as confirmed.
+  const keys = new Set(accepted.map(o => o.path));
+  for (const c of next.collections) {
+    if (!c.project || !accepted.some(o => c.paths.includes(o.source))) continue;
+    const registered = availableMedia(c.project.outputs).filter(o => keys.has(o.path) &&
+      o.contentSha256 === latest.get(pathKey(o.path))?.contentSha256);
+    if (!registered.length || !await verifyMedia(c.id, c.project, registered)) return 'unconfirmed' as const;
+  }
+  return accepted.length === linked.length ? result : 'unconfirmed' as const;
 }
 
 /** Import the given files or folders (folders are expanded by the platform). */

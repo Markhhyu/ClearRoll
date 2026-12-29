@@ -588,7 +588,7 @@ describe('agent saved display mode', () => {
     expect(body.export.state).toBe('written');
     expect(body.export.path).toBe(body.files[0]);
     expect(body.registration.state).toBe('unknown');
-    expect(body.readBack.export.state).toBe('verified');
+    expect(body.readBack.export).toMatchObject({ state: 'unknown', contentStatus: 'unknown' });
     expect(body.readBack.registration.state).toBe('unknown');
   });
 

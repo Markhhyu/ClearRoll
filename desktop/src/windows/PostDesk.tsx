@@ -1,7 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { HostImage } from '../ports/host';
-import type { ProjectCollection } from '@shared/creativeProject';
-import { availableMedia, CHANNELS, MOODS, moveMedia, postText, type Channel, type Mood, type PostDraft, type PostDrafts } from '@shared/publication';
+import { useOutputReview } from './useOutputReview';
+import type { FinishedPhoto, ProjectCollection } from '@shared/creativeProject';
+import { CHANNELS, MOODS, moveMedia, postText, type Channel, type Mood, type PostDraft, type PostDrafts } from '@shared/publication';
 import { t } from '../i18n';
 import { baseName, platform } from '../platform';
 import { previewOutput, savePostDrafts, savePublication } from '../state/library';
@@ -29,8 +30,10 @@ function OutputCanvas({ image, label }: { image: HostImage; label?: string }) {
 }
 
 // Keep work bounded even for large batches. Render in order on the existing host.
-function LayoutPreview({ media, channel, onSelect }: {
-  media: PostDraft['media']; channel: Channel; onSelect: (path: string) => void;
+type Invalidate = ReturnType<typeof useOutputReview>['invalidate'];
+function LayoutPreview({ projectId, media, channel, onSelect, invalidate }: {
+  invalidate: Invalidate;
+  projectId: string; media: FinishedPhoto[]; channel: Channel; onSelect: (path: string) => void;
 }) {
   const [images, setImages] = useState(() => new Map<string, HostImage>());
   const [page, go] = useState(0);
@@ -41,13 +44,13 @@ function LayoutPreview({ media, channel, onSelect }: {
     const load = async () => {
       for (const file of media.slice(start, start + 9)) {
         if (disposed) return;
-        const image = await previewOutput(file.path, 224).catch(() => null);
+        const image = await previewOutput(projectId, file, invalidate, 224).catch(() => null);
         if (!disposed && image) setImages((prev) => new Map(prev).set(file.path, image));
       }
     };
     void load();
     return () => { disposed = true; };
-  }, [start, media]);
+  }, [projectId, start, media, invalidate]);
   return <>
     <div className={'post-grid post-grid-' + channel} data-testid="post-layout">
       {media.slice(start, start + 9).map((file, index) => <button key={file.path} onClick={() => onSelect(file.path)}
@@ -64,16 +67,16 @@ function LayoutPreview({ media, channel, onSelect }: {
   </>;
 }
 
-function ExportPreview({ path }: { path: string }) {
+function ExportPreview({ projectId, file, invalidate }: { projectId: string; file: FinishedPhoto; invalidate: Invalidate }) {
   const [image, setImage] = useState<HostImage | null>();
   useEffect(() => {
     let disposed = false;
-    void previewOutput(path).then((frame) => { if (!disposed) setImage(frame); })
+    void previewOutput(projectId, file, invalidate).then((frame) => { if (!disposed) setImage(frame); })
       .catch(() => { if (!disposed) setImage(null); });
     return () => { disposed = true; };
-  }, [path]);
+  }, [projectId, file, invalidate]);
   return <div className="post-preview">
-    {image ? <OutputCanvas image={image} label={baseName(path)} />
+    {image ? <OutputCanvas image={image} label={baseName(file.path)} />
       : image === null ? t('post.missing') : '…'}
   </div>;
 }
@@ -88,24 +91,34 @@ export function PostDesk({ collection, dirty, onDirty }: { collection: ProjectCo
   const [saving, setSaving] = useState(false);
   const [focus, setFocus] = useState('');
   const stocks = useSession((s) => s.catalog);
-  const files = availableMedia(collection.project.outputs);
-  const draft = drafts[channel] ?? blank;
+  const review = useOutputReview(collection);
+  const { files: receipts, status } = review;
+  const saved = drafts[channel] ?? blank;
+  const files = useMemo(() => receipts.filter(o => status(o.path) === 'matched'), [receipts, status]);
+  const byPath = useMemo(() => new Map(files.map(o => [o.path, o])), [files]);
+  // Keep unavailable references in storage, but never present them as current files.
+  const active = useMemo(() => saved.media.filter(f => byPath.get(f.path)?.exportedAt === f.exportedAt), [saved.media, byPath]);
+  const layout = useMemo(() => active.map(f => byPath.get(f.path)!), [active, byPath]);
+  const draft = { ...saved, media: active };
   const selected = new Set(draft.media.map((f) => f.path));
   const preview = files.find((o) => o.path === focus) ?? files.find((o) => o.path === draft.media[0]?.path) ?? files[0];
-  const byPath = new Map(files.map((file) => [file.path, file]));
   const marked = preview?.publishedOn?.includes(channel);
   const platformName = t(`post.${channel}`);
   const record = async (media: PostDraft['media'], published: boolean) => {
     setSaving(true);
     try {
       const ok = await savePublication(collection.id, media, channel, published);
+      if (!ok) review.refresh();
       notify(t(ok ? 'post.recorded' : 'post.fail'));
     } finally { setSaving(false); }
   };
   const patch = (change: Partial<PostDraft>) => {
     notify('');
     onDirty(true);
-    setDrafts({ ...drafts, [channel]: { ...draft, ...change } });
+    // Preserve unavailable references until an explicit re-registration.
+    const omitted = saved.media.filter(f => !active.includes(f));
+    setDrafts({ ...drafts, [channel]: { ...saved, ...change,
+      ...(change.media && { media: [...change.media, ...omitted] }) } });
   };
   const generate = async () => {
     if ((draft.title || draft.body || draft.tags)
@@ -118,9 +131,10 @@ export function PostDesk({ collection, dirty, onDirty }: { collection: ProjectCo
   const save = async () => {
     setSaving(true);
     try {
-      const ok = await savePostDrafts(collection.id, drafts);
+      const ok = await savePostDrafts(collection.id, drafts, files);
       notify(t(ok ? 'post.saved' : 'post.fail'));
       if (ok) onDirty(false);
+      else review.refresh();
     } finally { setSaving(false); }
   };
   const copy = async () => {
@@ -136,16 +150,21 @@ export function PostDesk({ collection, dirty, onDirty }: { collection: ProjectCo
       }}>
         {CHANNELS.map((value) => <option key={value} value={value}>{t(`post.${value}`)}</option>)}
       </select>
-      <button className="library-btn" data-testid="post-save" onClick={save}>{t('post.save')}</button>
+      <button className="library-btn" data-testid="post-save" disabled={!review.checked && !!receipts.length} onClick={save}>{t('post.save')}</button>
       <button className="library-btn is-primary" disabled={!postText(draft)} data-testid="post-copy" onClick={copy}>{t('post.copy')}</button>
     </div>
     <div role="status">{notice || t('post.local')}</div>
+    {!review.checked && !!review.files.length && <small>{t('project.checking')}</small>}
+    {review.checked && review.files.filter(o => review.status(o.path) !== 'matched').map(o =>
+      <small data-testid="post-unavailable" key={o.path} title={o.path}>
+        {baseName(o.path)} · {t(status(o.path) === 'changed' ? 'project.changed' : 'project.unknown')}
+      </small>)}
     <div className="project-board">
       <section className="post-column">
         <h3>{t('post.order')} · {draft.media.length}</h3>
         <p>{t(`post.layout.${channel}`)}</p>
         {preview ? <>
-          <ExportPreview key={preview.path + preview.exportedAt} path={preview.path} />
+          <ExportPreview key={preview.path + preview.exportedAt} invalidate={review.invalidate} projectId={collection.id} file={preview} />
           <div className="project-line">
             <select value={preview.path} aria-label={t('project.outputs')} data-testid="post-file"
               onChange={(e) => setFocus(e.target.value)}>
@@ -170,7 +189,7 @@ export function PostDesk({ collection, dirty, onDirty }: { collection: ProjectCo
             onClick={() => record(draft.media, true)}>
             {t('post.batch', { count: draft.media.length, channel: platformName })}
           </button>}
-          {draft.media.length ? <LayoutPreview media={draft.media} channel={channel} onSelect={setFocus} />
+          {draft.media.length ? <LayoutPreview invalidate={review.invalidate} projectId={collection.id} media={layout} channel={channel} onSelect={setFocus} />
             : <small>{t('post.pick')}</small>}
           {draft.media.map((file, i) => <div key={file.path} className="post-item" data-testid="post-item">
             <button className="project-row" title={file.path} aria-pressed={preview.path === file.path}

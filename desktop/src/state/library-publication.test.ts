@@ -4,22 +4,23 @@ import type { FinishedPhoto } from '@shared/creativeProject';
 import type { PostDraft } from '@shared/publication';
 import { bootLibrary, libraryStore, savePostDrafts, saveProjectOutputs, savePublication } from './library';
 
-const fake = vi.hoisted(() => ({ load: vi.fn(), save: vi.fn() }));
+const fake = vi.hoisted(() => ({ status: vi.fn(), load: vi.fn(), save: vi.fn() }));
 vi.mock('../ports/catalog', () => ({
   catalogPort: () => ({
-    supportsNativeQuery: () => false, load: fake.load, save: fake.save,
+    pendingOutputStatus: (files: unknown[]) => fake.status(null, files), outputStatus: fake.status, supportsNativeQuery: () => false, load: fake.load, save: fake.save,
     agentRevision: async () => null,
   }),
 }));
 
 const sourceA = '/synthetic/a.arw', sourceB = '/synthetic/b.arw';
-const first: FinishedPhoto = { source: sourceA, path: '/synthetic/export.jpg', exportedAt: 10,
+const first: FinishedPhoto = { source: sourceA, contentSha256: 'a'.repeat(64), path: '/synthetic/export.jpg', exportedAt: 10,
   width: 1200, height: 800, grade: { id: 'v1', name: 'A', film: null, paper: null } };
 const replacement: FinishedPhoto = { ...first, source: sourceB, exportedAt: 11 };
 const draft: PostDraft = { title: 'Test', body: '', tags: '', activity: '', detail: '', mood: 'light',
   media: [{ path: first.path, exportedAt: first.exportedAt }] };
 
 beforeEach(async () => {
+  fake.status.mockReset().mockImplementation(async (_id: string, refs: unknown[]) => refs.map(() => 'matched'));
   fake.save.mockReset().mockResolvedValue(undefined);
   const { catalog } = addImportedFiles(emptyCatalog(), '/synthetic', [sourceA, sourceB].map(path => ({
     path, name: path.split('/').at(-1)!, size: 10, mtime_ms: 1,
@@ -47,4 +48,44 @@ it('cannot persist publication or a draft selection for an overwritten export re
   const reopened = decodeCatalog(encodeCatalog(persisted)).collections[0]!.project!;
   expect(reopened.outputs).toEqual([{ ...replacement, publishedOn: ['rednote'] }]);
   expect(reopened.drafts?.rednote?.media).toEqual([]);
+});
+
+it('does not trust an earlier success when the file changes before marking or saving a draft', async () => {
+  expect(await saveProjectOutputs([first])).toBe('saved');
+  expect(await savePostDrafts('project', { rednote: draft })).toBe(true);
+  expect(await savePublication('project', draft.media, 'rednote', true)).toBe(true);
+  const before = libraryStore.getState().catalog;
+  fake.status.mockResolvedValue(['changed']);
+  expect(await savePublication('project', draft.media, 'wechat', true)).toBe(false);
+  expect(await savePostDrafts('project', { wechat: draft })).toBe(false);
+  expect(libraryStore.getState().catalog).toBe(before);
+  fake.status.mockRejectedValue(new Error('missing'));
+  expect(await savePublication('project', draft.media, 'rednote', false)).toBe(false);
+  expect(await saveProjectOutputs([first])).toBe('unconfirmed');
+  expect(libraryStore.getState().catalog).toBe(before);
+});
+
+it('a delayed receipt cannot displace the newer file or remove its draft and publication', async () => {
+  const b = { ...replacement, contentSha256: 'b'.repeat(64) };
+  expect(await saveProjectOutputs([b])).toBe('saved');
+  expect(await savePostDrafts('project', { rednote: { ...draft, media: [b] } })).toBe(true);
+  expect(await savePublication('project', [b], 'rednote', true)).toBe(true);
+  const original = libraryStore.getState().catalog;
+  fake.status.mockResolvedValue(['changed']);
+  for (const late of [first, first, { ...first, contentSha256: undefined }])
+    expect(await saveProjectOutputs([late])).toBe('unconfirmed');
+  expect(libraryStore.getState().catalog).toBe(original);
+  expect(libraryStore.getState().persistedCatalog).toBe(original);
+  expect(fake.save).toHaveBeenCalledTimes(3);
+});
+
+it('registers only verified members of a partial batch and checks the saved registration again', async () => {
+  const other = { ...replacement, path: '/synthetic/other.jpg' };
+  fake.status.mockImplementationOnce(async (_id, files: FinishedPhoto[]) =>
+    files.map(o => o.path === other.path ? 'changed' : 'matched'));
+  expect(await saveProjectOutputs([first, other])).toBe('unconfirmed');
+  expect(libraryStore.getState().persistedCatalog!.collections[0]!.project!.outputs).toEqual([first]);
+  fake.status.mockResolvedValueOnce(['matched']).mockResolvedValueOnce(['changed']);
+  expect(await saveProjectOutputs([other])).toBe('unconfirmed');
+  expect(fake.save).toHaveBeenCalledTimes(2);
 });

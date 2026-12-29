@@ -74,6 +74,7 @@ fn reply_bytes(
 ) -> Response {
     match reply {
         Ok((header, payload)) => {
+            catalog_db::projects::pending::from_host(method, params, &header, payload.len());
             if header["ok"] == json!(true) && payload.len() >= frame_transport::PROTOCOL_THRESHOLD_BYTES {
                 let retain = payload.len() <= frame_cache::MAX_IMAGE && should_retain_frame_for_cache(method, params, &header);
                 let id = frames.insert_with_policy(payload, retain);
@@ -802,6 +803,8 @@ pub fn run() {
             catalog::catalog_thumb_clear,
             catalog_db::catalog_db_load,
             catalog_db::projects::catalog_agent_revision,
+            catalog_db::projects::catalog_output_status,
+            catalog_db::projects::pending::catalog_pending_output_status,
             catalog_db::catalog_db_save,
             catalog_db::catalog_db_upsert_entries,
             catalog_db::catalog_db_delete_entries,
