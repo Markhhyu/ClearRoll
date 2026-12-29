@@ -277,3 +277,83 @@ pilot 全量读回，不用于计时。正式结果只接受两份完整批次�
 设备及记录。额外诊断用独立进程。禁止将私有输出目录整个同步或打包。
 本轮只将通过白名单筛选的匿名数值表纳入研究树。结束时比对原片清单，清除本轮实拍临时副本、
 像素回读、TIFF、标识清单及隔离应用缓存。
+
+## J641　精确冲印与并行传感器解码
+
+[事前判据](LINEAR.md) · [实测与边界](../../docs/imaging-next/LINEAR-HOST.md)
+
+仅在 Windows 本机隔离环境和已核实可完整解包的实拍副本上验证。只读源目录。
+使用 P527 的三套窗口、安装版参考、配置格式和设备互斥要求。下列命令是每次持有设备时执行的命令主体，
+按顺序运行，每步检查退出码，异常时停止并保留失败记录。不要把本地工作目录、清单、照片、缓存、
+原始记录或任何读回图传出。特别是 Bayer 缓存具有完整影像信息。
+
+### 构建
+
+从独立产品工作树 `40974fa7` 开始。按 P527 做到应用 p527-print 后，再依次应用下列补丁。
+保留同一份宿主和固定 CPU / Vulkan 资源，完成整个批次后才可以替换二进制。
+
+```powershell
+foreach ($file in 'p527-fence.patch','j641-native.patch') {
+    git -C $native apply --ignore-space-change --check "$src/$file"
+    if ($LASTEXITCODE) { throw '补丁或基线不符' }
+    git -C $native apply --ignore-space-change "$src/$file"
+    if ($LASTEXITCODE) { throw '停止应用' }
+}
+```
+
+这里的空白兼容用于基线 CMakeLists.txt 混合换行。按 A610 运行 motion_build.ps1，输出到
+`$lab/native`。LibRaw 固定为 0.22.3，MinGW C++20，使用安装版原有 Vulkan 资源的独立副本，
+另放入 12 个新 SPIR-V。安装版目录不变。实拍配置仍指向独立安装版，研究端由 host 位置定位资源。
+
+```powershell
+$cfg = "$lab/config.json"
+$syn = "$lab/syn.json"
+$install = (Get-Content $cfg -Raw | ConvertFrom-Json).install
+New-Item -ItemType Directory -Path "$lab/resources/host" | Out-Null
+Copy-Item -LiteralPath "$install/host/engine" -Destination "$lab/resources/host" -Recurse
+$variants = Get-ChildItem "$lab/native/build/engine/resources/vulkan" -Filter '*.spv' |
+    Where-Object { $_.Name -match 'j641|upsample_ev' }
+if ($variants.Count -ne 12) { throw '核对新着色器' }
+$variants | Copy-Item -Destination "$lab/resources/host/engine/vulkan"
+$synthetic = Get-Content $syn -Raw | ConvertFrom-Json
+$synthetic.install = "$lab/resources"
+$synthetic | ConvertTo-Json | Set-Content -Encoding utf8NoBOM $syn
+```
+
+### 采集与复核
+
+实拍配置使用 P527 的 copies.json，host 为 `$lab/native/build/engine/host/clearroll-host.exe`。
+合成配置共享同一 host，source 为用 stream_source.py 在独立目录生成的三张 DNG。
+先校验正式路径和画质，不能把未使用新路径的回退当作成功。probe 只在本机写摘要和比较数据。
+`linear_sensor.py` 使用本轮 CMake 产生的 MinGW 链接响应文件，临时损坏另建的副本，退出后核实副本已移除。
+`linear_reject.py` 记录合成异常路径的行为，退出码只确认运行完成，需检查 rollback 等字段。
+
+```powershell
+python -B "$src/instant_probe.py" $cfg "$lab/oracle"
+python -B "$src/linear_host.py" $cfg "$lab/precheck" NFSWCPEGX
+python -B "$src/linear_probe.py" $cfg "$lab/inspect" raw
+python -B "$src/linear_run.py" $cfg "$lab/navPilot" nav-pilot
+python -B "$src/linear_run.py" $cfg "$lab/nav" nav
+python -B "$src/linear_probe.py" $cfg "$lab/exact" edit
+python -B "$src/linear_run.py" $cfg "$lab/dragPilot" drag-pilot
+python -B "$src/linear_run.py" $cfg "$lab/drag" drag
+python -B "$src/linear_depth.py" $cfg "$lab/depth"
+python -B "$src/linear_sensor.py" $cfg "$lab/sensor" $native
+python -B "$src/linear_guard.py" $syn "$lab/guard"
+python -B "$src/linear_reject.py" $syn "$lab/reject"
+python -B "$src/linear_rollback.py" $syn $native "$lab/rollback"
+$protected = Get-Content $syn -Raw | ConvertFrom-Json
+$protected.host = (Resolve-Path "$lab/rollback/protected.exe").Path
+$protected | ConvertTo-Json | Set-Content -Encoding utf8NoBOM "$lab/protected.json"
+python -B "$src/linear_guard.py" "$lab/protected.json" "$lab/protected-check"
+python -B "$src/linear_evidence.py" $lab "$lab/tables"
+python -B "$src/linear_chart.py" "$lab/tables" "$lab/linear.html"
+node "$src/linear_check.cjs" "$product/desktop/node_modules" "$lab/linear.html" "$lab/check.png"
+```
+
+在全关和 P527 全开加 `CLEARROLL_J641_EV=1`、`CLEARROLL_J641_GPU=1`、
+`CLEARROLL_J641_RAW=active` 两组分别运行上述四项宿主 CTest。另查 surfaces、版本、守护测试和仓库卫生。
+正式计时关闭逐像素原子计数与逐内核标记。C 的缓存路径由脚本显式传入，必须预先存在且独占。
+每次复验使用新目录。结束时核对源文件内容、字节数和修改时间，清理临时实拍、Bayer 数据、
+原片及画面指纹、TIFF、窗口缓存和读回。公开 CSV 只有通过白名单的指标及固定协议标签。
+图表可从仓库内的四张数值表离线重建，无需任何照片或原始日志。
