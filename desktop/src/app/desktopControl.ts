@@ -160,10 +160,12 @@ async function styles(paths: string[]) {
 
 // Avoid placing an obsolete agent adjustment in the user's undo stack or
 // draft. The native save still checks the receipt if a change races this read.
-async function checkGradeRevision(frame: ReturnType<typeof editor>) {
+async function checkGradeRevision(frame: ReturnType<typeof editor>, access: string) {
   ensure(frame.selection);
   const { token } = await readEditSnapshot(frame.selection);
   ensure(jsonEqual(token, frame.sidecar.raw._spkRevision), 'Photo changed. Reload it before grading.');
+  // Access may have been switched off and back on during the file read.
+  await invoke<void>('desktop_check_access', { access });
 }
 
 function gradeReady() {
@@ -244,7 +246,7 @@ async function grade(a: Args, access: string) {
   if (!unchanged) plan = { token, async apply(paths) {
     ensure(!paths, 'Grade applies to the previewed photo only');
     validate();
-    await checkGradeRevision(s);
+    await checkGradeRevision(s, access);
     validate();
     undoBoundary();
     setAdjustments(() => next);
@@ -258,7 +260,7 @@ async function grade(a: Args, access: string) {
           now.sidecar === saved.sidecar, 'Photo changed after grading');
       };
       validateUndo();
-      await checkGradeRevision(saved);
+      await checkGradeRevision(saved, access);
       validateUndo();
       undoBoundary();
       setAdjustments(() => base);

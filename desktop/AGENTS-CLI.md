@@ -266,6 +266,8 @@ MCP returns images directly. The CLI returns a base64 PNG in `contactSheet`.
    conflicting actions.
 
 Turning Agent access off invalidates queued calls, plans and undo tokens.
+Single-photo grade apply and undo recheck the original grant after reading
+the photo revision, before changing the editor or its undo history.
 After re-enabling access, read `live_state` and preview again. If access
 changed during an apply or undo, or a call timed out, check the saved edits
 before retrying. A write already in progress may have completed. For a
