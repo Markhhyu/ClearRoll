@@ -1,7 +1,7 @@
 // Narrow, opt-in native edit regressions. Keep their expectations independent
 // of the Python producers: a missing test or an empty loop must fail here.
 import { createHash } from 'node:crypto';
-import { readFileSync, realpathSync, statSync } from 'node:fs';
+import { closeSync, fstatSync, openSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, relative } from 'node:path';
 
 const cases = {
@@ -63,6 +63,16 @@ function samePath(actual, expected, label) {
   }
 }
 
+function hostDigest(host) {
+  const fd = openSync(host, 'r');
+  try {
+    if (!fstatSync(fd).isFile()) throw new Error('宿主不是普通文件');
+    return createHash('sha256').update(readFileSync(fd)).digest('hex');
+  } finally {
+    closeSync(fd);
+  }
+}
+
 function buildPaths(root, opts) {
   if (!opts.buildDir) throw new Error('原生编辑回归缺少 --build-dir');
   const build = realpathSync(opts.buildDir);
@@ -76,8 +86,8 @@ function buildPaths(root, opts) {
   if (opts.hostDir) samePath(opts.hostDir, hostDir, '--host-dir');
   samePath(host, host, '宿主');
   samePath(resources, resources, '资源');
-  if (!statSync(host).isFile() || !statSync(resources).isDirectory()) throw new Error('缺少原生宿主或资源');
-  return { build, host, resources, hostSha256: createHash('sha256').update(readFileSync(host)).digest('hex') };
+  if (!statSync(resources).isDirectory()) throw new Error('缺少原生资源目录');
+  return { build, host, resources, hostSha256: hostDigest(host) };
 }
 
 function registration(root, opts, paths, id, tests) {
@@ -163,6 +173,7 @@ export function verifyEdits(root, opts, run, push) {
       row.command = command;
       const executed = run('ctest', ['--test-dir', paths.build, '--no-tests=error', '-V', '-R', pattern]);
       const result = nativeResult(id, paths, checked(executed, name));
+      if (hostDigest(paths.host) !== paths.hostSha256) throw new Error('验证期间宿主构建发生变化，请重新运行');
       row.metrics = { ...paths, ...result };
       row.summary = result.backend + ' 合成输入，' + result.passed + ' 个子项通过 ' + result.cases.join(', ');
       row.status = 'PASS';

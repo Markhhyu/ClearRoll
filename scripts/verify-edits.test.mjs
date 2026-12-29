@@ -85,7 +85,7 @@ function fixture(t) {
     }, row => rows.push(row));
     return {rows, calls};
   }
-  return {root, hostDir, resources, other, cache, tests, check};
+  return {root, hostDir, host, resources, other, cache, tests, check};
 }
 
 test('a documentation plan never starts CTest, an explicit request adds exactly one suite', t => {
@@ -131,6 +131,15 @@ test('no substitution for missing and disabled registered workflows', t => {
     assert.equal(rows[1].command, null);
     assert.equal(calls.length, 3);
   }
+});
+
+test('a report cannot combine results from two builds at the same location', t => {
+  const {host, check} = fixture(t);
+  const {rows} = check({output: text => {
+    writeFileSync(host, 'rebuilt during verification');
+    return text;
+  }});
+  assert.deepEqual(rows.slice(1).map(row => row.status), ['FAIL', 'FAIL', 'FAIL']);
 });
 
 test('verify the checkout, registered script, interpreter, resources and actual native host', t => {
