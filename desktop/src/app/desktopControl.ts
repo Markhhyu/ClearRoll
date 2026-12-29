@@ -1,8 +1,10 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { DisplayImage } from '@shared/displayImage';
+import { jsonEqual } from '@shared/params';
 import { folderGroups, libraryPhotos, type CatalogEntry, type Flag, type Rating } from '@shared/catalog';
 import { bursts } from '@shared/liveReview';
 import { type AutoPortrait, type Portrait, portraitLayers } from '@shared/portraitLight';
+import { readEditSnapshot } from '../state/editSnapshot';
 import { previewPortrait } from '../state/portraitLight';
 import { scanPortraits, applyPortraits } from '../state/portraitBatch';
 import { blend, controls, loss, propose, signature, sliders, type Sliders } from '@shared/referenceGrade';
@@ -156,6 +158,14 @@ async function styles(paths: string[]) {
   return values;
 }
 
+// Avoid placing an obsolete agent adjustment in the user's undo stack or
+// draft. The native save still checks the receipt if a change races this read.
+async function checkGradeRevision(frame: ReturnType<typeof editor>) {
+  ensure(frame.selection);
+  const { token } = await readEditSnapshot(frame.selection);
+  ensure(jsonEqual(token, frame.sidecar.raw._spkRevision), 'Photo changed. Reload it before grading.');
+}
+
 function gradeReady() {
   ready();
   const s = editor();
@@ -234,14 +244,22 @@ async function grade(a: Args, access: string) {
   if (!unchanged) plan = { token, async apply(paths) {
     ensure(!paths, 'Grade applies to the previewed photo only');
     validate();
+    await checkGradeRevision(s);
+    validate();
     undoBoundary();
     setAdjustments(() => next);
     ensure(editor().sidecar.adjustments === next && await flushSave(), 'Grade not saved. Check the editor.');
     const saved = editor();
     ensure(saved.selection === s.selection && saved.sidecar.adjustments === next);
     return { result: { current: s.selection, grade: sliders(next), portrait: portraitLayers(next) }, async revert() {
-      const now = gradeReady();
-      ensure(now.selection === saved.selection && now.sidecar === saved.sidecar, 'Photo changed after grading');
+      const validateUndo = () => {
+        const now = gradeReady();
+        ensure(now.selection === saved.selection && now.engineSession === saved.engineSession &&
+          now.sidecar === saved.sidecar, 'Photo changed after grading');
+      };
+      validateUndo();
+      await checkGradeRevision(saved);
+      validateUndo();
       undoBoundary();
       setAdjustments(() => base);
       ensure(await flushSave(), 'Restore not saved');

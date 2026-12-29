@@ -12,6 +12,7 @@ import { decodeSidecar, encodeSidecar, newSidecar, renderProcessVersion, type De
 import { t } from '../i18n';
 import { dirName, platform } from '../platform';
 import { hostPort } from '../ports/host';
+import { editableSidecar, readEditSnapshot } from './editSnapshot';
 import { pairFocus } from './film';
 import { createPairActions, type PairActionDeps } from './pair';
 import { renderScheduler } from './renderScheduler';
@@ -110,7 +111,7 @@ export function createPairController(deps: PairControllerDeps) {
     // not authorize this older editing snapshot to overwrite an external edit.
     const original = pairSourceSidecars.get(path);
     let own = original;
-    if (!own) { const raw = await platform().sidecarLoad(path); own = raw ? decodeSidecar(raw) : newEditorSidecar(path); }
+    if (!own) own = editableSidecar(await readEditSnapshot(path), () => newEditorSidecar(path));
     renderProcessVersion(own, hostProcessVersions());
     const next = { ...own, decode, state: own.state === 'processed' ? 'stale' as const : own.state };
     if (!current() || pairSourceSidecars.get(path) !== original) throw new Error('EXTERNAL_EDIT_CONFLICT');
@@ -160,7 +161,7 @@ export function createPairController(deps: PairControllerDeps) {
       let hole = null;
       let sourceSidecar: Sidecar | null = null;
       if (path) {
-        const raw = await platform().sidecarLoad(path); const own = raw ? decodeSidecar(raw) : newEditorSidecar(path);
+        const own = editableSidecar(await readEditSnapshot(path), () => newEditorSidecar(path));
         sourceSidecar = own;
         hole = { ...newHole(path), decode: own.decode, geometry: own.geometry };
       }

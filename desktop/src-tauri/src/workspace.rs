@@ -1,6 +1,6 @@
 //! One OS lease for all overlapping GUI operations. CLI tools take the same
 //! lease for their whole transaction; a GUI batch retains it between frames.
-use crate::{agent_files, files::SidecarStore};
+use crate::{agent_files, files::SidecarStore, source_revision};
 use serde_json::{json,Value};
 use sha2::{Digest,Sha256};
 use std::{collections::HashMap, hash::{BuildHasher, RandomState}, fs::File, path::{Path, PathBuf}, sync::{Arc, Mutex}};
@@ -31,38 +31,33 @@ impl Versions {
 
     // Portrait apply and undo use the same stamp as editor saves. Comparing
     // the content digest alone accepts stale previews after A -> B -> A.
-    fn portrait_revision(&self, image: &Path, key: &Path, disk: &Option<Value>) -> Result<String, String> {
-        if disk.is_none() {
-            return Ok("missing".into());
-        }
-        let token = self.token(image, key, disk)?;
+    fn portrait_revision(&self, source: &str, key: &Path, disk: &Option<Value>) -> Result<String, String> {
+        let token = self.token(Some(source), key, disk)?;
         token["stamp"].as_str().map(str::to_owned).ok_or_else(|| CONFLICT.into())
     }
 
-    fn token(&self, image: &Path, key: &Path, disk: &Option<Value>) -> Result<Value, String> {
+    fn token(&self, source: Option<&str>, key: &Path, disk: &Option<Value>) -> Result<Value, String> {
         let base = revision(disk);
         // Atomic replacements by other processes also count, even if the
         // contents cycle back to A. Include times for in-place external edits.
-        let meta = key.metadata().map_err(|e| e.to_string())?;
-        let modified = meta.modified().map_err(|e| e.to_string())?;
-        #[cfg(unix)]
-        let change = {
-            use std::os::unix::fs::MetadataExt;
-            (meta.ctime(), meta.ctime_nsec())
-        };
-        #[cfg(not(unix))]
-        let change = meta.created().ok();
-        let file = crate::files::identity(key);
-        // A half-frame edit also owns the pair it opened. Another process
-        // can complete the pair between our sidecar receipt and the next edit.
-        let pair = if crate::pairs::is_pair(image) {
-            let time = image.metadata().and_then(|md| md.modified()).map_err(|e| e.to_string())?;
-            Some((crate::files::identity(image).to_string(), time))
+        let document = if disk.is_some() {
+            let meta = key.metadata().map_err(|e| e.to_string())?;
+            let modified = meta.modified().map_err(|e| e.to_string())?;
+            #[cfg(unix)]
+            let change = {
+                use std::os::unix::fs::MetadataExt;
+                (meta.ctime(), meta.ctime_nsec())
+            };
+            #[cfg(not(unix))]
+            let change = meta.created().ok();
+            Some((crate::files::identity(key).to_string(), modified, change))
         } else {
             None
         };
+        // The source can be replaced independently of its edit, including
+        // before the first save. This covers ordinary photos and pair files.
         let stamp = self.session.hash_one((
-            key, &base, self.generation.get(key), file.to_string(), modified, change, pair,
+            key, &base, self.generation.get(key), document, source,
         ));
         Ok(json!({"key": key, "base": base, "stamp": format!("{stamp:016x}")}))
     }
@@ -98,7 +93,8 @@ impl Workspace {
         let mut versions = self.versions.lock().map_err(|e| e.to_string())?;
         let disk = store.load(image)?;
         let key = store.path_for(image);
-        if !image.is_file() || versions.portrait_revision(image, &key, &disk)? != expected {
+        let source = source_revision::read(image).ok_or("EXTERNAL_EDIT_CONFLICT")?;
+        if versions.portrait_revision(&source, &key, &disk)? != expected {
             return Err("EXTERNAL_EDIT_CONFLICT".into());
         }
         if let Some(mut value) = next {
@@ -113,18 +109,29 @@ impl Workspace {
             store.remove(image)?;
         }
         versions.changed(&key);
-        let applied = versions.portrait_revision(image, &key, &store.load(image)?)?;
+        // The swap committed. Bind its undo to the source we checked, even
+        // if an external application replaces that file during readback.
+        let applied = versions.portrait_revision(&source, &key, &store.load(image)?)?;
         if disk.is_none() {
             versions.portrait_created.insert(key, applied.clone());
         }
         Ok(applied)
     }
 
+    // Keep a never-edited photo distinct from an empty recipe. Its first
+    // write still needs the exact source and generation captured at read time.
+    pub fn snapshot(&self, store: &SidecarStore, image: &Path) -> Result<Value, String> {
+        let versions = self.versions.lock().map_err(|e| e.to_string())?;
+        let raw = store.load(image)?;
+        let token = versions.token(source_revision::read(image).as_deref(), &store.path_for(image), &raw)?;
+        Ok(json!({ "raw": raw, "token": token }))
+    }
+
     pub fn load(&self, store: &SidecarStore, image: &Path) -> Result<Option<Value>, String> {
         let versions = self.versions.lock().map_err(|e| e.to_string())?;
         let mut disk = store.load(image)?;
         if disk.is_some() {
-            let token = versions.token(image, &store.path_for(image), &disk)?;
+            let token = versions.token(source_revision::read(image).as_deref(), &store.path_for(image), &disk)?;
             if let Some(value) = &mut disk {
                 value["_spkRevision"] = token;
             }
@@ -142,12 +149,14 @@ impl Workspace {
         }
         let key = store.path_for(image);
         let disk = store.load(image)?;
-        if disk.is_none() || &versions.token(image, &key, &disk)? != receipt {
+        let source = source_revision::read(image).ok_or(CONFLICT)?;
+        if disk.is_none() || &versions.token(Some(&source), &key, &disk)? != receipt {
             return Err(CONFLICT.into());
         }
         pairs.save(image, pair)?;
         versions.changed(&key);
-        versions.token(image, &key, &disk)
+        let updated = source_revision::read(image).ok_or(CONFLICT)?;
+        versions.token(Some(&updated), &key, &disk)
     }
 
     pub fn save(&self, store: &SidecarStore, image: &Path, value: &Value) -> Result<Saved, String> {
@@ -156,9 +165,10 @@ impl Workspace {
         let mut clean = value.clone();
         let token = clean.as_object_mut().ok_or("Invalid edit")?.remove("_spkRevision");
         let disk = store.load(image)?;
+        let source = source_revision::read(image).ok_or(CONFLICT)?;
         match (token, &disk) {
             (None, None) => {}
-            (Some(token), Some(_)) if token == versions.token(image, &key, &disk)? => {}
+            (Some(token), _) if token == versions.token(Some(&source), &key, &disk)? => {}
             _ => return Err(CONFLICT.into()),
         }
         let path = store.save(image, &clean)?;
@@ -170,7 +180,7 @@ impl Workspace {
         if applied.as_ref() != Some(&clean) {
             return Err(CONFLICT.into());
         }
-        Ok(Saved { token: versions.token(image, &key, &applied)?, path })
+        Ok(Saved { token: versions.token(Some(&source), &key, &applied)?, path })
     }
 }
 fn revision(value:&Option<Value>)->String{
@@ -199,10 +209,18 @@ fn revision(value:&Option<Value>)->String{
         let photo = root.join("face.jpg");
         std::fs::write(&photo, b"fixture").unwrap();
         let fill = json!({"adjustments":{"local":[{"id":"clearroll-portrait-fill"}]}});
-        let revision = w.portrait_swap(&store, &photo, "missing", Some(fill.clone())).unwrap();
+        let initial = w.snapshot(&store, &photo).unwrap();
+        let empty = initial["token"]["stamp"].as_str().unwrap();
         assert!(w.portrait_swap(&store, &photo, "missing", Some(fill.clone())).is_err());
-        assert_eq!(w.portrait_swap(&store, &photo, &revision, None).unwrap(), "missing");
-        let applied = w.portrait_swap(&store, &photo, "missing", Some(fill)).unwrap();
+        let revision = w.portrait_swap(&store, &photo, empty, Some(fill.clone())).unwrap();
+        assert!(w.portrait_swap(&store, &photo, empty, Some(fill.clone())).is_err());
+        let restored = w.portrait_swap(&store, &photo, &revision, None).unwrap();
+        assert_ne!(restored, empty);
+        assert!(w.portrait_swap(&store, &photo, empty, Some(fill.clone())).is_err());
+        assert_eq!(w.save(&store, &photo, &json!({"_spkRevision":initial["token"]})).unwrap_err(), CONFLICT);
+        assert!(!store.path_for(&photo).exists());
+        assert_eq!(w.snapshot(&store, &photo).unwrap()["token"]["stamp"], restored);
+        let applied = w.portrait_swap(&store, &photo, &restored, Some(fill)).unwrap();
         store.save(&photo, &json!({"other":true})).unwrap();
         assert!(w.portrait_swap(&store, &photo, &applied, None).is_err());
         assert_eq!(store.load(&photo).unwrap().unwrap()["other"], true);

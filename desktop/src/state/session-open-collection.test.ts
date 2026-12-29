@@ -12,6 +12,7 @@ const fake = vi.hoisted(() => ({
   loadCatalog: vi.fn(),
   state: vi.fn(),
   read: vi.fn(),
+  snapshot: vi.fn(),
   diskSidecars: new Map<string, unknown>(),
   open: vi.fn(async () => ({ session: 's1', width: 6, height: 4, kind: 'raw', metadata: { orientation: 1 } })),
   close: vi.fn(async () => {}),
@@ -40,6 +41,7 @@ vi.mock('../platform', () => ({
   platform: () => ({
     log: () => {},
     sidecarLoad: fake.read,
+    sidecarSnapshot: fake.snapshot.getMockImplementation() ? fake.snapshot : undefined,
     sidecarSave: async (path: string, doc: unknown) => {
       fake.diskSidecars.set(path, doc);
       return path;
@@ -76,6 +78,7 @@ beforeEach(async () => {
   fake.state.mockResolvedValue(ready);
   fake.loadCatalog.mockResolvedValue(catalog);
   fake.diskSidecars.clear();
+  fake.snapshot.mockReset();
   fake.read.mockImplementation(async (path: string) => fake.diskSidecars.get(path) ?? null);
   let seq = 0;
   fake.open.mockImplementation(async () => ({
@@ -97,6 +100,36 @@ afterEach(() => {
 });
 
 describe('openCollection session preservation', () => {
+  it('keeps new-photo defaults and refreshes an empty edit when only the source changed', async () => {
+    const entries = makeEntries(['a']);
+    const path = entries[0]!.path;
+    let stamp = 'original';
+    fake.snapshot.mockImplementation(async () => ({ raw: null, token: { stamp } }));
+    const reopen = () => session.openCollection('/photos/roll', entries, path);
+    await session.focusForReview('/photos/roll', entries, path, () => {});
+    const original = session.sessionStore.getState().sidecar;
+    expect(original.params.filmStock).toBe('kodak_portra_400');
+    expect(original.raw._spkRevision).toEqual({ stamp });
+    await reopen();
+    expect(fake.open).toHaveBeenCalledTimes(1);
+    stamp = 'replacement';
+    await reopen();
+    expect(fake.open).toHaveBeenCalledTimes(2);
+    expect(fake.diskSidecars.size).toBe(0);
+    session.setAdjustments(old => ({ ...old, exposure: 0.25 }));
+    await session.flushSave();
+    expect(fake.diskSidecars.get(path)).toMatchObject({
+      _spkRevision: { stamp: 'replacement' }, adjustments: { exposure: 0.25 },
+    });
+  });
+
+  it('refuses a native first edit without a usable receipt', async () => {
+    fake.snapshot.mockResolvedValue({ raw: null, token: null });
+    await session.openCollection('/photos/roll', makeEntries(['a']), '/photos/roll/a.ARW');
+    expect(fake.open).not.toHaveBeenCalled();
+    expect(fake.diskSidecars.size).toBe(0);
+  });
+
   it('keeps the focused photo’s open error visible in a multi-photo collection', async () => {
     fake.open.mockRejectedValueOnce(new Error('Unreadable RAW'));
     await session.openCollection('/photos/roll', makeEntries(['a', 'b']), '/photos/roll/b.ARW');
