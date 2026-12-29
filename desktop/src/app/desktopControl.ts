@@ -23,12 +23,13 @@ type Args = Sliders & SampleArgs & {
   size?: number; centerX?: number; centerY?: number;
   personalWeight?: number; strength?: number; references?: string[]; personal?: string[];
 };
-type Request = { name: string; args: Args; id: string };
+type Request = { name: string; args: Args; id: string; access: string };
 type Marks = Map<string, Pick<CatalogEntry, 'flag' | 'rating'>>;
 type Undo = { token: string; run: () => Promise<unknown> };
 type Plan = { token: string; apply: (paths?: string[]) => Promise<{ result: object; revert: Undo['run'] }> };
 let plan: Plan | undefined;
 let last: Undo | undefined;
+let currentAccess: string | undefined;
 const library = libraryStore.getState;
 const editor = sessionStore.getState;
 const uid = () => crypto.randomUUID();
@@ -163,7 +164,7 @@ function gradeReady() {
   return s;
 }
 
-async function grade(a: Args) {
+async function grade(a: Args, access: string) {
   plan = undefined;
   ensure(!a.portrait || !a.autoPortrait, 'Choose manual or automatic portrait lighting');
   if (a.paths) {
@@ -176,7 +177,7 @@ async function grade(a: Args) {
       const chosen = paths ? batch.rows.filter(r => paths.includes(r.path)) : batch.rows;
       ensure(chosen.length && (!paths || chosen.length === paths.length));
       resolveRows(chosen.map(r => r.path));
-      const { undo, ...result } = await applyPortraits(chosen);
+      const { undo, ...result } = await applyPortraits(chosen, access);
       return { result, revert: undo };
     } };
     const images = [];
@@ -261,15 +262,26 @@ async function commit(a: Args) {
   return { ...result, undoToken: last.token };
 }
 
-export async function desktopAction(name: string, a: Args) {
+export async function desktopAction(name: string, a: Args, access: string) {
+  // The mailbox dispatches one request at a time. A disable/re-enable may
+  // happen entirely between polls, including while a preview was rendering.
+  ensure(access, 'Missing desktop access revision');
+  if (currentAccess !== access) {
+    plan = undefined;
+    last = undefined;
+    currentAccess = access;
+  }
   if (name === 'live_state') return snapshot(a);
+  if (name === 'live_apply' || name === 'live_undo' || name === 'live_samples' || name === 'live_plan') {
+    await invoke<void>('desktop_check_access', { access });
+  }
   ready();
   switch (name) {
     case 'live_samples': case 'live_plan': return sampleControl(name, a);
     case 'live_focus': return focus(a);
     case 'live_mark': return review(a, false);
     case 'live_cull': return review(a, true);
-    case 'live_grade': return grade(a);
+    case 'live_grade': return grade(a, access);
     case 'live_apply': return commit(a);
     case 'live_undo': {
       ensure(last && a.token === last.token, 'Expired undo');
@@ -293,7 +305,7 @@ export function startDesktopControl() {
   async function poll() {
     const request = await invoke<Request | null>('desktop_take');
     if (!request) return;
-    const response = await desktopAction(request.name, request.args)
+    const response = await desktopAction(request.name, request.args, request.access)
       .then(result => ({ id: request.id, result }), e => ({ id: request.id, error: String(e) }));
     await invoke('desktop_reply', { response });
   }

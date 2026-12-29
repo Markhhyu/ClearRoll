@@ -34,7 +34,7 @@ export function tauriPlatform(): Platform {
     renameImage: (from, to) => invoke<void>('rename_image', { from, to }),
     sidecarLoad: (image) => invoke<unknown | null>('sidecar_load', { image }),
     sidecarSave: (image, sidecar) => invoke<{ path: string; token: unknown }>('sidecar_save', { image, sidecar, receipt: true }),
-    portraitSwap: (image, expected, next) => invoke<string>('portrait_swap', { image, expected, next }),
+    portraitSwap: (image, expected, next, access) => invoke<string>('portrait_swap', { image, expected, next, access }),
     sidecarPath: (image) => invoke<string>('sidecar_path', { image }),
     workspaceBegin: () => invoke<number>('workspace_begin'),
     workspaceEnd: (token) => invoke<void>('workspace_end', { token }),
