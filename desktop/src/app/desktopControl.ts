@@ -136,7 +136,13 @@ async function review(a: Args, cull: boolean) {
   const rows = visibleEntries();
   if (!cull) {
     ensure(a.flag !== 'all' && (a.flag || a.rating !== undefined) && a.paths, 'Supply flag or rating');
-    return { count: a.paths.length, token: markPlan(resolveRows(a.paths), { flag: a.flag, rating: a.rating }, false) };
+    const patch = { flag: a.flag, rating: a.rating };
+    // Resolve the whole requested scope first, but do not authorize writes
+    // or add undo entries for photos that already have the requested marks.
+    const changed = resolveRows(a.paths).filter(e =>
+      (patch.flag !== undefined && patch.flag !== e.flag) ||
+      (patch.rating !== undefined && patch.rating !== e.rating));
+    return { count: changed.length, token: markPlan(changed, patch, false) };
   }
   const entries = a.scope === 'selection' ? resolveRows(scope.selection) : rows;
   ensure(entries.length && entries.length <= 2000, 'Select 1–2000 photos');

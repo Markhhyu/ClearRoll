@@ -120,3 +120,23 @@ describe('imageStats', () => {
     expect(badStride).toMatchObject({ comparable: false, reason: 'invalid_stride', meanAbsDiffRgb: null });
   });
 });
+
+it('does not report partial statistics for a truncated or invalid preview', () => {
+  const red = new Uint8Array([255, 0, 0, 255]);
+  for (const input of [
+    { width: 2, height: 1, data: red },
+    { width: 1, height: 2, data: new Uint8Array(12), rowBytes: 8 },
+    { width: 1, height: 1, data: red, rowBytes: 3 },
+    { width: 1, height: 1, data: red, rowBytes: 4.5 },
+    { width: 1.5, height: 1, data: red },
+    { width: Number.NaN, height: 1, data: red },
+  ]) {
+    const result = analyzePixels(input);
+    expect(result).toMatchObject({
+      sampleCount: 0, nonZeroPixels: 0, meanRgb: [0, 0, 0], checksum: 2166136261,
+    });
+  }
+  // The test bridge can analyze larger valid frames than compare_preview.
+  const data = new Uint8Array(5000 * 4).fill(255);
+  expect(analyzePixels({ width: 5000, height: 1, data }).sampleCount).toBeGreaterThan(0);
+});

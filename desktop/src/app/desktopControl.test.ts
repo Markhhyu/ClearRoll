@@ -51,7 +51,8 @@ it('refuses stale plans, scope escapes, concurrent edits and export conflicts', 
 
 it('expires both tokens across grants even if no request ran while disabled', async () => {
   const { undoToken } = await apply(await mark());
-  const token = await mark();
+  const { token } = await desktopAction('live_mark', { paths, rating: 5 }, 'first') as { token: string };
+  expect(token).toEqual(expect.any(String));
   expect(await desktopAction('live_state', {}, 'first')).toMatchObject({ planToken: token, undoToken });
   expect(await desktopAction('live_state', {}, 'second')).toMatchObject({ planToken: undefined, undoToken: undefined });
   await expect(desktopAction('live_apply', { token }, 'second')).rejects.toThrow('Expired plan');
@@ -75,4 +76,29 @@ it('restores the clean UI after persistence fails', async () => {
   save.mockRejectedValueOnce(new Error('disk full'));
   await expect(apply(await mark())).rejects.toThrow('disk full');
   expect(libraryStore.getState().catalog.entries[0]!.flag).toBe('none');
+});
+
+it('does not create a write plan or replace undo for an unchanged review mark', async () => {
+  const preview = await desktopAction('live_mark', { paths, rating: 4 }, 'first') as { token: string; count: number };
+  expect(preview.count).toBe(1);
+  const result = await desktopAction('live_apply', { token: preview.token }, 'first') as { changed: number; undoToken: string };
+  expect(result.changed).toBe(1);
+  expect(save).toHaveBeenCalledTimes(1);
+
+  const repeat = await desktopAction('live_mark', { paths, rating: 4 }, 'first');
+  expect(repeat).toMatchObject({ token: null, count: 0 });
+  expect(await desktopAction('live_state', {}, 'first')).toMatchObject({ undoToken: result.undoToken, planToken: undefined });
+  expect(save).toHaveBeenCalledTimes(1);
+
+  await desktopAction('live_undo', { token: result.undoToken }, 'first');
+  expect(libraryStore.getState().catalog.entries.map(e => e.rating)).toEqual([0, 4]);
+  expect(save).toHaveBeenCalledTimes(2);
+});
+
+it('an unchanged mark replaces an older pending plan without authorizing a write', async () => {
+  const old = await mark();
+  expect(await desktopAction('live_mark', { paths: [paths[0]!], rating: 0 }, 'first'))
+    .toMatchObject({ token: null, count: 0 });
+  await expect(apply(old)).rejects.toThrow('Expired plan');
+  expect(save).not.toHaveBeenCalled();
 });

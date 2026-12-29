@@ -153,9 +153,17 @@ export function analyzePixels(
   opts: { roi?: NormalizedRoi; maxSamples?: number } = {},
 ): ImageAnalytics {
   const format = buf.format ?? 'rgba8';
-  const w = Math.max(0, Math.floor(buf.width));
-  const h = Math.max(0, Math.floor(buf.height));
-  if (w === 0 || h === 0 || buf.data.byteLength === 0) {
+  const w = buf.width;
+  const h = buf.height;
+  const requiredRowBytes = w * (format === 'rgba16' ? 8 : 4);
+  const rowBytes = buf.rowBytes ?? requiredRowBytes;
+  const requiredBytes = rowBytes * h;
+  // Match the native agent's empty-analytics behavior for incomplete frames.
+  // The test bridge also analyzes full-size frames, so do not apply the
+  // compare-preview-only 4096-pixel dimension cap here.
+  if (!Number.isSafeInteger(w) || !Number.isSafeInteger(h) || w <= 0 || h <= 0 ||
+      (format !== 'rgba8' && format !== 'rgba16') || !Number.isSafeInteger(rowBytes) ||
+      rowBytes < requiredRowBytes || !Number.isSafeInteger(requiredBytes) || requiredBytes > buf.data.byteLength) {
     return {
       width: buf.width,
       height: buf.height,
