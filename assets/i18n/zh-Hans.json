@@ -381,6 +381,7 @@
  "exportPage.position": "位置",
  "exportPage.preparingExportProof": "正在生成导出软打样…",
  "exportPage.print": "相纸",
+ "exportPage.projectUnconfirmed": "项目登记未确认，请先核对项目，避免重复导出。",
  "exportPage.quality": "质量",
  "exportPage.removeThisRecipe": "删除此配方",
  "exportPage.retouch": "消除中",

@@ -33,6 +33,7 @@ import {
   holdProjectForm,
   refreshAgentProjects,
   saveProject,
+  saveProjectOutputs,
   assignProjectPhotos,
   libraryStore,
   markEdited,
@@ -68,6 +69,27 @@ beforeEach(async () => {
 });
 
 describe('incremental library persistence', () => {
+  it('reports each export registration separately without retrying or poisoning the save queue', async () => {
+    const output = { source: entryPath('a').toLowerCase(), path: '/out/a.jpg', exportedAt: 1, width: 60, height: 40,
+      grade: { id: 'original', name: '', film: null, paper: null } };
+    const unchanged = await saveProjectOutputs([output]);
+    expect(fake.save).not.toHaveBeenCalled();
+    const id = await saveProject('Portrait', '', [{ title: 'A' }]);
+    const shotId = libraryStore.getState().catalog.collections[0]!.project!.shots[0]!.id;
+    await assignProjectPhotos({ projectId: id!, shotId }, [entryPath('a')]);
+    fake.save.mockClear().mockRejectedValueOnce(new Error('Agent changed the library'));
+    expect(await saveProjectOutputs([output])).toBe('unconfirmed');
+    expect(unchanged).toBe('unchanged');
+    expect(libraryStore.getState().catalog.collections[0]!.project!.outputs).toEqual([]);
+    expect(fake.save).toHaveBeenCalledOnce();
+    fake.save.mockRejectedValueOnce(new Error('response lost'));
+    const first = saveProjectOutputs([output]);
+    const second = saveProjectOutputs([{ ...output, exportedAt: 2 }]);
+    expect(await Promise.all([first, second])).toEqual(['unconfirmed', 'saved']);
+    expect(fake.save).toHaveBeenCalledTimes(3);
+    expect(libraryStore.getState().persistedCatalog?.collections[0]!.project!.outputs).toEqual([{ ...output, exportedAt: 2 }]);
+  });
+
   it('recovers from a stale full save without claiming that the plan was saved', async () => {
     fake.save.mockRejectedValueOnce(new Error('Agent changed the library. Reload before saving.'));
     expect(await saveProject('Conflict', '', [{ title: 'A' }])).toBeNull();

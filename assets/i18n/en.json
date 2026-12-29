@@ -381,6 +381,7 @@
  "exportPage.position": "Position",
  "exportPage.preparingExportProof": "Preparing export proof…",
  "exportPage.print": "Print",
+ "exportPage.projectUnconfirmed": "Project update unconfirmed. Check the project before exporting again.",
  "exportPage.quality": "Quality",
  "exportPage.removeThisRecipe": "Remove this recipe",
  "exportPage.retouch": "removing",

@@ -152,13 +152,19 @@ function saveError(catalog: Catalog, error: unknown) {
 
 function persist() {
   const catalog = store().catalog;
-  saveQueue = saveQueue
+  // Keep this write's receipt separate from later saves and the library's shared error.
+  const result = saveQueue
     .then(async () => {
       await catalogPort().save(catalog);
       set({ persistedCatalog: catalog });
+      return 'saved' as const;
     })
-    .catch((e: unknown) => saveError(catalog, e));
-  return saveQueue;
+    .catch((e: unknown) => {
+      saveError(catalog, e);
+      return 'unconfirmed' as const;
+    });
+  saveQueue = result.then(() => {});
+  return result;
 }
 
 function persistEntries(paths: readonly string[]) {
@@ -466,10 +472,10 @@ export async function changeSamples(paths: readonly string[], change: SampleChan
   reconcileSampleSelection();
 }
 
-async function saveProjects(catalog: Catalog): Promise<void> {
-  if (catalog === store().catalog) return;
+async function saveProjects(catalog: Catalog) {
+  if (catalog === store().catalog) return 'unchanged' as const;
   set({ catalog });
-  await persist();
+  return persist();
 }
 
 export async function saveProject(name: string, brief: string, plan: { id?: string; title: string }[], id?: string, references: string[] = []) {
@@ -495,8 +501,8 @@ export async function saveProject(name: string, brief: string, plan: { id?: stri
   return store().persistedCatalog?.collections.find((c) => c.id === collection.id)?.project === project ? collection.id : null;
 }
 
-export function assignProjectPhotos(target: ProjectTarget, paths = store().selection) {
-  return saveProjects(linkShot(store().catalog, target, paths));
+export async function assignProjectPhotos(target: ProjectTarget, paths = store().selection) {
+  await saveProjects(linkShot(store().catalog, target, paths));
 }
 
 export function savePostDrafts(id: string, drafts: PostDrafts) {

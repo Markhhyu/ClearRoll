@@ -13,7 +13,7 @@ const libState = vi.hoisted(() => ({ entries: [] as unknown[], open: false }));
 const fake = vi.hoisted(() => ({
   select: vi.fn(), request: vi.fn(), renderProof: vi.fn(), cancel: vi.fn(), probe: vi.fn(), sidecarLoad: vi.fn(),
   ensureDir: vi.fn(), pathExists: vi.fn(), log: vi.fn(), storeRead: vi.fn(), storeWrite: vi.fn(), pickFolder: vi.fn(), paint: vi.fn(),
-  workspaceBegin: vi.fn(), workspaceEnd: vi.fn(),
+  saveProjectOutputs: vi.fn(), workspaceBegin: vi.fn(), workspaceEnd: vi.fn(),
   onEvent: vi.fn(), message: vi.fn(), confirm: vi.fn(), reveal: vi.fn(),
   output: { width: 1, height: 1, colorSpace: 'display-p3', data: new Uint8Array([180, 120, 80, 255]) },
 }));
@@ -42,7 +42,7 @@ vi.mock('../state/library', () => {
     libraryStore: { getState: () => ({ catalog: { entries: lib.entries } }) },
     useLibrary: <T,>(selector: (s: { catalog: { entries: unknown[] } }) => T) =>
       selector({ catalog: { entries: lib.entries } }),
-    saveProjectOutputs: vi.fn(),
+    saveProjectOutputs: fake.saveProjectOutputs,
     setLibraryOpen: (v: boolean) => { lib.open = v; },
   };
 });
@@ -344,6 +344,55 @@ describe('export progress and completion', () => {
     expect(div.textContent).not.toContain('stopped');
     expect(run()).toBeTruthy();
   });
+  it('keeps the written file accessible when quick export registration is unconfirmed', async () => {
+    fake.storeRead.mockImplementation(async (_area, file) => file === 'last-used.json' ? DEFAULT_RECIPES[0]!.id : null);
+    sessionStore.setState({ exportOpen: false });
+    fake.saveProjectOutputs.mockResolvedValueOnce('unconfirmed');
+    await mount(); await click(div.querySelector('[data-testid=quick-current]')!); await settle();
+    expect(div.textContent).toContain('1 exported');
+    expect(div.textContent).toContain('Project update unconfirmed');
+    await click([...div.querySelectorAll('button')].find((button) => button.textContent === 'Open folder')!);
+    expect(fake.reveal).toHaveBeenCalledExactlyOnceWith('D:/out/image.jpg');
+    expect(fake.request).toHaveBeenCalledOnce();
+    expect(fake.saveProjectOutputs).toHaveBeenCalledOnce();
+    expect(sessionStore.getState().batchExporting).toBe(false);
+  });
+
+  it('unlocks after a rejected registration and clears the warning on a later confirmed export', async () => {
+    fake.saveProjectOutputs.mockRejectedValueOnce(new Error('response lost')).mockResolvedValueOnce('saved');
+    await mount(); await click(run()); await settle();
+    expect(div.textContent).toContain('Project update unconfirmed');
+    expect(sessionStore.getState().batchExporting).toBe(false);
+    expect(fake.request).toHaveBeenCalledTimes(2);
+    await click(run()); await settle();
+    expect(div.textContent).toContain('2 exported');
+    expect(div.textContent).not.toContain('Project update unconfirmed');
+    expect(fake.saveProjectOutputs).toHaveBeenCalledTimes(2);
+  });
+
+  it('reports both the file failure and the uncertain project update without counting a second failure', async () => {
+    fake.request.mockRejectedValueOnce(new Error('disk full'));
+    fake.saveProjectOutputs.mockResolvedValueOnce('unconfirmed');
+    await mount(); await click(run()); await settle();
+    expect(fake.message.mock.calls[0]![1]).toContain('1 written, 0 skipped, 1 failed.\ndisk full');
+    expect(fake.message.mock.calls[0]![1]).toContain('Project update unconfirmed');
+    expect(fake.request).toHaveBeenCalledTimes(2);
+  });
+
+  it('also warns about completed files when stopping during the next export', async () => {
+    const pending = deferred<ReturnType<typeof reply>>();
+    fake.request.mockResolvedValueOnce(reply()).mockReturnValueOnce(pending.promise);
+    fake.cancel.mockImplementation(async () => { pending.reject(Object.assign(new Error('cancelled'), { code: 'cancelled' })); return true; });
+    fake.saveProjectOutputs.mockResolvedValueOnce('unconfirmed');
+    await mount(); await click(run());
+    await click([...div.querySelectorAll('button')].find((button) => button.textContent === 'Stop')!);
+    await settle();
+    expect(div.textContent).toContain('1 exported Project update unconfirmed');
+    expect(div.textContent).toContain('D:/out/image.jpg');
+    expect(sessionStore.getState().batchExporting).toBe(false);
+    expect(fake.message).not.toHaveBeenCalled();
+  });
+
   it('reports completion inline and reveals the file only on request', async () => {
     libState.entries = [{}];
     await mount(); await click(run()); await settle();

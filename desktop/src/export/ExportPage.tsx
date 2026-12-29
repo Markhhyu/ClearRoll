@@ -381,6 +381,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
     const tracker = trackBatch(paths.length, setProgress);
     sessionStore.setState({ batchExporting: true });
     const outputs = projectExports();
+    let projectWarning = '';
     const outcomes: ExportOutcome[] = [];
     const unsubscribe = hostPort().onEvent?.(tracker.event);
     try {
@@ -502,7 +503,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
       outcomes.push({ kind: 'failed', message });
     } finally {
       unsubscribe?.();
-      await outputs.flush();
+      if (await outputs.flush() === 'unconfirmed') projectWarning = t('exportPage.projectUnconfirmed');
       active.current = null;
       batchAbort.current = null;
       laneJobs.current.clear();
@@ -512,19 +513,25 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
       // stopped: the bar rests on the frames that were processed.
       tracker.finish(stop.current);
     }
-    if (stop.current) return;
     const written = outcomes.filter((item) => item.kind === 'written');
+    if (stop.current) {
+      if (projectWarning) setNotice({
+        message: t('exportPage.exported', { value: written.length }) + ' ' + projectWarning, path: written[0]?.path,
+      });
+      return;
+    }
     const failures = outcomes.filter((item) => item.kind === 'failed');
     const skipped = outcomes.filter((item) => item.kind === 'skipped').length;
     if (failures.length) {
       const summary = t('exportPage.writtenSkippedFailed', { value: written.length, skipped, valueNext: failures.length });
-      await platform().message(t('exportPage.exportFinished'), summary + '\n' + failures[0]!.message, 'warning');
+      await platform().message(t('exportPage.exportFinished'), [summary, failures[0]!.message, projectWarning].filter(Boolean).join('\n'), 'warning');
     } else if (written.length || skipped) {
       if (written.length) {
         await remember(recipe);
       }
-      setNotice({ message: t('exportPage.exported', { value: written.length }) +
-        (skipped ? t('exportPage.skipped', { skipped }) : ''), path: written[0]?.path });
+      const summary = t('exportPage.exported', { value: written.length }) +
+        (skipped ? t('exportPage.skipped', { skipped }) : '');
+      setNotice({ message: [summary, projectWarning].filter(Boolean).join(' '), path: written[0]?.path });
       if (open && fromEditor.current && !refresh) setPages({ exportOpen: false });
     }
   };
