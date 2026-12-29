@@ -1,6 +1,6 @@
 # ClearRoll 第五版 · 从数字底片到整组交付
 
-**2026-12-29 · 产品与架构总规划**　[摄影任务与验收](PHOTO-WORKFLOW-5.md) · [项目台账](../ledger/README.md) · [第四版原计划](ROADMAP-4.md) · [工程约束](../../AGENTS.md)
+**2026-12-29 · 产品与架构总规划**　[摄影任务与验收](PHOTO-WORKFLOW-5.md) · [第五版研究计划](https://github.com/Markhhyu/ClearRoll/blob/5af279c0257d04a0a6fa8619cdb9753806da6a95/docs/imaging-next/REVISION-5.md) · [项目台账](../ledger/README.md) · [第四版原计划](ROADMAP-4.md) · [工程约束](../../AGENTS.md)
 
 > **评审范围**　本文提出产品顺序、重写范围和验收标准，合入后生效。性能证据截至 [#474](https://github.com/Markhhyu/ClearRoll/pull/474)。管线内部曝光复用、精确冲印 GPU 优化和提前生成 RAW 首帧这三项研究已有安排。定稿前逐项核对结果或停批原因，不重复派发，不预选桌面框架。
 
