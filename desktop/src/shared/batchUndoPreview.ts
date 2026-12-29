@@ -116,3 +116,58 @@ export function previewBatchUndo(input: BatchUndoInput) {
     invalidScope, rows: Object.freeze(rows), writes: Object.freeze(writes), undo: Object.freeze(undo),
   });
 }
+
+// Proposed evidence contract for a sealed, ordered snapshot after a stop.
+// One write attempt per (batch, photo). A retry needs a new preview and batch.
+// The adapter verifies identity and event order before providing these facts.
+type RecoveryEvent = Target & { readonly batchId: string } & (
+  | { readonly kind: 'unchanged' | 'skipped' | 'not-started' | 'dispatch' | 'conflict' | 'failed' }
+  | { readonly kind: 'commit'; readonly generation: string; readonly preimage: string | null }
+  | { readonly kind: 'undo-dispatch'; readonly from: string }
+  | { readonly kind: 'restored'; readonly from: string; readonly generation: string }
+);
+
+type InterruptedBatch = Omit<BatchUndoInput, 'history'> & {
+  readonly journal: { readonly expiresAtMs: number; readonly events: readonly RecoveryEvent[] } | null;
+};
+
+function reconcile(events: readonly RecoveryEvent[]): Receipt {
+  const start = events[0]!;
+  const [, result, undo, restored] = events;
+  const { batchId, photoId, activeVariantId, beforeGeneration } = start;
+  const id = { batchId, photoId, activeVariantId, beforeGeneration };
+  const unknown = { ...id, outcome: 'unknown' } as const;
+  if (events.some(event => event.batchId !== batchId || event.activeVariantId !== activeVariantId ||
+      event.beforeGeneration !== beforeGeneration)) return unknown;
+  if (start.kind === 'not-started' || start.kind === 'unchanged' || start.kind === 'skipped')
+    return events.length === 1 ? { ...id, outcome: start.kind } : unknown;
+  if (start.kind !== 'dispatch' || !result) return unknown;
+  if (result.kind === 'conflict' || result.kind === 'failed')
+    return events.length === 2 ? { ...id, outcome: result.kind } : unknown;
+  if (result.kind !== 'commit') return unknown;
+  const written = { ...id, outcome: 'written', afterGeneration: result.generation,
+    restorePointGeneration: result.preimage } as const;
+  if (!undo) return { ...written, undo: 'not-started' };
+  // Duplicate or reordered writes cannot be reconciled by taking the last one.
+  if (events.slice(2).some(e => e.kind !== 'undo-dispatch' && e.kind !== 'restored')) return unknown;
+  const complete = events.length === 4 && undo.kind === 'undo-dispatch' && undo.from === result.generation &&
+    restored?.kind === 'restored' && restored.from === result.generation && restored.generation.trim().length > 0 &&
+    restored.generation !== result.generation && restored.generation !== beforeGeneration &&
+    beforeGeneration !== null && !!beforeGeneration.trim() && result.preimage === beforeGeneration;
+  return { ...written, undo: complete ? 'restored' : 'unknown' };
+}
+
+/** Evaluate a possible recovery without saving, replaying or inferring a write
+ * from matching content. Incomplete or ambiguous evidence stays under review. */
+export function previewInterruptedBatch({ journal, ...input }: InterruptedBatch) {
+  if (!journal) return previewBatchUndo({ ...input, history: null });
+  const grouped = new Map<string, RecoveryEvent[]>();
+  for (const event of journal.events) {
+    const events = grouped.get(event.photoId);
+    if (events) events.push(event);
+    else grouped.set(event.photoId, [event]);
+  }
+  return previewBatchUndo({ ...input, history: {
+    expiresAtMs: journal.expiresAtMs, receipts: Array.from(grouped.values(), reconcile),
+  } });
+}

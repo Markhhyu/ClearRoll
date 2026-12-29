@@ -10,6 +10,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import type { ImportFormat } from '@shared/fileTypes';
 import type { MouseEvent as ReactMouseEvent, RefObject } from 'react';
 import { useFlow } from '../state/photoFlow';
+import { SyncPreviewButton } from './SyncPreview';
 import { LibraryStylePreview } from './PhotoFlow';
 import { t, type StringKey } from '../i18n';
 import { importFolderDialog, openFilesDialog } from './actions';
@@ -263,6 +264,7 @@ function MetadataPanel({ entries, selection }: { entries: CatalogEntry[]; select
           <span>{t('libraryView.label')}</span>
           <LabelSwatches value={sharedLabel} onChange={(l) => void setColorLabel(l, selection)} />
         </div>
+        {!pinned && <SyncPreviewButton wide />}
         {!pinned && <div className="inline-action-tip">
           <button className="library-btn library-meta-wide" onClick={() => void syncDevelopSettings()} data-testid="library-sync">
             {t('libraryView.syncSettings')}
@@ -1142,6 +1144,7 @@ export function LibraryView({ positionRef }: { positionRef: RefObject<LibraryPos
               <button className="library-btn" onClick={() => void addSelectionToCollection(inCollection.id, selection)} data-testid="library-add-to-collection">
                 ＋ {t('libraryView.addSelection')}
               </button>
+              {!pinned && selection.length > 1 && <SyncPreviewButton />}
               {!pinned && <button className="library-btn" disabled={selection.length < 2} onClick={() => void syncDevelopSettings()} data-testid="library-sync-inline">
                 {t('libraryView.syncSettings')}
               </button>}
