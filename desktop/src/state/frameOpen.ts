@@ -4,7 +4,8 @@ import { edgeEffective } from '@shared/filmEdge';
 import { GEOMETRY_DEFAULT } from '@shared/geometry';
 import { decodePair, encodePair, isPairPath, PAIR_SIDES, type HalfFramePair, type PairHole } from '@shared/pair';
 import { FILM_FRAME_CUSTOM, type FeatureGate } from '@shared/params';
-import { decodeSidecar, newSidecar, type Sidecar } from '@shared/sidecar';
+import { newSidecar, type Sidecar } from '@shared/sidecar';
+import { editableSidecar, type EditSnapshot } from './editSnapshot';
 import type { SessionState } from './session';
 
 // Recheck the owner after I/O. A save can finish before the read returns,
@@ -23,7 +24,7 @@ export function createReviewGuard(get: () => SessionState, pending: () => boolea
 }
 
 interface DraftDeps {
-  readSidecar(path: string): Promise<unknown>;
+  readSidecar(path: string): Promise<EditSnapshot>;
   readPair(path: string): Promise<unknown>;
   newEditorSidecar(path: string): Sidecar;
   filmStageSidecar(sidecar: Sidecar): Sidecar;
@@ -40,9 +41,9 @@ type FrameDraft =
     };
 
 export async function readFrameDraft(path: string, deps: DraftDeps): Promise<FrameDraft> {
-  const raw = await deps.readSidecar(path);
+  const snapshot = await deps.readSidecar(path);
   if (!deps.current()) return { kind: 'obsolete' };
-  const loaded = raw ? decodeSidecar(raw) : deps.newEditorSidecar(path);
+  const loaded = editableSidecar(snapshot, () => deps.newEditorSidecar(path));
   let sidecar = deps.filmStageSidecar(loaded);
   let pair: HalfFramePair | null = null;
   const sources = new Map<string, Sidecar>();
@@ -59,9 +60,9 @@ export async function readFrameDraft(path: string, deps: DraftDeps): Promise<Fra
     for (const side of PAIR_SIDES) {
       const hole: PairHole | null = pair[side];
       if (!hole) continue;
-      const ownRaw: unknown = await deps.readSidecar(hole.path);
+      const source = await deps.readSidecar(hole.path);
       if (!deps.current()) return { kind: 'obsolete' };
-      const own: Sidecar = ownRaw ? decodeSidecar(ownRaw) : deps.newEditorSidecar(hole.path);
+      const own = editableSidecar(source, () => deps.newEditorSidecar(hole.path));
       sources.set(hole.path, own);
       pair = { ...pair, [side]: { ...hole, decode: own.decode, geometry: own.geometry } };
     }
@@ -74,7 +75,7 @@ export async function readFrameDraft(path: string, deps: DraftDeps): Promise<Fra
   } else if (sidecar.params.filmEdge.pair) {
     sidecar = { ...sidecar, params: { ...sidecar.params, pairSplit: 0, filmEdge: { ...sidecar.params.filmEdge, pair: false } } };
   }
-  return { kind: 'ready', raw, loaded, sidecar, pair, sources, pairDocument };
+  return { kind: 'ready', raw: snapshot.raw, loaded, sidecar, pair, sources, pairDocument };
 }
 
 /** Serialize selector-driven engine opens. Failed work does not strand the

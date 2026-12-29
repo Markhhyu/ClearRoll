@@ -541,6 +541,7 @@
  "filmTrials.next": "Next",
  "filmTrials.noMatchingFilm": "No matching film",
  "filmTrials.noMatchingPaper": "No matching paper",
+ "filmTrials.paperChanged": "{{original}} is incompatible with this film. B automatically switched to {{replacement}}.",
  "filmTrials.pinBAsA": "Pin B as A",
  "filmTrials.preparing": "Preparing…",
  "filmTrials.previous": "Previous",
