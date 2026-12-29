@@ -2,7 +2,7 @@
 
 > 现行决策见[第五版](ROADMAP-5.md)。下文保留第三版的原始方案、依赖和回退要求，F2 沿用范围按第五版执行。
 
-**第 3 版 · 2026-12-28**　产品基线 `main@9aadb849`，研究对照 `research/imaging-next@9fb59147`。从本版开始，`main` 维护产品计划、[整组摄影流程](PHOTO-WORKFLOW.md)和 [CLI / MCP 接口](../../desktop/AGENTS-CLI.md)。[长期架构路线图](../superpowers/specs/2026-12-10-clearroll-evolution-roadmap.md)的 F2 约束、完成台账和独立画质任务继续有效。
+**第 3 版 · 2026-12-28**　产品基线 `main@9aadb849`，研究对照 `research/imaging-next@9fb59147`。从本版开始，`main` 维护产品计划、[整组摄影流程](PHOTO-WORKFLOW.md)和 [CLI / MCP 接口](../../desktop/AGENTS-CLI.md)。[长期架构路线图](../superpowers/specs/2026-12-10-clearroll-evolution-roadmap.md)保留 F2 基线、完成台账和独立画质任务。
 
 ## 本次修订改变什么
 
