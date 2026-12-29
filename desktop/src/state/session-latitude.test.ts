@@ -49,6 +49,38 @@ beforeEach(async () => {
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe('Scene Placement lifecycle', () => {
+  it.each([0, 1])('keeps a rejected shadow knee of %s out of saves and undo, then accepts the next EV edit', async (shadowKnee) => {
+    const sidecar = state().sidecar;
+    session.sessionStore.setState({ sidecar: { ...sidecar, params: { ...sidecar.params,
+      autoExposureMethod: 'protect_highlights', exposureBaselineEV: 0.25 } } });
+    await session.requestPrint();
+    expect(await session.flushSave()).toBe(true);
+    expect(fake.setParams).toHaveBeenCalledWith('s1', expect.objectContaining({
+      auto_exposure: true, auto_exposure_method: 'protect_highlights', exposure_baseline_ev: 0.25,
+    }));
+    fake.save.mockClear();
+    fake.setParams.mockClear();
+    const before = state().sidecar;
+    session.setParams((p) => ({ ...p, autoExposure: false, sceneLatitude: {
+      ...p.sceneLatitude, active: true, highlightRoom: 1, shadowRoom: 1, highlightKnee: 0, shadowKnee,
+    } }));
+    expect(await session.flushSave()).toBe(true);
+    expect(state().sidecar).toBe(before);
+    expect(state().latitude.refusal?.code).toBe('knees_cross');
+    expect(state().undo).toHaveLength(0);
+    expect(fake.save).not.toHaveBeenCalled();
+    expect(fake.setParams).not.toHaveBeenCalled();
+
+    session.setParams((p) => ({ ...p, exposureBaselineEV: 1 }));
+    expect(await session.flushSave()).toBe(true);
+    expect(state().sidecar.params).toEqual({ ...before.params, exposureBaselineEV: 1 });
+    expect(fake.setParams).toHaveBeenCalledExactlyOnceWith('s1', { exposure_baseline_ev: 1 });
+    expect(fake.save).toHaveBeenCalledTimes(1);
+    expect(state().undo).toHaveLength(1);
+    session.undo();
+    expect(state().sidecar.params).toEqual(before.params);
+  });
+
   it('clamps a slider with the measured window locally and sends the solved curve without another probe', async () => {
     await session.refreshLatitude();
     expect(session.placementReady()).toBe(true);

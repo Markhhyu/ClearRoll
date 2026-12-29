@@ -3279,7 +3279,9 @@ spk_status spk_set_params(spk_session* session, const char* params_delta_json, c
     const uint32_t live_edge_before = tier_long_edge(session->params, kTiers[0]);
 
     Params fresh;
-    Params& next = (stock_change || process_change) ? fresh : session->params;
+    // A combination of valid fields can still be rejected by Pipeline::build.
+    // Stage every rebuild, but keep live print edits on the in-place path.
+    Params& next = rebuild ? fresh : session->params;
     if (stock_change) {
         // A stock change rebuilds the parameter tree, because it needs a
         // profile load and a fresh digest. `settings` is carried across
@@ -3312,27 +3314,22 @@ spk_status spk_set_params(spk_session* session, const char* params_delta_json, c
         if (!digest(fresh, engine->neutral_filters, error)) { g_error = error; return SPK_ERR_USER; }
         apply_stock_grain_calibration(fresh);
         apply_stock_grain_structure(fresh);
-    } else if (process_change) {
-        // Keep all current edits; read the original emulsion so switching time
-        // or restoring the stock curve never compounds a previous process.
-        fresh = session->params;
-        std::string error;
-        if (!load_profile(engine->resources_dir, fresh.film_stock, fresh.film, error, &engine->profile_roots)) {
-            g_error = error; return SPK_ERR_USER;
+    } else {
+        if (rebuild) fresh = session->params;
+        if (process_change) {
+            // Start from the original emulsion, never compound a previous process.
+            std::string error;
+            if (!load_profile(engine->resources_dir, next.film_stock, next.film, error, &engine->profile_roots)) {
+                g_error = error; return SPK_ERR_USER;
+            }
         }
         const bool refresh_halation = delta.has("antihalation_removed") ||
                                       delta.has("halation_base_material") ||
                                       delta.has("film_format_mm");
-        apply_delta(fresh, delta);
-        if (refresh_halation) apply_halation_preset(fresh);
-    } else {
-        const bool refresh_halation = delta.has("antihalation_removed") ||
-                                      delta.has("halation_base_material") ||
-                                      delta.has("film_format_mm");
-        apply_delta(session->params, delta);
+        apply_delta(next, delta);
         // The one field whose meaning is a preset rather than a number: no
         // digest runs on this path, so the preset is re-read here.
-        if (refresh_halation) apply_halation_preset(session->params);
+        if (refresh_halation) apply_halation_preset(next);
     }
 
     if (stock_change || process_change)
@@ -3343,7 +3340,7 @@ spk_status spk_set_params(spk_session* session, const char* params_delta_json, c
         auto pipeline = std::make_unique<Pipeline>(engine->gpu, &engine->colour, &engine->blob,
                                                    &engine->setup_cache);
         if (!pipeline->build(next, error)) { g_error = error; return SPK_ERR_USER; }
-        if (stock_change || process_change) session->params = std::move(fresh);
+        session->params = std::move(fresh);
         session->pipeline = std::move(pipeline);
     } else {
         // The live path: written straight onto the pipeline's own copy, which
