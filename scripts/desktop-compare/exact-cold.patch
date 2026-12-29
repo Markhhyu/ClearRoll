@@ -1,0 +1,72 @@
+diff --git a/engine/src/pipeline/engine.cpp b/engine/src/pipeline/engine.cpp
+index 5821327..806c6ae 100644
+--- a/engine/src/pipeline/engine.cpp
++++ b/engine/src/pipeline/engine.cpp
+@@ -1700,5 +1700,5 @@ bool film_source_at_tier(spk_session* session, const Tier& tier, Image& out, std
+
+ bool negative_for(spk_session* session, const Tier& tier, Progress* progress, Image& out,
+-                  std::string& error) {
++                  std::string& error, bool transient = false) {
+     const auto negative_started = std::chrono::steady_clock::now();
+     auto negative_stamp = [&](const char* what) {
+@@ -1718,7 +1718,14 @@ bool negative_for(spk_session* session, const Tier& tier, Progress* progress, Im
+     if (!film_source_at_tier(session, tier, source, error)) return false;
+     // Every tier's node applies the frame's one EV (RFC-015 P.1).
+-    if (!ensure_meter(session, error)) return false;
+-    negative_stamp("meter");
+     const CameraParams& camera = session->params.camera;
++    // K916: manual rendering reads the baseline directly. Leave the meter
++    // and its key untouched until AE, an explicit solve or a scene query.
++    const char* lazy = std::getenv("CLEARROLL_K916_LAZY_METER");
++    if (!camera.auto_exposure && lazy && std::strcmp(lazy, "1") == 0) {
++        std::fputs("K916 lazy meter\n", stderr);
++    } else if (!ensure_meter(session, error)) {
++        return false;
++    }
++    negative_stamp("meter");
+     session->pipeline->set_auto_exposure_ev(
+         camera.auto_exposure ? std::optional<double>(session->meter.evs.of(camera.auto_exposure_method))
+@@ -1737,4 +1744,10 @@ bool negative_for(spk_session* session, const Tier& tier, Progress* progress, Im
+     if (!gpu->flush(error)) return false;
+     negative_stamp("flush");
++    if (transient) {
++        // The caller owns this image until the current print has flushed.
++        out = std::move(negative);
++        std::fputs("K916 transient\n", stderr);
++        return true;
++    }
+     Image kept;
+     kept.h = negative.h; kept.w = negative.w; kept.c = 3;
+@@ -2477,6 +2490,17 @@ bool spk::view::render(spk_session* session, const Request& request, Result& res
+         session->pipeline->set_source_shape(source.w, source.h, session->source.w, session->source.h);
+         Image negative, rgb;
++        // K916: avoid retaining both planes for one-shot manual live frames.
++        // Repeated uncached views must not consume additional grain/glare draws.
++        const char* flag = std::getenv("CLEARROLL_K916_TRANSIENT");
++        const auto& p = session->params;
++        const auto& glare = p.print_render.glare;
++        const bool transient = flag && std::strcmp(flag, "1") == 0 && working_linear &&
++            request.tier == "live" && !p.camera.auto_exposure && !request.cineon &&
++            !request.export_intent && !request.proof_long_edge && !request.capture_linear_print &&
++            !request.sample_linear_print && !state.has_negative &&
++            (!p.film_render.grain.active || p.settings.film_seed > 0 || p.settings.grain_sampler == "exact") &&
++            !(glare.active && glare.percent * glare.amount > 0.0);
+         const auto film_started = std::chrono::steady_clock::now();
+-        if (!negative_for(session, *tier, &session->progress, negative, error)) return false;
++        if (!negative_for(session, *tier, &session->progress, negative, error, transient)) return false;
+         const auto print_started = std::chrono::steady_clock::now();
+         result.film_ms = std::chrono::duration<double, std::milli>(print_started - film_started).count();
+@@ -2511,5 +2535,5 @@ bool spk::view::render(spk_session* session, const Request& request, Result& res
+         if (working_linear) {
+             if (!gpu->flush(error)) return false;
+-            if (!gpu->try_promote_persistent(rgb.buf.get(), rgb.bytes())) {
++            if (!transient && !gpu->try_promote_persistent(rgb.buf.get(), rgb.bytes())) {
+                 auto kept = gpu->alloc_persistent(rgb.bytes(), error);
+                 if (!kept || !gpu->copy(kept.get(), 0, rgb.buf.get(), 0, rgb.bytes(), error)) return false;
+@@ -2525,5 +2549,5 @@ bool spk::view::render(spk_session* session, const Request& request, Result& res
+                                rgb.pixels(), error) || !gpu->flush(error)) return false;
+         }
+-        if (!request.cineon) {
++        if (!request.cineon && !transient) {
+             state.view_print = print;
+             state.view_print_version = request.process_version;

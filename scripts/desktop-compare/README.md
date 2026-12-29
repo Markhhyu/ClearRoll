@@ -153,3 +153,56 @@ node "$src/motion_check.cjs" "$product/desktop/node_modules" "$lab/report.html"
 ```
 
 还可运行 D724 的 test_stream.py 和 test_summary.py。报告检查使用离线 Edge。统计脚本拒绝错误版本的读回、提前终止、未排空及顺序错乱等坏回执。仅提交筛选出来的数值表和复现工具，完整原始日志、二进制、设备信息、像素和哈希留在本机。
+
+## K916　松手校正与无预测换片
+
+[筛选条件](EXACT.md) · [实测](../../docs/imaging-next/EXACT-HOST.md)
+
+在独立目录按上节准备 A610 宿主，依然使用 `40974fa7`。先应用 motion-live.patch，
+在调用 motion_build.ps1 **之前**再顺序执行以下两条。原实验机还核验了反向应用、增量重编和链接。
+所有开关只作用于隔离研究宿主。正式编辑器、设置及源文件不变。
+
+```powershell
+git -C $native apply --check "$src/exact-cold.patch"
+git -C $native apply "$src/exact-cold.patch"
+```
+
+构建 D724、A610 的 Windows 依赖和三个窗口后，沿用上节配置字段，新增 mix 指向新库。
+另建空实验目录，留出 20 GiB，复用已核对版本的只读依赖。执行原生测试先关闭所有实验开关，
+再给同一 CTest 命令设置 CLEARROLL_A610_LIVE_EV、CLEARROLL_K916_LAZY_METER、
+CLEARROLL_K916_TRANSIENT 均为 1，完成后另开干净环境。Python 驱动会隔离子进程配置。
+按项目设备互斥机制依次运行各项，以下列出命令主体。输入只使用 stream_source.py 新生成的 A/B/C。
+每次目标目录或文件应不存在。验收只读取完整回执。
+
+```powershell
+rustc --edition 2021 --crate-type cdylib -O "$src/exact_mix.rs" -o "$lab/mix.dll"
+rustc --edition 2021 --test -O "$src/exact_mix.rs" -o "$lab/mix-tests.exe"
+& "$lab/mix-tests.exe"
+python -B "$src/stream_source.py" "$lab/input"
+$cfg = "$lab/config.json"
+$dr = "$lab/ref/drag.json"
+$nr = "$lab/meter/nav.json"
+python -B "$src/exact_probe.py" $cfg "$lab/ref"
+python -B "$src/exact_meter.py" $cfg "$lab/meter"
+python -B "$src/exact_quality.py" $cfg "$lab/stress"
+python -B "$src/exact_regress.py" $cfg "$lab/regress2"
+python -B "$src/exact_run.py" $cfg "$lab/nav-p1" nav $nr --pilot
+python -B "$src/exact_run.py" $cfg "$lab/nav" nav $nr
+python -B "$src/exact_run.py" $cfg "$lab/pixels" drag $dr --pilot
+python -B "$src/exact_burst.py" $cfg "$lab/repeat" $nr
+python -B "$src/exact_run.py" $cfg "$lab/drag" drag $dr
+python -B "$src/exact_fallback.py" $cfg "$lab/fallback" $dr
+$d = "$lab/drag/complete.json"
+$n = "$lab/nav/complete.json"
+python -B "$src/exact_stats.py" $d $n "$lab/stats.json"
+python -B "$src/test_exact.py" $d $n
+python -B "$src/exact_chart.py" $d $n "$lab/timing.html"
+python -B "$src/exact_pixels.py" "$lab/pixels" "$lab/nav-p1" "$lab/readback.html"
+node "$src/exact_check.cjs" "$product/desktop/node_modules" "$lab/timing.html" "$lab/check.png" "$lab/readback.html"
+python -B "$src/exact_evidence.py" $lab "$lab/tables"
+```
+
+拖动 pilot 按序核对所有输入，无 60 Hz 节拍，耗时不能参与比较。
+正式运行以 60 Hz 投递目标 EV，过期输入合并。序号可以不同而 EV 相同。
+K 完成建表再开始手势，冷态未命中走正常渲染。此原型固定在一次会话和不可变输入内，
+不覆盖照片被外部替换、撤销、局部图层或预热被新编辑打断。仅输出脱敏的数值记录。
