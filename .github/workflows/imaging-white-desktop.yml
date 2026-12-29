@@ -1,0 +1,42 @@
+name: White desktop evidence
+on:
+  pull_request:
+    branches: [research/imaging-next]
+    paths:
+      - 'scripts/white-desktop/**'
+      - 'docs/imaging-next/*-ENTRY-R4.md'
+      - 'docs/imaging-next/M-WHITE-R4*'
+      - '.github/workflows/imaging-white-desktop.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  controls:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - name: Repository guardrails
+        run: |
+          node scripts/check-versions.mjs
+          node scripts/check-hygiene.mjs
+          node --test scripts/guardrails.test.mjs
+      - uses: actions/checkout@v7
+        with:
+          ref: 05eefb824f9434b69534556ddb327e7a4730f79e
+          path: build/white-reference
+          persist-credentials: false
+      - name: Check source anchors and synthetic payload identity only
+        if: github.repository == 'Markhhyu/ClearRoll' && github.event.number == 457 && github.event.action == 'synchronize' && github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.run_attempt == 1 && github.event.before == '67bd04c28817d677e76dddbd9ed18dc38b84becd'
+        run: |
+          mkdir -p "$RUNNER_TEMP/white-desktop/original"
+          python3 -B scripts/white-desktop/prepare.py
+          cd "$RUNNER_TEMP/white-desktop/m/desktop"
+          npm ci --cache "$RUNNER_TEMP/white-desktop/npm" --no-audit --no-fund
+          npm run build:web
