@@ -75,6 +75,12 @@ const minimum = (at: PlacementMeasured, side: PlacementSide) => side === 'highli
   ? at.highlightExtreme - at.highlightBoundary : at.shadowBoundary - at.shadowExtreme;
 const issue = (code: string, side: string): PlacementIssue => ({ code, side, message: '' });
 
+/** The native pipeline requires a gap only when both shoulders are active. */
+export function placementKneeIssue(p: SceneLatitudeSettings): PlacementIssue | null {
+  return p.active && p.highlightRoom > 0 && p.shadowRoom > 0 && !(p.shadowKnee < p.highlightKnee)
+    ? issue('knees_cross', 'both') : null;
+}
+
 function departure(D: number, H: number, m: number): number {
   if (!(D > 0)) return 0;
   if (m === 2) { const r = Math.sqrt(H * H + D * D); return -(D * D * D) / (r * (H + r)); }
@@ -124,12 +130,12 @@ export function fitPlacement(at: PlacementMeasured, highlight: number, shadow: n
     if (side.room < 0.5) issues.push(issue('room_below_minimum', name));
     if (side.room > 24 || Math.abs(side.knee) > 24) issues.push(issue('out_of_range', name));
   }
-  if (top && bottom && !(bottom.knee < top.knee)) issues.push(issue('knees_cross', 'both'));
   if (issues.length) return { issue: issues[0]! };
   out.active = top !== null || bottom !== null;
   if (top) { out.highlightKnee = top.knee; out.highlightRoom = top.room; }
   if (bottom) { out.shadowKnee = bottom.knee; out.shadowRoom = bottom.room; }
-  return { placed: out };
+  const refusal = placementKneeIssue(out);
+  return refusal ? { issue: refusal } : { placed: out };
 }
 
 export function placementWindow(at: PlacementMeasured, side: PlacementSide, other: number, base: SceneLatitudeSettings): PlacementWindow {
