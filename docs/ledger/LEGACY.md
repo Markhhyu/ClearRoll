@@ -2,7 +2,7 @@
 
 [回到台账](README.md) · [F2 原始 30 行](../superpowers/specs/2026-12-10-clearroll-evolution-roadmap.md#L115) · [F2.1 评审稿](../superpowers/specs/2026-12-10-clearroll-f2.1-architecture-spec.md#L556) · [早期重构审计](../superpowers/specs/2026-12-10-clearroll-refactor-audit.md#L690)
 
-原表的 23 个一级工作包含子项，按明细共有 30 行。27 行标记完成，3 行标记进行中。下表保留原文状态。完成一次可行性评估或开发自动化，不能推出功能已启用或现版真机通过。后续计划若改变优先级，以[第四版](../product/ROADMAP-4.md)为准。
+原表的 23 个一级工作包含子项，按明细共有 30 行。27 行标记完成，3 行标记进行中。下表保留原文状态。完成一次可行性评估或开发自动化，不能推出功能已启用或现版真机通过。技术选型与现行优先级见[第五版](../product/ROADMAP-5.md)。
 
 ## 尚需决策或验收的部分
 

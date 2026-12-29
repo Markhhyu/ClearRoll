@@ -2,7 +2,7 @@
 
 [回到台账](README.md) · [近期交付和增量](DELIVERY.md) · [质量与风险](QUALITY.md)
 
-计划与源代码底稿取自 `main@af74e93d`。后续开发以[交付表](DELIVERY.md)为准。证据路径相对 `docs/`，`9fb59147@` 指向 [12 月 27 日原计划](https://github.com/Markhhyu/ClearRoll/blob/9fb5914738629f3b8fcb694dab0809423faeda4b/docs/product/ROADMAP.md)及[原工作流](https://github.com/Markhhyu/ClearRoll/blob/9fb5914738629f3b8fcb694dab0809423faeda4b/docs/product/PHOTO-WORKFLOW.md)。现行优先级见 [第四版计划](../product/ROADMAP-4.md)。旧版反例、画质和回退要求按 [第三版计划](../product/ROADMAP.md) 第 9 行保留，但不沿用旧排期。
+计划与源代码底稿取自 `main@af74e93d`。后续开发以[交付表](DELIVERY.md)为准。证据路径相对 `docs/`，`9fb59147@` 指向 [12 月 27 日原计划](https://github.com/Markhhyu/ClearRoll/blob/9fb5914738629f3b8fcb694dab0809423faeda4b/docs/product/ROADMAP.md)及[原工作流](https://github.com/Markhhyu/ClearRoll/blob/9fb5914738629f3b8fcb694dab0809423faeda4b/docs/product/PHOTO-WORKFLOW.md)。现行优先级见[第五版总规划](../product/ROADMAP-5.md)和[摄影任务](../product/PHOTO-WORKFLOW-5.md)。旧版反例、画质和回退要求按 [第三版计划](../product/ROADMAP.md) 第 9 行保留，但不沿用旧排期。
 
 “已实现”限于该行描述的范围。“待核”表示先检查原证据适用的提交、环境和用例，仅补缺项。“有限定实测”引用历史记录。本表没有重新执行测试。P0 仅阻断受影响的路径和依赖项，排入台账不授予写入、数据访问、实验、合并或发布权限。
 
