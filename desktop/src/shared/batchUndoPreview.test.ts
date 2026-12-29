@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { previewBatchUndo, type BatchUndoInput } from './batchUndoPreview.ts';
+import { previewBatchUndo, previewInterruptedBatch, type BatchUndoInput } from './batchUndoPreview.ts';
 
 function target(photoId: string) {
   return { photoId, activeVariantId: 'print', beforeGeneration: photoId + '-before' };
@@ -112,6 +112,18 @@ describe('conditional batch undo preview', () => {
     expect(preview.undo.candidate).toBe(0);
   });
 
+  it('rejects a restored claim for a first write or a mismatched preimage', () => {
+    const input = batch('new', 'wrong');
+    const result = previewBatchUndo({ ...input, targets: [
+      { ...target('new'), beforeGeneration: null }, target('wrong'),
+    ], history: { expiresAtMs: 100, receipts: [
+      { ...written('new'), beforeGeneration: null, restorePointGeneration: null, undo: 'restored' },
+      { ...written('wrong'), restorePointGeneration: 'wrong-copy', undo: 'restored' },
+    ] } });
+    expect(result.writes.written).toBe(2);
+    expect(result.undo).toMatchObject({ restored: 0, review: 2, candidate: 0 });
+  });
+
   it('isolates duplicated, stale and inconsistent write evidence without losing the good row', () => {
     const preview = previewBatchUndo({
       ...batch('a', 'b', 'c', 'd', 'e', 'f', 'g'), history: { expiresAtMs: 100, receipts: [
@@ -146,5 +158,88 @@ describe('conditional batch undo preview', () => {
       expect(previewBatchUndo(input)).toMatchObject({ invalidScope: true, rows: [], undo: { candidate: 0 } });
     }
     expect(previewBatchUndo(batch())).toMatchObject({ invalidScope: false, rows: [], undo: { candidate: 0 } });
+  });
+});
+
+describe('read-only recovery after interruption', () => {
+  function facts(id: string) {
+    const key = { ...target(id), batchId: 'second' };
+    const from = id + '-after';
+    return [
+      { ...key, kind: 'dispatch' },
+      { ...key, kind: 'commit', generation: from, preimage: key.beforeGeneration },
+      { ...key, kind: 'undo-dispatch', from },
+      { ...key, kind: 'restored', from, generation: id + '-restored' },
+    ] as const;
+  }
+
+  it('accounts for each cut in a 23-target run, including a missing write or restore receipt', () => {
+    const ids = Array.from({ length: 23 }, (_, i) => String(i + 2));
+    for (let cut = 0; cut <= 4; cut++) {
+      const events = ids.flatMap(id => facts(id).slice(0, id === '8' ? cut : 2));
+      const result = previewInterruptedBatch({ ...batch(...ids), journal: { expiresAtMs: 100, events } });
+      expect(result.rows[6]!.status).toBe(['review', 'review', 'candidate', 'review', 'restored'][cut]);
+      expect(result.undo.candidate).toBe(cut === 2 ? 23 : 22);
+      expect(result.writes.unknown).toBe(cut < 2 ? 1 : 0);
+    }
+  });
+
+  it('distinguishes explicit cancellation, conflicts, failures and post-commit edits', () => {
+    const input = batch('a', 'b', 'c', 'd', 'e');
+    const result = previewInterruptedBatch({ ...input, current: [
+      { ...current('d'), generation: 'changed' }, { ...current('e'), editor: 'taken-over' },
+    ], journal: { expiresAtMs: 100, events: [
+      { ...facts('a')[0], kind: 'not-started' }, facts('b')[0], facts('c')[0],
+      { ...facts('c')[0], kind: 'failed' }, { ...facts('b')[0], kind: 'conflict' },
+      ...facts('d').slice(0, 2), ...facts('e').slice(0, 2),
+    ] } });
+    expect(result.rows.map(row => row.reason)).toEqual(['not-started', 'conflict', 'failed', 'later-edit', 'editor-takeover']);
+  });
+
+  it('keeps a verified write when only the same-batch undo identifies the wrong version or preimage', () => {
+    const [start, commit, undo, restored] = facts('a');
+    for (const events of [
+      [start, commit, { ...undo, activeVariantId: 'other' }, restored],
+      [start, commit, undo, { ...restored, beforeGeneration: 'stale' }],
+    ]) {
+      const result = previewInterruptedBatch({ ...batch('a'), journal: { expiresAtMs: 100, events } });
+      expect(result.rows[0]).toMatchObject({ outcome: 'written', status: 'review', reason: 'uncertain-undo' });
+    }
+  });
+
+  it('distinguishes an explicit stop from a crash with no evidence about the tail of the batch', () => {
+    const ids = Array.from({ length: 23 }, (_, i) => String(i + 2));
+    const input = batch(...ids);
+    const confirmed = [
+      ...facts('2').slice(0, 2), { ...facts('3')[0], kind: 'skipped' } as const,
+      ...facts('4').slice(0, 2), ...facts('5').slice(0, 2), facts('6')[0],
+    ];
+    const currentRows = [current('2'), { ...current('4'), generation: 'later' },
+      { ...current('5'), editor: 'taken-over' as const }, current('6')];
+    for (const cancelled of [true, false]) {
+      const tail = cancelled ? ids.slice(5).map(id => ({ ...facts(id)[0], kind: 'not-started' as const })) : [];
+      const result = previewInterruptedBatch({ ...input, current: currentRows,
+        journal: { expiresAtMs: 100, events: [...confirmed, ...tail] } });
+      expect(result.writes).toEqual({ written: 3, skipped: 1, failed: 0, unchanged: 0, conflict: 0,
+        'not-started': cancelled ? 18 : 0, unknown: cancelled ? 1 : 19 });
+      expect(result.rows.slice(0, 5).map(row => row.reason)).toEqual([
+        'unchanged-since-write', 'skipped', 'later-edit', 'editor-takeover', 'uncertain-write',
+      ]);
+      expect(result.undo.candidate).toBe(1);
+    }
+  });
+
+  it('never promotes a wrong batch, missing intent, stale undo, duplicate or expired record', () => {
+    const [start, commit, undo, restored] = facts('a');
+    const input = batch('a');
+    for (const events of [[commit], [start, start, commit], [start, commit, commit],
+      [start, { ...commit, batchId: 'other' }], [start, commit, undo, { ...restored, from: 'wrong' }],
+      [start, commit, restored], [start, commit, undo, restored, restored]]) {
+      const result = previewInterruptedBatch({ ...input, journal: { expiresAtMs: 100, events } });
+      expect(result.rows[0]?.status).toBe('review');
+    }
+    expect(previewInterruptedBatch({ ...input, journal: null }).undo.review).toBe(1);
+    expect(previewInterruptedBatch({ ...input, journal: { expiresAtMs: 99, events: [start, commit] } }).undo.review).toBe(1);
+    expect(previewInterruptedBatch({ ...input, journal: { expiresAtMs: 100, events: facts('b') } }).invalidScope).toBe(true);
   });
 });

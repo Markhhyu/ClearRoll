@@ -1,0 +1,49 @@
+.library-modal-backdrop.sync-preview-overlay { z-index: 66; }
+.library-modal.sync-preview {
+  position: fixed;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  z-index: 67;
+  width: min(90vw, calc(590px * var(--ui-scale, 1)));
+  max-height: 84vh;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: auto;
+  font-size: var(--fs-body);
+  line-height: 1.5;
+}
+.sync-preview :is(h2, p, dl, dd) { margin: 0; }
+.sync-preview h2 { font-size: var(--fs-title, var(--fs-body)); }
+.sync-preview-header, .sync-preview-row, .sync-preview dl > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
+.sync-preview p { color: var(--dim); }
+.sync-preview-source { font-weight: 600; overflow-wrap: anywhere; }
+.sync-preview-tools { display: flex; align-items: center; gap: 8px; justify-content: space-between; flex-wrap: wrap; }
+.sync-preview-tools .library-filter { border: 0; padding: 0; min-width: 0; }
+.sync-preview-tools select { max-width: 100%; min-width: 0; }
+.sync-preview dl dt { flex: 0 1 45%; }
+.sync-preview dl dd { min-width: 0; }
+.sync-preview-list { overflow: auto; min-height: 75px; overflow-wrap: anywhere; }
+.sync-preview-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: start;
+  border-top: 1px solid var(--rule);
+  padding: 9px 4px;
+}
+.sync-preview-exclude { display: inline-flex; gap: 4px; align-items: center; cursor: pointer; }
+.sync-preview-exclude input { accent-color: var(--accent); margin: 0; }
+.sync-preview-actions { display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.sync-preview summary { cursor: pointer; }
+.sync-preview-row span:last-child { color: var(--dim); flex-shrink: 0; max-width: 50%; }
+.sync-preview summary span:last-child { float: right; color: var(--accent); margin-left: 8px; }
+.sync-preview-changes { display: flow-root; }
+.sync-preview dl { padding: 5px 0 0 16px; clear: both; }
+.sync-preview dt { color: var(--dim); }
+.sync-preview dd { text-align: right; font-variant-numeric: tabular-nums; }

@@ -3,6 +3,7 @@
 import { CLIPBOARD_GROUPS, GROUP_PATHS, type SettingsClip, applyClip } from './clipboard.ts';
 import { canSyncRecipe } from './librarySync.ts';
 import { jsonEqual } from './params.ts';
+import { syncFieldDetails } from './syncFieldDetails.ts';
 import { LINEAR_PROCESS_VERSION, decodeSidecar, encodeSidecar, type Sidecar } from './sidecar.ts';
 
 type Row = Record<string, unknown>;
@@ -110,7 +111,9 @@ function paths(clip: SettingsClip) {
   return keys;
 }
 
-function layer(clip: SettingsClip, s: Sidecar, stage: Stage, keys: Set<string>, fresh: boolean): Row | null {
+type Observe = (path: string, before: unknown, after: unknown, details: ReturnType<typeof syncFieldDetails>) => void;
+
+function layer(clip: SettingsClip, s: Sidecar, stage: Stage, keys: Set<string>, fresh: boolean, observe?: Observe): Row | null {
   validate(clip, s, keys);
   const before = encodeSidecar({ ...s, document: undefined, raw: structuredClone(s.raw) });
   const local = applyClip(clip, s);
@@ -136,6 +139,7 @@ function layer(clip: SettingsClip, s: Sidecar, stage: Stage, keys: Set<string>, 
     // A compound value can itself own future fields. Never truncate them.
     preserveUnknown(read(s.raw, path), read(known, path), value);
     assign(out, path, value);
+    observe?.(path, old, value, syncFieldDetails(path, s, after));
     changed = true;
   }
   if (!changed) return null;
@@ -195,14 +199,34 @@ export function previewStyle(source: Sidecar, target: Sidecar, versions: readonl
     new Set(fields.map(field => 'adjustments.' + field)));
 }
 
+// Use the same validations and projections as Library sync. Keep only small
+// display values. Neither the projected recipe nor a save credential escapes.
+export function previewSyncFields(clip: SettingsClip, target: Sidecar, versions: readonly number[], fresh: boolean, pair: boolean) {
+  const changes: {
+    path: string; active: boolean; before?: string | boolean; after?: string | boolean;
+    details?: ReturnType<typeof syncFieldDetails>;
+  }[] = [];
+  const scalar = (value: unknown) => {
+    if (typeof value === 'boolean') return value;
+    if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+    if (typeof value === 'string' && value.length <= 64 && !/[\\/\r\n]/.test(value)) return value;
+    return undefined;
+  };
+  const collect = (active: boolean): Observe => (path, before, after, details) => {
+    changes.push({ path, active, before: scalar(before), after: scalar(after), details });
+  };
+  projectFields(clip, target, versions, s => s, fresh, pair, paths(clip), collect(false), collect(true));
+  return changes;
+}
+
 function projectFields(clip: SettingsClip, target: Sidecar, versions: readonly number[], stage: Stage,
-  fresh: boolean, pair: boolean, keys: Set<string>): Row | null {
+  fresh: boolean, pair: boolean, keys: Set<string>, topChange?: Observe, activeChange?: Observe): Row | null {
   requireSafe(safeSource(target, versions, pair));
   requireSafe(safeSource(clip.settings, versions));
   requireSafe(!fresh || (!target.document && Object.keys(target.raw).length === 0));
   validate(clip, clip.settings, keys);
   const doc = target.document;
-  const top = layer(clip, target, stage, keys, fresh);
+  const top = layer(clip, target, stage, keys, fresh, topChange);
   if (!doc) return top;
   const rows = target.raw.variants;
   requireSafe(!fresh && Array.isArray(rows));
@@ -218,7 +242,7 @@ function projectFields(clip: SettingsClip, target: Sidecar, versions: readonly n
     requireSafe((target.processVersion === LINEAR_PROCESS_VERSION) ===
                 (active.processVersion === LINEAR_PROCESS_VERSION));
   }
-  const inner = layer(clip, active, stage, keys, false);
+  const inner = layer(clip, active, stage, keys, false, activeChange);
   if (!top && !inner) return null;
   const out = top ?? { ...target.raw };
   out.activeVariantId = id;
