@@ -9,7 +9,9 @@ import { catalogPort } from '../ports/catalog';
 import { assignProjectPhotos, deleteCollectionById, openSelection, removeSelectionFromCollection,
   holdProjectForm, saveProject, setFilters, useLibrary } from '../state/library';
 import { selectPhotoVariant, sessionStore, useSession } from '../state/session';
-import { CHANNELS, availableMedia } from '@shared/publication';
+import { sameReceipt } from '@shared/outputIdentity';
+import { useOutputReview, type ReviewStatus } from './useOutputReview';
+import { CHANNELS } from '@shared/publication';
 import { PostDesk, publicationLabel } from './PostDesk';
 import { LinkedReferences, SampleDesk } from './SampleDesk';
 import { type ImportedPlan, PlanFiles, PlanPreview } from './PlanFiles';
@@ -78,7 +80,9 @@ function Plan({ existing, draft, onSaved }: { existing?: ProjectCollection; draf
 
 type PathStatus = 'checking' | 'pathFound' | 'pathError' | 'revealError';
 
-function ProjectOutput({ photo, grade }: { photo: FinishedPhoto; grade: string }) {
+function ProjectOutput({ photo, grade, content, refresh }: {
+  photo: FinishedPhoto; grade: string; content: ReviewStatus; refresh: () => void;
+}) {
   const [status, setStatus] = useState<PathStatus>();
   const pending = useRef<AbortController | null>(null);
   // Stop before opening the folder if a filter, selection or newer receipt
@@ -89,6 +93,7 @@ function ProjectOutput({ photo, grade }: { photo: FinishedPhoto; grade: string }
     const request = new AbortController();
     pending.current = request;
     setStatus('checking');
+    refresh();
     let next: PathStatus = 'pathError';
     try {
       const exists = await platform().pathExists(photo.path);
@@ -109,11 +114,12 @@ function ProjectOutput({ photo, grade }: { photo: FinishedPhoto; grade: string }
   };
   const busy = status === 'checking';
   return <div className="project-output-item">
-    <button className="project-row" title={photo.path} data-testid="project-output" disabled={busy}
+    <button className="project-row" title={photo.path} data-testid="project-output" data-content-status={content} disabled={busy}
       aria-label={t('exportPage.showInFolder') + ' · ' + photo.path} onClick={() => void check(true)}>
       <strong>{baseName(photo.path)} ↗</strong>
       <small>{photo.path}</small>
-      <small data-testid="project-publication">{publicationLabel(photo.publishedOn)}</small>
+      {content === 'matched' ? <small data-testid="project-publication">{publicationLabel(photo.publishedOn)}</small>
+        : <small>{t(`project.${content}`)}</small>}
       <small>{grade}</small>
       <small>{photo.width} × {photo.height} · {new Date(photo.exportedAt).toLocaleString()}</small>
     </button>
@@ -125,7 +131,8 @@ function ProjectOutput({ photo, grade }: { photo: FinishedPhoto; grade: string }
   </div>;
 }
 
-function Versions({ path, outputs, collection, open }: {
+function Versions({ path, outputs, collection, open, review }: {
+  review: ReturnType<typeof useOutputReview>;
   path: string; outputs: ProjectCollection['project']['outputs']; collection: ProjectCollection; open: (id?: string) => void }) {
   const active = useSession((s) => s.selection === path ? s.sidecar : null);
   const stocks = useSession((s) => s.catalog);
@@ -163,7 +170,7 @@ function Versions({ path, outputs, collection, open }: {
     {doc?.snapshots.map((s) => <small key={s.id}>{s.name} · {doc.variants.find((v) => v.id === s.variantId)?.name || t('photoVersions.original')}</small>)}
     <h3>{t('project.outputs')} · {outputs.length}</h3>
     {!outputs.length && <small>{t('project.empty')}</small>}
-    {outputs.map(o => <ProjectOutput key={JSON.stringify([o.path, o.exportedAt])} photo={o}
+    {outputs.map(o => <ProjectOutput key={JSON.stringify([o.path, o.exportedAt])} photo={o} content={review.status(o.path)} refresh={review.refresh}
       grade={[o.grade.name || t('photoVersions.original'), stock(o.grade.film), stock(o.grade.paper)].filter(Boolean).join(' · ')} />)}
     <button className="library-btn" onClick={async () => {
       if (await platform().confirm(t('project.remove'), t('project.detachHint'), 'warning')) {
@@ -171,6 +178,25 @@ function Versions({ path, outputs, collection, open }: {
       }
     }}>{t('project.remove')}</button>
   </section>;
+}
+
+function OutputHistory({ collection: { project }, review }: {
+  collection: ProjectCollection; review: ReturnType<typeof useOutputReview>;
+}) {
+  const past = [...project.outputHistory ?? [], ...project.outputs.filter(o =>
+    review.checked && review.status(o.path) !== 'matched').map(o => ({
+      ...o, draftChannels: CHANNELS.filter(ch => project.drafts?.[ch]?.media.some(
+        f => f.path === o.path && f.exportedAt === o.exportedAt)),
+    }))];
+  if (!past.length) return null;
+  return <details data-testid="project-history">
+    <summary>{t('project.history')} · {past.length}</summary>
+    {past.map((o, index) => <p key={index} title={o.path}>
+      {baseName(o.path)} · {o.grade.name || t('photoVersions.original')} · {new Date(o.exportedAt).toLocaleString()}
+      <br />{publicationLabel(o.publishedOn)}
+      {!!o.draftChannels?.length && <> · {t('project.draftLinks')} {o.draftChannels.map(c => t(`post.${c}`)).join(', ')}</>}
+    </p>)}
+  </details>;
 }
 
 function Board({ collection, onClose, onReferences }: { collection: ProjectCollection; onClose: () => void; onReferences: () => void }) {
@@ -181,17 +207,20 @@ function Board({ collection, onClose, onReferences }: { collection: ProjectColle
   const [selected, pick] = useState(selection.at(-1)?.toLowerCase());
   const [search, find] = useState('');
   const [filter, setFilter] = useState('');
-  const files = availableMedia(project.outputs);
+  const review = useOutputReview(collection);
+  const { files } = review;
+  const verified = files.filter(o => review.status(o.path) === 'matched');
   useEffect(() => { if (!files.length) setFilter(''); }, [files.length]);
-  const published = files.filter((o) => o.publishedOn?.length).length;
+  const published = verified.filter((o) => o.publishedOn?.length).length;
   // Keep the same file versions as the media picker before filtering. A
   // collage can link several originals to one exact path and export time.
-  const current = new Map(files.map(o => [o.path, o.exportedAt]));
+  const current = new Map(files.map(o => [o.path, o]));
   const q = search.trim().toLowerCase();
   const shown = project.outputs.filter((o) => {
-    if (current.get(o.path) !== o.exportedAt) return false;
+    if (!sameReceipt(o, current.get(o.path))) return false;
     if (q && !o.source.includes(q) && !o.path.toLowerCase().includes(q)) return false;
     if (!filter) return true;
+    if (review.status(o.path) !== 'matched') return false;
     if (filter === 'published') return o.publishedOn?.length;
     if (filter === 'unpublished') return !o.publishedOn?.length;
     return o.publishedOn?.some((ch) => ch === filter);
@@ -224,15 +253,19 @@ function Board({ collection, onClose, onReferences }: { collection: ProjectColle
     <section>
       <h3>{t('project.originals')} · {collection.paths.length} · {t('project.outputs')} · {files.length}</h3>
       {!!files.length && <div className="project-line">
-        <strong>{t('post.published')} {published} · {t('post.unpublished')} {files.length - published}</strong>
+        <strong>{t('post.published')} {published} · {t('post.unpublished')} {verified.length - published}</strong>
         <select data-testid="project-publication-filter" aria-label={t('post.status')} value={filter}
-          onChange={(e) => setFilter(e.target.value)}>
+          onChange={(e) => { setFilter(e.target.value); review.refresh(); }}>
           <option value="">{t('post.all')}</option>
           <option value="published">{t('post.published')}</option>
           <option value="unpublished">{t('post.unpublished')}</option>
           {CHANNELS.map((ch) => <option key={ch} value={ch}>{t(`post.${ch}`)}</option>)}
         </select>
       </div>}
+      {!!files.length && verified.length < files.length && <p data-testid="project-unverified">
+        {review.checked ? t('project.unverified') : t('project.checking')} · {files.length - verified.length}
+      </p>}
+      <OutputHistory collection={collection} review={review} />
       {project.brief && <PlanPreview text={project.brief} />}
       <LinkedReferences id={id} open={onReferences} />
       <div className="project-line">
@@ -261,7 +294,7 @@ function Board({ collection, onClose, onReferences }: { collection: ProjectColle
         </button>)}
       </article>)}
     </section>
-    {path && <Versions key={path} path={path} collection={collection} outputs={shown.filter((o) => o.source === key)} open={open} />}
+    {path && <Versions key={path} path={path} review={review} collection={collection} outputs={shown.filter((o) => o.source === key)} open={open} />}
   </div>;
 }
 

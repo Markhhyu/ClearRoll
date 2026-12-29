@@ -238,10 +238,14 @@ export function CollageDialog({ frames, onClose }: { frames: readonly string[]; 
     const blob = await new Promise<Blob | null>((resolve) => out.toBlob(resolve, 'image/jpeg', 0.92));
     if (!blob) { setStatus(t('collageDialog.theJpegCouldNotBeEncoded')); return; }
     try {
-      await platform().saveImage(path, new Uint8Array(await blob.arrayBuffer()));
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      // Hash the encoded JPEG, before the destination can be replaced.
+      const digest = await crypto.subtle?.digest('SHA-256', bytes).catch(() => undefined);
+      const contentSha256 = digest && Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+      await platform().saveImage(path, bytes);
       const exportedAt = Date.now();
       const registration = await registerOutputs(rendered.map((source) => ({
-        ...source, path, exportedAt, width: out.width, height: out.height,
+        ...source, path, exportedAt, ...(contentSha256 && { contentSha256 }), width: out.width, height: out.height,
       })));
       const saved = t('collageDialog.saved', { path });
       setStatus(registration === 'unconfirmed' ? saved + ' ' + t('exportPage.projectUnconfirmed') : saved);

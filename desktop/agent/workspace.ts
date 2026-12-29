@@ -1044,9 +1044,15 @@ export class Workspace {
         if (!registration || typeof registration !== 'object' || typeof registration.state !== 'string') {
           registration = { state: 'unknown', error: 'Invalid registration result', readBack: { state: 'unknown' } };
         }
+        const status = registration.readBack?.contentStatus;
+        exportReadBack.contentStatus = status === 'matched' || status === 'changed' ? status : 'unknown';
+        if (exportReadBack.contentStatus !== 'matched') exportReadBack.state = 'unknown';
+        // The receipt digest is for the local project verifier only.
+        const publicOutcome = { ...written };
+        delete publicOutcome.contentSha256;
         const resultBody: Record<string, unknown> = {
           files: [written.path],
-          outcome: written,
+          outcome: publicOutcome,
           write: { state: 'saved' },
           export: {
             state: 'written',

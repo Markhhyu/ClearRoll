@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 // @vitest-environment jsdom
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -72,6 +73,10 @@ it('distinguishes a saved collage from an unconfirmed project update', async () 
   });
   await openCollage();
   await act(async () => document.querySelector<HTMLButtonElement>('[data-testid=collage-save]')!.click());
+  await act(async () => { await vi.waitFor(() => expect(fake.saveProjectOutputs).toHaveBeenCalledOnce()); });
+  const outputs = fake.saveProjectOutputs.mock.calls[0]![0];
+  expect(outputs).toHaveLength(2);
+  for (const output of outputs) expect(output.contentSha256).toBe(createHash('sha256').update('jpeg').digest('hex'));
   expect(document.body.textContent).toContain('Saved /out/collage.jpg');
   expect(document.body.textContent).toContain('Project update unconfirmed');
   expect(fake.saveImage).toHaveBeenCalledOnce();

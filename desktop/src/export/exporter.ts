@@ -66,7 +66,7 @@ export interface FrameToExport {
 
 export type ExportOutcome =
   | UnconfirmedExport
-  | { kind: 'written'; path: string; width: number; height: number; carriesEdits: boolean }
+  | { kind: 'written'; path: string; width: number; height: number; carriesEdits: boolean; contentSha256?: string }
   | { kind: 'skipped'; path: string; reserved?: true }
   | { kind: 'cancelled' }
   | { kind: 'failed'; message: string };
@@ -490,7 +490,8 @@ export async function exportFrame(
         if (!control.transport || totalMs >= 5000) {
           platform().log('info', `export (${format}, ${width}x${height}) host ms: ${JSON.stringify(timings ?? {})} · TOTAL ${totalMs}`);
         }
-        return { kind: 'written', path: target.path, width, height, carriesEdits: r.format !== 'di' };
+        return { kind: 'written', path: target.path, width, height, carriesEdits: r.format !== 'di',
+          ...(result.contentSha256 && { contentSha256: result.contentSha256 }) };
       }
     };
     return await (r.existing !== 'addSuffix' ? targets.writeInOrder(firstPath, write) : write());
