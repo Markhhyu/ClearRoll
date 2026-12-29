@@ -14,9 +14,15 @@ async function install() {
   if (phase !== 'ready') return;
   const retry = (error: StringKey) => useUpdate.setState({ phase: 'ready', error });
   useUpdate.setState({ phase: 'installing', error: null });
+  if (sessionStore.getState().batchExporting) return retry('startupUpdate.busy');
   try {
-    if (sessionStore.getState().batchExporting) return retry('startupUpdate.busy');
     if (!await prepareWindowClose()) return retry('startupUpdate.save');
+  } catch {
+    // Save failures must not be reported as installer or download failures.
+    // Keep the verified download available for an explicit retry.
+    return retry('startupUpdate.save');
+  }
+  try {
     if (sessionStore.getState().batchExporting) return retry('startupUpdate.busy');
     await platform().installUpdate(version);
   } catch (error) {
