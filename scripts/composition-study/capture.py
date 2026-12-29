@@ -181,6 +181,8 @@ def run(folder, arm, manifest, device, baseline):
     try:
         hello = client.rpc("hello")
         save(out / "hello.json", hello)
+        require(hello["build_info"] == "spektrafilm-native 0.1.0 (Dec 29 2026 06:15:13, math=probed)",
+                "unexpected build stamp")
         api = canvas.identify(hello, res, device)
         require("optical_dodge_burn" in hello["view_options"] and "cancel" in hello["methods"], "methods")
         switch = client.sequence(trial)

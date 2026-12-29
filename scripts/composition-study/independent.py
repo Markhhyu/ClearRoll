@@ -177,6 +177,9 @@ def check_builds(builds):
 
 def backend(hello, log):
     need(hello["host_version"] == "0.1.0+" + PRODUCT and 2 in hello["process_versions"], "host version")
+    # M's committer timestamp, 1798524913 UTC, expands in spk_build_info at compile time.
+    need(hello["build_info"] == "spektrafilm-native 0.1.0 (Dec 29 2026 06:15:13, math=probed)",
+         "compiler timestamp")
     front = hello["backend"]
     api = hello["capabilities"]["backend"]
     gpu, math_mode = front["device_name"], front["math_mode"]
@@ -385,12 +388,13 @@ def counterexamples(builds, rows, raw, baseline):
 def verify(root):
     batch = (root / "batch.txt").read_text().splitlines()
     run, attempt, base, head, merge, main = batch[:6]
+    need(batch[6] == "compiler clock 1798524913", "recorded compiler timestamp")
     need(run.isdecimal() and attempt == "1" and main == PRODUCT and base == RESEARCH
          and all(re.fullmatch("[a-f0-9]{40}", sha) for sha in (head, merge)), "batch")
     summary = read(root / "summary.json")
     exact([summary[k] for k in ("run", "attempt", "main", "research", "capture")],
           [run, 1, main, base, head], "reported batch")
-    for name in ("capture", "prepare", "checks", "independent"):
+    for name in ("admission", "capture", "prepare", "checks", "independent"):
         file = Path(__file__).with_name(name + ".py")
         digest = hashlib.sha256(file.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
         need(f"{digest}  scripts/composition-study/{file.name}" in batch, "script " + name)
@@ -425,6 +429,7 @@ def verify(root):
             need(free >= 6 * 1024**2 and swap >= 0 and 0 <= high_water <= 2560 * 1024
                  and policy in (0, 1, 2) and (policy != 2 or commit >= 6 * 1024**2), "memory")
         env = read(folder / "env.json")
+        need("SOURCE_DATE_EPOCH" not in env, "build timestamp leaked to host")
         need(not any("SYNC_DISPATCH" in key or "NODE_TIMINGS" in key for key in env)
              and env["SPEKTRAFILM_VULKAN_PIPELINE_CACHE"] == "off"
              and env["VK_DRIVER_FILES"] == env["VK_ICD_FILENAMES"] and "lvp" in env["VK_DRIVER_FILES"],

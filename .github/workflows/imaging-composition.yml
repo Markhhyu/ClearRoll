@@ -47,8 +47,12 @@ jobs:
   capture:
     name: Serial PV2 composition on lavapipe
     needs: controls
+    permissions:
+      contents: read
+      actions: read
     if: >-
-      github.event.action == 'opened' && github.run_attempt == 1 &&
+      github.event.action == 'synchronize' && github.run_attempt == 1 &&
+      github.event.before == 'af4341a3db6a9af4bf177270d95b61b6c92df616' &&
       github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository &&
       github.head_ref == 'Markhhyu/cr-r4-r2-948f'
     runs-on: ubuntu-24.04
@@ -75,6 +79,20 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.15.3'
+      - name: Retrieve the stopped admission only
+        uses: actions/download-artifact@v8
+        with:
+          run-id: 52470080348
+          name: composition-52470080348-1
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/stopped
+      - name: Require the isolated build stamp discrepancy before restarting
+        working-directory: research
+        run: |
+          python -B scripts/composition-study/admission.py "$RUNNER_TEMP/stopped"
+          epoch="$(git -C ../reference show -s --format=%ct HEAD)"
+          test "$epoch" = 1798524913
+          echo "BUILD_EPOCH=$epoch" >> "$GITHUB_ENV"
       - name: Freeze inputs and isolate one software device
         working-directory: research
         shell: bash
@@ -89,6 +107,7 @@ jobs:
           git -C ../reference archive "$M" CMakeLists.txt engine assets | tar xf - -C "$root/src"
           {
             printf '%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$BASE" "$HEAD_SHA" "$GITHUB_SHA" "$M"
+            echo "compiler clock $BUILD_EPOCH"
             sha256sum scripts/composition-study/*.py
             git -C ../reference ls-tree HEAD CMakeLists.txt engine assets
           } | tee "$root/evidence/batch.txt"
@@ -140,7 +159,7 @@ jobs:
               -DSPEKTRALAB_LENS_PREFIX="$deps/lens-codecs/install-linux" \
               -DSPEKTRALAB_HOST_VERSION="0.1.0+$M"
           )
-          "$root/python/bin/python" -B -u scripts/composition-study/prepare.py
+          SOURCE_DATE_EPOCH="$BUILD_EPOCH" TZ=UTC "$root/python/bin/python" -B -u scripts/composition-study/prepare.py
       - name: Check the two registered failure signatures and rollback
         working-directory: research
         timeout-minutes: 10
