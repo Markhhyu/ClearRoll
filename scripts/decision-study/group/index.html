@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'; script-src 'self' file:; base-uri 'none'; form-action 'none'">
+  <title>印纸试片 · 三张一组</title>
+  <style>
+    * { box-sizing: border-box }
+    body { margin: 0 auto; padding: 16px 3vw; max-width: 1800px; background: #161819; color: #e6e7e8; font: 15px/1.45 system-ui, sans-serif }
+    header, nav, footer { display: flex; align-items: center; gap: 12px; flex-wrap: wrap }
+    header, footer { justify-content: space-between }
+    h1 { font-size: 20px; margin: 0 }
+    p { color: #b4b9bc; margin: 12px 0 }
+    button { background: #262a2c; color: inherit; font: inherit; cursor: pointer; border-radius: 6px; border: 1px solid #505558; padding: 7px 14px }
+    button:disabled { cursor: default; opacity: .4 }
+    button:enabled:hover { border-color: white }
+    [aria-pressed=true], #confirm { background: #d7e9ce; color: #1c2619; border-color: #d7e9ce }
+    main { display: grid; gap: 12px; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)) }
+    figure, .sample { display: grid; gap: 6px; margin: 0; padding: 5px; text-align: center }
+    figure { border: 1px solid #505558; border-radius: 6px }
+    img { width: 100%; height: var(--height); display: block; object-fit: contain; background: #222 }
+    #summary { padding: 10px 0; display: block; font-variant-numeric: tabular-nums }
+    footer { margin-top: 6px }
+    @media (max-width: 740px) {
+      main { grid-template-columns: 1fr }
+      img { height: 42vh }
+    }
+  </style>
+  <script defer src="study.js"></script>
+</head>
+<body>
+  <header>
+    <h1>印纸试片 · 三张一组</h1>
+    <nav aria-label="切换方案会清空选择">
+      <button id="single">A　逐张</button>
+      <button id="pin">B　固定参考</button>
+      <button id="group">C　整组并排</button>
+    </nav>
+  </header>
+  <p id="hint" role="status">正在检查六张试片…</p>
+  <main></main>
+  <output id="summary"></output>
+  <footer>
+    <nav id="actions" aria-label="操作"></nav>
+    <small>离线模拟 · 切换方案或刷新即清空 · 不写入照片或编辑记录</small>
+  </footer>
+</body>
+</html>
