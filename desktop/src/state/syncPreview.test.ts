@@ -41,7 +41,7 @@ it('uses the last selection as source, preserves existing local work and reports
   expect(result?.rows).toEqual([{ path: 'c', status: 'saved', changes: [
     { path: 'adjustments.exposure', active: false, before: '1', after: '-1' },
   ] }]);
-  expect(fake.load.mock.calls).toEqual([['a'], ['c'], ['a']]);
+  expect(fake.load.mock.calls).toEqual([['a'], ['c'], ['c'], ['a']]);
   expect(fake.save).not.toHaveBeenCalled();
   expect(before).toEqual(original);
 });
@@ -55,7 +55,7 @@ it('warns when syncing default settings would clear an existing adjustment', asy
 });
 
 it('isolates the active variant and excludes siblings, unrelated fields and revision data', async () => {
-  fake.load.mockResolvedValueOnce(source).mockResolvedValueOnce({
+  fake.load.mockImplementation(async path => path === 'a' ? source : {
     ...source, _spkRevision: { key: 'private' }, activeVariantId: 'print',
     variants: [{ id: 'other', recipe: { adjustments: { contrast: 15 } } }, { id: 'print', name: 'Soft', recipe: before }],
   });
@@ -98,7 +98,7 @@ it('refuses hidden, repeated, pinned or draft sources before loading anything', 
 });
 
 it('drops a stale source, an editor takeover or missing material', async () => {
-  fake.load.mockResolvedValueOnce(source).mockResolvedValueOnce(before).mockResolvedValueOnce(before);
+  fake.load.mockResolvedValueOnce(source).mockResolvedValueOnce(before).mockResolvedValueOnce(before).mockResolvedValueOnce(before);
   expect(await preview()).toBeNull();
   fake.owns.mockReturnValueOnce(false).mockReturnValueOnce(false).mockReturnValueOnce(true);
   expect(await preview()).toBeNull();
@@ -120,6 +120,96 @@ it.each(['selection', 'filter', 'close'])('stops further reads on a change of %s
   expect(await previewLibrarySync(controller.signal)).toBeNull();
   expect(fake.load).not.toHaveBeenCalledWith('c');
   expect(fake.save).not.toHaveBeenCalled();
+});
+
+it('uses the saved photo as source, not a differently edited named version', async () => {
+  const photo = { ...source, activeVariantId: 'print', variants: [{ id: 'print', name: 'Soft', recipe: before }] };
+  fake.load.mockImplementation(async path => path === 'a' ? photo : before);
+  const report = await preview();
+  expect(report).not.toHaveProperty('variant');
+  expect(report?.rows[0]?.changes).toEqual([{ path: 'adjustments.exposure', active: false, before: '1', after: '-1' }]);
+});
+
+it('rechecks targets in order and discards stale rows including new records, ABA and failed reads', async () => {
+  select('b', 'c', 'd', 'e', 'f', 'a');
+  const same = structuredClone(source);
+  let pass = 0;
+  fake.load.mockImplementation(async path => {
+    if (path === 'b') { pass++; return same; }
+    if (path === 'c') { same.adjustments.exposure = 2; return pass === 1 ? null : source; }
+    if (path === 'd') return { ...before, _spkRevision: { stamp: 'private-' + pass, base: 'same' } };
+    if (path === 'e' && pass === 2) throw new Error('unavailable');
+    return path === 'a' ? source : before;
+  });
+  const result = await preview();
+  expect(result?.rows.map(row => row.status)).toEqual(['stale', 'stale', 'stale', 'unreadable', 'saved']);
+  expect(result?.rows.slice(0, 4).every(row => !row.changes.length && !row.variant)).toBe(true);
+  expect(JSON.stringify(result)).not.toContain('private-');
+  expect(fake.load.mock.calls.flat()).toEqual(['a', 'b', 'c', 'd', 'e', 'f', 'b', 'c', 'd', 'e', 'f', 'a']);
+  expect(fake.save).not.toHaveBeenCalled();
+});
+
+it('rejects an in-place source edit and never continues after abort during recheck', async () => {
+  const anchor = structuredClone(source);
+  fake.load.mockImplementation(async path => {
+    if (path === 'a') return anchor;
+    anchor.adjustments.exposure = 2;
+    return before;
+  });
+  expect(await preview()).toBeNull();
+  select('b', 'c', 'a');
+  fake.load.mockClear();
+  const controller = new AbortController();
+  fake.load.mockImplementation(async () => {
+    if (fake.load.mock.calls.length === 4) controller.abort();
+    return source;
+  });
+  expect(await previewLibrarySync(controller.signal)).toBeNull();
+  expect(fake.load.mock.calls.flat()).toEqual(['a', 'b', 'c', 'b']);
+});
+
+it('shows 22 curve and 23 HSL differences without hiding independent exposure and white balance work', async () => {
+  const ids = Array.from({ length: 23 }, (_, i) => String(i + 2));
+  select(...ids, '1');
+  const curves = { red: { points: [[0, 0], [0.5, 0.8], [1, 1]] } };
+  const hsl = { sat: [0, -15, 0, 0, 0, 0, 0, 0] };
+  fake.load.mockImplementation(async id => id === '1' ? { adjustments: { curves, hsl } } : {
+    decode: { temperature: id === '5' ? 6400 : 5500 },
+    adjustments: { exposure: id === '3' || id === '5' ? 1 : 0, curves: id === '8' ? curves : {} },
+  });
+  const report = await preview();
+  const photos = (field: string) => report?.rows.filter(r => r.changes.some(c => c.path === field)).map(r => r.path);
+  expect(photos('adjustments.curves')).toEqual(ids.filter(id => id !== '8'));
+  expect(photos('adjustments.hsl')).toEqual(ids);
+  expect(photos('adjustments.exposure')).toEqual(['3', '5']);
+  expect(photos('decode.temperature')).toEqual(['5']);
+  const first = report!.rows[0]!.changes;
+  expect(first.find(c => c.path === 'adjustments.hsl')?.details).toEqual([
+    { kind: 'hsl', band: 'orange', axis: 'sat', before: '0', after: '-15' },
+  ]);
+  expect(first.find(c => c.path === 'adjustments.curves')?.details).toEqual([
+    { kind: 'channel', channel: 'red', before: '(0, 0) (1, 1)', after: '(0, 0) (0.5, 0.8) (1, 1)' },
+  ]);
+  expect(fake.save).not.toHaveBeenCalled();
+});
+
+it('compares same-length curves, HSL resets and slider values without exposing generated samples', async () => {
+  const photo = (y: number) => ({ blue: { points: [[0, 0], [0.4, y], [1, 1]] } });
+  fake.load.mockImplementation(async id => id === 'a' ? {
+    adjustments: { curves: { ...photo(0.7), parametric: { shadows: -10 } } },
+  } : {
+    adjustments: { curves: photo(0.3), hsl: { hue: [0, 0, 0, 0, 0, 0, 0, 18] } },
+  });
+  const changes = (await preview())!.rows[0]!.changes;
+  expect(changes.find(c => c.path === 'adjustments.curves')?.details).toEqual([
+    { kind: 'zone', zone: 'shadows', before: '0', after: '-10' },
+    { kind: 'channel', channel: 'luma', before: '(0, 0) (1, 1)', after: undefined },
+    { kind: 'channel', channel: 'blue', before: '(0, 0) (0.4, 0.3) (1, 1)', after: '(0, 0) (0.4, 0.7) (1, 1)' },
+  ]);
+  expect(changes.find(c => c.path === 'adjustments.hsl')?.details).toEqual([
+    { kind: 'hsl', band: 'magenta', axis: 'hue', before: '18', after: '0' },
+  ]);
+  expect(JSON.stringify(changes).length).toBeLessThan(1000);
 });
 
 it('covers default sync field labels in both languages', async () => {

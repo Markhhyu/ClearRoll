@@ -19,17 +19,26 @@ function variant(photo: Sidecar) {
 type PreviewRow = {
   path: string;
   variant?: string;
-  status: 'saved' | 'fresh' | 'unchanged' | 'blocked' | 'unreadable' | 'unsupported';
+  status: 'saved' | 'fresh' | 'unchanged' | 'blocked' | 'unreadable' | 'unsupported' | 'stale';
   changes: ReturnType<typeof previewSyncFields>;
 };
 
 export interface SyncPreview {
   source: string;
-  variant?: string;
   rows: PreviewRow[];
 }
 
-const record = (value: unknown) => !!value && typeof value === 'object' && !Array.isArray(value);
+const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
+
+// Desktop stamps cover the file identity, content and write generation.
+// Adapters without a stamp need an independent copy for content comparison.
+function baseline(raw: Record<string, unknown> | null) {
+  const token = raw?._spkRevision;
+  if (record(token) && typeof token.stamp === 'string' && token.stamp.trim()) {
+    return { revision: structuredClone(token) };
+  }
+  return { snapshot: structuredClone(raw) };
+}
 
 // Only read saved edits for the frozen, visible Library selection. This report
 // is never input to syncDevelopSettings, even if the user opens it again.
@@ -47,7 +56,7 @@ export async function previewLibrarySync(signal: AbortSignal): Promise<SyncPrevi
       now.selection === initial.selection && visibleEntries(now) === visible && !hasOpenDraft(source);
   };
   if (!valid()) return null;
-  const raw = await platform().sidecarLoad(source);
+  const raw = structuredClone(await platform().sidecarLoad(source));
   if (!valid() || !record(raw)) return null;
   const settings = decodeSidecar(raw);
   const state = await hostPort().state().catch(() => null);
@@ -58,6 +67,7 @@ export async function previewLibrarySync(signal: AbortSignal): Promise<SyncPrevi
   if (materials && !await materials) return null;
 
   const rows: PreviewRow[] = [];
+  const originals = new Map<number, ReturnType<typeof baseline>>();
   for (const path of selection) {
     if (!valid()) return null;
     if (editorOwns(path)) {
@@ -78,12 +88,27 @@ export async function previewLibrarySync(signal: AbortSignal): Promise<SyncPrevi
       const target = saved === null ? newSidecar() : decodeSidecar(saved);
       const changes = previewSyncFields(clip, target, versions, saved === null, isPairPath(path));
       const status = !changes.length ? 'unchanged' : saved === null ? 'fresh' : 'saved';
+      originals.set(rows.length, baseline(saved));
       rows.push({ path, variant: variant(target), status, changes });
     } catch {
       rows.push({ path, status: 'unsupported', changes: [] });
     }
   }
+  // A previous target may have been replaced while later photos were read.
+  // Never display a stale 'unchanged' or carry old values into an error row.
+  for (const [index, initial] of originals) {
+    if (!valid()) return null;
+    const { path } = rows[index]!;
+    if (editorOwns(path)) return null;
+    const current = await platform().sidecarLoad(path).catch(() => undefined);
+    if (!valid() || editorOwns(path)) return null;
+    if (current !== null && !record(current)) {
+      rows[index] = { path, status: 'unreadable', changes: [] };
+    } else if (!jsonEqual(initial, baseline(current))) {
+      rows[index] = { path, status: 'stale', changes: [] };
+    }
+  }
   if (!valid() || !jsonEqual(await platform().sidecarLoad(source), raw) || !valid()) return null;
   if (rows.some(row => row.status !== 'blocked' && editorOwns(row.path))) return null;
-  return { source, variant: variant(settings), rows };
+  return { source, rows };
 }

@@ -60,12 +60,12 @@ function checkWritten(
   receipt: Receipt & { outcome: 'written' },
   current: Observation | null | undefined,
 ): AfterWrite {
-  if (receipt.undo === 'restored') return { status: 'restored', reason: 'already-restored' };
-  if (receipt.undo !== 'not-started') return { status: 'review', reason: 'uncertain-undo' };
   if (receipt.beforeGeneration === null) return { status: 'review', reason: 'first-sidecar' };
   if (!receipt.beforeGeneration.trim() || receipt.restorePointGeneration !== receipt.beforeGeneration) {
     return { status: 'review', reason: 'missing-preimage' };
   }
+  if (receipt.undo === 'restored') return { status: 'restored', reason: 'already-restored' };
+  if (receipt.undo !== 'not-started') return { status: 'review', reason: 'uncertain-undo' };
   if (current?.editor === 'taken-over') return { status: 'preserve', reason: 'editor-takeover' };
   if (current?.editor !== 'clear' || !current.generation?.trim() || !current.activeVariantId.trim()) {
     return { status: 'review', reason: 'uncertain-current' };
@@ -137,8 +137,9 @@ function reconcile(events: readonly RecoveryEvent[]): Receipt {
   const { batchId, photoId, activeVariantId, beforeGeneration } = start;
   const id = { batchId, photoId, activeVariantId, beforeGeneration };
   const unknown = { ...id, outcome: 'unknown' } as const;
-  if (events.some(event => event.batchId !== batchId || event.activeVariantId !== activeVariantId ||
-      event.beforeGeneration !== beforeGeneration)) return unknown;
+  const matches = (event: RecoveryEvent) => event.activeVariantId === activeVariantId &&
+    event.beforeGeneration === beforeGeneration;
+  if (events.some(event => event.batchId !== batchId) || (result && !matches(result))) return unknown;
   if (start.kind === 'not-started' || start.kind === 'unchanged' || start.kind === 'skipped')
     return events.length === 1 ? { ...id, outcome: start.kind } : unknown;
   if (start.kind !== 'dispatch' || !result) return unknown;
@@ -150,10 +151,11 @@ function reconcile(events: readonly RecoveryEvent[]): Receipt {
   if (!undo) return { ...written, undo: 'not-started' };
   // Duplicate or reordered writes cannot be reconciled by taking the last one.
   if (events.slice(2).some(e => e.kind !== 'undo-dispatch' && e.kind !== 'restored')) return unknown;
-  const complete = events.length === 4 && undo.kind === 'undo-dispatch' && undo.from === result.generation &&
-    restored?.kind === 'restored' && restored.from === result.generation && restored.generation.trim().length > 0 &&
-    restored.generation !== result.generation && restored.generation !== beforeGeneration &&
-    beforeGeneration !== null && !!beforeGeneration.trim() && result.preimage === beforeGeneration;
+  // A mismatched undo receipt cannot erase a confirmed commit in this batch.
+  const complete = events.length === 4 && undo.kind === 'undo-dispatch' && matches(undo) &&
+    undo.from === result.generation && restored?.kind === 'restored' && matches(restored) &&
+    restored.from === result.generation && restored.generation.trim().length > 0 &&
+    restored.generation !== result.generation && restored.generation !== beforeGeneration;
   return { ...written, undo: complete ? 'restored' : 'unknown' };
 }
 
