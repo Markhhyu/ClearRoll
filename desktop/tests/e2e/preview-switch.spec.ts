@@ -36,9 +36,20 @@ function expectColors(actual: number[][], expected: number[][], tolerance = 2) {
   }
 }
 
-test('camera fallback draws real pixels on all surfaces before decode, then shows the processed print exactly once', async ({ page }) => {
+async function openEditor(page: Page) {
   await page.goto('/');
   await expect.poll(() => page.evaluate(() => (window as unknown as { __spk: { sessionStore: { getState(): { hostState: { phase: string } } } } }).__spk.sessionStore.getState().hostState.phase)).toBe('ready');
+  // Let the renderer create the context before surfaces() calls getContext.
+  // A default context would discard the drawing buffer after presentation.
+  await expect.poll(() => page.evaluate(async () => {
+    const telemetryPath = '/src/state/telemetry.ts';
+    const { getTelemetrySnapshot } = await import(telemetryPath);
+    return getTelemetrySnapshot().renderer?.backend;
+  })).toBe('webgl2');
+}
+
+test('camera fallback draws real pixels on all surfaces before decode, then shows the processed print exactly once', async ({ page }) => {
+  await openEditor(page);
   await page.evaluate(async (colors) => {
     const sidecarPath = '/src/shared/sidecar.ts';
     const { newSidecar } = await import(sidecarPath);
@@ -53,10 +64,13 @@ test('camera fallback draws real pixels on all surfaces before decode, then show
     const data = new Uint8Array([colors[0]!, colors[0]!, colors[1]!, colors[1]!, colors[2]!, colors[2]!, colors[3]!, colors[3]!].flat());
     w.__spk.settingsStore.getState().set('previewGamut', 'srgb');
     w.__spk.frameImages.print = null;
-    w.__spk.frameImages.original = { width: 4, height: 2, data, colorSpace: 'sRGB', format: 'rgba8' };
+    // Selecting a different photo discards the previous original. As in the
+    // camera preview callback, publish its pixels only after selection.
     w.__spk.sessionStore.setState({ selection: '/owned/camera.ARW', engineSession: null, nativeSize: null, sidecar,
       badge: null, imageVersion: w.__spk.sessionStore.getState().imageVersion + 1,
       view: { fit: true, zoom: 1, cx: .5, cy: .5 }, showingOriginal: false, comparing: false, tool: 'select' });
+    w.__spk.frameImages.original = { width: 4, height: 2, data, colorSpace: 'sRGB', format: 'rgba8' };
+    w.__spk.sessionStore.setState({ imageVersion: w.__spk.sessionStore.getState().imageVersion + 1 });
   }, cameraColors);
   await expect(page.getByTestId('camera-preview-badge')).toBeVisible();
   await expect.poll(async () => (await surfaces(page)).navSize).toEqual([256, 128]);
@@ -100,8 +114,7 @@ test('camera fallback draws real pixels on all surfaces before decode, then show
 });
 
 test('a late cache read from the previous photograph cannot replace the latest preview while old engine work is blocked', async ({ page }) => {
-  await page.goto('/');
-  await expect.poll(() => page.evaluate(() => (window as unknown as { __spk: { sessionStore: { getState(): { hostState: { phase: string } } } } }).__spk.sessionStore.getState().hostState.phase)).toBe('ready');
+  await openEditor(page);
   await page.evaluate(async () => {
     const hostPath = '/src/host/client.ts', sessionPath = '/src/state/session.ts', framingPath = '/src/shared/framing.ts', geometryPath = '/src/shared/geometry.ts';
     // Reusing a Vite server during development can add HMR query strings to

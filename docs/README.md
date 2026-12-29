@@ -6,9 +6,9 @@
 - **升级后模型包**。旧模型的兼容范围和验证方式见[内容包指南](../desktop/docs/PACKS.md#0-status)。
 - **导出性能**。首次导出复用、进度和停止操作见[验证清单](VERIFY-CHECKLIST.md)。
 
-**下一代成像引擎研发**　[第四版取舍与两轮排期](imaging-next/REVISION-4.md) · [研究进度](imaging-next/BOARD.md) · [任务台账与签收](imaging-next/WORK.md) · [RAW 画质验收方案](imaging-next/RAW-QUALITY-V3.md)
+**下一代成像引擎研发**　[第五版研究计划](imaging-next/REVISION-5.md) · [研究进度](imaging-next/BOARD.md) · [任务台账与签收](imaging-next/WORK.md) · [RAW 画质验收方案](imaging-next/RAW-QUALITY-V3.md)
 
-**历史对照**　[第三版与修订对照](imaging-next/REVISION-3.md) · [第二版存档](imaging-next/README.md) · [灰阶定标](imaging-next/RAW02G.md) · [暗阶反转与运行时查表](imaging-next/RAW02H.md) · [暗端 LUT 局部候选验证](imaging-next/RAW02I.md) · [修改范围与约束冲突](imaging-next/RAW02J.md)
+**历史对照**　[第四版原始判据](imaging-next/REVISION-4.md) · [第三版与修订对照](imaging-next/REVISION-3.md) · [第二版存档](imaging-next/README.md) · [灰阶定标](imaging-next/RAW02G.md) · [暗阶反转与运行时查表](imaging-next/RAW02H.md) · [暗端 LUT 局部候选验证](imaging-next/RAW02I.md) · [修改范围与约束冲突](imaging-next/RAW02J.md)
 
 ---
 
@@ -39,7 +39,7 @@
 | [`CONTRACT-frontend-backend.md`](../CONTRACT-frontend-backend.md) | §1 wire 兼容与版本协商规则 |
 | [`ARCHITECTURE.md`](../ARCHITECTURE.md) | **仅参考 §1–§3（光谱物理模型与管线）与 §7.7（表面一致性）**；其余 §0/§7 为上游 macOS SwiftUI/Metal 实现 |
 | [`WINDOWS-PORT.md`](../WINDOWS-PORT.md) | Windows 移植架构变更、验收摘要与已知边界 |
-| [`superpowers/specs/2026-12-10-clearroll-evolution-roadmap.md`](superpowers/specs/2026-12-10-clearroll-evolution-roadmap.md) | 终极架构规划与多 Agent 并行技术规格书（锁定 F2 + 5 大支柱 · Phase 1–3 共 23 个 WP、热点锁表与派单模板） |
+| [`superpowers/specs/2026-12-10-clearroll-evolution-roadmap.md`](superpowers/specs/2026-12-10-clearroll-evolution-roadmap.md) | F2 生产基线与历史工作包。技术选型见[第五版](imaging-next/REVISION-5.md) |
 | [`superpowers/specs/2026-12-10-clearroll-f2.1-architecture-spec.md`](superpowers/specs/2026-12-10-clearroll-f2.1-architecture-spec.md) | F2.1 架构方案评审稿 v1.2（基线 `b1a21f4` / #109）：五平面/五契约、P0/P1 发现、WP-2A/2B/2C-Spike 增量、F2 未完成项对账与 Phase 3 排序（**待评审**，不替代 F2 路线图） |
 
 ---
