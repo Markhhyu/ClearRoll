@@ -70,11 +70,14 @@ export function propose(base: Adjustments, source: Look, target: Look | null, am
     shadows: bound((goal.dark - source.dark - mid + width * .25) * 95, 30 * amount),
     highlights: bound((goal.light - source.light - mid - width * .25) * 95, 30 * amount),
   };
-  const result = { ...base, enabled: true };
+  const result = { ...base };
   for (const k of controls) {
     const delta = (offsets[k] ?? 0) + (nudges[k] ?? 0) / (k === 'exposure' ? 100 : 1);
     const [min, max] = LAYER2_RANGES[k];
     if (delta) result[k] = +Math.max(min, Math.min(max, base[k] + delta)).toFixed(3);
   }
+  // A zero-strength or clamped no-op must not reactivate stored adjustments.
+  // Explicit slider changes still enable the grade for the preview.
+  if (controls.some(k => result[k] !== base[k])) result.enabled = true;
   return result;
 }
