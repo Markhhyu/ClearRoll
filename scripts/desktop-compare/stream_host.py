@@ -65,11 +65,14 @@ class Engine:
         self.n, self.frames, self.fallback = 0, 0, 0
         self.session, self.photo = None, None
 
+    def launch(self, resources, env):
+        return Host([str(self.install/"clearroll-host.exe"), "--resources", str(resources)], env=env)
+
     def __enter__(self):
         resources = self.install/"host/engine"
         env = isolated(self.out/"host-profile")
         env["CLEARROLL_SHM_NAME"] = self.mapping
-        self.host = Host([str(self.install/"clearroll-host.exe"), "--resources", str(resources)], env=env)
+        self.host = self.launch(resources, env)
         self.guard = threading.Timer(235, self.host.p.kill)
         self.guard.start()
         try:
