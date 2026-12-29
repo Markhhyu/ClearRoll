@@ -10,9 +10,12 @@ vi.mock('../ports/catalog', () => ({ catalogPort: () => ({ save }) }));
 
 const paths = ['/synthetic/a.jpg', '/synthetic/b.jpg'];
 const access = 'mailbox-test';
+const sourceReply = (command: string, args?: { paths?: string[] }) =>
+  command === 'desktop_review_sources' ? args?.paths?.map(path => `synthetic-revision:${path}`) : undefined;
+
 beforeEach(() => {
   save.mockReset().mockResolvedValue(undefined);
-  invoke.mockReset().mockResolvedValue(undefined);
+  invoke.mockReset().mockImplementation(async (command, args) => sourceReply(command, args));
   const catalog = addImportedFiles(emptyCatalog(), '/synthetic',
     paths.map(path => ({ path, name: path.split('/').at(-1)!, size: 100, mtime_ms: 123 })), 1000).catalog;
   libraryStore.setState({ ready: true, open: true, catalog, persistedCatalog: catalog,
@@ -27,9 +30,10 @@ afterEach(() => {
 async function mailbox(name: string, args: object, fail: boolean) {
   vi.useFakeTimers();
   vi.stubGlobal('window', { setTimeout });
-  invoke.mockImplementation(async (command: string) => {
+  invoke.mockImplementation(async (command: string, invokeArgs?: { paths?: string[] }) => {
     if (command === 'desktop_take') return { id: 'request-1', name, args, access };
     if (command === 'desktop_reply' && fail) throw new Error('Stale desktop response');
+    return sourceReply(command, invokeArgs);
   });
   startDesktopControl();
   await vi.advanceTimersByTimeAsync(0);
@@ -37,7 +41,7 @@ async function mailbox(name: string, args: object, fail: boolean) {
     response: expect.objectContaining({ id: 'request-1', result: expect.any(Object) }),
   }));
   const reply = invoke.mock.calls.find(([command]) => command === 'desktop_reply')![1].response.result;
-  invoke.mockReset().mockResolvedValue(undefined);
+  invoke.mockReset().mockImplementation(async (command, args) => sourceReply(command, args));
   return reply;
 }
 
