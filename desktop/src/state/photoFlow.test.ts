@@ -145,9 +145,21 @@ it('blocks hidden clipboard targets without swallowing further shortcuts and sel
   expect(sessionStore.getState().picked).toEqual([a, c]);
 });
 
+it('compares never-edited photos while still rejecting a replacement source or target', async () => {
+  const pinned = { ...source, recipe: decodeSidecar({ _spkRevision: 'one' }) };
+  const current = { ...live, path: b, recipe: decodeSidecar({ _spkRevision: 'two' }) };
+  const compare = (first: string, second: string) => inspectStyles(pinned, [b], [1, 2], current,
+    async path => ({ raw: null, token: path === a ? first : second }), () => true);
+  expect(await compare('one', 'two')).toEqual([{ path: b, result: 'same' }]);
+  expect(await compare('changed', 'two')).toBeNull();
+  expect(await compare('one', 'changed')).toEqual([{ path: b, result: 'unavailable' }]);
+});
+
 it('performs only bounded reads and compares curves independently of exposure', async () => {
   const raw = { adjustments: { exposure: 2, curves: { rgb: { points: [[0, 0], [0.5, 0.8], [1, 1]] } } } };
-  const load = vi.fn(async (path: string) => path === b ? raw : path === c ? { adjustments: { exposure: 2 } } : {});
+  const load = vi.fn(async (path: string) => ({
+    raw: path === b ? raw : path === c ? { adjustments: { exposure: 2 } } : {}, token: undefined,
+  }));
   expect(await inspectStyles(source, [b, c], [1, 2], live, load, () => true)).toEqual([
     { path: b, result: 'curves' }, { path: c, result: 'same' },
   ]);
@@ -156,13 +168,13 @@ it('performs only bounded reads and compares curves independently of exposure', 
 
 it.each([a, b])('drops the whole review on a late external edit to %s', async path => {
   let reads = 0;
-  const load = async (p: string) => p === path && ++reads === 2 ? { _spkRevision: 'changed' } : {};
+  const load = async (p: string) => ({ raw: {}, token: p === path && ++reads === 2 ? 'changed' : undefined });
   expect(await inspectStyles(source, [b], [1, 2], live, load, () => true)).toBeNull();
 });
 
 it('stops immediately on a switched request', async () => {
   let active = true;
-  const load = vi.fn(async () => { active = false; return {}; });
+  const load = vi.fn(async () => { active = false; return { raw: {}, token: undefined }; });
   expect(await inspectStyles(source, [b], [1, 2], live, load, () => active)).toBeNull();
   expect(load).toHaveBeenCalledOnce();
 });
@@ -170,9 +182,9 @@ it('stops immediately on a switched request', async () => {
 it('checks the pinned baseline even if the source is still the live photo', async () => {
   for (const raw of [{ processVersion: 99 }, { _spkRevision: 'changed' }, { adjustments: { exposure: -1 } },
     { activeVariantId: 'other', variants: [{ id: 'other', recipe: {} }] }]) {
-    const load = async (p: string) => p === a ? raw : {};
+    const load = async (p: string) => ({ raw: p === a ? raw : {}, token: p === a ? raw._spkRevision : undefined });
     expect(await inspectStyles(source, [b], [1, 2], live, load, () => true)).toBeNull();
   }
-  const changed = async (p: string) => p === b ? { adjustments: { exposure: -1 } } : {};
+  const changed = async (p: string) => ({ raw: p === b ? { adjustments: { exposure: -1 } } : {}, token: undefined });
   expect(await inspectStyles(source, [b], [1, 2], { ...live, path: b }, changed, () => true)).toBeNull();
 });

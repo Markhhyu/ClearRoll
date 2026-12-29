@@ -180,11 +180,17 @@ fn expand_paths(paths: Vec<String>) -> Vec<files::Entry> {
 }
 
 #[tauri::command]
-async fn sidecar_load(app: AppHandle, image: String) -> Result<Option<Value>,String> {
+async fn sidecar_load(app: AppHandle, image: String, snapshot: Option<bool>) -> Result<Option<Value>,String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let _lease = state.workspace.enter()?;
-        state.workspace.load(&state.sidecars, std::path::Path::new(&image)).inspect_err(|e| {
+        let path = std::path::Path::new(&image);
+        let result = if snapshot == Some(true) {
+            state.workspace.snapshot(&state.sidecars, path).map(Some)
+        } else {
+            state.workspace.load(&state.sidecars, path)
+        };
+        result.inspect_err(|e| {
             log::warn!(target: "sidecar", "sidecar_load failed for {image}: {e}");
         })
     }).await.map_err(|e| e.to_string())?

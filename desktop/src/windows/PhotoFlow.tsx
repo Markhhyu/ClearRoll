@@ -8,7 +8,8 @@ import { jsonEqual } from '@shared/params';
 import { openStyleReview } from '../app/photoWorkflow';
 import { t } from '../i18n';
 import { paintOutput } from '../image/colorSpace';
-import { baseName, platform } from '../platform';
+import { baseName } from '../platform';
+import { readEditSnapshot } from '../state/editSnapshot';
 import { libraryStore, useLibrary, visibleEntries } from '../state/library';
 import { flowScope, flowStore, useFlow, endPhotoFlow, type PinnedPhoto } from '../state/photoFlow';
 import { currentStyleBaseline, pinCurrentPhoto, sessionStore, useSession } from '../state/session';
@@ -203,7 +204,7 @@ function StyleRows({ paths }: { paths: readonly string[] }) {
         now.open === library.open && now.catalog.entries === library.catalog.entries &&
         (!now.open || visibleEntries(now) === visibleEntries(library));
     }
-    void inspectStyles(source, paths, versions, { path, recipe, baseline: currentStyleBaseline() }, p => platform().sidecarLoad(p), current)
+    void inspectStyles(source, paths, versions, { path, recipe, baseline: currentStyleBaseline() }, readEditSnapshot, current)
       .catch(() => null).then(rows => { if (current()) setState({ request, rows }); });
     return () => { active = false; };
   }, [request, path, recipe, source, paths, versions, conflict]);

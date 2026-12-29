@@ -147,6 +147,17 @@ Windows 上运行 Python 工具时使用 `py -3` 或已确认的虚拟环境解�
    ```
    窗口标题应为 `ClearRoll`。在隔离环境用授权样片的副本走通以下流程，记录验证结果。需要提供截图时应保护样片隐私。**图库导入 RAW（出现缩略图）→ 进编辑改片种/曝光（画面随滑块实时变化）→ 导出得到文件 → 回到图库仍能正常选中该照片**（真机也可配合 `live-verify.mjs --suite all --audit-commit` 收集真实主机渲染的 `acceptance-measurements.json`）。
 
+#### 照片被同名文件替换后的保存和撤销
+
+使用独立资料库和获准样片的临时副本。只在测试目录中将副本移至备用位置，再用另一份副本占用原路径。分别核对编辑器、应用数据内的编辑记录和原图字节。
+
+- 打开没有编辑记录的 RAW，用 `live_grade` 预览 `{"exposure":35}`。同路径换图后用原凭据执行 `live_apply`。应拒绝，曝光不变，不新增草稿或编辑记录。手动调整时若保存发生冲突，用户输入应留在编辑器。
+- 在全新测试目录正常应用一次，确认退出重开后仍有原调整。另起一轮应用后先换图再用 `live_undo`，检查原记录逐字节不变。
+- 预览两张自动人像，确认前替换第一张，应只应用第二张。撤销前再替换第二张，原编辑记录必须保留。
+- 两张均无记录时，为其中一张保留 Agent 人像预览。在同一桌面用手动面板应用两张再撤销，确认记录数依次为 0、2、0。用原预览确认应跳过，重新预览后可应用和撤销。
+
+原生编辑快照由 `sidecar_load` 的 `snapshot: true` 模式返回，包含 `raw` 和 `token`。新照片的 `raw` 仍为空，首次编辑也需核对原图版本。常规只读调用保留原返回格式。新建再撤销的空记录计数只在当前工作区实例内有效，跨进程复核另见 `workspace::receipts::competing_process_replaces_identical_contents`，该测试从已有记录开始。
+
 #### 图库 EXIF 索引
 
 - Rust `catalog_db::tests::migrates_v2_without_rewriting_catalog_entries` 对照迁移前后的行号、星级和原始 JSON。运行 `cargo test --locked --lib filters_six_thousand_entries_by_indexed_lens_and_iso -- --nocapture`，核对查询计划、命中张数及耗时。
