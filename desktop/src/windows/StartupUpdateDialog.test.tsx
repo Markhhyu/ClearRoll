@@ -108,6 +108,36 @@ it('offers a verified cache again and protects exports and unsaved edits', async
   expect(native.downloadUpdate).toHaveBeenCalledOnce();
 });
 
+it('waits for the save result and keeps a verified download when saving throws', async () => {
+  native.appPaths.mockResolvedValue({ os: 'windows', version: '4.0.2' });
+  request.mockResolvedValue(response('4.1.0'));
+  native.downloadUpdate.mockResolvedValue(true);
+  let finishSave!: (saved: boolean) => void;
+  let rejectSave!: (error: Error) => void;
+  native.save.mockImplementationOnce(() => new Promise((resolve, reject) => {
+    finishSave = resolve;
+    rejectSave = reject;
+  }));
+  await launch();
+  await click('Update now');
+  expect(native.save).toHaveBeenCalledOnce();
+  expect(native.installUpdate).not.toHaveBeenCalled();
+  expect(native.closeWindow).not.toHaveBeenCalled();
+  expect([...dialog()!.querySelectorAll('button')].every(button => button.disabled)).toBe(true);
+  await act(async () => rejectSave(new Error('save service unavailable')));
+  expect(dialog()?.querySelector('[role="alert"]')?.textContent).toContain('Couldn’t save edits');
+  expect(useUpdate.getState().phase).toBe('ready');
+  expect(native.installUpdate).not.toHaveBeenCalled();
+  expect(native.closeWindow).not.toHaveBeenCalled();
+  native.save.mockImplementationOnce(() => new Promise(resolve => { finishSave = resolve; }));
+  await click('Update now');
+  expect(native.installUpdate).not.toHaveBeenCalled();
+  await act(async () => finishSave(true));
+  expect(native.installUpdate).toHaveBeenCalledExactlyOnceWith('4.1.0');
+  expect(native.closeWindow).toHaveBeenCalledOnce();
+  expect(native.downloadUpdate).toHaveBeenCalledExactlyOnceWith('4.1.0', true, expect.any(Function));
+});
+
 it('keeps the app open when an export starts while saving or handing off', async () => {
   native.downloadUpdate.mockResolvedValue(true);
   await launch();
