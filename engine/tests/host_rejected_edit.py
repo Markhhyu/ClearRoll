@@ -114,7 +114,9 @@ class RejectedEdit(TestCase):
         geometry = dict(flipH=True, crop=dict(x=0, y=0, width=.5, height=1))
         output = dict(output_color_space="sRGB")
         with self.session() as clean, self.session() as edited:
-            self.assertTrue(grid(edited, 1) == grid(clean, 1), "initial brush frames differ")
+            # Ordinary render cannot consume an active optical map. Check the
+            # working space before the first successful brush render.
+            self.assertTrue(self.render(edited) == self.render(clean), "initial frames differ")
             self.reject(edited, "render_view", **request, generation=2,
                         params={**INVALID, **output}, source_geometry=geometry)
             self.assertEqual(self.read(edited), self.read(clean))
@@ -127,8 +129,9 @@ class RejectedEdit(TestCase):
             good(self.host, "render_view", dict(session=edited, generation=4, **request,
                                                 source_geometry=geometry))
             self.assertNotEqual(grid(edited, 5)[:2], original[:2])
-            good(self.host, "set_params", dict(session=edited, delta=output))
-            self.render(edited, space="sRGB")
+        with self.session() as changed:
+            good(self.host, "set_params", dict(session=changed, delta=output))
+            self.render(changed, space="sRGB")
 
 
 if __name__ == "__main__":

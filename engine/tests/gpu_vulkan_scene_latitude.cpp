@@ -90,6 +90,48 @@ void api_tests(const char* resources) {
     char* before=nullptr;check(spk_get_params(session.get(),&before)==SPK_OK,"cannot capture params");const std::string state=before;spk_string_free(before);
     check(spk_set_params(session.get(),R"({"scene_latitude_norm":"invalid","print_exposure":1.25})",nullptr)==SPK_ERR_USER,"invalid latitude norm accepted");
     char* after=nullptr;check(spk_get_params(session.get(),&after)==SPK_OK,"cannot read params after refusal");const bool same=state==after;spk_string_free(after);check(same,"invalid latitude delta partially mutated params");
+
+    // A valid set of individual fields can fail only once Pipeline::build
+    // checks the combined knees. No intervening render or full reset may
+    // repair the state before the next single-field edit.
+    const auto read = [&] {
+        char* json = nullptr;
+        check(spk_get_params(session.get(), &json) == SPK_OK && json, "cannot read latitude state");
+        std::string value(json);
+        spk_string_free(json);
+        return value;
+    };
+    const auto open_auto = [&] {
+        session.reset(spk_open(engine.get(), &image, R"({
+            "film_stock":"kodak_vision3_50d","print_stock":"kodak_2383",
+            "grain_active":false,"glare_active":false,"halation_active":false,
+            "auto_exposure":true,"auto_exposure_method":"protect_highlights",
+            "exposure_baseline_ev":0.25,"exposure_compensation_ev":0
+        })", nullptr));
+        check(bool(session), std::string("open auto: ") + spk_last_error(engine.get()));
+    };
+    const char* plus_one = R"({"exposure_baseline_ev":1})";
+    open_auto();
+    const auto initial = read();
+    const auto auto_image = render();
+    set(plus_one);
+    const auto accepted = read();
+    check(accepted != initial && render() == auto_image, "auto metering control failed");
+
+    open_auto();
+    check(read() == initial && render() == auto_image, "auto sessions did not start alike");
+    const auto rejected = spk_set_params(session.get(), R"({
+        "auto_exposure":false,"scene_latitude_active":true,
+        "scene_latitude_highlight_room":1,"scene_latitude_shadow_room":1,
+        "scene_latitude_highlight_knee":0,"scene_latitude_shadow_knee":1
+    })", nullptr);
+    check(rejected == SPK_ERR_USER && std::strstr(spk_last_error(engine.get()), "shadow knee"),
+          "expected refusal from pipeline construction");
+    const bool restored = read() == initial;
+    const auto next = spk_set_params(session.get(), plus_one, nullptr);
+    check(restored && next == SPK_OK, "failed build: restored=" + std::to_string(restored) +
+          ", next accepted=" + std::to_string(next == SPK_OK));
+    check(read() == accepted && render() == auto_image, "recovered edit differs from clean control");
     std::puts("Scene latitude C API passed: exact bypass, shoot/print cache, B-only pair, whole/strip and refusal rollback");
 }
 }
