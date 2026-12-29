@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionState } from '../state/session';
 import type * as PlatformModule from '../platform';
+import { newPair } from '@shared/pair';
 import { ALL_FEATURES } from '@shared/params';
 import { encodeSidecar, newSidecar } from '@shared/sidecar';
 import { createLocalAdjustment } from '@shared/localAdjust';
@@ -55,6 +56,7 @@ vi.mock('../controls/controls', () => ({
   Section: ({ children }: { children: ReactNode }) => <section>{children}</section>,
   Checkbox: () => null, NumberField: () => null, PillMenu: () => null, ScrubSlider: () => null,
 }));
+import * as batchRunner from './batchRunner';
 import { ExportPage } from './ExportPage';
 import { DEFAULT_RECIPES } from './recipes';
 import { sessionStore } from '../state/session';
@@ -336,7 +338,7 @@ describe('export progress and completion', () => {
     expect(div.querySelector('[data-testid=export-status]')!.textContent).toBe('0 of 2 processed · stopped');
     expect(bar().getAttribute('aria-valuenow')).toBe('0');
     expect(div.textContent).toContain('cancelled');
-    // Closed and opened again: nothing of the stopped batch remains.
+    // Reopening clears inline progress. Details are available only on demand.
     await act(async () => { sessionStore.setState({ exportOpen: false }); });
     await act(async () => { sessionStore.setState({ exportOpen: true }); });
     expect(div.querySelector('[data-testid=export-status]')!.textContent).toBe('');
@@ -344,6 +346,68 @@ describe('export progress and completion', () => {
     expect(div.textContent).not.toContain('stopped');
     expect(run()).toBeTruthy();
   });
+  const receiptRows = () => [...document.querySelectorAll('[data-testid=export-receipt] li')];
+  const openReceipt = async () => {
+    await click(div.querySelector<HTMLButtonElement>('[data-testid=last-export]')!);
+    return receiptRows();
+  };
+
+  it('keeps the original order and distinguishes a cancelled job from the unstarted tail after reopening', async () => {
+    const paths = ['D:/first/a.NEF', 'D:/photos/a.NEF', 'D:/last/a.NEF'];
+    sessionStore.setState({ picked: paths });
+    const pending = deferred<ReturnType<typeof reply>>();
+    fake.request.mockImplementationOnce(async (_method, params) => reply(params.path)).mockReturnValueOnce(pending.promise);
+    fake.cancel.mockImplementation(async () => { pending.reject(Object.assign(new Error('cancelled'), { code: 'cancelled' })); return true; });
+    await mount(); await click(run());
+    await click([...div.querySelectorAll('button')].find((b) => b.textContent === 'Stop')!);
+    await settle();
+    await act(async () => { sessionStore.setState({ exportOpen: false }); });
+    await act(async () => { sessionStore.setState({ exportOpen: true, picked: [paths[1]!] }); });
+    const rows = await openReceipt();
+    expect(rows.map(row => row.getAttribute('data-result'))).toEqual(['written', 'cancelled', 'notStarted']);
+    paths.forEach((path, i) => expect(rows[i]?.textContent).toContain(path));
+    expect(rows[0]?.textContent).toContain(fake.request.mock.calls[0]![1].path);
+    expect(rows[0]?.textContent).toContain('3000 × 2000');
+    const filter = document.querySelector<HTMLSelectElement>('[data-testid=export-receipt] select')!;
+    await act(async () => { filter.value = 'notStarted'; filter.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(receiptRows()).toHaveLength(1);
+    expect(receiptRows()[0]?.textContent).toContain('D:/last/a.NEF');
+    expect(fake.request).toHaveBeenCalledTimes(2);
+    expect(fake.message).not.toHaveBeenCalled();
+  });
+
+  it('shows all selected photos as unstarted when stopped while reading the first sidecar', async () => {
+    const sidecar = deferred<null>();
+    fake.sidecarLoad.mockReturnValueOnce(sidecar.promise);
+    await mount(); await click(run());
+    await click([...div.querySelectorAll('button')].find((b) => b.textContent === 'Stop')!);
+    await act(async () => { sidecar.resolve(null); });
+    await settle();
+    expect((await openReceipt()).map(row => row.getAttribute('data-result'))).toEqual(['notStarted', 'notStarted']);
+    expect(fake.request).not.toHaveBeenCalled();
+  });
+
+  it('keeps a confirmed output when another lane fails and does not count a queue error as a failed photo', async () => {
+    const runner = vi.spyOn(batchRunner, 'runBatch').mockImplementationOnce(async (options) => {
+      await options.runOne(options.items[1]!, 0, undefined);
+      throw new Error('lane offline');
+    });
+    try {
+      await mount(); await click(run()); await settle();
+      expect(fake.message).toHaveBeenCalledWith('Export finished',
+        expect.stringContaining('1 written, 0 skipped, 0 failed.'), 'warning');
+      expect(fake.message.mock.calls[0]![1]).toContain('lane offline');
+      const rows = await openReceipt();
+      expect(rows.map(row => row.getAttribute('data-result'))).toEqual(['notStarted', 'written']);
+      expect(rows[1]?.textContent).toContain('D:/photos/a.NEF');
+      expect(document.querySelector('[data-testid=export-receipt]')?.textContent).toContain('lane offline');
+      expect(fake.request).toHaveBeenCalledOnce();
+      expect(fake.saveProjectOutputs).toHaveBeenCalledOnce();
+    } finally {
+      runner.mockRestore();
+    }
+  });
+
   it('checks a lost reply without registering that file or resending it', async () => {
     fake.request.mockRejectedValueOnce(Object.assign(new Error('gone'), { code: 'host_exited' }));
     fake.pathExists.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
@@ -358,6 +422,12 @@ describe('export progress and completion', () => {
     expect(sessionStore.getState().batchExporting).toBe(false);
     await click([...div.querySelectorAll('button')].find(b => b.textContent === 'Show in folder')!);
     expect(fake.reveal).toHaveBeenCalledExactlyOnceWith(lost);
+    const rows = await openReceipt();
+    expect(rows.map(row => row.getAttribute('data-result'))).toEqual(['unconfirmed', 'written']);
+    expect(rows[0]?.textContent).toContain(lost);
+    expect(rows[0]?.textContent).not.toContain('A file is present');
+    expect(fake.request).toHaveBeenCalledTimes(2);
+    expect(fake.saveProjectOutputs).toHaveBeenCalledOnce();
   });
 
   it('can check a late file again without exporting or registering it', async () => {
@@ -372,6 +442,34 @@ describe('export progress and completion', () => {
     expect(fake.request).toHaveBeenCalledTimes(2);
     expect(fake.saveProjectOutputs).toHaveBeenCalledOnce();
     expect(fake.message).toHaveBeenCalledOnce();
+  });
+
+  it('reviews a stopped quick export from the options menu without a second write', async () => {
+    fake.storeRead.mockImplementation(async (_area, file) => file === 'last-used.json' ? DEFAULT_RECIPES[0]!.id : null);
+    sessionStore.setState({ exportOpen: false });
+    const pending = deferred<ReturnType<typeof reply>>();
+    fake.request.mockReturnValueOnce(pending.promise);
+    fake.cancel.mockImplementation(async () => { pending.reject(Object.assign(new Error('cancelled'), { code: 'cancelled' })); return true; });
+    await mount(); await click(div.querySelector('[data-testid=quick-current]')!);
+    await click([...div.querySelectorAll('button')].find(b => b.textContent === 'Stop')!);
+    await settle();
+    // A newly selected incomplete pair blocks writes, but not receipt review.
+    await act(async () => sessionStore.setState({ selection: 'D:/photos/pair.spektrapair', pair: newPair('D:/photos') }));
+    expect(div.querySelector<HTMLButtonElement>('[data-testid=quick-current]')?.disabled).toBe(true);
+    expect(div.querySelector<HTMLButtonElement>('[aria-label="Export options"]')?.disabled).toBe(false);
+    await act(async () => {
+      div.querySelector('[aria-label="Export options"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    const entries = [...document.querySelectorAll<HTMLElement>('[role=menuitem]')];
+    const entry = entries.find(item => item.textContent === 'Last export')!;
+    expect(entries.filter(item => !item.hasAttribute('data-disabled'))).toEqual([entry]);
+    await act(async () => { entry.click(); });
+    expect(receiptRows().map(row => row.getAttribute('data-result'))).toEqual(['cancelled']);
+    expect(receiptRows()[0]?.textContent).toContain('D:/photos/a.NEF');
+    await click(document.querySelector('[data-testid=export-receipt] button')!);
+    expect(receiptRows()).toHaveLength(0);
+    expect(fake.request).toHaveBeenCalledOnce();
+    expect(fake.storeWrite).not.toHaveBeenCalled();
   });
 
   it('keeps quick export receipts available for review without sending another request', async () => {

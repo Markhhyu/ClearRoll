@@ -49,6 +49,19 @@ describe('runPooled', () => {
     expect(started.length).toBeLessThan(6);
   });
 
+  it.each([undefined, null, false, 0, ''])('drains active lanes and propagates even a falsy failure (%s)', async (reason) => {
+    const started: number[] = [];
+    const finished: number[] = [];
+    await expect(runPooled([0, 1, 2], 2, async (i) => {
+      started.push(i);
+      if (i === 1) throw reason;
+      await tick();
+      finished.push(i);
+    })).rejects.toBe(reason);
+    expect(started).toEqual([0, 1]);
+    expect(finished).toEqual([0]);
+  });
+
   it('clamps absurd lane counts and handles an empty batch', async () => {
     expect(await runPooled([], 4, async () => 1)).toEqual([]);
     const seen = new Set<number>();

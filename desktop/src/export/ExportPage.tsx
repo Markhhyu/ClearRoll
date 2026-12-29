@@ -36,6 +36,7 @@ import {
 } from './exporter';
 import { trackBatch, progressPercent, type ExportProgress } from './batchProgress';
 import { runBatch } from './batchRunner';
+import { BatchReceiptDialog, summarizeBatch, type BatchReceipt, type ReceiptRow } from './BatchReceipt';
 import { packPort, type PackPreset } from '../ports/packs';
 import { packedExportRecipe, packedWatermark } from './packRecipes';
 const CollageDialog = lazy(() => import('./CollageDialog').then((m) => ({ default: m.CollageDialog })));
@@ -174,6 +175,8 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
   const [packRecipes, setPackRecipes] = useState<PackPreset[]>([]);
   const [packWatermarks, setPackWatermarks] = useState<PackPreset[]>([]);
   const [current, setCurrent] = useState(0);
+  const [receipt, setReceipt] = useState<BatchReceipt | null>(null);
+  const [showReceipt, setShowReceipt] = useState(false);
   const [log, setLog] = useState<ExportLogItem[]>([]);
   // Only a fresh batch replaces its reservations. A retry after editing a
   // refused photo must keep the original inputs and every claimed destination.
@@ -410,7 +413,11 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
     sessionStore.setState({ batchExporting: true });
     const outputs = projectExports();
     let projectWarning = '';
-    const outcomes: ExportOutcome[] = [];
+    // Snapshot the full selection before preparation. Stop can truncate even
+    // the list of prepared frames, and lanes can finish out of order.
+    const rows: ReceiptRow[] = paths.map(source => ({ source, outcome: { kind: 'notStarted' } }));
+    let batchError = '';
+    const batchStarted = performance.now();
     const unsubscribe = hostPort().onEvent?.(tracker.event);
     try {
       const prepared = await captureExportFrames(paths, selected, state.catalog, state.gate,
@@ -450,16 +457,19 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
       // One lane per background host; the runner takes the workspace lease,
       // starts the pool, and releases both before it returns.
       const budget = settingsStore.getState();
-      const batchStarted = performance.now();
       const pool = poolPort();
-      const { results } = await runBatch({
-        items: prepared,
+      await runBatch({
+        items: prepared.map((item, index) => {
+          const row = rows[index]!;
+          if ('frame' in item) row.variant = item.frame.variant?.name;
+          return { item, row };
+        }),
         wantedWorkers: budget.renderPoolWorkers || 1,
         signal: controller.signal,
         budget: {
           gpuBudgetGiB: budget.renderGpuBudgetGiB,
           hostBudgetGiB: budget.renderHostBudgetGiB,
-          dimensions: (item) => 'error' in item ? 'skip' : item.frame.native ?? null,
+          dimensions: ({ item }) => 'error' in item ? 'skip' : item.frame.native ?? null,
           sample: () => methods?.includes('memory_report') ? hostPort().memoryReport(1500) : Promise.resolve({}),
         },
         pool: {
@@ -479,8 +489,9 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
         onPoolError: (e) => platform().log('warn', `render pool unavailable, exporting on the interactive host: ${String(e)}`),
         onShutdownError: (e) => platform().log('error', `render pool shutdown: ${String(e)}`),
         onLeaseError: (e) => platform().log('error', `export lease: ${String(e)}`),
-        runOne: async (item, lane, laneTransport) => {
+        runOne: async ({ item, row: receiptRow }, lane, laneTransport) => {
           if (stop.current) return null;
+          receiptRow.outcome = { kind: 'interrupted' };
           const name = baseName(item.path);
           const outcome: ExportOutcome = 'error' in item ? { kind: 'failed', message: item.error }
             : await exportFrame(recipe, item.frame, state.catalog, methods, {
@@ -501,6 +512,8 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
               transport: laneTransport,
               targets,
             });
+          // A later queue error rejects runBatch even if files are on disk.
+          receiptRow.outcome = outcome;
           if ('frame' in item) outputs.add(item.frame, outcome);
           tracker.settle(lane, outcome.kind === 'cancelled');
           const row = { name, outcome, source: item.path,
@@ -509,38 +522,11 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
           return outcome;
         },
       });
-      let writtenCount = 0;
-      let skippedCount = 0;
-      let failedCount = 0;
-      let unconfirmedCount = 0;
-      let cancelledCount = 0;
-      for (let index = 0; index < prepared.length; index++) {
-        const item = prepared[index]!;
-        const outcome = results[index] ?? null;
-        if (!outcome) continue;
-        if (outcome.kind === 'failed') {
-          failedCount += 1;
-          platform().log('error', `export ${baseName(item.path)}: ${JSON.stringify(outcome)}`);
-        } else if (outcome.kind === 'unconfirmed') {
-          unconfirmedCount += 1;
-        } else if (outcome.kind === 'written') {
-          writtenCount += 1;
-        } else if (outcome.kind === 'skipped') {
-          skippedCount += 1;
-        } else if (outcome.kind === 'cancelled') {
-          cancelledCount += 1;
-        }
-        outcomes.push(outcome);
-      }
-      platform().log(
-        failedCount || unconfirmedCount ? 'warn' : 'info',
-        `export batch finished: total=${prepared.length} written=${writtenCount} skipped=${skippedCount} failed=${failedCount} unconfirmed=${unconfirmedCount} cancelled=${cancelledCount} elapsed_ms=${Math.round(performance.now() - batchStarted)}`,
-      );
     } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
-      platform().log('error', `export batch: ${message}`);
-      setLog((l) => [...l, { name: t('exportPage.batch'), outcome: { kind: 'failed', message } }]);
-      outcomes.push({ kind: 'failed', message });
+      const reason = e instanceof Error ? e.message : String(e ?? '');
+      batchError = [t('exportPage.queueInterrupted'), hostMessage(reason)].filter(Boolean).join(' ');
+      setLog(entries => [...entries, { name: t('exportPage.batch'), outcome: { kind: 'failed', message: batchError } }]);
+      platform().log('error', `export batch: ${batchError}`);
     } finally {
       unsubscribe?.();
       if (await outputs.flush() === 'unconfirmed') projectWarning = t('exportPage.projectUnconfirmed');
@@ -553,19 +539,32 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
       // stopped: the bar rests on the frames that were processed.
       tracker.finish(stop.current);
     }
+    const report = summarizeBatch(rows, batchError, projectWarning);
+    setReceipt(report);
+    const counts = report.counts;
+    for (const { source, outcome } of rows) {
+      if (outcome.kind === 'failed') platform().log('error', `export ${baseName(source)}: ${JSON.stringify(outcome)}`);
+    }
+    platform().log(
+      counts.failed || counts.unconfirmed || batchError ? 'warn' : 'info',
+      `export batch finished: total=${rows.length} written=${counts.written} skipped=${counts.skipped} failed=${counts.failed} ` +
+      `unconfirmed=${counts.unconfirmed} cancelled=${counts.cancelled} not_started=${counts.notStarted} interrupted=${counts.interrupted} ` +
+      `elapsed_ms=${Math.round(performance.now() - batchStarted)}`,
+    );
+    const outcomes = rows.map(row => row.outcome);
     const written = outcomes.filter((item) => item.kind === 'written');
     const unconfirmed = outcomes.filter((item) => item.kind === 'unconfirmed');
-    if (stop.current && !unconfirmed.length) {
+    if (stop.current && !unconfirmed.length && !batchError) {
       if (projectWarning) setNotice({
         message: t('exportPage.exported', { value: written.length }) + ' ' + projectWarning, path: written[0]?.path,
       });
       return;
     }
     const failures = outcomes.filter((item) => item.kind === 'failed');
-    const skipped = outcomes.filter((item) => item.kind === 'skipped').length;
-    if (failures.length || unconfirmed.length) {
+    const skipped = counts.skipped;
+    if (batchError || failures.length || unconfirmed.length) {
       const summary = t('exportPage.writtenSkippedFailed', { value: written.length, skipped, valueNext: failures.length });
-      const details = [summary, failures[0]?.message, projectWarning];
+      const details = [summary, batchError, failures[0]?.message, projectWarning];
       if (unconfirmed.length) {
         details.push(t('exportPage.unconfirmed', { value: unconfirmed.length }),
           ...unconfirmed.slice(0, 3).map(item => item.message));
@@ -614,6 +613,8 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
     if (needsReview(paths) || !lastRecipe || !canExport(paths) || lastRecipe.id !== r.id) { configure(next); return; }
     void run(paths);
   };
+  const receiptDialog = receipt && showReceipt && !batch &&
+    <BatchReceiptDialog receipt={receipt} onClose={() => setShowReceipt(false)} />;
   const result = notice && <div className="export-notice" role="status">
     {notice.message}
     {notice.path && <button className="btn" onClick={() => void platform().reveal(notice.path!)}>{t('exportPage.openFolder')}</button>}
@@ -633,17 +634,19 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
           : lastRecipe && <span className="quick-summary" title={summary}>{summary}</span>}
         <button className="btn" disabled={disabled} onClick={() => quick('current')} data-testid="quick-current">{currentLabel}</button>
         <DropdownMenu.Root><DropdownMenu.Trigger asChild>
-          <button className="btn" disabled={disabled} aria-label={t('exportPage.exportOptions')}>▾</button>
+          <button className="btn" disabled={disabled && !receipt} aria-label={t('exportPage.exportOptions')}>▾</button>
         </DropdownMenu.Trigger><DropdownMenu.Portal><DropdownMenu.Content className="menu" align="end">
-          {picked.length > 1 && <DropdownMenu.Item className="menu-item" onSelect={() => quick('selected')}>{selectedLabel}</DropdownMenu.Item>}
-          <DropdownMenu.Item className="menu-item" onSelect={() => configure('selected')}>{t('exportPage.exportSettings')}</DropdownMenu.Item>
+          {picked.length > 1 && <DropdownMenu.Item className="menu-item" disabled={disabled} onSelect={() => quick('selected')}>{selectedLabel}</DropdownMenu.Item>}
+          <DropdownMenu.Item className="menu-item" disabled={disabled} onSelect={() => configure('selected')}>{t('exportPage.exportSettings')}</DropdownMenu.Item>
+          {receipt && <DropdownMenu.Item className="menu-item" onSelect={() => setShowReceipt(true)}>{t('exportPage.lastExport')}</DropdownMenu.Item>}
         </DropdownMenu.Content></DropdownMenu.Portal></DropdownMenu.Root>
       </>}
-    </div>{result}</>;
+    </div>{result}{receiptDialog}</>;
   }
   return (
     <div className="export-page" data-testid="export-page">
       {result}
+      {receiptDialog}
       <div className="topbar">
         <span style={{ fontWeight: 700, fontSize: 'var(--fs-rail-title)' }}>{t('helpExport')}</span>
         <span className="bar-status" data-testid="export-status">
@@ -660,6 +663,9 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
           </button>
         ) : (
           <>
+            {receipt && <button className="btn" data-testid="last-export" style={{ marginRight: 8 }} onClick={() => setShowReceipt(true)}>
+              {t('exportPage.lastExport')}
+            </button>}
             <button className="btn" onClick={() => setPages({ exportOpen: false })} style={{ marginRight: 8 }}>
               {t('collageDialog.close')}
             </button>

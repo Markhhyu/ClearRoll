@@ -13,3 +13,16 @@
 .export-review-item { border-top: 1px solid var(--rule); margin-top: 8px; padding-top: 8px; }
 .export-review .caption { white-space: normal; }
 .export-review-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+
+.export-receipt-overlay { z-index: 70; }
+.dialog.export-receipt {
+  z-index: 71;
+  width: min(680px, 92vw);
+  overflow-wrap: anywhere;
+  font-size: var(--fs-small);
+  line-height: 1.5;
+}
+.export-receipt p { margin: 0 18px 8px; }
+.export-receipt-controls { display: flex; justify-content: space-between; margin: 4px 18px; }
+.export-receipt ol { margin: 8px 0; padding: 0 18px 0 52px; overflow-y: auto; list-style: decimal; }
+.export-receipt li { border-top: 1px solid var(--rule); padding: 8px 0; }
