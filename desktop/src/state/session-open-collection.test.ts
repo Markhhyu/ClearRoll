@@ -13,12 +13,15 @@ const fake = vi.hoisted(() => ({
   state: vi.fn(),
   read: vi.fn(),
   snapshot: vi.fn(),
+  checkAccess: vi.fn(),
   diskSidecars: new Map<string, unknown>(),
   open: vi.fn(async () => ({ session: 's1', width: 6, height: 4, kind: 'raw', metadata: { orientation: 1 } })),
   close: vi.fn(async () => {}),
 }));
 
 vi.mock('@shared/stocks', async (original) => ({ ...(await original<typeof StocksModule>()), loadCatalog: fake.loadCatalog }));
+vi.mock('@tauri-apps/api/core', () => ({ invoke: fake.checkAccess }));
+vi.mock('../app/liveImages', () => ({ source: vi.fn(), sheet: () => ({}) }));
 vi.mock('../app/libraryActions', () => ({
   notifyLibraryOpened: vi.fn(async () => {}),
   notifyLibraryRecipeSaved: vi.fn(async () => {}),
@@ -79,6 +82,7 @@ beforeEach(async () => {
   fake.loadCatalog.mockResolvedValue(catalog);
   fake.diskSidecars.clear();
   fake.snapshot.mockReset();
+  fake.checkAccess.mockReset().mockResolvedValue(undefined);
   fake.read.mockImplementation(async (path: string) => fake.diskSidecars.get(path) ?? null);
   let seq = 0;
   fake.open.mockImplementation(async () => ({
@@ -196,6 +200,52 @@ describe('live review and editor ownership', () => {
     return { library: libraryStore.getState, liveState: () => desktopAction('live_state', {}, 'test'),
       focus: (target: string) => desktopAction('live_focus', { view: 'edit', target }, 'test') };
   }
+
+  async function gradeRequest(undo: boolean) {
+    const { focus } = await setup();
+    const { desktopAction } = await import('../app/desktopControl');
+    fake.snapshot.mockImplementation(async () => ({ raw: fake.diskSidecars.get(a) ?? null, token: { stamp: 'same' } }));
+    await focus(a);
+    vi.spyOn(session, 'previewLiveGrade').mockResolvedValue({
+      width: 6, height: 4, data: new Uint8Array(96).fill(128), format: 'rgba8',
+      colorSpace: 'sRGB', tier: 'preview', reprinted: false, ms: 1,
+    });
+    const { token } = await desktopAction('live_grade', { exposure: 35 }, 'test') as { token: string };
+    const apply = () => desktopAction('live_apply', { token }, 'test');
+    if (!undo) return apply;
+    const { undoToken } = await apply() as { undoToken: string };
+    expect(state().sidecar.adjustments.exposure).toBe(0.35);
+    return () => desktopAction('live_undo', { token: undoToken }, 'test');
+  }
+
+  it.each(['apply', 'undo'])('rejects grade %s if access changes during the photo read', async action => {
+    const run = await gradeRequest(action === 'undo');
+    const before = state();
+    const disk = fake.diskSidecars.get(a);
+    fake.snapshot.mockImplementationOnce(async () => {
+      fake.checkAccess.mockRejectedValue(new Error('Agent access changed'));
+      return { raw: disk ?? null, token: before.sidecar.raw._spkRevision };
+    });
+    await expect(run()).rejects.toThrow('Agent access changed');
+    expect(fake.checkAccess).toHaveBeenLastCalledWith('desktop_check_access', { access: 'test' });
+    expect(state().sidecar).toBe(before.sidecar);
+    expect(state().undo).toBe(before.undo);
+    expect(session.hasPendingEdits()).toBe(false);
+    await vi.advanceTimersByTimeAsync(600);
+    expect(fake.diskSidecars.get(a)).toBe(disk);
+  });
+
+  it.each(['apply', 'undo'])('keeps manual edits made during the last grade %s access check', async action => {
+    const run = await gradeRequest(action === 'undo');
+    const disk = fake.diskSidecars.get(a);
+    fake.checkAccess.mockResolvedValueOnce(undefined).mockImplementationOnce(async () => edit(0.6));
+    await expect(run()).rejects.toThrow(/changed/i);
+    expect(state().sidecar.adjustments.exposure).toBe(0.6);
+    expect(session.hasPendingEdits()).toBe(true);
+    expect(fake.diskSidecars.get(a)).toBe(disk);
+    await vi.advanceTimersByTimeAsync(600);
+    expect(fake.diskSidecars.get(a)).toMatchObject({ adjustments: { exposure: 0.6 } });
+  });
 
   it('refuses live focus before flushing a queued adjustment and leaves its original timer alone', async () => {
     const { liveState, focus, library } = await setup();
