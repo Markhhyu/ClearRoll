@@ -13,7 +13,7 @@ import { hostPort } from '../ports/host';
 import { previewParams } from './displayRecipe';
 import { indexPortraitEdits } from './library';
 import { previewPortrait } from './portraitLight';
-import { flushSave, select, sessionStore } from './session';
+import { hasPendingEdits, select, sessionStore } from './session';
 import { settingsStore } from './settings';
 
 type Failure = { path: string; reason: string };
@@ -29,13 +29,16 @@ const reason = (e: unknown) => e instanceof Error ? e.message : String(e);
 
 async function locked<T>(run: () => Promise<T>) {
   const s = state();
-  if (s.batchExporting || s.developing || s.redecoding || s.externalEditConflict || s.retouchBusy ||
+  if (hasPendingEdits() || s.batchExporting || s.developing || s.redecoding || s.externalEditConflict || s.retouchBusy ||
       s.cropSnapshot || s.exportOpen || s.pair || s.comparing || s.showingOriginal) throw new Error(t('portrait.changed'));
   sessionStore.setState({ batchExporting: true });
   let lease: number | undefined;
   try {
     lease = await platform().workspaceBegin();
-    if (!await flushSave()) throw new Error(t('portrait.changed'));
+    // A scan or an unrelated batch must never force the current draft to disk.
+    const current = state();
+    if (hasPendingEdits() || current.selection !== s.selection || current.sidecar !== s.sidecar ||
+        current.engineSession !== s.engineSession) throw new Error(t('portrait.changed'));
     return await run();
   } finally {
     try { if (lease !== undefined) await platform().workspaceEnd(lease); }
@@ -66,7 +69,7 @@ async function measureFrame(path: string, options: AutoPortrait, validate: () =>
       portraitLayers(sc.adjustments).length || sc.packs?.film || sc.packs?.print || sc.packs?.lut) {
     throw new Error(t('portrait.skipEdited'));
   }
-  const revision = previous == null ? 'missing' : (previous as { _spkRevision?: { base: string } })._spkRevision?.base;
+  const revision = previous == null ? 'missing' : (previous as { _spkRevision?: { stamp: string } })._spkRevision?.stamp;
   if (!revision) throw new Error(t('portrait.changed'));
   const version = renderProcessVersion(sc, versions);
   const host = hostPort();

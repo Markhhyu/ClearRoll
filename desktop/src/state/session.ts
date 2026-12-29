@@ -86,7 +86,7 @@ import { createSessionRuntime, effectiveNoFilm, profileRefKey, profileRefs, type
 export { effectiveNoFilm };
 import { createHostLifecycle } from './hostLifecycle';
 import { FrameNavigation, elapsed } from './frameNavigation';
-import { createFrameOpenLifecycle, readFrameDraft } from './frameOpen';
+import { createFrameOpenLifecycle, createReviewGuard, readFrameDraft } from './frameOpen';
 import { createAutoSolve } from './autoSolve';
 import { createLatitudeActions, LATITUDE_INITIAL, type LatitudeState } from './latitude';
 import type { BuiltinPreset } from '@shared/presets';
@@ -259,7 +259,7 @@ const {
   clearLatitude, refreshLatitude, scheduleLatitudeRefresh, placementReady, currentPlacementWindow,
   resetScenePlacement, placeScene, resolvePendingPlacement, placementPending,
 } = createLatitudeActions({
-  get, set, wireParams, pushUndo, setParams, scheduleSave, requestPrint,
+  get, set, wireParams, pushUndo, setParams, scheduleSave, scheduleDerivedSave, requestPrint,
   decodePending: () => renderScheduler.decodePending(),
   pairPending: () => renderScheduler.pairPending(),
   renderInFlight: () => renderScheduler.inFlight,
@@ -379,7 +379,7 @@ function geometryActions(): GeometryActions {
 let pairActionsCache: PairController | null = null;
 function pairActions(): PairController {
   pairActionsCache ??= createPairController({
-    get, set, pushUndo, scheduleSave, resolveCurrentFilmEdge,
+    get, set, pushUndo, scheduleSave, scheduleDerivedSave, resolveCurrentFilmEdge,
     flushSave, newEditorSidecar, select, saveFrameOrder, setTool, noteError,
     scheduleLatitudeRefresh, closeEngineSession, hostProcessVersions,
     pairSourceSidecars, pendingPairDecodes,
@@ -716,7 +716,7 @@ function noteAsShot() {
   if (!shot || modeOf(d) !== 'As Shot') return;
   if (d.temperature === shot.temperature_k && d.tint === shot.tint) return;
   set({ sidecar: { ...s.sidecar, decode: { ...d, temperature: shot.temperature_k, tint: shot.tint } } });
-  scheduleSave();
+  scheduleDerivedSave();
 }
 
 async function resolveProfileRoots(refs: PackRef[]) {
@@ -1043,6 +1043,10 @@ const sidecarPersistence = createSidecarPersistence({
   noteError,
 });
 
+function scheduleDerivedSave() {
+  sidecarPersistence.scheduleDerivedSave();
+}
+
 function scheduleSave() {
   sidecarPersistence.scheduleSave();
 }
@@ -1150,7 +1154,7 @@ function resolveCurrentFilmEdge() {
   const params = s.pair ? resolvePairParams(sc.params, s.pair, s.pairInfo?.left?.metadata ?? s.metadata, s.pairInfo?.right?.metadata ?? null, s.catalog)
     : resolveFilmEdgeParams(sc.params, sc.geometry, s.metadata, s.catalog, s.nativeSize);
   if (!jsonEqual(params, sc.params)) sc = { ...sc, params };
-  if (sc !== s.sidecar) { set({ sidecar: sc }); scheduleSave(); }
+  if (sc !== s.sidecar) { set({ sidecar: sc }); scheduleDerivedSave(); }
 }
 
 function edgeTransition(sc: Sidecar, next: FilmParams): Sidecar {
@@ -1175,7 +1179,7 @@ export function flipFilmGate() {
   if (s.nativeSize && edgeEffective(s.sidecar.params.filmEdge, s.gate))
     setGeometry((g) => gateFramed(g, s.sidecar.params.filmEdge, s.nativeSize!, (g.lockedRatio ?? 1) < 1));
 }
-async function seedFilmEdge(path: string, gen: number) {
+async function seedFilmEdge(path: string, gen: number, reviewIndex?: number) {
   if (get().sidecar.params.filmEdge.seeded) return;
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(path.replaceAll('\\', '/'))));
   if (gen !== frameOpen.current || get().selection !== path) return;
@@ -1183,10 +1187,10 @@ async function seedFilmEdge(path: string, gen: number) {
   if (f.seeded) return;
   let body = settingsStore.getState().filmEdgeBodySeed;
   if (!body) { body = randomSeed(999); settingsStore.getState().set('filmEdgeBodySeed', body); }
-  const index = s.frames.findIndex((v) => v.path === path);
+  const index = reviewIndex ?? s.frames.findIndex((v) => v.path === path);
   const frameSeed = new DataView(digest.buffer).getUint32(0, false) & 0x7fffffff;
   set({ sidecar: { ...s.sidecar, params: { ...s.sidecar.params, filmEdge: { ...f, seeded: true, cameraSeed: body, frameSeed, frameNumber: index < 0 ? 0 : index % 99 + 1 } } } });
-  scheduleSave();
+  scheduleDerivedSave();
 }
 
 function filmStageSidecar(sc: Sidecar): Sidecar {
@@ -1768,7 +1772,7 @@ export function recomputeFilmFormat() {
   // Derived, not an edit: no undo step (the Mac writes it before the open).
   if (Math.abs(mm - p.filmFormatMM) > 0.001) {
     set({ sidecar: { ...get().sidecar, params: { ...get().sidecar.params, filmFormatMM: mm } } });
-    scheduleSave();
+    scheduleDerivedSave();
     void requestPrint();
   }
 }
@@ -1888,12 +1892,12 @@ export async function openPaths(paths: string[]) {
 async function setLibrary(
   folder: string,
   files: FileEntry[],
-  options: { preserveActive?: boolean; picked?: string[] } = {},
+  options: { preserveActive?: boolean; picked?: string[]; review?: boolean } = {},
 ) {
   foregroundWork();
   cancelAdjacentPrefetch();
   files = frameOrder.apply(folder, files);
-  if (!await flushSave()) throw new Error(get().lastError ??
+  if ((!options.review && !await flushSave()) || hasPendingEdits()) throw new Error(get().lastError ??
     t('session.theCurrentPhotoHasUnsavedSettings'));
   // Re-entering the same library page must not throw away thumbnails that are
   // already decoded: that made the strip visibly rebuild itself every time.
@@ -2162,12 +2166,37 @@ function newEditorSidecar(path: string): Sidecar {
   return isPairPath(path) ? newSidecar() : newPhotoSidecar(get().catalog, settingsStore.getState());
 }
 
+// A live request cannot authorize saving the previous frame. Keep it open
+// until the target has loaded and the editor and library are still current.
+export async function focusForReview(folder: string, files: FileEntry[], target: string, validate: () => void) {
+  if (navigation.pending) throw new Error('Photo switch in progress');
+  const check = createReviewGuard(get, hasPendingEdits, validate);
+  check();
+  const active = get();
+  if (active.selection === target && active.engineSession) {
+    const raw = await platform().sidecarLoad(target);
+    check();
+    if (navigation.pending || sidecarContent(raw) !== sidecarPersistence.documentContent(target) ||
+        !jsonEqual(decodeSidecar(raw).raw._spkRevision, active.sidecar.raw._spkRevision)) {
+      throw new Error('Photo changed. Reload it before reviewing.');
+    }
+  }
+  const index = frameOrder.apply(folder, files).findIndex(f => f.path === target);
+  await select(target, { review: { check, index } });
+  if (navigation.pending || get().selection !== target || !get().engineSession || get().lastError) throw new Error('Could not open photo');
+  validate();
+  await setLibrary(folder, files, { preserveActive: true, picked: [target], review: true });
+}
+
 /**
  * Put a frame on the canvas. **Not guarded by `batchExporting`**: it is the
  * export run's own door (AGENTS.md trap 34). Everything a person does goes
  * through `click`/`openPaths`, which are.
  */
-export async function select(path: string, options: { externalReload?: boolean; deferDecode?: boolean; variantId?: string; snapshotId?: string } = {}): Promise<void> {
+export async function select(path: string, options: {
+  externalReload?: boolean; deferDecode?: boolean; variantId?: string; snapshotId?: string;
+  review?: { check(): void; index: number };
+} = {}): Promise<void> {
   const prior = get();
   const restoreDocument = options.variantId !== undefined || options.snapshotId !== undefined;
   if (!restoreDocument && !options.externalReload && path === prior.selection && prior.engineSession) {
@@ -2178,7 +2207,7 @@ export async function select(path: string, options: { externalReload?: boolean; 
     return;
   }
   const gen = beginFrame();
-  const index = prior.frames.findIndex((f) => f.path === path);
+  const index = options.review?.index ?? prior.frames.findIndex((f) => f.path === path);
   prefetchDirection = index < prior.frames.findIndex((f) => f.path === prior.selection) ? -1 : 1;
   const openTrace = navigation.begin(path, index, gen);
   foregroundWork();
@@ -2191,7 +2220,7 @@ export async function select(path: string, options: { externalReload?: boolean; 
   // previous photo visible until the new selection is safe to commit.
   const camera = isRawPath(path) && get().hello?.thumbnail_options?.includes('embedded-only')
     ? readCameraPreview(path, gen).catch(() => null) : null;
-  if (!options.externalReload && (!await flushSave() || gen !== frameOpen.current)) return;
+  if (!options.externalReload && !options.review && (!await flushSave() || gen !== frameOpen.current)) return;
   openTrace.saveMs = elapsed(openTrace.started);
   const draftStarted = performance.now();
   const draft = await readFrameDraft(path, {
@@ -2213,13 +2242,14 @@ export async function select(path: string, options: { externalReload?: boolean; 
   const { raw, loaded, pair, sources, pairDocument } = draft;
   // Read first while the old editor stays usable. An edit made during that
   // I/O wins; never close its engine or replace its snapshot with disk data.
-  if (options.externalReload && (get().selection !== prior.selection || get().sidecar !== prior.sidecar || get().pair !== prior.pair || sidecarPersistence.hasPendingDocument)) {
+  if (options.externalReload && (get().selection !== prior.selection || get().sidecar !== prior.sidecar || get().pair !== prior.pair || sidecarPersistence.hasPendingWrites)) {
     if (get().selection === prior.selection) sidecarPersistence.markExternalConflict();
     return;
   }
   // The old editor remains live while the next sidecar is read. Drain any
   // edits made during that read before committing the selection.
-  if (!options.externalReload && (!await flushSave() || gen !== frameOpen.current)) return;
+  if (options.review) options.review.check();
+  else if (!options.externalReload && (!await flushSave() || gen !== frameOpen.current || hasPendingEdits())) return;
   let sidecar = draft.sidecar;
   if (restoreDocument) {
     const current = get();
@@ -2236,7 +2266,9 @@ export async function select(path: string, options: { externalReload?: boolean; 
   });
   frameImages.print = null;
   frameImages.original = null;
-  sidecarPersistence.adoptSavedSelection(path, raw, pairDocument);
+  // Reload may follow a batch undo that removed the document altogether.
+  // Never write defaults back over the version we just reconciled.
+  sidecarPersistence.adoptSavedSelection(path, raw, pairDocument, !!options.review || !!options.externalReload);
   pairSourceSidecars.clear(); for (const [source, own] of sources) pairSourceSidecars.set(source, own);
   pendingExternalPaths.clear();
   set({
@@ -2280,7 +2312,7 @@ export async function select(path: string, options: { externalReload?: boolean; 
     autoLevelStatus: { phase: 'idle' },
     status: t('session.opening2', { value: baseName(path) }),
   });
-  if (sidecar !== loaded) scheduleSave();
+  if (sidecar !== loaded) scheduleDerivedSave();
   if (camera) void camera.then((img) => {
     if (!currentFrame(path, gen) || frameImages.original || frameImages.print) return;
     if (!img) { void loadOriginal(path, gen); return; }
@@ -2288,7 +2320,7 @@ export async function select(path: string, options: { externalReload?: boolean; 
     navigation.publish(img, 'camera-preview');
     set({ imageVersion: get().imageVersion + 1 });
   });
-  await seedFilmEdge(path, gen);
+  await seedFilmEdge(path, gen, options.review?.index);
   if (gen !== frameOpen.current) return;
   openTrace.prepareMs = elapsed(openTrace.started);
   const warming = warmDisplayFromCache(path, gen, !!camera).catch(() => {});
@@ -2574,7 +2606,7 @@ async function develop(path: string, gen: number) {
     const processVersion = renderProcessVersion(sidecar, hostProcessVersions());
     if (sidecar !== get().sidecar) {
       set({ sidecar });
-      scheduleSave();
+      scheduleDerivedSave();
     }
     const params = get().sidecar.params;
     const openingPair = get().pair ? pairSnapshotFor(get().pair!, params) : null;
@@ -2687,7 +2719,7 @@ async function develop(path: string, gen: number) {
     const sc = get().sidecar;
     if (sc.state === 'unprocessed') {
       set({ sidecar: { ...sc, state: 'processed' } });
-      scheduleSave();
+      scheduleDerivedSave();
     }
   } catch (e) {
     if (currentFrame(path, gen)) {
@@ -3028,7 +3060,7 @@ export function resetFilmStock() {
 // The library hands a page to the editor through app/openCollection, never by
 // importing this module: that dependency direction is what the arch gate checks.
 registerOpenCollectionHandler(openCollection);
-function hasPendingEdits() {
+export function hasPendingEdits() {
   return sidecarPersistence.hasPendingWrites || get().externalEditConflict;
 }
 registerSelectionReader(() => get().selection, hasPendingEdits, () => navigation.pending?.path);

@@ -46,11 +46,12 @@ interface LatitudeDeps {
   pushUndo(): void;
   setParams(edit: (params: FilmParams) => FilmParams): void;
   scheduleSave(): void;
+  scheduleDerivedSave(): void;
   requestPrint(): Promise<void>;
 }
 
 export function createLatitudeActions({ get, set, decodePending, pairPending, renderInFlight,
-  wireParams, pushUndo, setParams, scheduleSave, requestPrint }: LatitudeDeps) {
+  wireParams, pushUndo, setParams, scheduleSave, scheduleDerivedSave, requestPrint }: LatitudeDeps) {
   let latitudeTimer: ReturnType<typeof setTimeout> | null = null;
   let latitudeGeneration = 0;
   let placementTask: number | null = null;
@@ -187,7 +188,7 @@ export function createLatitudeActions({ get, set, decodePending, pairPending, re
       // snapshot and the target's sidecar stay authoritative throughout the RPC.
       set({ sidecar: { ...now.sidecar, params: { ...now.sidecar.params, sceneLatitude: resolved }, placementNeedsFit: false },
         latitude: { ...now.latitude, refusal } });
-      scheduleSave();
+      scheduleDerivedSave();
       void requestPrint();
       return true;
     } finally {

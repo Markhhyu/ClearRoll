@@ -112,6 +112,9 @@ fn competing_process_replaces_identical_contents() {
     };
     assert!(blocked && status.success());
     let _lease = w.enter().unwrap();
+    let stale = first.token["stamp"].as_str().unwrap();
+    assert_eq!(w.portrait_swap(&store, &image, stale, Some(json!({"edit":"late"}))).unwrap_err(),
+        "EXTERNAL_EDIT_CONFLICT");
     let late = json!({"edit":"C","_spkRevision":first.token});
     assert_eq!(w.save(&store, &image, &late).unwrap_err(), CONFLICT);
     assert_eq!(fs::read(first.path).unwrap(), original);
@@ -161,4 +164,36 @@ fn pair_commit_checks_the_sidecar_and_retires_the_joint_snapshot() {
     let _lease = second.enter().unwrap();
     assert_eq!(second.save_pair(&store, &pairs, &path, &pair(0.125), &fresh.token).unwrap_err(), CONFLICT);
     second.save(&store, &path, &json!({"edit":"C","_spkRevision":current})).unwrap();
+}
+
+#[test]
+fn portrait_apply_and_undo_reject_same_contents_after_another_commit() {
+    let home = tempfile::tempdir().unwrap();
+    let (w, store, image) = fixture(home.path());
+    fs::write(&image, b"image").unwrap();
+    let _lease = w.enter().unwrap();
+    let a = json!({"edit":"A"});
+    let b = json!({"edit":"B"});
+    let preview = w.portrait_swap(&store, &image, "missing", Some(a.clone())).unwrap();
+    let changed = w.portrait_swap(&store, &image, &preview, Some(b.clone())).unwrap();
+    let fresh = w.portrait_swap(&store, &image, &changed, Some(a.clone())).unwrap();
+    let before = fs::read(store.path_for(&image)).unwrap();
+    for stale in [&preview, &changed] {
+        assert!(w.portrait_swap(&store, &image, stale, Some(json!({"edit":"late"}))).is_err());
+        assert_eq!(fs::read(store.path_for(&image)).unwrap(), before);
+    }
+    let applied = w.portrait_swap(&store, &image, &fresh, Some(b.clone())).unwrap();
+    // A different application instance writes identical data. Undo must not
+    // restore A over the new B, even though the process-local generation is unchanged.
+    drop(_lease);
+    let (other, _, _) = fixture(home.path());
+    {
+        let _lease = other.enter().unwrap();
+        let same = other.load(&store, &image).unwrap().unwrap();
+        other.save(&store, &image, &same).unwrap();
+    }
+    let _lease = w.enter().unwrap();
+    assert!(w.portrait_swap(&store, &image, &applied, Some(a)).is_err());
+    let (reopened, _, _) = fixture(home.path());
+    assert_eq!(reopened.load(&store, &image).unwrap().unwrap()["edit"], b["edit"]);
 }
