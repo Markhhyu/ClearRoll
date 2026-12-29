@@ -443,6 +443,7 @@
  "exporter.checkUnavailable": "Could not check the destination. {{path}}",
  "exporter.checkUnseen": "No file visible yet. The export may still finish. {{path}}",
  "exporter.lateConflict": "The destination appeared during export. It was not overwritten. {{path}}",
+ "exporter.unknownPairInputs": "A half-frame pair could not be read. To protect its originals, choose a new name or add a suffix instead of overwriting {{path}}.",
  "exporter.protectedTarget": "Cannot overwrite an input, a path used in this batch, or an export still under review. Choose another name or add a suffix. {{path}}",
  "exporter.diLocalMasks": "Cineon Digital Intermediate does not support local masks. Choose TIFF to keep your local adjustments.",
  "exporter.cineonDigitalIntermediateProofingIsNotAvailable": "Cineon Digital Intermediate proofing is not available on this engine.",

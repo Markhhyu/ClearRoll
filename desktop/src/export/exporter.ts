@@ -100,7 +100,12 @@ export interface SelectedExportFrame {
   pairInfo?: PairInfo | null;
 }
 
-export type PreparedExportFrame = { path: string; frame: FrameToExport } | { path: string; error: string; incompatible?: true };
+export type PreparedExportFrame = { path: string; frame: FrameToExport } | {
+  path: string; error: string; incompatible?: true;
+  // A null list means the pair could not be decoded. Never replace an
+  // existing file in that batch without knowing what the pair references.
+  pairInputs?: readonly string[] | null;
+};
 
 function snapshotGeometry(sidecar: Sidecar, params: FilmParams, gate: FeatureGate) {
   const noFilm = sidecar.noFilm === true;
@@ -153,8 +158,14 @@ export async function captureExportFrames(
   const result: PreparedExportFrame[] = [];
   for (const path of [...paths]) {
     if (cancelled()) break;
+    const pairPath = isPairPath(path);
+    let pairInputs: string[] | null | undefined = pairPath ? null : undefined;
     try {
       const active = path === current?.path ? current : null;
+      // Reserve both originals even if the first probe, sidecar or process
+      // check fails. The open pair may have unsaved changes.
+      const pair = pairPath ? active?.pair ?? decodePair(await platform().pairLoad(path)) : null;
+      if (pair) pairInputs = [pair.left, pair.right].flatMap(hole => hole ? [hole.path] : []);
       const saved = active ? null : await platform().sidecarLoad(path);
       const sidecar = active?.sidecar ?? structuredClone(saved == null
         ? isPairPath(path) ? newSidecar() : newPhotoSidecar(catalog, defaults)
@@ -166,7 +177,7 @@ export async function captureExportFrames(
           ? t('recipePrep.unsupportedPhotographProcessVersion')
           : pv2OutputRefusal(target.format, sidecar, catalog, frozenGate, !!active?.pair || isPairPath(path));
         if (error) {
-          result.push({ path, error, incompatible: true });
+          result.push({ path, error, incompatible: true, pairInputs });
           continue;
         }
       }
@@ -175,8 +186,7 @@ export async function captureExportFrames(
         name: doc?.variants.find((v) => v.id === doc.activeVariantId)?.name ?? '' };
       const processVersion = renderProcessVersion(sidecar);
       const frameCatalog = catalogForRecipe(catalog, sidecar.params, sidecar.packs);
-      if (isPairPath(path)) {
-        const pair = active?.pair ?? decodePair(await platform().pairLoad(path));
+      if (pairPath) {
         if (!pair) throw new Error(t('exporter.theHalfFramePairRecipeCannotBe'));
         const shots: PairInfo = {};
         for (const side of ['left', 'right'] as const) {
@@ -222,7 +232,7 @@ export async function captureExportFrames(
       }) });
     } catch (e) {
       // An unreadable sidecar must never silently turn into a default export.
-      result.push({ path, error: e instanceof Error ? e.message : String(e) });
+      result.push({ path, error: e instanceof Error ? e.message : String(e), pairInputs });
     }
   }
   return result;
@@ -455,6 +465,9 @@ export async function exportFrame(
         const target = await resolveTarget(dir, base, extension, r.existing,
           async (path) => r.existing === 'addSuffix' ? !await targets.reserve(path, exists) : exists(path), joinPath);
         if (!target) return cancelled() ? { kind: 'cancelled' } : { kind: 'skipped', path: firstPath };
+        if (target.overwrite && targets.unreadablePair) {
+          return { kind: 'failed', message: t('exporter.unknownPairInputs', { path: target.path }) };
+        }
         if (cancelled()) return { kind: 'cancelled' };
         const job = { session: session ?? '', progressId: `export-${Date.now()}-${++exportSerial}` };
         control.active?.(job);

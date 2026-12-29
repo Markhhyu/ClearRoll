@@ -208,6 +208,43 @@ describe('delivery protection', () => {
   const send = (targets = new ExportTargets(), path = frame().path) =>
     exportFrame(output(), { ...frame(), path }, catalog, ['export_frame'], { targets });
 
+  it.each(['missing right', 'first probe failed', 'sidecar failed', 'unsupported process', 'active pair'])(
+    'protects both known inputs of a refused pair before other lanes start (%s)', async (scenario) => {
+      const path = 'D:/photos/pair.spektrapair';
+      const pair = { ...newPair('D:/out'), left: newHole('D:/out/A.jpg'),
+        right: scenario === 'missing right' ? null : newHole('D:/out/B.jpg') };
+      const active = scenario === 'active pair' ? { path, pair, sidecar: { ...newSidecar(), processVersion: 2 } } : null;
+      fake.pairLoad.mockResolvedValue(pair);
+      if (scenario === 'first probe failed') fake.probe.mockRejectedValueOnce(new Error('unreadable'));
+      if (scenario === 'sidecar failed') fake.sidecarLoad.mockRejectedValueOnce(new Error('bad sidecar'));
+      if (scenario === 'unsupported process') fake.sidecarLoad.mockResolvedValue(encodeSidecar({ ...newSidecar(), processVersion: 2 }));
+      const prepared = await captureExportFrames([path], active, catalog, ALL_FEATURES, false,
+        undefined, undefined, undefined, undefined, { format: 'jpeg', processVersions: [1] });
+      expect(prepared[0]).toHaveProperty('error');
+      if (active) expect(fake.pairLoad).not.toHaveBeenCalled();
+      if (active || scenario === 'unsupported process') expect(fake.probe).not.toHaveBeenCalled();
+      const targets = new ExportTargets(prepared);
+      fake.pathExists.mockResolvedValue(true);
+      expect(await send(targets)).toMatchObject({ kind: 'failed', message: expect.stringContaining('Cannot overwrite an input') });
+      if (pair.right) expect(await send(targets, 'D:/photos/b.NEF')).toMatchObject({ kind: 'failed' });
+      expect(fake.request).not.toHaveBeenCalled();
+      fake.pathExists.mockResolvedValue(false);
+      expect(await exportFrame({ ...output(), existing: 'addSuffix' }, frame(), catalog, ['export_frame'], { targets }))
+        .toMatchObject({ kind: 'written', path: 'D:/out/a-2.jpg' });
+      expect(fake.request.mock.calls[0]![1].overwrite).toBe(false);
+    });
+
+  it('does not replace existing files when the pair itself cannot be read, but allows new files', async () => {
+    fake.pairLoad.mockRejectedValueOnce(new Error('unreadable pair'));
+    const prepared = await captureExportFrames(['D:/photos/pair.spektrapair'], null, catalog, ALL_FEATURES, false);
+    const targets = new ExportTargets(prepared);
+    fake.pathExists.mockResolvedValueOnce(true);
+    expect(await send(targets)).toMatchObject({ kind: 'failed' });
+    expect(fake.request).not.toHaveBeenCalled();
+    expect(await send(targets, 'D:/photos/new.NEF')).toMatchObject({ kind: 'written', path: 'D:/out/new.jpg' });
+    expect(fake.request.mock.calls[0]![1].overwrite).toBe(false);
+  });
+
   it('never escalates a late destination conflict to overwrite', async () => {
     fake.request.mockRejectedValueOnce(Object.assign(new Error('destination exists'), { code: 'destination_exists' }));
     expect(await send()).toMatchObject({ kind: 'failed' });

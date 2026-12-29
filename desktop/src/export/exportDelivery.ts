@@ -25,6 +25,7 @@ export function pathKey(path: string) {
 
 /** One batch owns these names. Never reuse a possibly written name on a later lane. */
 export class ExportTargets {
+  readonly unreadablePair: boolean;
   private readonly reserved = new Set<string>();
   private readonly writers = new Map<string, Promise<unknown>>();
 
@@ -32,9 +33,11 @@ export class ExportTargets {
     // These names may still be committed by a previous batch, even if a
     // filesystem check cannot see them yet.
     for (const path of pendingOutputs) this.hold(path);
+    this.unreadablePair = items.some(item => 'error' in item && item.pairInputs === null);
     for (const item of items) {
       this.hold(item.path);
       if ('frame' in item) this.protect(item.frame);
+      else for (const path of item.pairInputs ?? []) this.hold(path);
     }
   }
 

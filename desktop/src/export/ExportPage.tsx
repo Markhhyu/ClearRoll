@@ -48,6 +48,7 @@ type ExportLogItem = {
   name: string;
   outcome: ExportOutcome;
   source?: string;
+  recipeSnapshot?: string;
   refreshPath?: string;
 };
 
@@ -103,16 +104,25 @@ async function loadRecipes(): Promise<ExportRecipe[]> {
   }
 }
 
-function refreshSummary(recipe: ExportRecipe, frame: FrameToExport, destination: string) {
-  const policy = recipe.existing === 'overwrite' ? t('exportPage.overwrite')
-    : recipe.existing === 'skip' ? t('exportPage.keepSkip') : t('exportPage.addANumber');
+// Keep only the text from the frozen frame. A pending receipt can outlive
+// both the active variant and the last batch shown in the results dialog.
+function recipeSnapshot(recipe: ExportRecipe, frame: FrameToExport) {
   const film = frame.noFilm ? t('history.filmSimulationOff') :
+    recipe.format === 'di' ? frame.params.filmStock :
     [frame.params.filmStock, frame.params.scanFilm ? t('history.scanFilm') : frame.params.printStock].join(' · ');
   return [
-    frame.path,
     [frame.variant?.name || frame.variant?.id, 'PV' + (frame.processVersion ?? DEFAULT_PROCESS_VERSION), film].join(' · '),
     t('gradeTab.outputExposureEv') + ' · ' + frame.adjustments.exposure,
     recipe.name + ' · ' + recipeSummary(recipe),
+  ].join('\n');
+}
+
+function refreshSummary(recipe: ExportRecipe, frame: FrameToExport, destination: string) {
+  const policy = recipe.existing === 'overwrite' ? t('exportPage.overwrite')
+    : recipe.existing === 'skip' ? t('exportPage.keepSkip') : t('exportPage.addANumber');
+  return [
+    frame.path,
+    recipeSnapshot(recipe, frame),
     destination,
     t('exportPage.existingFile') + ' · ' + policy,
   ].join('\n');
@@ -461,7 +471,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
       await runBatch({
         items: prepared.map((item, index) => {
           const row = rows[index]!;
-          if ('frame' in item) row.variant = item.frame.variant?.name;
+          if ('frame' in item) row.recipeSnapshot = recipeSnapshot(recipe, item.frame);
           return { item, row };
         }),
         wantedWorkers: budget.renderPoolWorkers || 1,
@@ -516,7 +526,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
           receiptRow.outcome = outcome;
           if ('frame' in item) outputs.add(item.frame, outcome);
           tracker.settle(lane, outcome.kind === 'cancelled');
-          const row = { name, outcome, source: item.path,
+          const row = { name, outcome, source: item.path, recipeSnapshot: receiptRow.recipeSnapshot,
             refreshPath: 'error' in item && (item.incompatible || refresh) ? item.path : undefined };
           setLog((rows) => refresh ? rows.map((entry) => entry === refresh ? row : entry) : [...rows, row]);
           return outcome;
@@ -691,6 +701,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
                 const { outcome } = row;
                 return <div key={outcome.path} className="export-review-item">
                   <div className="caption mono">{row.source}</div>
+                  {row.recipeSnapshot && <div style={{ whiteSpace: 'pre-line' }}>{row.recipeSnapshot}</div>}
                   <div role="status">{outcome.message}</div>
                   <div className="export-review-actions">
                     <button className="btn" disabled={batch} onClick={() => void recheck(row)}>{t('exportPage.checkAgain')}</button>

@@ -6,7 +6,7 @@ import type { SessionState } from '../state/session';
 import type * as PlatformModule from '../platform';
 import { newPair } from '@shared/pair';
 import { ALL_FEATURES } from '@shared/params';
-import { encodeSidecar, newSidecar } from '@shared/sidecar';
+import { copyPhotoVariant, encodeSidecar, newSidecar } from '@shared/sidecar';
 import { createLocalAdjustment } from '@shared/localAdjust';
 import { EMPTY_CATALOG } from '@shared/stocks';
 
@@ -494,6 +494,44 @@ describe('export progress and completion', () => {
     expect(fake.saveProjectOutputs).toHaveBeenCalledExactlyOnceWith([]);
     expect(fake.workspaceBegin).toHaveBeenCalledOnce();
     expect(fake.storeWrite).not.toHaveBeenCalled();
+  });
+
+  it('keeps the original recipe in a pending receipt after another batch and a file recheck', async () => {
+    const first = copyPhotoVariant(structuredClone(newSidecar()), 'scan', 'Morning scan');
+    first.params.scanFilm = true;
+    first.adjustments.exposure = 1.25;
+    sessionStore.setState({ picked: [], sidecar: first,
+      hello: { methods: ['export_frame'], process_versions: [1, 2] } as SessionState['hello'] });
+    fake.request.mockRejectedValueOnce(new Error('lost reply'));
+    await mount(); await click(run()); await settle();
+    const lost = fake.request.mock.calls[0]![1].path;
+    const original = 'Morning scan · PV1 · ' + first.params.filmStock + ' · Scan film';
+    const [row] = await openReceipt();
+    expect(row?.textContent).toContain(original);
+    expect(row?.textContent).toContain(DEFAULT_RECIPES[0]!.name + ' · JPEG');
+    await click(document.querySelector('[data-testid=export-receipt] button')!);
+
+    const second = copyPhotoVariant(structuredClone(newSidecar()), 'print', 'Evening print');
+    second.processVersion = 2;
+    await act(async () => sessionStore.setState({ selection: 'D:/photos/b.NEF', sidecar: second }));
+    await act(async () => { div.querySelectorAll<HTMLElement>('.recipe-list .stock-row')[2]!.click(); });
+    await click(run()); await settle();
+    const [latest] = await openReceipt();
+    expect(latest?.textContent).toContain('Evening print · PV2');
+    expect(latest?.textContent).toContain(DEFAULT_RECIPES[2]!.name + ' · PNG');
+    await click(document.querySelector('[data-testid=export-receipt] button')!);
+
+    fake.pathExists.mockResolvedValueOnce(true);
+    await click([...div.querySelectorAll('button')].find(b => b.textContent === 'Check again')!); await settle();
+    expect(fake.pathExists).toHaveBeenLastCalledWith(lost);
+    const review = div.querySelector('[data-testid=export-review]')!.textContent;
+    expect(review).toContain('A file is present');
+    expect(review).toContain(original);
+    expect(review).toContain('1.25');
+    expect(review).toContain(DEFAULT_RECIPES[0]!.name + ' · JPEG');
+    expect(review).not.toContain('Evening print');
+    expect(review).not.toContain('PNG');
+    expect(fake.request).toHaveBeenCalledTimes(2);
   });
 
   it('retains unresolved outputs across unrelated batches and prevents an overlapping write', async () => {

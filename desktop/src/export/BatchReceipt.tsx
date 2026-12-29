@@ -6,7 +6,7 @@ import type { ExportOutcome } from './exporter';
 
 export type ReceiptRow = {
   source: string;
-  variant?: string;
+  recipeSnapshot?: string;
   outcome: ExportOutcome | { kind: 'notStarted' } | { kind: 'interrupted' };
 };
 
@@ -60,9 +60,10 @@ export function BatchReceiptDialog({ receipt, onClose }: { receipt: BatchReceipt
           <Dialog.Close className="btn">{t('collageDialog.close')}</Dialog.Close>
         </div>
         <ol key={filter}>
-          {rows.map(({ source, variant, outcome }, index) => (!filter || filter === outcome.kind) && (
+          {rows.map(({ source, recipeSnapshot, outcome }, index) => (!filter || filter === outcome.kind) && (
             <li key={index} value={index + 1} data-result={outcome.kind}>
-              <strong>{t(labels[outcome.kind])}</strong> · {source}{variant && ' · ' + variant}
+              <strong>{t(labels[outcome.kind])}</strong> · {source}
+              {recipeSnapshot && <div style={{ whiteSpace: 'pre-line' }}>{recipeSnapshot}</div>}
               <div>{detail(outcome)}</div>
             </li>
           ))}
