@@ -54,6 +54,19 @@ describe('reference and personal grade', () => {
     expect(next.local).toBe(ADJUSTMENTS_DEFAULT.local);
     expect(propose(ADJUSTMENTS_DEFAULT, neutral, cold, 1, {}).temperature).toBeLessThan(0);
   });
+  it('does not activate a disabled grade when no slider value changes', () => {
+    const base = { ...ADJUSTMENTS_DEFAULT, enabled: false, exposure: 1.4, temperature: 25 };
+    expect(propose(base, neutral, warm, 0, {})).toEqual(base);
+    expect(propose(base, neutral, neutral, 1, {})).toEqual(base);
+    expect(propose(base, neutral, null, 1, { exposure: 0, contrast: 0 })).toEqual(base);
+    expect(propose(base, neutral, warm, 0, { exposure: 20 })).toMatchObject({
+      enabled: true, exposure: 1.6, temperature: 25,
+    });
+    expect(propose({ ...base, exposure: 3 }, neutral, null, 1, { exposure: 20 })).toMatchObject({
+      enabled: false, exposure: 3,
+    });
+  });
+
   it('respects zero strength, handles small manual corrections, and limits adjustments', () => {
     const base = { ...ADJUSTMENTS_DEFAULT, enabled: true, exposure: 2.95 };
     expect(propose(base, neutral, cold, 0, {})).toEqual(base);
