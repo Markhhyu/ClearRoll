@@ -2,7 +2,7 @@
 
 **2026-12-29 · 产品与架构总规划**　[摄影任务与验收](PHOTO-WORKFLOW-5.md) · [第五版研究计划](https://github.com/Markhhyu/ClearRoll/blob/5af279c0257d04a0a6fa8619cdb9753806da6a95/docs/imaging-next/REVISION-5.md) · [项目台账](../ledger/README.md) · [第四版原计划](ROADMAP-4.md) · [工程约束](../../AGENTS.md)
 
-> **评审范围**　本文提出产品顺序、重写范围和验收标准，合入后生效。性能证据截至 [#474](https://github.com/Markhhyu/ClearRoll/pull/474)。管线内部曝光复用、精确冲印 GPU 优化和提前生成 RAW 首帧这三项研究已有安排。定稿前逐项核对结果或停批原因，不重复派发，不预选桌面框架。
+> **评审范围**　本文提出产品顺序、重写范围和验收标准，合入后生效。实拍依据见 [#474](https://github.com/Markhhyu/ClearRoll/pull/474)和[精确冲印与首帧研究](https://github.com/Markhhyu/ClearRoll/blob/fd62bad322865588d1dca42601a8b9dc08ee21e4/docs/imaging-next/LINEAR-HOST.md)。两批对照分别判断胶片曝光计算、光谱积分、首次解包和导入后复看。独立窗口的耗时用于选择下一步要改的模块。
 
 ClearRoll 是面向摄影师的桌面暗房。关闭胶片时，摄影师要能判断 RAW 的细节、高光和颜色。启用胶片后，要能比较负片、印片和直扫的差别。选定风格后，要能把它带到一组照片，保留逐张精修，最后交出自己审过的版本。
 
@@ -31,10 +31,10 @@ ClearRoll 是面向摄影师的桌面暗房。关闭胶片时，摄影师要能�
 
 | 承接范围 | 已有依据 | 下一份可验收成果 |
 | --- | --- | --- |
-| 产品正确性 · P-01 至 P-13、Q-01 至 Q-08 | [4.1.0](https://github.com/Markhhyu/ClearRoll/releases/tag/v4.1.0) 后，比较回传 [#441](https://github.com/Markhhyu/ClearRoll/pull/441) 与同名交付 [#469](https://github.com/Markhhyu/ClearRoll/pull/469) 已进下列产品基线。回执及撤销 [#463](https://github.com/Markhhyu/ClearRoll/pull/463)、[#464](https://github.com/Markhhyu/ClearRoll/pull/464)、[#466](https://github.com/Markhhyu/ClearRoll/pull/466)、[#467](https://github.com/Markhhyu/ClearRoll/pull/467) 当时仍为草稿 | 复核最新组合中缺图、换片、撤权、首写、写后丢回执、同名晚到和登记失败。先处置可复现的数据风险，独立修复可先交付 |
+| 产品正确性 · P-01 至 P-13、Q-01 至 Q-08 | [4.1.0](https://github.com/Markhhyu/ClearRoll/releases/tag/v4.1.0) 后，比较回传 [#441](https://github.com/Markhhyu/ClearRoll/pull/441) 与同名交付 [#469](https://github.com/Markhhyu/ClearRoll/pull/469) 已进下列产品基线。回执及撤销 [#463](https://github.com/Markhhyu/ClearRoll/pull/463)、[#464](https://github.com/Markhhyu/ClearRoll/pull/464)、[#466](https://github.com/Markhhyu/ClearRoll/pull/466)、[#467](https://github.com/Markhhyu/ClearRoll/pull/467) 当时仍为草稿 | 先复现[拒绝编辑后的状态残留](PHOTO-WORKFLOW-5.md#rejected-edit)。另核最新组合中缺图、换片、撤权、首写、写后丢回执、同名晚到和登记失败。先处置可复现的数据风险，独立修复可先交付 |
 | 试片与作品 · P-14 至 P-34 | [单张试片](../../desktop/src/panels/FilmTrials.tsx)、[普通复制分组](../../desktop/src/shared/params.generated.ts)、[差异预览](../BATCH-UNDO-PREVIEW.md) 与[定调组](../PHOTO-FLOW.md)表达的范围不同 | 一份三张试片对照、一份可重放的字段计划、一份只读与显式迁移对照。记录人工耗时和误选，首轮同时评审存储、保留期和崩溃恢复 |
 | 渲染正确性 · P-38 至 P-43 | [#438](https://github.com/Markhhyu/ClearRoll/pull/438) 的清零同步和 [#447](https://github.com/Markhhyu/ClearRoll/pull/447) 的几何缓存有单项证据。冷开首帧网格独立处理。材料 [#457](https://github.com/Markhhyu/ClearRoll/pull/457) 撤回未过，机身 [#459](https://github.com/Markhhyu/ClearRoll/pull/459) 限定复现 | 先核产品当前路径，缓存键和清零同步分别提请正确性评议。另列冷开、运行中取消和实际上屏缺项。换版证据不齐保持暂停 |
-| 画质和响应 · P-44、R-05 至 R-16、R-23、R-41 至 R-45 | [三端实拍 #474](https://github.com/Markhhyu/ClearRoll/blob/8c06ea32806c3b5b9e1f0068d5e9bdbeca93aea4/docs/imaging-next/INSTANT-HOST.md) 的近似反馈有局部超线，准确终值一致，完整 RAW 解包耗时突出 | 成像先核同一输入从解码到交付的首差。交互先查精确曝光的局部响应和首图解包依赖。分开签收，首差受阻时可先处理已具备条件的调度对照 |
+| 画质和响应 · P-44、R-05 至 R-16、R-23、R-41 至 R-45 | [三端实拍 #474](https://github.com/Markhhyu/ClearRoll/blob/8c06ea32806c3b5b9e1f0068d5e9bdbeca93aea4/docs/imaging-next/INSTANT-HOST.md) 的近似帧有局部误差。后续精确路径在指定用例与参考一致，完整并行解包将首图中位数降至约 260 ms | 成像先核同一输入从解码到交付的首差。按[首次挑片与复看](PHOTO-WORKFLOW-5.md#first-visit)分别查打开会话、解码、冲印和提交的等待。分开签收，首差受阻时可先处理已具备条件的调度对照 |
 
 ## 三端实拍改变了哪些取舍
 
@@ -44,15 +44,30 @@ ClearRoll 是面向摄影师的桌面暗房。关闭胶片时，摄影师要能�
 - **无预测换片先查解包。** 按需测光基线的 36 次访问首图中位数约 540 ms，另起进程的 18 次分段诊断中，单独解包中位数约 331 ms。若整张解包必须串行完成，仅换桌面框架无法解决这个等待。比较减少首图所需工作量、重叠处理或替代解码路径，保证正常档细节与最终输出。
 - **完整桌面仍开放竞争。** 三端共用 CPU 可见输出和同一冲印宿主，尚未评估原生共享纹理的上限、完整编辑器或实屏体验。合成与实拍分开，精确结果一致也不证明近似画面足以选片。
 
-### 三项研究如何改变重写范围
+### 参数更新失败时，先保住上一版作品
 
-| 待核对的结果 | 支持的决策 | 不能据此作出的决定 |
+[新一轮合成用例](https://github.com/Markhhyu/ClearRoll/blob/fd62bad322865588d1dca42601a8b9dc08ee21e4/docs/imaging-next/LINEAR-HOST.md)表明，切到手动曝光并同时提交交叉的宽容度转折点被拒绝后，三组会话均未恢复原参数。继续调曝光时，一组继续报错，两组错误进入手动捷径。[独立保护构建](https://github.com/Markhhyu/ClearRoll/blob/fd62bad322865588d1dca42601a8b9dc08ee21e4/scripts/desktop-compare/j641-rollback.patch)三组恢复，通过范围限于合成宿主。在[产品引擎](../../engine/src/pipeline/engine.cpp#L3273)中，部分需重建管线的更新直接修改会话参数，后续构建才可能失败。[宿主](../../engine/host/session_handlers.cpp#L1694)已返回失败，不能据此推断状态已恢复。该用例优先独立复现，不等待性能方案，也不据此断言已落盘的照片受损。
+
+建议在候选参数和候选管线上完成校验，成功后一起生效。失败时保留原参数、原管线及对应缓存，后续合法编辑必须与从未收到失败请求的会话一致。这项检查覆盖预览和自动化的共同入口，后续再与作品修订、保存及组写恢复联测。
+
+### 第二批实拍后的重写顺序
+
+**先验证并行完整解包，暂停逐像素曝光缓存和当前光谱内核的扩批。** 同一设备、同一机型三张无损 ARW，在 Tauri、Qt Quick、Rust + wgpu 上比较精确路径。[曝光拖动](https://github.com/Markhhyu/ClearRoll/blob/fd62bad322865588d1dca42601a8b9dc08ee21e4/docs/imaging-next/LINEAR-DRAG.csv)按三张轮换，[换片](https://github.com/Markhhyu/ClearRoll/blob/fd62bad322865588d1dca42601a8b9dc08ee21e4/docs/imaging-next/LINEAR-NAV.csv)从 A 开始，只对首次访问 B、C 计时。以下合并中位数用于说明成本，是否达标按各窗口和照片分别核对。
+
+约 1.5 秒的拖动要反馈至少 81 次不同输入，且松手后 50 ms 内到达精确结果，平均每次可用约 **19 ms**。本批最好的单轮也只反馈 36 次。独立诊断中，光谱改写将印相运行段从 5.93 ms 降到 4.01 ms，负片段仍约 35 ms。下一轮先定位负片段内部的计算和同步，另查松手时旧请求占用了多久。两项分别评估。保留独立逐帧精确参考。
+
+| 摄影操作 | 决定重写范围的证据 | 仍需保护的行为 |
 | --- | --- | --- |
-| 胶片曝光变化时，能复用哪一步以前的精确结果 | 若不同曝光值、单向拖动和反复拖回均有收益，且独立冲印一致，将依赖和失效规则写入渲染图 | 仅重复相同值时命中，不能解决连续调节。局部误差不合格时不降低画质线 |
-| 精确冲印的 GPU 时间花在哪里 | 分开测计算、访存、同步等待和提交。单独改变一项后，若松手到精确结果的等待也下降，优先重写对应计算或调度 | 只缩短某个算子，不能据此换整套引擎。若剩余时间集中在交接，再比较原生画布 |
-| 无预测首图能否在整张 RAW 解包完成前到达 | 正常质量、有效配方和细节一致，且计入后续精修仍有收益时，优先重构解码与首帧依赖 | 仅缩略图、预测命中或把等待推到下一次操作，均不算正常首图达标 |
+| 拖动胶片曝光 | 曝光前级约三分之一像素命中复用，单开后每个窗口的宿主工作耗时反而增加 0.57%–1.80%。停止当前逐像素缓存，保留失效反例 | 不把命中率当作速度。新设计要覆盖新值、旧值、换材料、换片、取消和低显存回退 |
+| 松手等待精确冲印 | 两个光谱内核同时改写的工作耗时改善 1.99%–4.83%，与曝光缓存同开改善 1.63%–3.18%。均未过 10% 线。四种配置共 72 轮，松手精确结果 0 轮达到 50 ms | 保留当前精确路径。任何调度替换都要防止过期帧回填。换算法须守住局部细节、随机过程和导出一致性 |
+| 第一次打开未导入的照片 | 原解包 533.5 ms，并行完整解包 260.4 ms，36 对全部更快，但只有 6 次达到 250 ms。只解必要行 261.1 ms，相对完整并行仅 20/36 更快。末块损坏时，原解包拒绝，完整并行检测异常并回退后拒绝，只解必要行漏报。停用这一跳过尾行的方案 | 保留完整校验范围。按原片布局、黑位与资源条件选择，超出覆盖范围沿用原解码器。核实实际采用的路径 |
+| 隔日重开选中的照片 | 预存无损 Bayer 的读回首图为 270.0 ms，相对并行完整解包仅 3/36 更快，且另有建库成本。暂停默认建库和扩大缓存 | 优先保持原片直开。未来有新收益依据时，另核持久存储许可、空间上限、失效、清理和恢复 |
 
-三项都在相同实拍、同一配方和同等质量下对照三个实际窗口。若收益跨端相近，先交付共享部分。若仅一个窗口改善，先隔离画布和传帧贡献。整套桌面仍可凭完整摄影流程、可靠性与维护成本独立胜出。
+**下一步先查提交画布前的等待。** 逐次扣除窗口提交到回执的实测耗时，目标照片 C 在三个窗口仍需约 253.5–256.5 ms（各自中位数）。此估算只移除最后一段，其他工作不变。优先分开测关闭旧会话、打开新会话、解码以外的准备与首帧处理，再按实测决定重写范围。整套桌面可通过完整摄影流程和维护成本参与评估。
+
+**解包这一层可以独立重写。** 现有[解码实现](../../engine/src/io/raw_decoder.cpp)中，兼容解码、高光余量解码和 GPU Bayer 前置解包都调用原始解包。先使三条入口共用一种选择规则，统一返回数据布局、有效区域、黑白位、方向、元数据、实际采用路径及失败原因。先做可关闭的独立模块，首批只评议有实测的格式和路径，不推广特定尺寸与线程数。[宿主](../../engine/host/session_handlers.cpp)继续区分不支持与解码失败。验证同一张照片直接全幅、从半幅升档、换图重开与导出的一致性。桌面不需要知道分块格式。
+
+**以整组成本决定要不要建缓存。** 若将来重新评议，在 100 选 24 中分别比较不建、只为入选的 24 张建、预先为 100 张建。一次性准备 100 张的成本应由实际复看的照片摊回。假设每张使用这批原型的[约 70 MiB](https://github.com/Markhhyu/ClearRoll/blob/fd62bad322865588d1dca42601a8b9dc08ee21e4/docs/imaging-next/LINEAR-BANK.csv)，24 张约 1.64 GiB，100 张约 6.84 GiB。这是容量估算。未再次打开的 76 张不会产生读回收益。将占用、后台争用和用户实际等待分列，不能只比较命中时的读回速度。
 
 ## 各模块怎样协作
 
@@ -92,4 +107,4 @@ ClearRoll 是面向摄影师的桌面暗房。关闭胶片时，摄影师要能�
 
 ## 版本与证据
 
-本版对照[产品 40974fa7](https://github.com/Markhhyu/ClearRoll/tree/40974fa7322e2cfb81c2849a37859375f6cd5892)、[研究 80f4948a](https://github.com/Markhhyu/ClearRoll/tree/80f4948a133890659f41d3896f5d0146ffb386e0)和 [#470](https://github.com/Markhhyu/ClearRoll/pull/470) 至 [#474](https://github.com/Markhhyu/ClearRoll/pull/474) 的独立实验。标签包、主线和研究原型分别记录。后续更新沿用[产品](../ledger/PRODUCT.md)、[研究](../ledger/RESEARCH.md)、[架构](../ledger/LEGACY.md)和[质量](../ledger/QUALITY.md)编号。每次决定标明原提交、实测范围、失败条件、下一责任人和退出依据。研究分支仅单项回迁，不整线合入。
+本版对照[产品 40974fa7](https://github.com/Markhhyu/ClearRoll/tree/40974fa7322e2cfb81c2849a37859375f6cd5892)、[研究 80f4948a](https://github.com/Markhhyu/ClearRoll/tree/80f4948a133890659f41d3896f5d0146ffb386e0)和 [#470](https://github.com/Markhhyu/ClearRoll/pull/470) 至 [#474](https://github.com/Markhhyu/ClearRoll/pull/474) 与 [#477](https://github.com/Markhhyu/ClearRoll/pull/477) 的独立实验。标签包、主线和研究原型分别记录。后续更新沿用[产品](../ledger/PRODUCT.md)、[研究](../ledger/RESEARCH.md)、[架构](../ledger/LEGACY.md)和[质量](../ledger/QUALITY.md)编号。每次决定标明原提交、实测范围、失败条件、下一责任人和退出依据。研究分支仅单项回迁，不整线合入。
