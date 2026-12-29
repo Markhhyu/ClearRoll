@@ -1,5 +1,7 @@
 # ClearRoll 下一代成像引擎研发规划
 
+[六项实测结论](DECISION-STUDY.md)汇总作品交付、手调保护、成像状态、整组试片、曝光与完整并行解包的验证结果及适用范围。
+
 **第二版（终版）· 2026-12-16 · 研究分支 `research/imaging-next` · 成像候选仍待前置验证，技术栈五阶段已合入研究线**
 
 [原版全文（61776a8）](https://github.com/Markhhyu/ClearRoll/blob/61776a8c2049288d97e30441e7193a42d06b73d8/docs/imaging-next/README.md) · [29 项修订对照与依据](REVISION-2.md) · [拟议的两轮安排](WORK.md#next-two) · [实际进度](BOARD.md)
