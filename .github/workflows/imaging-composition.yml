@@ -1,0 +1,84 @@
+name: Composition evidence
+on:
+  pull_request:
+    branches: [research/imaging-next]
+    paths:
+      - 'scripts/composition-study/**'
+      - 'docs/imaging-next/M-COMPOSITION-R4.*'
+      - '.github/workflows/imaging-composition.yml'
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  TOOLCHAIN: engine/tools/imaging_next/toolchain
+  UV_PYTHON_DOWNLOADS: never
+  UV_PYTHON: '3.15.3'
+  PYTHONDONTWRITEBYTECODE: '1'
+  OPENBLAS_NUM_THREADS: '1'
+
+jobs:
+  controls:
+    name: Composition controls and offline replay
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.15.3'
+      - name: Check repository and rejection cases
+        run: |
+          node scripts/check-versions.mjs
+          node scripts/check-hygiene.mjs
+          node --test scripts/guardrails.test.mjs
+          python -m pip install --only-binary=:all: --require-hashes -r "$TOOLCHAIN/uv-requirements.txt"
+          export UV_PROJECT_ENVIRONMENT="$RUNNER_TEMP/controls"
+          uv sync --locked --no-build --project "$TOOLCHAIN"
+          source "$UV_PROJECT_ENVIRONMENT/bin/activate"
+          python -B scripts/print-study/test_comp.py -v
+          python -B scripts/composition-study/test_controls.py -v
+          python -B scripts/composition-study/replay.py
+
+      # Compare the inputs of the frozen host only. Never launch another host.
+      - uses: actions/checkout@v7
+        with:
+          ref: 8a641a8bea8cf98292fbf4193d7e17d38867ba31
+          path: build/composition-reference
+          fetch-depth: 32
+          persist-credentials: false
+      - name: Check the later host sources and DI assets
+        working-directory: build/composition-reference
+        shell: bash
+        run: |
+          frozen=c03f20d31079bd78f83a27a2c83254439b3860a7
+          for current in 6191f0f8cade27f8b9619076ec0e53bf7a48d025 HEAD; do
+            git merge-base --is-ancestor "$frozen" "$current"
+            git diff --exit-code "$frozen" "$current" -- .gitattributes CMakeLists.txt engine assets/DI
+            git diff --exit-code "$frozen" "$current" -- assets ':!assets/i18n/en.json' ':!assets/i18n/zh-Hans.json'
+            git ls-tree "$current" .gitattributes CMakeLists.txt engine assets/DI
+          done
+
+      # Once at handoff, while the original artifact is available. Future PRs use the retained receipts.
+      - name: Retrieve the existing synthetic frames for the handoff
+        if: github.event.number == 447 && github.event.action == 'synchronize' && github.event.before == '0be88c1df112e9431e0c6bb72591e9cfec77158b' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/download-artifact@v8
+        with:
+          run-id: 52471640727
+          name: composition-52471640727-1
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/original
+      - name: Compare both retained receipts and independently replay the original bytes
+        if: github.event.number == 447 && github.event.action == 'synchronize' && github.event.before == '0be88c1df112e9431e0c6bb72591e9cfec77158b' && github.event.pull_request.head.repo.full_name == github.repository
+        shell: bash
+        run: |
+          root="$RUNNER_TEMP/original"
+          cmp "$root/summary.json" docs/imaging-next/M-COMPOSITION-R4.json
+          cmp "$root/independent.txt" docs/imaging-next/M-COMPOSITION-R4.audit.json
+          "$RUNNER_TEMP/controls/bin/python" -B scripts/composition-study/independent.py "$root"

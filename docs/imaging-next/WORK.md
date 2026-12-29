@@ -8,6 +8,10 @@
 
 **2026-12-28 交接**　涉及 MCP 的工作先核对[实验边界与回迁条件](MCP-BOUNDARY.md)。仅登记获准的单项，不分叉产品工具或接管写入路径。
 
+**第四版第二轮 · 2026-12-29 · CR-R4-R2-948F**　[判据和复核](../../scripts/composition-study/README.md) · [构图结果](M-COMPOSITION-R4.md) · [研究 PR #447](https://github.com/Markhhyu/ClearRoll/pull/447)。从 R `f5794a09` 独立建 `Markhhyu/cr-r4-r2-948f`，M 固定 `c03f20d3`。Codex 主控负责实现和交付，另一名 Codex 独立预登记 R2-391-v1、实现独立复算、审查 BLOCK1 重启及复验原件。两个角色，未计人工人日。无本机设备占用。
+
+[首批 447 秒](https://github.com/Markhhyu/ClearRoll/actions/runs/52470080348/job/162319576758) 撤回构建未通过，零帧。确认差异仅限含编译时钟的对象后固定时钟，[新批 552 秒](https://github.com/Markhhyu/ClearRoll/actions/runs/52471640727/job/162324735888) 独立完成，四宿主约 13.37 秒，88 帧、4 次排队取消、15 个独立反例。只交缓存键单项正确性评议，网格留证。结束同条件验证。仅有相关实现变更或能区分运行中取消、桌面覆盖等缺口的新条件时另行登记，产品移植未获授权。
+
 **查找本轮交付。** 见[第三版主计划中的 13 项合入记录](REVISION-3.md#research-20261227)。从对应报告核对原始快照与判据，再按下文逐路线签收。合并状态不改变各项实验的裁决。
 
 **CR396-STAGE1 · 输入侧第一轮已完成限定复验。** `run_013bfb2473a2` 的[证据与裁决](STAGE1-INPUT.md)仅适用于公开数字及合成反例。独立复核 Codex 先冻结 R1–R4。主控 Codex 派发、集成并补记最终状态。dsh 为唯一研究作者。
