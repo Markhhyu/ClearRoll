@@ -5,7 +5,7 @@ import { decodeSidecar } from '@shared/sidecar';
 import { openStyleReview, readPhotoFlow } from '../app/photoWorkflow';
 import { libraryStore, selectOnly, selectRange, syncDevelopSettings } from './library';
 import { pasteSettings, removeSelectedFrames, selectAllFrames, sessionStore, syncSettings, togglePick } from './session';
-import { allowEditorBatch, endPhotoFlow, flowStore, pinPhoto } from './photoFlow';
+import { allowEditorBatch, endPhotoFlow, flowStore, pinPhoto, stripReview } from './photoFlow';
 import { sidecarContent } from './sidecarPersistence';
 import { inspectStyles } from './styleReview';
 
@@ -187,4 +187,18 @@ it('checks the pinned baseline even if the source is still the live photo', asyn
   }
   const changed = async (p: string) => ({ raw: p === b ? { adjustments: { exposure: -1 } } : {}, token: undefined });
   expect(await inspectStyles(source, [b], [1, 2], { ...live, path: b }, changed, () => true)).toBeNull();
+});
+
+
+it('keeps review counts and navigation aligned with canonical roll entries', () => {
+  prepare();
+  sessionStore.setState({ selection: a, picked: [a, b, c] });
+  pinPhoto(a, image, recipe, sessionStore.getState(), true, source.baseline, false);
+  flowStore.setState({ reviewDone: new Set([a.toUpperCase()]) });
+  const review = stripReview(b.toUpperCase(), [a.toUpperCase(), b.toUpperCase(), c]);
+  expect(review).toEqual({
+    total: 3, current: b, done: [a], pending: [b, c], hiddenPending: [], next: c,
+  });
+  expect(sessionStore.getState().picked).toEqual([a, b, c]);
+  expect(flowStore.getState().members).toEqual([a, b, c]);
 });

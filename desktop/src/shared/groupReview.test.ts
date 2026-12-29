@@ -51,3 +51,26 @@ it('accounts for every photo in a 24-frame group after filtering a 100-frame rol
   expect(state.hiddenPending).toHaveLength(11);
   expect([...state.done, ...state.pending, ...state.hiddenPending].sort()).toEqual([...picked].sort());
 });
+
+it('uses canonical photo identities for visible aliases, prior marks and cursor steps', () => {
+  const a = '/roll/A.ARW', b = '/roll/B.ARW', c = '/roll/C.ARW';
+  const roll: PhotoScopeInput = {
+    group: [a, b, c], source: a.toLowerCase(), picked: [b.toLowerCase(), c],
+    visible: [a.toLowerCase(), b.toLowerCase(), a, c], current: b.toLowerCase(),
+  };
+  expect(groupReview(roll, new Set([a.toLowerCase()]))).toEqual({
+    total: 3, current: b, done: [a], pending: [b, c], hiddenPending: [], next: c,
+  });
+  // The duplicate alias of A after B is not a later photo in the strip.
+  expect(groupReview(roll, none)).toMatchObject({ current: b, pending: [a, b, c], next: c });
+});
+
+it('keeps the real cursor of an open outsider without adding it or ambiguous paths to the group', () => {
+  const input: PhotoScopeInput = {
+    group: ['A', 'B', 'b', 'D'], source: 'a', picked: ['A', 'B', 'D'],
+    visible: ['a', 'Outsider', 'b', 'd'], current: 'outsider',
+  };
+  expect(groupReview(input, none)).toEqual({
+    total: 2, current: null, done: [], pending: ['A', 'D'], hiddenPending: [], next: 'D',
+  });
+});
