@@ -65,3 +65,27 @@ python -B "$src/workflow.py" "$lab/workflow"
 Bayer 测试使用 24 个均匀色阶，通道增益 1.28、1、0.8。长曝光各通道先限幅，最终调整 −2 EV，短曝光输入为四分之一。比较同解码模式下每个色阶中心的 sRGB16 通道中位数。1–15 格输入未饱和，16–19 格仅红通道饱和，20–24 格红绿饱和。仅观察特定合成条件下匹配程度，不能推断真实相机恢复、降噪或喜好。
 
 工作流为独立最小数据模型。在新目录中实际建库、落盘、退出并重开。利用同卷硬链接保留模拟完成文件的身份。测试没有接入产品存储，不覆盖断电、外部进程恶意篡改、云盘、网络盘或跨卷语义。手改归属由夹具给定，未从旧照片推断。只在正常 Python 模式运行，禁用优化选项。
+
+## D724 · 接入真实成像宿主
+
+先读[测量登记](STREAM.md)及[实测评估](../../docs/imaging-next/HOST-CANVAS.md)。此模式使用本次 PR 的三个新构建，不能复用只支持固定图的上一版二进制。使用前述构建步骤、同一 Python 环境及已安装的 Windows 4.1.0 原生宿主。保留试次私有目录，读写的输入全部由脚本生成。预留至少 8 GiB。使用正常的 64 位 Python，禁用优化模式。
+
+在前述配置中另补 `source`、`install`、`atomic` 三个绝对路径，分别对应下面的 input 目录、安装目录和本地编译的 stream_atomic.dll。只加载本次构建的本地库。使用 UTF-8 JSON，避免重用已存在的输出路径。控制器在宿主和画布间只派发编号，宿主直接写三个槽。只有完成且有完整末次传感器的报告才可用于统计。
+
+```powershell
+rustc --edition 2021 --crate-type cdylib -O "$src/stream_atomic.rs" -o "$lab/stream_atomic.dll"
+python -B "$src/stream_source.py" "$lab/input"
+python -B "$src/stream_host.py" "$lab/config.json" "$lab/preflight"
+python -B "$src/stream_reference.py" "$lab/config.json" "$lab/ref"
+python -B "$src/stream_run.py" "$lab/config.json" "$lab/trial" --pilot all
+python -B "$src/stream_run.py" "$lab/config.json" "$lab/measured"
+python -B "$src/stream_stats.py" "$lab/measured/complete.json" "$lab/ref/reference.json" "$lab/result"
+python -B "$src/test_stream.py" "$lab/measured/complete.json" "$lab/ref/reference.json"
+python -B "$src/stream_view.py" "$lab/measured" "$lab/ref/reference.json" "$lab/stream.html"
+python -B "$src/stream_burst.py" "$lab/config.json" "$lab/burst"
+python -B "$src/installed.py" "$lab/pointer" $product $installed --pointer-check
+```
+
+最后一个命令沿用产品工作树 `40974fa7` 的验证驱动，在输出目录单独加入真实滑块操作。只使用其独立生成的 A 图。测试桥需要该版本的真实界面、选择器和完整 sidecar。若核对时发现控件未收到指针、值未提交或渲染超时，保留失败报告，不合并到原型结果中。
+
+`runs.csv` 每行一个进程。时间均为 ms，冷暖状态见评估。post 和 film 表示两种曝光。B、C、A 的 live 与 full 为顺序换片，rapid 是快速选择的最后一次输入至回执。`drag.csv` 每行一次实际投递，arrival、dispatched、end 是相对该次轨迹起点的时间。未产生渲染的输入保留空列。最终留在本地的 JSON 含设备信息、摘要和运行日志，不提交。
