@@ -165,6 +165,22 @@ it('matches a comparison stamp to a full editor receipt without granting the com
   expect(await compare('a1', 'b2')).toEqual([{ path: b, result: 'unavailable' }]);
 });
 
+it('cannot reuse a pinned draft after an identical-content save, with or without changing photographs', async () => {
+  const compare = (stamp: string, current: string, confirmed?: string) => {
+    const pinned = { ...source, draft: true, recipe: decodeSidecar({ _spkRevision: { stamp: 'before' } }),
+      draftReceipt: confirmed ? { stamp: confirmed } : undefined };
+    const opened = { ...live, path: current, recipe: decodeSidecar({ _spkRevision: { stamp: current === a ? stamp : 'target' } }) };
+    return inspectStyles(pinned, [b], [1, 2], opened,
+      async path => ({ raw: {}, token: { stamp: path === a ? stamp : 'target' } }), () => true);
+  };
+  for (const current of [a, b]) {
+    expect(await compare('own-save', current, 'own-save')).toEqual([{ path: b, result: 'same' }]);
+    expect(await compare('changed-back', current, 'own-save')).toBeNull();
+    expect(await compare('before', current, 'own-save')).toBeNull();
+    expect(await compare('unconfirmed', current)).toBeNull();
+  }
+});
+
 it('performs only bounded reads and compares curves independently of exposure', async () => {
   const raw = { adjustments: { exposure: 2, curves: { rgb: { points: [[0, 0], [0.5, 0.8], [1, 1]] } } } };
   const load = vi.fn(async (path: string) => ({

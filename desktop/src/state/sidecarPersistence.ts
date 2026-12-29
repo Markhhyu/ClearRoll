@@ -28,6 +28,9 @@ export function createSidecarPersistence({
   // not persist defaults, metadata or normalizations. A real edit opts in.
   let reviewOnly = false;
   let saveRevision = 0;
+  // A pin may be taken while its exact draft is saving. Observe only that
+  // revision, without requesting a save or giving the pin a write receipt.
+  let pinnedSave: { stamp?: string } | undefined;
   let owner = 0;
   let saveTask: Promise<boolean> | null = null;
   let savedDocument: { path: string; content: string } | null = null;
@@ -43,6 +46,7 @@ export function createSidecarPersistence({
     reviewOnly = false;
     savePending = true;
     saveRevision++;
+    pinnedSave = undefined;
     clearSaveTimer();
     if (get().externalEditConflict) return;
     saveTimer = setTimeout(() => void flushSave(), 500);
@@ -102,7 +106,14 @@ export function createSidecarPersistence({
             }
           }
           void notifyLibraryRecipeSaved(path, s.sidecar);
-          if (revision === saveRevision) savePending = false;
+          if (revision === saveRevision) {
+            if (pinnedSave && !s.pair && typeof saved !== 'string') {
+              const stamp = (saved.token as { stamp?: unknown } | null)?.stamp;
+              if (typeof stamp === 'string' && stamp.trim()) pinnedSave.stamp = stamp;
+            }
+            pinnedSave = undefined;
+            savePending = false;
+          }
           set({ savedGeometry: { ...get().savedGeometry, [path]: s.sidecar.geometry } });
         }
         if (!current()) return false;
@@ -124,6 +135,7 @@ export function createSidecarPersistence({
 
   function retireOwner() {
     owner++;
+    pinnedSave = undefined;
     clearSaveTimer();
     savePending = false;
     pendingPairDecodes.clear();
@@ -141,6 +153,10 @@ export function createSidecarPersistence({
 
   return {
     scheduleSave,
+    observePendingSave(): Readonly<{ stamp?: string }> | undefined {
+      if (!savePending || get().externalEditConflict) return undefined;
+      return pinnedSave ??= {};
+    },
     scheduleDerivedSave() { if (!reviewOnly) scheduleSave(); },
     flushSave,
     markExternalConflict,

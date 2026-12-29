@@ -774,7 +774,8 @@ export function pinCurrentPhoto(source: boolean): boolean {
       s.exportOpen || s.softProof.enabled || s.stalePacks.length || s.lastError) return false;
   const baseline = currentStyleBaseline();
   if (baseline === null) return false;
-  pinPhoto(s.selection, frame, s.sidecar, s, source, baseline, hasPendingEdits());
+  pinPhoto(s.selection, frame, s.sidecar, s, source, baseline, hasPendingEdits(),
+    source ? sidecarPersistence.observePendingSave() : undefined);
   return true;
 }
 
