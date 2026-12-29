@@ -10,9 +10,11 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   controls:
+    if: github.repository == 'Markhhyu/ClearRoll' && github.event.number == 457 && github.event.action == 'synchronize' && github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.run_attempt == 1
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
@@ -30,91 +32,29 @@ jobs:
       - name: Verify driver syntax
         run: |
           python3 -B -c 'import ast,pathlib; [ast.parse(p.read_text()) for p in pathlib.Path("scripts/white-desktop").glob("*.py")]'
-  study:
-    needs: controls
-    if: github.repository == 'Markhhyu/ClearRoll' && github.event.number == 457 && github.event.action == 'synchronize' && github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.run_attempt == 1 && github.event.before == 'db9fa42b2ecd29ada7ce00520ff038a6ff3e7922'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    env:
-      CARGO_PROFILE_DEV_DEBUG: '0'
-      CARGO_INCREMENTAL: '0'
-      CARGO_BUILD_JOBS: '3'
-      CMAKE_BUILD_PARALLEL_LEVEL: '3'
-      SOURCE_DATE_EPOCH: '1798502400'
-      OPENBLAS_NUM_THREADS: '1'
-      PYTHONDONTWRITEBYTECODE: '1'
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .node-version
-      - uses: actions/checkout@v7
-        with:
-          ref: 073a7ad7195c9939ae7f5f52f26ca4d997377149
-          path: build/white-reference
-          persist-credentials: false
-      - name: Pin the disposable M export and public inputs
+      - name: Read the sealed restart without launching the desktop
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          LAB="$RUNNER_TEMP/white-desktop"
-          echo "LAB=$LAB" >> "$GITHUB_ENV"
-          mkdir -p "$LAB/original"
-          git rev-parse HEAD > "$LAB/original/candidate"
-          git -C build/white-reference rev-parse HEAD > "$LAB/original/product"
-          git -C build/white-reference ls-tree HEAD engine desktop assets > "$LAB/original/trees"
-          python3 -B scripts/white-desktop/prepare.py
-      - name: Install native dependencies on this runner
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build nasm glslang-tools \
-            libvulkan1 mesa-vulkan-drivers vulkan-tools python3 pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev \
-            librsvg2-dev libayatana-appindicator3-dev libxdo-dev libssl-dev patchelf file xvfb xauth dbus-x11 \
-            openbox python3-psutil python3-opencv
-          rustup update stable --no-self-update
-          rustup default stable
-          { uname -sr; cmake --version; g++ --version; rustc -V; cargo -V; node -v; npm -v; /usr/bin/python3 -V; } > "$LAB/original/tools"
-      - name: Build M host and shaders
-        timeout-minutes: 30
-        run: |
-          cd "$LAB/m"
-          engine/build-linux.sh > "$LAB/engine.log" 2>&1 || { tail -80 "$LAB/engine.log"; exit 1; }
-          tail -8 "$LAB/engine.log"
-      - name: Build WebKit UI and native Tauri executable without packaging
-        timeout-minutes: 27
-        run: |
-          cd "$LAB/m/desktop"
-          npm ci --cache "$LAB/npm" --no-audit --no-fund
-          npm run build:web
-          cargo build --locked --features tauri/custom-protocol --manifest-path src-tauri/Cargo.toml --bin clearroll
-      - name: Serial desktop entry, independent gates and conditional contrasts
-        timeout-minutes: 31
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18130388191/zip" > "$RUNNER_TEMP/restart.zip"
+          echo "cc69cd787e2c052d2887fa9afd81bd92bee2cb91b7d3851a8529406246e4ab0a  $RUNNER_TEMP/restart.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/restart.zip" -d "$RUNNER_TEMP/restart"
+      - name: Recompute both recorded arms and reject an invented withdrawal
         shell: bash
         run: |
-          icds=(/usr/share/vulkan/icd.d/lvp_icd*.json)
-          test "${#icds[@]}" = 1
-          export VK_DRIVER_FILES="${icds[0]}" VK_ICD_FILENAMES="${icds[0]}"
-          vulkaninfo --summary > "$LAB/original/device"
-          grep -i llvmpipe "$LAB/original/device"
-          timeout -k 10s 1800s dbus-run-session -- xvfb-run -a -s '-screen 0 2560x1440x24' \
-            bash -euc 'openbox --sm-disable > "$LAB/wm.log" 2>&1 & wm=$!
-              trap "kill $wm 2>/dev/null || true" EXIT
-              sleep 1
-              kill -0 "$wm"
-              /usr/bin/python3 -B scripts/white-desktop/trial.py'
-      - name: Seal original files including the last reached gate
-        if: always()
-        run: |
-          cd "$LAB/original"
-          find . -type f -print0 | sort -z | xargs -0 -r sha256sum > "$LAB/checksums"
-          mv "$LAB/checksums" SHA256SUMS
-          du -sh .
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends python3-opencv
+          root="$RUNNER_TEMP/restart"
+          mkdir "$RUNNER_TEMP/receipts"
+          out="$RUNNER_TEMP/receipts/M-WHITE-R4"
+          if python3 -B scripts/white-desktop/independent.py "$root" 2>"$RUNNER_TEMP/rejected"; then exit 1; fi
+          grep -F 'stopped evidence cannot pass' "$RUNNER_TEMP/rejected"
+          /usr/bin/python3 -B scripts/white-desktop/replay.py 52485310599 "$root" --emit "$out.json"
+          python3 -B scripts/white-desktop/partial.py "$root" | tee "$out.audit.txt"
+          sha256sum "$out.json" "$out.audit.txt"
       - uses: actions/upload-artifact@v7
-        if: always()
         with:
-          name: white-desktop-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/white-desktop/original
-          include-hidden-files: true
+          name: partial-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/receipts
           if-no-files-found: error
           retention-days: 30
