@@ -29,7 +29,9 @@ function record(v: unknown): v is Record<string, unknown> {
 export function readDrafts(raw: unknown, outputs: FileRef[]): PostDrafts {
   const result: PostDrafts = {};
   if (!record(raw)) return result;
-  const available = new Map(outputs.map((o) => [o.path, o.exportedAt]));
+  // Use the same newest-first file identity as the media picker; old rows
+  // may remain in a legacy project but must not rebind the current file.
+  const available = new Map(availableMedia(outputs).map((o) => [o.path, o.exportedAt]));
   const field = (v: unknown) => typeof v === 'string' ? v : '';
   for (const channel of CHANNELS) {
     const d = raw[channel];

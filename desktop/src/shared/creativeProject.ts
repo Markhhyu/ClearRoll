@@ -1,4 +1,4 @@
-import { CHANNELS, readDrafts, type Channel, type PostDraft, type PostDrafts } from './publication';
+import { availableMedia, CHANNELS, readDrafts, type Channel, type PostDraft, type PostDrafts } from './publication';
 import type { Catalog, CatalogCollection } from './catalog';
 
 export interface Shot { id: string; title: string; paths: string[] }
@@ -100,13 +100,21 @@ export function linkShot(catalog: Catalog, target: ProjectTarget, paths: readonl
 /** A path belongs to the last successful writer, even if the replacement isn't a project photo. */
 export function recordOutputs(catalog: Catalog, writes: readonly FinishedPhoto[]): Catalog {
   if (!writes.length || !catalog.collections.some(isProject)) return catalog;
-  const replaced = new Set(writes.map((o) => o.path.toLowerCase()));
+  // Receipts arrive in write order. Keep all source links of the last
+  // physical output version (e.g. a collage), not an older receipt that
+  // happens to belong to a different project.
+  const newestFirst = [...writes].reverse();
+  const last = new Map(availableMedia(newestFirst).map((o) => [o.path.toLowerCase(), o]));
+  const freshOutputs = newestFirst.filter((o) => {
+    const current = last.get(o.path.toLowerCase())!;
+    return o.path === current.path && o.exportedAt === current.exportedAt;
+  });
   let changed = false;
   const collections = catalog.collections.map((c) => {
     if (!isProject(c)) return c;
     const members = new Set(c.paths);
-    const fresh = writes.filter((o) => members.has(o.source)).reverse();
-    const kept = c.project.outputs.filter((o) => !replaced.has(o.path.toLowerCase()));
+    const fresh = freshOutputs.filter((o) => members.has(o.source));
+    const kept = c.project.outputs.filter((o) => !last.has(o.path.toLowerCase()));
     if (!fresh.length && kept.length === c.project.outputs.length) return c;
     changed = true;
     const outputs = [...fresh, ...kept];
@@ -120,6 +128,8 @@ export function recordOutputs(catalog: Catalog, writes: readonly FinishedPhoto[]
 export function markPublication(project: CreativeProject, files: PostDraft['media'], channel: Channel, published: boolean) {
   const requested = new Map(files.map((f) => [f.path, f.exportedAt]));
   if (!requested.size || requested.size !== files.length) return null;
+  const available = new Map(availableMedia(project.outputs).map((o) => [o.path, o.exportedAt]));
+  if (files.some((file) => available.get(file.path) !== file.exportedAt)) return null;
   const matched = new Set<string>();
   const outputs = project.outputs.map((output) => {
     if (requested.get(output.path) !== output.exportedAt) return output;

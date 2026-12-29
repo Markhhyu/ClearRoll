@@ -68,3 +68,34 @@ it('keeps publication by platform and version across reloads, independently of e
   const replaced = recordOutputs(catalog, [{ ...output, exportedAt: 11 }]);
   expect(replaced.collections[0]!.project!.outputs[0]!.publishedOn).toBeUndefined();
 });
+
+it('records only the final successful output version per path across project memberships', () => {
+  const replacement = { ...output, exportedAt: 11, source: 'd:/b.arw' };
+  const catalog = recordOutputs(fixture(), [output, replacement]);
+  expect(catalog.collections[0]!.project!.outputs).toEqual([replacement]);
+  expect(catalog.collections[1]!.project!.outputs).toEqual([]);
+  expect(decodeCatalog(encodeCatalog(catalog)).collections[0]!.project!.outputs).toEqual([replacement]);
+
+  // A later replacement outside both projects must not leave the earlier
+  // project's receipt pointing to someone else's output.
+  const unrelated = { ...replacement, source: 'd:/other.arw' };
+  const replaced = recordOutputs(fixture(), [output, unrelated]);
+  expect(replaced.collections.every(c => !c.project!.outputs.length)).toBe(true);
+
+  // Several source links from the same successful collage are still valid.
+  const collage = recordOutputs(fixture(), [output,
+    { ...replacement, source }, replacement]);
+  expect(collage.collections[0]!.project!.outputs).toEqual([replacement, { ...replacement, source }]);
+  expect(collage.collections[1]!.project!.outputs).toEqual([{ ...replacement, source }]);
+});
+
+it('does not accept a stale publication marker when legacy receipts share an output path', () => {
+  const project = fixture().collections[0]!.project!;
+  const replacement = { ...output, source: 'd:/b.arw', exportedAt: 11 };
+  project.outputs = [replacement, output];
+  expect(markPublication(project, [output], 'rednote', true)).toBeNull();
+  expect(markPublication(project, [replacement], 'rednote', true)?.outputs).toEqual([
+    { ...replacement, publishedOn: ['rednote'] }, output,
+  ]);
+  expect(project.outputs).toEqual([replacement, output]);
+});

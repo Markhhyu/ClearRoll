@@ -25,3 +25,11 @@ it('does not silently use replacement exports, orphan paths, unknown platforms o
     .toEqual({ douyin: { ...draft, mood: 'light', media: [a] } });
   expect(readDrafts({ rednote: draft }, []).rednote?.media).toEqual([]);
 });
+
+it('uses the same current output identity as the media picker when older rows share a filename', () => {
+  const replacement = { ...a, exportedAt: 101 };
+  const outputs = [replacement, b, a];
+  expect(availableMedia(outputs)).toEqual([replacement, b]);
+  expect(readDrafts({ douyin: draft, rednote: { ...draft, media: [replacement] } }, outputs))
+    .toMatchObject({ douyin: { media: [b] }, rednote: { media: [replacement] } });
+});
