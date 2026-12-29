@@ -126,9 +126,8 @@ describe('processed-view mock protocol', () => {
       decode: { raw_mode: 'compatible16' }, long_edge: 0, overwrite: false };
     const exported = await request(host, 'export_frame', snapshot);
     expect(exported.payload).toBeUndefined();
-    expect(result(exported)).not.toHaveProperty('bytes');
     expect(result(exported)).toMatchObject({ path: snapshot.path, width: open.height, height: open.width,
-      generation: 9, color_space: 'display-p3', mock: true });
+      generation: 9, color_space: 'display-p3', bytes: 1, mock: true });
     expect(result(await request(host, 'get_params', { session: p.session })).params).toMatchObject(snapshot.params);
     expect((await request(host, 'export_frame', snapshot, new Uint8Array([1]))).header).toMatchObject({ ok: false, error: { code: 'bad_request' } });
   });

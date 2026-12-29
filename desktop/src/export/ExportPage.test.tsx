@@ -70,7 +70,7 @@ function deferred<T>() {
   const promise = new Promise<T>((a, b) => { resolve = a; reject = b; });
   return { promise, resolve, reject };
 }
-const reply = (path: string) => ({ result: { path, width: 3000, height: 2000 }, payload: new Uint8Array() });
+const reply = (path: string) => ({ result: { path, width: 3000, height: 2000, bytes: 123 }, payload: new Uint8Array() });
 async function mount() {
   div = document.createElement('div'); document.body.append(div);
   root = createRoot(div);

@@ -34,7 +34,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   ports.proof.mockResolvedValue({ proof: { generation: 7 } });
   ports.request.mockImplementation(async (_method, args) => ({
-    result: { path: args.path, width: 2400, height: 1600 }, payload: new Uint8Array(),
+    result: { path: args.path, width: 2400, height: 1600, bytes: 123 }, payload: new Uint8Array(),
   }));
   ports.roots.mockResolvedValue(roots);
 });
