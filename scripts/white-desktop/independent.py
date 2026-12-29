@@ -241,7 +241,7 @@ def cache(rows):
 
 
 class Trace:
-    def __init__(self, file):
+    def __init__(self, file, *, stopped=False):
         self.pid = int(file.stem)
         self.rows = [(i, line.split('\t')) for i, line in enumerate(lines(file))]
         _, boot = one(((i, fields) for i, fields in self.rows if fields[0] == 'boot'), 'host boot')
@@ -265,7 +265,8 @@ class Trace:
                 req.update(end=t, ok=r['ok'], r=r.get('result'))
             elif tag == 'warm':
                 num = int(fields[1])
-                require(num not in self.warm and self.calls[num]['method'] == 'open', 'warm routing')
+                fallback = stopped and num == 22 and self.calls[num]['method'] == 'export_frame'
+                require(num not in self.warm and (self.calls[num]['method'] == 'open' or fallback), 'warm routing')
                 self.warm[num] = (t, decode(fields[2]))
             elif tag == 'load':
                 self.loads.append((t, fields[1]))
@@ -337,14 +338,18 @@ def verify_pin(row, name, source):
     return state['engineSession']
 
 
-def ui_records(folder, seq):
+def ui_records(folder, seq, *, stopped=False):
     ui = [decode(line) for line in lines(folder / 'ui.jsonl')]
     if seq == 'entry':
         expected = ['installed', 'reject', 'open', 'pin', 'open', 'pin', 'installed',
                     'open', 'pin', 'open', 'pin', 'open', 'pin', 'reselect']
     else:
-        expected = ['open', 'pin', 'frame', 'export'] * len(seq) + (['pool'] if len(seq) > 1 else [])
-    require([x['event'] for x in ui] == ['ready', *expected, 'done'], 'incomplete UI sequence')
+        expected = ['open', 'pin', 'frame', 'export'] * len(seq)
+    if stopped:
+        require(seq == 'AA', 'unexpected stopped sequence')
+        expected.append('pool')
+    terminal = 'failure' if stopped else 'done'
+    require([x['event'] for x in ui] == ['ready', *expected, terminal], 'incomplete UI sequence')
     require(ui[0]['seq'] == seq and ui[0]['cfg']['enabled'] and ui[0]['cfg']['dataDir'], 'bridge')
     original_events(folder, ui)
     return ui
@@ -401,9 +406,9 @@ class Study:
     def same(self, field, value):
         require(self.fixed.setdefault(field, value) == value, 'changed ' + field)
 
-    def hosts(self, folder, ui, pooled=False):
-        traces = [Trace(p) for p in folder.glob('*.trace')]
-        require(len(traces) == 1 + int(pooled), 'host count')
+    def hosts(self, folder, ui, *, stopped=False):
+        traces = [Trace(p, stopped=stopped) for p in folder.glob('*.trace')]
+        require(len(traces) == 1 and not traces[0].pool, 'expected one interactive host')
         receipt = decode((folder / 'exit.json').read_bytes())
         require(receipt['code'] == 0 and 0 < receipt['seconds'] <= 190, 'desktop exit')
         limits = receipt['limits']
@@ -417,7 +422,7 @@ class Study:
         ready = ui[0]['ready']['hello']
         require(ready['api'] == 'vulkan' and ready['device'] == host.device[0], 'bridge device')
         self.same('data root', ui[0]['cfg']['dataDir'])
-        return host, one((tr for tr in traces if tr.pool), 'pipeline host') if pooled else None
+        return host
 
     def entry(self):
         seeds = decode((self.folder / 'seed.json').read_bytes())
@@ -429,7 +434,7 @@ class Study:
         for item in ui:
             if item['event'] == 'installed':
                 require(item['receipt']['record']['sha256'] == seeds[item['label'] + '.zip'], 'archive digest')
-        tr, _ = self.hosts(folder, ui)
+        tr = self.hosts(folder, ui)
         opened = tr.get('open')
         pins = [x for x in ui if x['event'] == 'pin']
         require(len(opened) == len(pins) == 5, 'entry opens')
@@ -526,19 +531,21 @@ class Study:
         require(key not in self.samples, 'repeated output')
         self.samples[key] = (label, table, rgb)
 
-    def sequence(self, arm, seq):
+    def sequence(self, arm, seq, *, stopped=False):
         folder = self.folder / arm / seq
-        ui = ui_records(folder, seq)
-        host, pool = self.hosts(folder, ui, len(seq) > 1)
+        ui = ui_records(folder, seq, stopped=stopped)
+        host = self.hosts(folder, ui, stopped=stopped)
         opens, exports = host.get('open'), host.get('export_frame')
+        if stopped:
+            self.fallback(folder, ui, host, exports, opens)
+            exports = exports[:2]
         require(len(opens) == len(exports) == len(seq) == len({q['r']['session'] for q in opens}),
                 'interactive sessions')
-        require(not host.gpu and len(host.warm) == len(seq), 'interactive calls')
-        expected_pool, used = [], set()
+        require(not host.gpu and len(host.warm) == len(seq) + int(stopped), 'interactive calls')
+        used = set()
         for i, label in enumerate(seq):
             action, pin, frame, out = ui[1 + 4*i:5 + 4*i]
             name = label + ('2' if label in seq[:i] and len(seq) == 2 else '')
-            expected_pool.append(self.sources[label + ('2' if label in seq[:i] else '')])
             source = self.sources[name]
             sid = verify_pin(pin, name, source)
             require(action['name'] == name and not action['seed'] and frame['i'] == out['i'] == i
@@ -570,56 +577,67 @@ class Study:
             for tick, path in host.loads:
                 if q['t'] < tick < ex['end']:
                     require(path == self.roots[label], 'editor root drift')
-        if pool:
-            batch = ui[-2]
-            require(batch['paths'] == expected_pool and batch['result']['workers'] == 2, 'pool lanes')
-            jobs = pool.get('export_frame')
-            items = batch['result']['items']
-            require(len(jobs) == len(pool.gpu) == len(items) == len(seq)
-                    and not pool.warm and not pool.get('open'), 'pipeline count')
-            require({x['path'] for x in items} == set(expected_pool)
-                    and {q['id'] for q in jobs} == {num for _, num in pool.gpu}, 'pipeline dispatch')
-            require(pool.history[0][2] == 'build', 'pool not cold')
-            actual = []
-            for i, (start, num) in enumerate(pool.gpu):
-                q = pool.calls[num]
-                source = q['p']['source_path']
-                label = Path(source).name[0]
-                actual.append(source)
-                outcome = one((x['outcome'] for x in items if x['path'] == source), 'pipeline output')
-                end = pool.gpu[i + 1][0] if i + 1 < len(jobs) else q['end']
-                table = pool.target(q, self.roots[label], label, start, end)
-                rgb = self.tiff(folder, q, outcome, source, None, 'pool')
-                self.record(arm, seq, 'pool', i, label, table, rgb)
-                used.add(q['r']['path'])
-            require(sorted(actual) == sorted(expected_pool) and len(pool.bound) == len(pool.history),
-                    'pipeline coverage')
-            print(f'{arm}/{seq} pipeline order:', [Path(x).stem for x in actual])
-        require(len(used) == len(seq) * (2 if pool else 1), 'reused destination')
+        require(len(used) == len(seq), 'reused destination')
+
+    def fallback(self, folder, ui, host, exports, opens):
+        """This terminal branch exists solely to identify the I1a stop."""
+        require(host.pid == 30736 and not host.pool and not host.gpu, 'I1a host')
+        require(ui[-1]['error'] == 'Error: pool route', 'I1a terminal error')
+        require([q['id'] for q in exports] == [11, 19, 22, 23], 'I1a export dispatch')
+        batch = ui[-2]
+        paths = [self.sources['A'], self.sources['A2']]
+        require(batch['paths'] == paths and len(batch['result']['items']) == 2, 'I1a batch')
+        measure = one(host.get('memory_report'), 'I1a memory report')
+        require(measure['id'] == 21 and exports[1]['end'] < measure['t'] < measure['end'] < exports[2]['t'],
+                'I1a admission order')
+        report = measure['r']
+        fallback_only(report, batch['result']['workers'], host.pool)
+        bad('fake-pool', lambda: fallback_only(report, 2, host.pool))
+        bad('wrong-host', lambda: fallback_only(report, 1, True))
+        bad('injected-capacity', lambda: fallback_only(dict(report, device_heap_capacity_bytes=4 << 30), 1, False))
+        for i, path in enumerate(paths):
+            item = batch['result']['items'][i]
+            require(item['path'] == path, 'I1a item order')
+            q = exports[i+2]
+            sid = opens[-1]['r']['session'] if i else None
+            rgb = self.tiff(folder, q, item['outcome'], path, sid, 'pool')
+            exact(rgb, self.samples['base', 'A', 'current', 0][2])
+            require(q['r']['print_cached'] is bool(i), 'I1a cached print')
+        require(22 in host.warm and 23 not in host.warm, 'I1a private open')
+
+    def stopped(self):
+        for seq in ('A', 'B', 'AA'):
+            self.sequence('base', seq, stopped=(seq == 'AA'))
+        for channel in ('preview', 'current'):
+            cold_a = self.samples['base', 'A', channel, 0]
+            cold_b = self.samples['base', 'B', channel, 0]
+            require(cold_a[1][5] == cold_b[1][5] and cold_a[1][4] != cold_b[1][4], 'I1a cold LUTs')
+            delta = diff(cold_a[2], cold_b[2])
+            require(delta[0], 'I1a cold separation')
+            for i in range(2):
+                exact(cold_a[2], self.samples['base', 'AA', channel, i][2])
+            print('I1a', channel, 'A vs B count/first/max', delta, 'AA unchanged')
+        print('I1a last checked base/B. AA workers=1, no pipeline, stopped before cross-image contrasts.')
 
     def results(self, arms):
         qualified = []
-        for channel in ('preview', 'current', 'pool'):
-            cases = SEQUENCES[2:] if channel == 'pool' else SEQUENCES
+        for channel in ('preview', 'current'):
+            cases = SEQUENCES
 
             def sample(arm, seq, i):
                 return self.samples[arm, seq, channel, i]
 
-            cold = {x: sample('base', x * (2 if channel == 'pool' else 1), 0) for x in 'AB'}
+            cold = {x: sample('base', x, 0) for x in 'AB'}
             require(cold['A'][2] != cold['B'][2] and cold['A'][1][4] != cold['B'][1][4]
                     and cold['A'][1][5] == cold['B'][1][5], 'cold controls ' + channel)
             print(channel, 'cold A vs B', diff(cold['A'][2], cold['B'][2]))
             for label in 'AB':
                 self.same('cold table ' + label, cold[label][1][4:])
-            # A pipeline may execute in another order. Never use UI order as GPU order.
-            ordered = True
             deviating = {arm: set() for arm in arms}
             for arm in arms:
                 for seq in cases:
                     history = ''.join(sample(arm, seq, j)[0] for j in range(len(seq)))
-                    if history != seq:
-                        require(channel == 'pool', 'interactive order')
-                        ordered = False
+                    require(history == seq, 'interactive order')
                     for j, label in enumerate(history):
                         _, table, rgb = sample(arm, seq, j)
                         previous = history[0]
@@ -635,12 +653,8 @@ class Study:
                             require(origin != label and rgb != cold[previous][2], 'drift or old whole frame')
                             deviating[arm].add((seq, j))
                             print(arm, seq, j, channel, 'count/first/max', delta)
-                        if arm == 'withdraw' and (channel != 'pool' or history ==
-                            ''.join(sample('base', seq, k)[0] for k in range(len(seq)))):
+                        if arm == 'withdraw':
                             exact(rgb, sample('base', seq, j)[2])
-            if not ordered:
-                print('pool: unmatched GPU order, no pooled ABA/BAB attribution')
-                continue
             if deviating['base']:
                 require(deviating['base'] == {('ABA', 1), ('BAB', 1)}, 'unpaired fault ' + channel)
                 if 'withdraw' in arms:
@@ -655,10 +669,41 @@ class Study:
         print('matched routes:', qualified, flush=True)
 
 
+def fallback_only(report, workers, pipeline):
+    require(workers == 1 and pipeline is False and 'device_heap_capacity_bytes' not in report
+            and report['total_bytes'] == 19049380 and report['system_physical_available_bytes'] == 14967328768,
+            'I1a fallback classification')
+
+
+def check_stopped_manifest(root):
+    # The 52481339145 GitHub artifact omitted one empty hidden lock file.
+    expected = '37880b9bbc64509eb5f087810051c4cc09ce742e9b4f43aef2c289ad7503706c'
+    manifest = root / 'SHA256SUMS'
+    exact(sha(manifest.read_bytes()), expected)
+    missing = []
+    for row in lines(manifest):
+        digest, name = row.split('  ./', 1)
+        path = root / name
+        if path.is_file():
+            exact(sha(path.read_bytes()), digest)
+        else:
+            missing.append((name, digest))
+    exact(missing, [('entry/Packs/.lock', sha(b''))])
+    print('52481339145: all listed digests except omitted empty entry/Packs/.lock')
+    exact((root / 'candidate').read_text().strip(), '46d9d3d33f4d6bd33e4780e2497d6e17921cfc93')
+    require('PHYSICAL_DEVICE_TYPE_CPU' in (root / 'device').read_text(), 'I1a device')
+    stop = decode((root / 'stop.json').read_bytes())
+    progress = [decode(line)['passed'] for line in lines(root / 'progress.jsonl')]
+    require(stop['last'] == progress[-1] == 'base/B/checked' and
+            stop['error'] == 'desktop stopped before completion', 'I1a stop')
+    require(not (root / 'effective').exists() and not (root / 'withdraw').exists(), 'mixed arms')
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('root', type=Path)
     modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--stopped', action='store_true', help='only the sealed I1a failure 52481339145')
     modes.add_argument('--entry', action='store_true')
     modes.add_argument('--base', action='store_true')
     opts = parser.parse_args()
@@ -666,8 +711,16 @@ def main():
     require(opts.root.is_dir() and not opts.root.is_symlink(), 'evidence directory')
     require(not any(p.is_symlink() for p in opts.root.rglob('*')), 'linked evidence')
     study = Study(opts.root)
+    if opts.stopped:
+        check_stopped_manifest(opts.root)
+    else:
+        require(not (opts.root / 'stop.json').exists(), 'stopped evidence cannot pass')
     verify_build(opts.root, 'base')
     study.entry()
+    if opts.stopped:
+        study.stopped()
+        print('verified I1a stop only, no route accepted. Negative controls:', NEGATIVES)
+        return
     if not opts.entry:
         arms = ARMS[:1] if opts.base else ARMS
         for arm in arms:

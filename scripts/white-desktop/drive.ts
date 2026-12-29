@@ -94,11 +94,11 @@ async function r3Drive(b, cfg) {
     } else {
       const recipe = { format: 'tiff', bitDepth: 16, colorSpace: 'sRGB', longEdge: 0,
         instantFrame: false, existing: 'addSuffix' };
-      const paths = [];
+      // I1b: no batch submission on the CPU ICD. The first run retains its failed receipt.
       for (let i = 0; i < seq.length; i++) {
         const label = seq[i];
         const other = seq.slice(0, i).includes(label);
-        paths.push(path(label + (other ? '2' : '')));
+
         await open(label + (other && seq.length === 2 ? '2' : ''));
         const frame = frameImages.print;
         const owner = r3Owner(frame);
@@ -111,11 +111,7 @@ async function r3Drive(b, cfg) {
         await send('export', { i, result });
         check(result.kind === 'written', 'interactive TIFF');
       }
-      if (paths.length > 1) {
-        const result = await b.exportBatch({ ...recipe, dir: folder + '/pool', paths, workers: 2 });
-        await send('pool', { paths, result });
-        check(result.workers === 2 && result.items.every(x => x.outcome.kind === 'written'), 'pool route');
-      }
+
     }
     check(await flushSave(), 'final flush');
     await send('done');

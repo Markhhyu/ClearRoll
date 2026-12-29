@@ -102,14 +102,14 @@ def sequence(root, arm, seq):
     d = root / arm / seq
     ui = events(d)
     modes = traces(d)
-    require(set(modes) == ({'0', '1'} if len(seq) > 1 else {'0'}), 'host modes')
+    require(set(modes) == {'0'} and all(r['event'] != 'pool' for r in ui), 'unexpected route')
     normal = modes['0']
     frames = [r for r in ui if r['event'] == 'frame']
     exports = [r for r in ui if r['event'] == 'export']
     opens = list(calls(normal, 'open'))
     writes = list(calls(normal, 'export_frame'))
     require(len(frames) == len(exports) == len(opens) == len(writes) == len(seq), 'cardinality')
-    out = {'view': [], 'file': [], 'pool': []}
+    out = {'view': [], 'file': []}
     for i, label in enumerate(seq):
         frame, result = frames[i], exports[i]['result']
         sid = frame['state']['engineSession']
@@ -132,18 +132,6 @@ def sequence(root, arm, seq):
                 and job['profile_roots'] == request['profile_roots'], 'interactive job')
         out['view'].append((label, image(d, frame['file']), None))
         out['file'].append((label, image(d / ('out'+str(i)), Path(result['path']).name), saved.get('print_cached')))
-    if '1' in modes:
-        pool = modes['1']
-        jobs = {str(n): (q, v) for n, q, v in calls(pool, 'export_frame')}
-        order = [r[1] for r in pool[0] if r[0] == 'gpu']
-        require(len(jobs) == len(order) == len(seq) and set(jobs) == set(order), 'pool order')
-        for n in order:
-            q, v = jobs[n]
-            label = Path(q['source_path']).name[0]
-            require(not q.get('session') and q['profile_roots'][0].endswith('/'+VERSION[label]+'/files'), 'pool job')
-            loaded(pool[0], label)
-            out['pool'].append((label, image(d / 'pool', Path(v['path']).name), v.get('print_cached')))
-        require(sorted(x[0] for x in out['pool']) == sorted(seq), 'pool population')
     return modes, out
 
 
@@ -153,11 +141,11 @@ def analyse(root, arm, seq):
     for key, items in outputs.items():
         if not items:
             continue
-        lut = tables(modes['1' if key == 'pool' else '0'][0])
+        lut = tables(modes['0'][0])
         order = ''.join(v[0] for v in items)
         require(lut and lut[0][4] == 'build' and lut[0][3] == LIGHT[order[0]], 'first LUT')
         for i, (label, pixels, cached) in enumerate(items):
-            ref = label * (2 if key == 'pool' else 1)
+            ref = label
             cold = sequence(root, 'base', ref)[1][key][0][1]
             delta = metrics(pixels, cold)
             if label == 'B' and seq == ref and not i:
@@ -174,8 +162,7 @@ def analyse(root, arm, seq):
                 require(delta['changed'] == 0, 'cold/same/return or corrected mismatch')
             if arm == 'withdraw':
                 base = sequence(root, 'base', seq)[1][key]
-                if order == ''.join(v[0] for v in base):
-                    require(np.array_equal(pixels, base[i][1]), 'withdrawal mismatch')
+                require(np.array_equal(pixels, base[i][1]), 'withdrawal mismatch')
             results.append(dict(arm=arm, seq=seq, order=order, i=i, route=key, target=label,
                                 print_cached=cached, rgb=sha(pixels.tobytes()), **delta))
     return results
