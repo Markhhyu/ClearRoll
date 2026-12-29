@@ -1,5 +1,7 @@
 # ClearRoll 项目台账
 
+**从这里接手第五版。** 先查[首批任务](../product/ROADMAP-5.md#first)和[拒绝编辑后的验收](../product/PHOTO-WORKFLOW-5.md#rejected-edit)。以下统计保留原快照，当前状态须对照目标提交、开放 PR 和实际验证记录。
+
 **2026-12-29 16:47:52 UTC+8**　产品 [0aa751fc](https://github.com/Markhhyu/ClearRoll/commit/0aa751fca2204a0946e768cb3a487e7b38789bfb) · 研究 [80f4948a](https://github.com/Markhhyu/ClearRoll/commit/80f4948a133890659f41d3896f5d0146ffb386e0) · [最近正式版 4.1.0](https://github.com/Markhhyu/ClearRoll/releases/tag/v4.1.0)
 
 先证明每张照片都对应用户确认的版本，失败时能知道哪些文件已经写成。整组自动写入仍缺持久恢复和对照证据。研究结果按单项评议，当前没有 V1 提名。
