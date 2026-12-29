@@ -60,6 +60,7 @@ jobs:
     env:
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       BASE: ${{ github.event.pull_request.base.sha }}
+      CURRENT: 1160ca63f76a57a27dca80e0655645bcd35813da
       M: c03f20d31079bd78f83a27a2c83254439b3860a7
       GIT_LFS_SKIP_SMUDGE: '1'
       OMP_NUM_THREADS: '1'
@@ -73,7 +74,8 @@ jobs:
           fetch-depth: 512
       - uses: actions/checkout@v7
         with:
-          ref: ${{ env.M }}
+          ref: ${{ env.CURRENT }}
+          fetch-depth: 8
           persist-credentials: false
           path: reference
       - uses: actions/setup-python@v7
@@ -90,7 +92,10 @@ jobs:
         working-directory: research
         run: |
           python -B scripts/composition-study/admission.py "$RUNNER_TEMP/stopped"
-          epoch="$(git -C ../reference show -s --format=%ct HEAD)"
+          test "$(git -C ../reference rev-parse HEAD)" = "$CURRENT"
+          git -C ../reference merge-base --is-ancestor "$M" "$CURRENT"
+          git -C ../reference diff --exit-code "$M" "$CURRENT" -- CMakeLists.txt engine assets .gitattributes
+          epoch="$(git -C ../reference show -s --format=%ct "$M")"
           test "$epoch" = 1798524913
           echo "BUILD_EPOCH=$epoch" >> "$GITHUB_ENV"
       - name: Freeze inputs and isolate one software device
@@ -99,7 +104,6 @@ jobs:
         run: |
           test "$BASE" = f5794a09dd7d4dd31acd4df8963369ccbf7f163c
           test "$(git rev-parse HEAD)" = "$HEAD_SHA"
-          test "$(git -C ../reference rev-parse HEAD)" = "$M"
           test "$(git -C ../reference rev-parse HEAD:engine)" = f837a48c14dcd3b9e12b621f81906722ea7b58b6
           test "$(git rev-parse HEAD:engine/tests/imaging_next/baseline/composition.py)" = adb43d5af107f133fcc173b3ada92b93d2359e9b
           root="$RUNNER_TEMP/r2"
@@ -108,6 +112,7 @@ jobs:
           {
             printf '%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$BASE" "$HEAD_SHA" "$GITHUB_SHA" "$M"
             echo "compiler clock $BUILD_EPOCH"
+            echo "same build inputs $CURRENT"
             sha256sum scripts/composition-study/*.py
             git -C ../reference ls-tree HEAD CMakeLists.txt engine assets
           } | tee "$root/evidence/batch.txt"

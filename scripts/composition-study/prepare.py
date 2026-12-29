@@ -101,7 +101,10 @@ def main():
     folder = root()
     out, src = folder / "evidence", folder / "src"
     ref = Path(os.environ["GITHUB_WORKSPACE"]) / "reference"
-    require(git("-C", str(ref), "rev-parse", "HEAD").decode().strip() == M, "product drift")
+    current = git("-C", str(ref), "rev-parse", "HEAD").decode().strip()
+    require(current == os.environ["CURRENT"], "product drift")
+    require(git("-C", str(ref), "ls-tree", current, "CMakeLists.txt", "engine", "assets")
+            == git("-C", str(ref), "ls-tree", M, "CMakeLists.txt", "engine", "assets"), "changed inputs")
     for name, oid in TARGETS.items():
         require(git("-C", str(ref), "cat-file", "blob", oid) == (src / name).read_bytes(), name)
     require(git("rev-parse", "HEAD:scripts/print-study").decode().strip()

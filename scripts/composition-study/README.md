@@ -18,3 +18,5 @@
 [首批作业](https://github.com/Markhhyu/ClearRoll/actions/runs/52470080348/job/162319576758) 在撤回检查处停止。两次按字节还原成功，四组 8 项 CTest 通过，撤回对象和宿主摘要与 M 不同。未进入宿主采集，不能说已复现。保留 [原件](https://github.com/Markhhyu/ClearRoll/actions/runs/52470080348/artifacts/18124071376)，ZIP SHA-256 为 `978dca29c6e89cac872e57664c03d4bf6fe8a4159c292c03f651eabb4ae7c3c6`。
 
 [构建信息](https://github.com/Markhhyu/ClearRoll/blob/c03f20d31079bd78f83a27a2c83254439b3860a7/engine/src/pipeline/engine.cpp#L732-L739) 把编译日期和时间写进对象。经原独立复核人确认，只准一次新的完整作业。先用 [admission.py](admission.py) 核旧批没有采帧，M/U 源、资源、命令一致，且只有 engine.cpp.o 变化。通过才在新构建中把编译时钟固定为 M 提交时间 1798524913，四臂核 hello.build_info，运行环境不传构建时钟。作业限 60 分钟，其余预算、判据和停止条件不变。不得排除时间戳所在对象或降低撤回要求。若再阻断，保留草稿并暂停。旧批不贡献新批任何样本。
+
+重启前 M 前进至 [1160ca63](https://github.com/Markhhyu/ClearRoll/commit/1160ca63f76a57a27dca80e0655645bcd35813da)。#445 仅改桌面层。远端构建前复核祖先关系和全部输入树，保持 c03f20d3 的版本标识、归档与编译时间，重新执行全部研究检查。相同输入只能覆盖本实验的宿主部分。
