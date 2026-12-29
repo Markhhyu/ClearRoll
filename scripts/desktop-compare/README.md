@@ -206,3 +206,74 @@ python -B "$src/exact_evidence.py" $lab "$lab/tables"
 正式运行以 60 Hz 投递目标 EV，过期输入合并。序号可以不同而 EV 相同。
 K 完成建表再开始手势，冷态未命中走正常渲染。此原型固定在一次会话和不可变输入内，
 不覆盖照片被外部替换、撤销、局部图层或预热被新编辑打断。仅输出脱敏的数值记录。
+
+## P527　从第一次输入开始的实拍对照
+
+[筛选判据](INSTANT.md) · [研究结果](../../docs/imaging-next/INSTANT-HOST.md)
+
+本地复现仅使用获准离线处理的实拍副本。输入、窗口、宿主、控制程序与直接日志都留在一台无人共享屏幕的设备上。
+不要向代理、仓库或 CI 传输原片、路径、EXIF、指纹、画面或日志。不要把用户图库当作输出目录。
+配方与实现固定。各组复用同一版 D724 窗口和 K916 像素库。
+在新目录按 K916 步骤构建一次研究宿主，基线依然是产品 `40974fa7`。
+先应用 motion-live 和 exact-cold，再于 motion_build.ps1 之前顺序应用下面两份补丁。
+
+```powershell
+foreach ($file in 'p527-nav.patch','p527-print.patch') {
+    git -C $native apply --check "$src/$file"
+    if ($LASTEXITCODE) { throw '研究基线或补丁不符' }
+    git -C $native apply "$src/$file"
+    if ($LASTEXITCODE) { throw '停止应用' }
+}
+```
+
+计时的二进制到最后必须一致。`p527-fence.patch` 仅由 instant_mask.py 在独立目录中使用，
+它把保护改动后的单一目标文件写入静态库副本，分别链接两个合成遮罩测试，禁止覆盖计时库。
+复用上节全部配置字段。给合成对照单独留一个 `syn.json`，source 指向由 stream_source.py
+生成的输入。在实验目录准备 `config.json`，source 指向三张已授权的横幅实拍临时副本目录。
+副本分别命名为 A.arw、B.arw 和 C.arw，在其父目录生成仅本机可读的 copies.json 供源校验，
+该清单不进入证据或仓库。示例仅对已复制的临时文件计算指纹。
+
+```powershell
+$cfg = "$lab/config.json"
+$syn = "$lab/syn.json"
+$raw = (Get-Content -LiteralPath $cfg -Raw | ConvertFrom-Json).source
+$copies = @{}
+foreach ($key in 'A','B','C') {
+    $copies[$key] = (Get-FileHash -LiteralPath "$raw/$key.arw" -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+$copies | ConvertTo-Json | Set-Content -LiteralPath (Join-Path (Split-Path $raw) 'copies.json') -Encoding utf8NoBOM
+```
+
+使用 64 位 Python、NumPy、Pillow、psutil、PowerShell 7 和同一套 MinGW。每个目录必须全新，
+按设备互斥机制串行执行，出现失败先停下检查，保留失败记录，不拼批。
+开关全关、全开分别运行上节 4 个原生 CTest。全开仅设 CLEARROLL_A610_LIVE_EV、
+CLEARROLL_K916_LAZY_METER、CLEARROLL_P527_PRINT、CLEARROLL_P527_BATCH、
+CLEARROLL_P527_TIER 均为 1。随后重新启用干净环境。另跑产品版 surfaces 单测。
+以下为门禁内的命令主体，`$resources` 指向安装版 host/engine，`$product` 为对应产品源码树。
+
+```powershell
+$marks = "$lab/oracle/marks.json"
+python -B "$src/instant_guard.py" $syn "$lab/guard"
+python -B "$src/instant_edges.py" $syn "$lab/edges"
+python -B "$src/instant_mask.py" $native "$lab/native/build" $resources "$lab/mask"
+python -B "$src/instant_probe.py" $cfg "$lab/oracle"
+python -B "$src/instant_run.py" $cfg "$lab/navPilot" $marks nav-pilot
+python -B "$src/instant_run.py" $cfg "$lab/nav" $marks nav
+python -B "$src/instant_run.py" $cfg "$lab/pixels" $marks drag-pilot
+python -B "$src/instant_run.py" $cfg "$lab/drag" $marks drag
+python -B "$src/instant_return.py" $cfg "$lab/back" $marks
+python -B "$src/instant_density.py" $cfg "$lab/density" $marks
+python -B "$src/instant_extrema.py" $cfg "$lab/extrema" "$lab/oracle"
+python -B "$src/instant_decode.py" $cfg "$lab/unpack"
+$d = "$lab/drag/complete.json"
+$n = "$lab/nav/complete.json"
+python -B "$src/instant_stats.py" $d $n "$lab/stats.json"
+python -B "$src/instant_evidence.py" $lab "$lab/tables"
+python -B "$src/instant_chart.py" $d $n "$lab/instant.html"
+node "$src/instant_check.cjs" "$product/desktop/node_modules" "$lab/instant.html" "$lab/check.png"
+```
+
+pilot 全量读回，不用于计时。正式结果只接受两份完整批次，instant_evidence.py 同时核验四批程序、
+设备及记录。额外诊断用独立进程。禁止将私有输出目录整个同步或打包。
+本轮只将通过白名单筛选的匿名数值表纳入研究树。结束时比对原片清单，清除本轮实拍临时副本、
+像素回读、TIFF、标识清单及隔离应用缓存。
