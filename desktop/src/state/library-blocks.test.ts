@@ -7,6 +7,7 @@ import { addImportedFiles, emptyCatalog, FILTERS_DEFAULT } from '@shared/catalog
 import { createLocalAdjustment } from '@shared/localAdjust';
 
 const sidecars = new Map<string, unknown>();
+const readSnapshot = vi.fn();
 const failedWrites = new Set<string>();
 const writes: { area: string; name: string; value: unknown }[] = [];
 
@@ -35,6 +36,7 @@ vi.mock('../platform', () => ({
       writes.push({ area, name, value });
     },
     sidecarLoad: async (path: string) => sidecars.get(path) ?? null,
+    sidecarSnapshot: readSnapshot.getMockImplementation() ? readSnapshot : undefined,
     sidecarSave: async (path: string, value: unknown) => {
       if (failedWrites.has(path)) throw new Error('Permission denied');
       sidecars.set(path, value);
@@ -90,6 +92,7 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 describe('library collections', () => {
   beforeEach(() => {
     sidecars.clear();
+    readSnapshot.mockReset();
     failedWrites.clear();
     writes.length = 0;
     seed();
@@ -121,6 +124,17 @@ describe('library collections', () => {
     setFilters({ ratingMin: 0 });
     showAllPhotographs();
     expect(visibleEntries()).toHaveLength(3);
+  });
+
+  it('rechecks only the anchor and retains the first-edit receipt of a fresh target', async () => {
+    const [target, anchor] = libraryStore.getState().selection as [string, string];
+    const token = { stamp: 'b-before-replacement', key: target, base: 'missing' };
+    sidecars.set(anchor, { adjustments: { exposure: 1 } });
+    readSnapshot.mockImplementation(async path => path === anchor
+      ? { raw: sidecars.get(anchor), token: { stamp: 'anchor' } } : { raw: null, token });
+    await syncDevelopSettings([target, anchor]);
+    expect(readSnapshot.mock.calls).toEqual([[anchor, 'preview'], [target, 'edit'], [anchor, 'preview']]);
+    expect(sidecars.get(target)).toMatchObject({ _spkRevision: token, adjustments: { exposure: 1 } });
   });
 
   it('syncs develop settings from the anchor to the other selected photos', async () => {

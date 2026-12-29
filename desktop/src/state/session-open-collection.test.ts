@@ -108,14 +108,17 @@ describe('openCollection session preservation', () => {
     const entries = makeEntries(['a']);
     const path = entries[0]!.path;
     let stamp = 'original';
-    fake.snapshot.mockImplementation(async () => ({ raw: null, token: { stamp } }));
+    fake.snapshot.mockImplementation(async (_path, intent) => ({
+      raw: null, token: intent === 'preview' ? { stamp } : { stamp, key: path, base: 'missing' },
+    }));
     const reopen = () => session.openCollection('/photos/roll', entries, path);
     await session.focusForReview('/photos/roll', entries, path, () => {});
     const original = session.sessionStore.getState().sidecar;
     expect(original.params.filmStock).toBe('kodak_portra_400');
-    expect(original.raw._spkRevision).toEqual({ stamp });
+    expect(original.raw._spkRevision).toEqual({ stamp, key: path, base: 'missing' });
     await reopen();
     expect(fake.open).toHaveBeenCalledTimes(1);
+    expect(fake.snapshot.mock.calls).toEqual([[path, 'edit'], [path, 'preview']]);
     stamp = 'replacement';
     await reopen();
     expect(fake.open).toHaveBeenCalledTimes(2);
@@ -131,6 +134,25 @@ describe('openCollection session preservation', () => {
     fake.snapshot.mockResolvedValue({ raw: null, token: null });
     await session.openCollection('/photos/roll', makeEntries(['a']), '/photos/roll/a.ARW');
     expect(fake.open).not.toHaveBeenCalled();
+    expect(fake.diskSidecars.size).toBe(0);
+  });
+
+  it('only compares the active photo on repeated review and refuses to adopt a replacement', async () => {
+    const entries = makeEntries(['a']);
+    const path = entries[0]!.path;
+    const focus = () => session.focusForReview('/photos/roll', entries, path, () => {});
+    let stamp = 'seen';
+    fake.snapshot.mockImplementation(async (_path, intent) => ({
+      raw: null, token: intent === 'preview' ? { stamp } : { stamp, key: path, base: 'missing' },
+    }));
+    await focus();
+    const opened = session.sessionStore.getState().sidecar;
+    await focus();
+    stamp = 'other';
+    await expect(focus()).rejects.toThrow('Photo changed');
+    expect(fake.snapshot.mock.calls).toEqual([[path, 'edit'], [path, 'preview'], [path, 'preview']]);
+    expect(fake.open).toHaveBeenCalledTimes(1);
+    expect(session.sessionStore.getState().sidecar).toBe(opened);
     expect(fake.diskSidecars.size).toBe(0);
   });
 

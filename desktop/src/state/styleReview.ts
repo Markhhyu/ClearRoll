@@ -5,7 +5,7 @@ import { isPairPath } from '@shared/pair';
 import { sidecarContent } from './sidecarPersistence';
 import { encodeSidecar } from './editorDocument';
 import type { StyleSource } from './photoFlow';
-import type { EditSnapshot } from './editSnapshot';
+import { matchesPreviewRevision, type EditSnapshot } from './editSnapshot';
 
 type Result = 'both' | 'curves' | 'hsl' | 'same' | 'unavailable';
 export interface StyleRow { path: string; result: Result }
@@ -27,7 +27,7 @@ function compareStyle(source: Sidecar, target: Sidecar, versions: readonly numbe
 function validSource(source: StyleSource, { raw, token }: EditSnapshot, versions: readonly number[]) {
   const saved = asRecipe(raw);
   return safeSource(saved, versions, isPairPath(source.path)) && sidecarContent(raw) === source.baseline &&
-    (source.draft || jsonEqual(token, source.recipe.raw._spkRevision));
+    (source.draft || matchesPreviewRevision(token, source.recipe.raw._spkRevision));
 }
 
 /** Reads are bounded to one outstanding request. Validate the stored
@@ -53,7 +53,7 @@ export async function inspectStyles(
       const stored = asRecipe(raw);
       const target = path === live.path ? live.recipe : stored;
       if (isPairPath(path) || !safeSource(stored, versions) || !safeSource(target, versions) ||
-        (path === live.path && !jsonEqual(token, target.raw._spkRevision))) throw Error('Incompatible version');
+        (path === live.path && !matchesPreviewRevision(token, target.raw._spkRevision))) throw Error('Incompatible version');
       const result = compareStyle(source.recipe, target, versions);
       originals.set(path, structuredClone(snapshot));
       rows.push({ path, result });

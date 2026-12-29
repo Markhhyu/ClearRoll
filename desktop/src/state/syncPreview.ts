@@ -4,7 +4,8 @@ import { jsonEqual } from '@shared/params';
 import { previewSyncFields, safeSource } from '@shared/recipeProjection';
 import { decodeSidecar, legacyProcessVersions, newSidecar, type Sidecar } from '@shared/sidecar';
 import { editorOwns, hasOpenDraft } from '../app/selection';
-import { baseName, platform } from '../platform';
+import { baseName } from '../platform';
+import { readPreviewSnapshot, type EditSnapshot } from './editSnapshot';
 import { hostPort } from '../ports/host';
 import { libraryStore, selectVisiblePaths, visibleEntries } from './library';
 import { flowStore } from './photoFlow';
@@ -48,8 +49,7 @@ const record = (value: unknown): value is Record<string, unknown> => !!value && 
 
 // Desktop stamps cover the file identity, content and write generation.
 // Adapters without a stamp need an independent copy for content comparison.
-function baseline(raw: Record<string, unknown> | null) {
-  const token = raw?._spkRevision;
+function baseline({ raw, token }: EditSnapshot) {
   if (record(token) && typeof token.stamp === 'string' && token.stamp.trim()) {
     return { revision: structuredClone(token) };
   }
@@ -72,7 +72,8 @@ export async function previewLibrarySync(signal: AbortSignal): Promise<SyncPrevi
       now.selection === initial.selection && visibleEntries(now) === visible && !hasOpenDraft(source);
   };
   if (!valid()) return null;
-  const raw = structuredClone(await platform().sidecarLoad(source));
+  const pinned = structuredClone(await readPreviewSnapshot(source));
+  const raw = pinned.raw;
   if (!valid() || !record(raw)) return null;
   const settings = decodeSidecar(raw);
   const state = await hostPort().state().catch(() => null);
@@ -90,13 +91,14 @@ export async function previewLibrarySync(signal: AbortSignal): Promise<SyncPrevi
       rows.push({ path, status: 'blocked', changes: [] });
       continue;
     }
-    const saved = await platform().sidecarLoad(path).catch(() => undefined);
+    const snapshot = await readPreviewSnapshot(path).catch(() => undefined);
+    const saved = snapshot?.raw;
     if (!valid()) return null;
     if (editorOwns(path)) {
       rows.push({ path, status: 'blocked', changes: [] });
       continue;
     }
-    if (saved !== null && !record(saved)) {
+    if (!snapshot || (saved !== null && !record(saved))) {
       rows.push({ path, status: 'unreadable', changes: [] });
       continue;
     }
@@ -104,7 +106,7 @@ export async function previewLibrarySync(signal: AbortSignal): Promise<SyncPrevi
       const target = saved === null ? newSidecar() : decodeSidecar(saved);
       const changes = previewSyncFields(clip, target, versions, saved === null, isPairPath(path));
       const status = !changes.length ? 'unchanged' : saved === null ? 'fresh' : 'saved';
-      originals.set(rows.length, baseline(saved));
+      originals.set(rows.length, baseline(snapshot));
       rows.push({ path, variant: variant(target), status, changes });
     } catch {
       rows.push({ path, status: 'unsupported', changes: [] });
@@ -116,15 +118,15 @@ export async function previewLibrarySync(signal: AbortSignal): Promise<SyncPrevi
     if (!valid()) return null;
     const { path } = rows[index]!;
     if (editorOwns(path)) return null;
-    const current = await platform().sidecarLoad(path).catch(() => undefined);
+    const current = await readPreviewSnapshot(path).catch(() => undefined);
     if (!valid() || editorOwns(path)) return null;
-    if (current !== null && !record(current)) {
+    if (!current || (current.raw !== null && !record(current.raw))) {
       rows[index] = { path, status: 'unreadable', changes: [] };
     } else if (!jsonEqual(initial, baseline(current))) {
       rows[index] = { path, status: 'stale', changes: [] };
     }
   }
-  if (!valid() || !jsonEqual(await platform().sidecarLoad(source), raw) || !valid()) return null;
+  if (!valid() || !jsonEqual(await readPreviewSnapshot(source), pinned) || !valid()) return null;
   if (rows.some(row => row.status !== 'blocked' && editorOwns(row.path))) return null;
   return { source, rows, selectionCurrent: valid };
 }
