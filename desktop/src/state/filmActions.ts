@@ -50,8 +50,9 @@ export interface FilmActionDeps<S extends FilmActionState> {
 }
 
 export interface FilmActions {
-  setParams(fn: (p: FilmParams) => FilmParams, source?: 'preset'): void;
-  selectFilmLook(preset: BuiltinPreset): void;
+  /** True when accepted locally, including a valid edit with identical values. */
+  setParams(fn: (p: FilmParams) => FilmParams, source?: 'preset'): boolean;
+  selectFilmLook(preset: BuiltinPreset): boolean;
   selectFilmStock(filmStock: string, keepPaper?: boolean): void;
   toggleNoFilm(): void;
   selectPrintStock(printStock: string): void;
@@ -74,9 +75,9 @@ export function createFilmActions<S extends FilmActionState>(deps: FilmActionDep
 
   function setParams(fn: (p: FilmParams) => FilmParams, source?: 'preset') {
     const { sidecar, batchExporting } = get();
-    if (batchExporting) return;
+    if (batchExporting) return false;
     const recipe = source === 'preset' && sidecar.curatedLookId ? { ...sidecar, curatedLookId: undefined } : sidecar;
-    commit(recipe, fn(sidecar.params));
+    return commit(recipe, fn(sidecar.params));
   }
 
   // A look replaces both layers in one undo/save/render. Edge transitions
@@ -89,16 +90,16 @@ export function createFilmActions<S extends FilmActionState>(deps: FilmActionDep
     const next = deps.filmStageParams(resetGrade && !s.pair
       ? { ...params, filmFormatMM: deps.derivedFilmFormat(params.filmSide, params.sideLengthMM) }
       : params);
-    if (jsonEqual(next, s.sidecar.params) &&
-        (recipe === s.sidecar || jsonEqual({ ...recipe, params: next }, s.sidecar))) return;
     // Direct parameter edits bypass the placement slider's fit. Reject the
     // whole edit before touching history, edge settings or the save queue.
     const { enabled, primary } = sceneLatitudeForWire(next, s.gate);
     const refusal = enabled && placementKneeIssue(primary);
     if (refusal) {
       set({ latitude: { ...s.latitude, refusal } } as Partial<S>);
-      return;
+      return false;
     }
+    if (jsonEqual(next, s.sidecar.params) &&
+        (recipe === s.sidecar || jsonEqual({ ...recipe, params: next }, s.sidecar))) return true;
     deps.pushUndo();
     const edge = deps.edgeTransition({ ...recipe, params: s.sidecar.params }, next);
     const derived = packRefsFor(edge.params, get().catalog);
@@ -119,6 +120,7 @@ export function createFilmActions<S extends FilmActionState>(deps: FilmActionDep
       set({ showingOriginal: false, comparing: false } as Partial<S>);
     deps.scheduleSave();
     deps.requestPrint();
+    return true;
   }
 
   function setCamera(fn: (p: FilmParams) => FilmParams, exposureOnly = false) {
@@ -165,9 +167,9 @@ export function createFilmActions<S extends FilmActionState>(deps: FilmActionDep
     setParams,
     selectFilmLook(preset) {
       const s = get();
-      if (s.batchExporting || !s.selection) return;
+      if (s.batchExporting || !s.selection) return false;
       deps.resetUndoCoalescing();
-      commit(cleanFilmRecipe(s.sidecar, preset));
+      return commit(cleanFilmRecipe(s.sidecar, preset));
     },
     selectFilmStock(filmStock, keepPaper = false) {
       const s = get();

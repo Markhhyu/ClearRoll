@@ -1214,13 +1214,16 @@ function filmStageSidecar(sc: Sidecar): Sidecar {
   return params === sc.params ? sc : { ...sc, params, state: sc.state === 'processed' ? 'stale' : sc.state };
 }
 
-/** The single door for a Layer 1 edit. */
+/** Presets need the local acceptance result before applying the grade. */
+export function setParams(fn: (p: FilmParams) => FilmParams, source: 'preset'): boolean;
+export function setParams(fn: (p: FilmParams) => FilmParams): void;
 export function setParams(fn: (p: FilmParams) => FilmParams, source?: 'preset') {
-  filmActions().setParams(fn, source);
+  const accepted = filmActions().setParams(fn, source);
+  return source === 'preset' ? accepted : undefined;
 }
 
 export function selectFilmLook(preset: BuiltinPreset) {
-  filmActions().selectFilmLook(preset);
+  return filmActions().selectFilmLook(preset);
 }
 
 /** A stock pick starts its normal viewing stage: slides scan, negatives print.

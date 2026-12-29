@@ -40,10 +40,12 @@ vi.mock('./session', () => ({
     const next = cleanFilmRecipe({ ...newSidecar(), ...sidecar }, preset);
     setParams(next.params);
     setAdjustments(next.adjustments);
+    return true;
   },
   setParams: (fn: (p: typeof sidecar.params) => typeof sidecar.params) => {
     const next = fn(sidecar.params);
     setParams(next);
+    return true;
   },
   setAdjustments: (fn: (a: typeof sidecar.adjustments) => typeof sidecar.adjustments) => {
     const next = fn(sidecar.adjustments);
