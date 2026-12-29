@@ -20,3 +20,25 @@
 [构建信息](https://github.com/Markhhyu/ClearRoll/blob/c03f20d31079bd78f83a27a2c83254439b3860a7/engine/src/pipeline/engine.cpp#L732-L739) 把编译日期和时间写进对象。经原独立复核人确认，只准一次新的完整作业。先用 [admission.py](admission.py) 核旧批没有采帧，M/U 源、资源、命令一致，且只有 engine.cpp.o 变化。通过才在新构建中把编译时钟固定为 M 提交时间 1798524913，四臂核 hello.build_info，运行环境不传构建时钟。作业限 60 分钟，其余预算、判据和停止条件不变。不得排除时间戳所在对象或降低撤回要求。若再阻断，保留草稿并暂停。旧批不贡献新批任何样本。
 
 重启前 M 前进至 [1160ca63](https://github.com/Markhhyu/ClearRoll/commit/1160ca63f76a57a27dca80e0655645bcd35813da)。#445 仅改桌面层。远端构建前复核祖先关系和全部输入树，保持 c03f20d3 的版本标识、归档与编译时间，重新执行全部研究检查。相同输入只能覆盖本实验的宿主部分。
+
+## 离线复核
+
+从仓库根目录使用 [R 的锁定 Python 环境](../../engine/tools/imaging_next/toolchain/pyproject.toml)。下列均为隔离测试环境内的子命令，Windows 按本机统一实验互斥入口与项目锁执行。无需打开宿主、照片或图形设备。
+
+```text
+python -B scripts/print-study/test_comp.py -v
+python -B scripts/composition-study/test_controls.py -v
+python -B scripts/composition-study/replay.py
+```
+
+前两条分别覆盖历史 10 项和新增 6 项离线测试。第三条核对仓内两份原始 JSON、88 帧摘要、4 个取消终态及 6 个替换反例。它不从摘要还原像素。
+
+完整重算须先取[本轮报告](../../docs/imaging-next/M-COMPOSITION-R4.md)所列作业 52471640727 第一次尝试的原件，将整个 ZIP 解至新建的仓外目录，保留所有原始文件和目录名。下列占位符替换成解压后直接含 batch.txt 的目录。
+
+```text
+python -B scripts/composition-study/independent.py <evidence>
+```
+
+独立复算直接解析四组 rows.json、二进制像素、进程和构建记录，重建三份输入，核对同目标冷开、范围、变更集合与撤回，再拒绝 15 个定向反例。输出 JSON 中 C 的 changed 只有 flip2 和 pan2，G 只有 grid0，U 为空。首批作业 52470080348 仅有构建失败记录，单独用 admission.py 读取，不填入任何新批文件。程序检查文件内容和版本，证据来源另核作业、归档编号和摘要。
+
+[原采集工作流](https://github.com/Markhhyu/ClearRoll/blob/0be88c1df112e9431e0c6bb72591e9cfec77158b/.github/workflows/imaging-composition.yml)只供复查。收尾已移除构建和设备采集入口。后续研究 CI 仅作离线检查。

@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 env:
   TOOLCHAIN: engine/tools/imaging_next/toolchain
@@ -19,7 +20,7 @@ env:
 
 jobs:
   controls:
-    name: Composition controls
+    name: Composition controls and offline replay
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
@@ -43,146 +44,41 @@ jobs:
           source "$UV_PROJECT_ENVIRONMENT/bin/activate"
           python -B scripts/print-study/test_comp.py -v
           python -B scripts/composition-study/test_controls.py -v
+          python -B scripts/composition-study/replay.py
 
-  capture:
-    name: Serial PV2 composition on lavapipe
-    needs: controls
-    permissions:
-      contents: read
-      actions: read
-    if: >-
-      github.event.action == 'synchronize' && github.run_attempt == 1 &&
-      github.event.before == 'af4341a3db6a9af4bf177270d95b61b6c92df616' &&
-      github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository &&
-      github.head_ref == 'Markhhyu/cr-r4-r2-948f'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    env:
-      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-      BASE: ${{ github.event.pull_request.base.sha }}
-      CURRENT: 1160ca63f76a57a27dca80e0655645bcd35813da
-      M: c03f20d31079bd78f83a27a2c83254439b3860a7
-      GIT_LFS_SKIP_SMUDGE: '1'
-      OMP_NUM_THREADS: '1'
-      LP_NUM_THREADS: '2'
-    steps:
+      # Compare the inputs of the frozen host only. Never launch another host.
       - uses: actions/checkout@v7
         with:
-          ref: ${{ env.HEAD_SHA }}
+          ref: 8a641a8bea8cf98292fbf4193d7e17d38867ba31
+          path: build/composition-reference
+          fetch-depth: 32
           persist-credentials: false
-          path: research
-          fetch-depth: 512
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ env.CURRENT }}
-          fetch-depth: 8
-          persist-credentials: false
-          path: reference
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.15.3'
-      - name: Retrieve the stopped admission only
+      - name: Check the later host sources and DI assets
+        working-directory: build/composition-reference
+        shell: bash
+        run: |
+          frozen=c03f20d31079bd78f83a27a2c83254439b3860a7
+          for current in 6191f0f8cade27f8b9619076ec0e53bf7a48d025 HEAD; do
+            git merge-base --is-ancestor "$frozen" "$current"
+            git diff --exit-code "$frozen" "$current" -- .gitattributes CMakeLists.txt engine assets/DI
+            git diff --exit-code "$frozen" "$current" -- assets ':!assets/i18n/en.json' ':!assets/i18n/zh-Hans.json'
+            git ls-tree "$current" .gitattributes CMakeLists.txt engine assets/DI
+          done
+
+      # Once at handoff, while the original artifact is available. Future PRs use the retained receipts.
+      - name: Retrieve the existing synthetic frames for the handoff
+        if: github.event.number == 447 && github.event.action == 'synchronize' && github.event.before == '0be88c1df112e9431e0c6bb72591e9cfec77158b' && github.event.pull_request.head.repo.full_name == github.repository
         uses: actions/download-artifact@v8
         with:
-          run-id: 52470080348
-          name: composition-52470080348-1
+          run-id: 52471640727
+          name: composition-52471640727-1
           github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/stopped
-      - name: Require the isolated build stamp discrepancy before restarting
-        working-directory: research
-        run: |
-          python -B scripts/composition-study/admission.py "$RUNNER_TEMP/stopped"
-          test "$(git -C ../reference rev-parse HEAD)" = "$CURRENT"
-          git -C ../reference merge-base --is-ancestor "$M" "$CURRENT"
-          git -C ../reference diff --exit-code "$M" "$CURRENT" -- CMakeLists.txt engine assets .gitattributes
-          epoch="$(git -C ../reference show -s --format=%ct "$M")"
-          test "$epoch" = 1798524913
-          echo "BUILD_EPOCH=$epoch" >> "$GITHUB_ENV"
-      - name: Freeze inputs and isolate one software device
-        working-directory: research
+          path: ${{ runner.temp }}/original
+      - name: Compare both retained receipts and independently replay the original bytes
+        if: github.event.number == 447 && github.event.action == 'synchronize' && github.event.before == '0be88c1df112e9431e0c6bb72591e9cfec77158b' && github.event.pull_request.head.repo.full_name == github.repository
         shell: bash
         run: |
-          test "$BASE" = f5794a09dd7d4dd31acd4df8963369ccbf7f163c
-          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
-          test "$(git -C ../reference rev-parse HEAD:engine)" = f837a48c14dcd3b9e12b621f81906722ea7b58b6
-          test "$(git rev-parse HEAD:engine/tests/imaging_next/baseline/composition.py)" = adb43d5af107f133fcc173b3ada92b93d2359e9b
-          root="$RUNNER_TEMP/r2"
-          mkdir -m 700 "$root" "$root/src" "$root/evidence" "$root/home" "$root/tmp" "$root/runtime"
-          git -C ../reference archive "$M" CMakeLists.txt engine assets | tar xf - -C "$root/src"
-          {
-            printf '%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$BASE" "$HEAD_SHA" "$GITHUB_SHA" "$M"
-            echo "compiler clock $BUILD_EPOCH"
-            echo "same build inputs $CURRENT"
-            sha256sum scripts/composition-study/*.py
-            git -C ../reference ls-tree HEAD CMakeLists.txt engine assets
-          } | tee "$root/evidence/batch.txt"
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build nasm \
-            glslang-tools libvulkan1 mesa-vulkan-drivers vulkan-tools python3 pkg-config
-          python -m pip install --only-binary=:all: --require-hashes -r "$TOOLCHAIN/uv-requirements.txt"
-          export UV_PROJECT_ENVIRONMENT="$root/python"
-          uv sync --locked --no-build --project "$TOOLCHAIN"
-          icd=(/usr/share/vulkan/icd.d/lvp_icd*.json)
-          [[ "${#icd[@]}" == 1 && -f "${icd[0]}" ]]
-          export VK_DRIVER_FILES="${icd[0]}" VK_ICD_FILENAMES="${icd[0]}" XDG_RUNTIME_DIR="$root/runtime"
-          {
-            echo "VK_DRIVER_FILES=$VK_DRIVER_FILES"
-            echo "VK_ICD_FILENAMES=$VK_ICD_FILENAMES"
-            echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR"
-          } >> "$GITHUB_ENV"
-          vulkaninfo --summary > "$root/evidence/device.txt"
-          {
-            dpkg-query -W mesa-vulkan-drivers libvulkan1 vulkan-tools
-            g++ --version
-            cmake --version
-            ninja --version
-            glslangValidator --version
-            sha256sum "$VK_DRIVER_FILES"
-            "$root/python/bin/python" -c 'import numpy,sys; print(sys.version,numpy.__version__)'
-          } > "$root/evidence/versions.txt"
-          "$root/python/bin/python" -B -c 'import sys; sys.path.insert(0, "scripts/composition-study"); from prepare import deltas,root; print(root(), list(deltas()))'
-      - name: Build frozen M and recompile the two single changes and reversal
-        working-directory: research
-        timeout-minutes: 44
-        shell: bash
-        run: |
-          root="$RUNNER_TEMP/r2"
-          export HOME="$root/home" TMPDIR="$root/tmp"
-          deps="$root/deps"
-          (
-            cd "$root/src"
-            engine/setup-deps.sh "$deps" >/dev/null
-            python3 engine/setup-input-codecs.py --sources "$deps/input-codecs" \
-              --build "$root/input" --install "$deps/input-codecs/install-linux" --generator Ninja
-            python3 engine/setup-lens-codecs.py --sources "$deps/lens-codecs" \
-              --build "$root/lens" --install "$deps/lens-codecs/install-linux"
-            cmake -S . -B "$root/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
-              -DSPEKTRALAB_DEPS_DIR="$deps" -DSPEKTRALAB_ENABLE_LTO=OFF -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON \
-              -DSPEKTRALAB_BUILD_NATIVE_RAW=ON -DSPEKTRALAB_BUILD_HOST=ON -DBUILD_TESTING=ON \
-              -DSPEKTRALAB_REQUIRE_VULKAN=ON -DSPEKTRALAB_STATIC_RUNTIME=ON \
-              -DSPEKTRALAB_INPUT_CODEC_PREFIX="$deps/input-codecs/install-linux" \
-              -DSPEKTRALAB_LENS_PREFIX="$deps/lens-codecs/install-linux" \
-              -DSPEKTRALAB_HOST_VERSION="0.1.0+$M"
-          )
-          SOURCE_DATE_EPOCH="$BUILD_EPOCH" TZ=UTC "$root/python/bin/python" -B -u scripts/composition-study/prepare.py
-      - name: Check the two registered failure signatures and rollback
-        working-directory: research
-        timeout-minutes: 10
-        shell: bash
-        run: |
-          root="$RUNNER_TEMP/r2"
-          export HOME="$root/home" TMPDIR="$root/tmp"
-          timeout -k 5 520 "$root/python/bin/python" -B -u scripts/composition-study/capture.py
-      - name: Independently recompute raw frames and falsify controls
-        working-directory: research
-        shell: bash
-        run: |
-          root="$RUNNER_TEMP/r2"
-          "$root/python/bin/python" -B scripts/composition-study/independent.py "$root/evidence" | tee "$root/evidence/independent.txt"
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: composition-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/r2/evidence/
-          if-no-files-found: error
-          retention-days: 30
+          root="$RUNNER_TEMP/original"
+          cmp "$root/summary.json" docs/imaging-next/M-COMPOSITION-R4.json
+          cmp "$root/independent.txt" docs/imaging-next/M-COMPOSITION-R4.audit.json
+          "$RUNNER_TEMP/controls/bin/python" -B scripts/composition-study/independent.py "$root"
