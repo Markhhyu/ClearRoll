@@ -11,19 +11,26 @@ export function groupReview(input: PhotoScopeInput, completed: ReadonlySet<strin
   const done: string[] = [], hiddenPending: string[] = [];
   // Keep the actual strip as our cursor space. An unselected photo can be
   // open between two members without having ever belonged to this group.
-  const visible = new Set(input.visible);
+  const visible = new Set(scope.visible);
+  const completedKeys = new Set([...completed].map(path => path.toLowerCase()));
+  const isDone = (path: string) => completedKeys.has(path.toLowerCase());
   for (const path of members) {
-    if (completed.has(path)) done.push(path);
+    if (isDone(path)) done.push(path);
     else if (!visible.has(path)) hiddenPending.push(path);
   }
 
-  // Scan the complete filtered strip in its displayed order, including
-  // offscreen cells. Wrap once, never jumping back to the open photo.
-  const current = input.current && visible.has(input.current) && members.has(input.current) ? input.current : null;
-  const outstanding = (path: string) => members.has(path) && !completed.has(path);
-  const pending = [...visible].filter(outstanding);
-  const cursor = input.current ? input.visible.indexOf(input.current) : -1;
-  const next = input.visible.find((path, index) => index > cursor && path !== current && outstanding(path))
+  // Count and return only canonical, unambiguous group entries, but keep
+  // the cursor in the actual strip (including outsiders). The first
+  // occurrence owns a position when the strip repeats a path alias.
+  const positions = new Map<string, number>();
+  input.visible.forEach((path, index) => {
+    const key = path.toLowerCase();
+    if (!positions.has(key)) positions.set(key, index);
+  });
+  const current = scope.current && members.has(scope.current) ? scope.current : null;
+  const pending = scope.visible.filter(path => members.has(path) && !isDone(path));
+  const cursor = input.current ? positions.get(input.current.toLowerCase()) ?? -1 : -1;
+  const next = pending.find(path => path !== current && positions.get(path.toLowerCase())! > cursor)
     ?? pending.find(path => path !== current) ?? null;
 
   return { total: members.size, current, done, pending, hiddenPending, next };
