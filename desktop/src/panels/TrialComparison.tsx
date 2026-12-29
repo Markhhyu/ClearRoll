@@ -7,13 +7,37 @@ import { paintOutput } from '../image/colorSpace';
 import { trialPoint, trialRegion, type Tiles, type TrialPair, type TrialSample } from './trialDetail';
 import './trialDetail.css';
 
-export function TrialImage({ sample, inspection }: { sample?: TrialSample; inspection?: Point | null }) {
+type MarkPainted = (sample: TrialSample | undefined) => void;
+
+export function TrialImage({ sample, inspection, painted }: {
+  sample?: TrialSample; inspection?: Point | null; painted?: MarkPainted;
+}) {
   const ref = useRef<HTMLCanvasElement>(null);
+  const [failed, setFailed] = useState<TrialSample>();
   useLayoutEffect(() => {
-    if (ref.current && sample && !('error' in sample)) paintOutput(ref.current, sample);
-  }, [sample]);
+    const canvas = ref.current;
+    if (!canvas || !sample || 'error' in sample) {
+      setFailed(undefined);
+      return;
+    }
+    let ok = false;
+    try { ok = paintOutput(canvas, sample); }
+    catch { /* A failed draw can leave the previous candidate on this surface. */ }
+    setFailed(ok ? undefined : sample);
+    painted?.(ok ? sample : undefined);
+    const lost = () => {
+      setFailed(sample);
+      painted?.(undefined);
+    };
+    if (ok) canvas.addEventListener('contextlost', lost);
+    return () => {
+      canvas.removeEventListener('contextlost', lost);
+      painted?.(undefined);
+    };
+  }, [sample, painted]);
   if (!sample) return <span role="status">{t('filmTrials.preparing')}</span>;
   if ('error' in sample) return <span className="trial-error" title={sample.error}>{sample.error}</span>;
+  if (failed === sample) return <span className="trial-error">{t('dialogs.preview')} · {t('packCards.unavailable')}</span>;
   return <canvas ref={ref} style={inspection ? {
     transform: 'scale(2)',
     transformOrigin: inspection.x * 100 + '% ' + inspection.y * 100 + '%',
@@ -41,6 +65,7 @@ export interface TrialDetail {
 interface Panel {
   sample?: TrialSample;
   label: string;
+  painted: MarkPainted;
 }
 
 export function TrialComparison({ panels, pair, detail, change, children }: {
@@ -55,6 +80,7 @@ export function TrialComparison({ panels, pair, detail, change, children }: {
   const pending = detail?.result === 'pending';
   const failed = detail?.result === 'failed';
   const native = detail && typeof detail.result === 'object';
+  const [{ sample: a, painted: markA }, { sample: b, painted: markB }] = panels;
 
   useLayoutEffect(() => {
     const node = stage.current;
@@ -72,6 +98,7 @@ export function TrialComparison({ panels, pair, detail, change, children }: {
     if (!layout()) return;
     // Paint both canvases in one layout pass. If either fails, restore both
     // live previews before the browser displays the new status.
+    const lost = () => change({ ...detail, result: 'failed' });
     if (result !== 'pending') {
       try {
         const canvases = node.querySelectorAll('canvas');
@@ -85,9 +112,12 @@ export function TrialComparison({ panels, pair, detail, change, children }: {
           if (!paintOutput(canvas, result[index])) throw Error('Trial canvas unavailable');
         }
       } catch {
-        change({ ...detail, result: 'failed' });
+        lost();
         return;
       }
+      node.addEventListener('contextlost', lost, true);
+      markA(a);
+      markB(b);
     }
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(layout);
     node.querySelectorAll('.trial-image').forEach(panel => observer?.observe(panel));
@@ -95,11 +125,12 @@ export function TrialComparison({ panels, pair, detail, change, children }: {
     scale?.addEventListener('change', layout);
     window.addEventListener('resize', layout);
     return () => {
+      node.removeEventListener('contextlost', lost, true);
       observer?.disconnect();
       scale?.removeEventListener('change', layout);
       window.removeEventListener('resize', layout);
     };
-  }, [detail, change]);
+  }, [detail, change, a, b, markA, markB]);
 
   function toggle(event?: MouseEvent<HTMLDivElement>) {
     if (pending || native) { change(null); return; }
@@ -131,13 +162,13 @@ export function TrialComparison({ panels, pair, detail, change, children }: {
   const action = native ? t('helpFit') : pending ? t('canvas.cancel') : failed ? t('libraryView.retry') : t('exportPage.originalSize');
   return <>
     <div className="trial-compare" ref={stage} data-quality={native ? 'native' : 'preview'} aria-busy={pending}>
-      {panels.map(({ sample, label }, index) => <figure key={index}>
+      {panels.map(({ sample, label, painted }, index) => <figure key={index}>
         <div className="trial-image" onPointerMove={moveInspection} onClick={pair ? toggle : undefined}
           data-inspect={native ? 'fit' : pending ? 'wait' : pair ? 'detail' : undefined}>
           {native && detail ? <canvas role="img" aria-label={label}
             data-region={[detail.region.x, detail.region.y, detail.region.width, detail.region.height].join(',')}
             style={{ width: detail.region.width / detail.viewport.ratio, height: detail.region.height / detail.viewport.ratio }} />
-            : <TrialImage sample={sample} inspection={inspection} />}
+            : <TrialImage sample={sample} inspection={inspection} painted={painted} />}
         </div>
         <figcaption>{index ? 'B' : 'A'} · {label}</figcaption>
       </figure>)}

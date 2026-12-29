@@ -13,6 +13,17 @@ const response = (generation: number) => ({ result: { generation, tier: 'live', 
 const state = async () => ({ phase: 'ready', hello: { view_formats: ['rgba8'] } });
 
 describe('Host.renderView', () => {
+  it('forwards explicit trial roots, including empty ones, without changing subsequent editor requests', async () => {
+    const request = vi.fn().mockResolvedValue(response(12));
+    const host = new Host({ request, state } as unknown as Transport);
+    for (const roots of [['paper-root'], []]) {
+      await host.renderView('trial', 'live', { ...options(), profile_roots: roots });
+      expect(request.mock.calls.at(-1)![1]).toMatchObject({ session: 'trial', profile_roots: roots });
+    }
+    await host.renderView('editor', 'live', options());
+    expect(request.mock.calls.at(-1)![1]).not.toHaveProperty('profile_roots');
+  });
+
   it('requires an advertised no_film option before sending a bypass request', async () => {
     const request = vi.fn().mockResolvedValue(response(12));
     const legacy = new Host({ request, state } as unknown as Transport);
