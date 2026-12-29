@@ -87,6 +87,7 @@ export { effectiveNoFilm };
 import { createHostLifecycle } from './hostLifecycle';
 import { FrameNavigation, elapsed } from './frameNavigation';
 import { createFrameOpenLifecycle, createReviewGuard, readFrameDraft } from './frameOpen';
+import { readEditSnapshot } from './editSnapshot';
 import { createAutoSolve } from './autoSolve';
 import { createLatitudeActions, LATITUDE_INITIAL, type LatitudeState } from './latitude';
 import type { BuiltinPreset } from '@shared/presets';
@@ -1974,11 +1975,13 @@ export async function openCollection(folder: string, files: FileEntry[], focusPa
       sidecarPersistence.documentContent(target) !== null
     ) {
       if (!await flushSave()) return;
-      const diskRaw = await platform().sidecarLoad(target).catch(() => null);
+      const disk = await readEditSnapshot(target).catch(() => null);
       preserveActive =
+        disk !== null &&
         get().selection === target &&
         Boolean(get().engineSession) &&
-        sidecarContent(diskRaw) === sidecarPersistence.documentContent(target);
+        jsonEqual(disk.token, get().sidecar.raw._spkRevision) &&
+        sidecarContent(disk.raw) === sidecarPersistence.documentContent(target);
     }
     await setLibrary(folder, files, {
       preserveActive,
@@ -2174,10 +2177,10 @@ export async function focusForReview(folder: string, files: FileEntry[], target:
   check();
   const active = get();
   if (active.selection === target && active.engineSession) {
-    const raw = await platform().sidecarLoad(target);
+    const { raw, token } = await readEditSnapshot(target);
     check();
     if (navigation.pending || sidecarContent(raw) !== sidecarPersistence.documentContent(target) ||
-        !jsonEqual(decodeSidecar(raw).raw._spkRevision, active.sidecar.raw._spkRevision)) {
+        !jsonEqual(token, active.sidecar.raw._spkRevision)) {
       throw new Error('Photo changed. Reload it before reviewing.');
     }
   }
@@ -2224,7 +2227,7 @@ export async function select(path: string, options: {
   openTrace.saveMs = elapsed(openTrace.started);
   const draftStarted = performance.now();
   const draft = await readFrameDraft(path, {
-    readSidecar: (file) => readForEditor(file, () => platform().sidecarLoad(file)),
+    readSidecar: (file) => readForEditor(file, () => readEditSnapshot(file)),
     readPair: (file) => platform().pairLoad(file),
     newEditorSidecar, filmStageSidecar, gate: () => get().gate,
     current: () => gen === frameOpen.current,

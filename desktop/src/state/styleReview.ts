@@ -5,6 +5,7 @@ import { isPairPath } from '@shared/pair';
 import { sidecarContent } from './sidecarPersistence';
 import { encodeSidecar } from './editorDocument';
 import type { StyleSource } from './photoFlow';
+import type { EditSnapshot } from './editSnapshot';
 
 type Result = 'both' | 'curves' | 'hsl' | 'same' | 'unavailable';
 export interface StyleRow { path: string; result: Result }
@@ -23,37 +24,38 @@ function compareStyle(source: Sidecar, target: Sidecar, versions: readonly numbe
 
 /** A draft may finish its own scheduled save, which advances the token.
  * Its content still has to match the entire snapshot taken when pinned. */
-function validSource(source: StyleSource, raw: unknown, versions: readonly number[]) {
+function validSource(source: StyleSource, { raw, token }: EditSnapshot, versions: readonly number[]) {
   const saved = asRecipe(raw);
   return safeSource(saved, versions, isPairPath(source.path)) && sidecarContent(raw) === source.baseline &&
-    (source.draft || jsonEqual(saved.raw._spkRevision, source.recipe.raw._spkRevision));
+    (source.draft || jsonEqual(token, source.recipe.raw._spkRevision));
 }
 
 /** Reads are bounded to one outstanding request. Validate the stored
  * snapshot again after the last target, before publishing any rows. */
 export async function inspectStyles(
   source: StyleSource, paths: readonly string[], versions: readonly number[],
-  live: { path: string | null; recipe: Sidecar; baseline: string | null }, load: (path: string) => Promise<unknown>, current: () => boolean,
+  live: { path: string | null; recipe: Sidecar; baseline: string | null }, load: (path: string) => Promise<EditSnapshot>, current: () => boolean,
 ): Promise<StyleRow[] | null> {
   if (!current() || !paths.length || paths.includes(source.path) || !safeSource(source.recipe, versions, isPairPath(source.path))) return null;
-  const sourceRaw = structuredClone(await load(source.path));
-  if (!current() || !validSource(source, sourceRaw, versions)) return null;
+  const pinned = structuredClone(await load(source.path));
+  if (!current() || !validSource(source, pinned, versions)) return null;
   if (live.path === source.path && (!safeSource(live.recipe, versions) ||
     sidecarContent(encodeSidecar(live.recipe)) !== sidecarContent(encodeSidecar(source.recipe)))) return null;
   const rows: StyleRow[] = [];
-  const originals = new Map<string, unknown>();
+  const originals = new Map<string, EditSnapshot>();
   for (const path of paths) {
     if (!current()) return null;
     try {
-      const raw = await load(path);
+      const snapshot = await load(path);
+      const { raw, token } = snapshot;
       if (!current()) return null;
       if (path === live.path && sidecarContent(raw) !== live.baseline) return null;
       const stored = asRecipe(raw);
       const target = path === live.path ? live.recipe : stored;
       if (isPairPath(path) || !safeSource(stored, versions) || !safeSource(target, versions) ||
-        !jsonEqual(stored.raw._spkRevision, target.raw._spkRevision)) throw Error('Incompatible version');
+        (path === live.path && !jsonEqual(token, target.raw._spkRevision))) throw Error('Incompatible version');
       const result = compareStyle(source.recipe, target, versions);
-      originals.set(path, structuredClone(raw));
+      originals.set(path, structuredClone(snapshot));
       rows.push({ path, result });
     } catch {
       rows.push({ path, result: 'unavailable' });
@@ -62,6 +64,6 @@ export async function inspectStyles(
   for (const [path, before] of originals) {
     if (!current() || !jsonEqual(before, await load(path))) return null;
   }
-  if (!current() || !jsonEqual(sourceRaw, await load(source.path)) || !current()) return null;
+  if (!current() || !jsonEqual(pinned, await load(source.path)) || !current()) return null;
   return rows;
 }

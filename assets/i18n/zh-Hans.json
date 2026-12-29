@@ -567,6 +567,7 @@
  "filmTrials.next": "下一页",
  "filmTrials.noMatchingFilm": "没有匹配的胶片",
  "filmTrials.noMatchingPaper": "没有匹配的相纸",
+ "filmTrials.paperChanged": "原相纸 {{original}} 与这款胶片不兼容，B 已自动改用 {{replacement}}。",
  "filmTrials.pinBAsA": "将 B 固定为 A",
  "filmTrials.preparing": "正在生成…",
  "filmTrials.previous": "上一页",

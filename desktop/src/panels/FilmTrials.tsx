@@ -55,6 +55,18 @@ function startPage(source: SessionState, mode: TrialMode) {
   return { mode, base, pinned: candidate, candidate };
 }
 
+function paperChangeNotice({ mode, base, candidate }: ReturnType<typeof startPage>, catalog: SessionState['catalog']) {
+  // The film page starts with the latest paper choice. A can be pinned
+  // independently, and the opening document may still have a different paper.
+  const { filmStock, printStock } = candidate.params;
+  if (mode !== 'film' || base.curatedLookId || base.params.filmStock === filmStock ||
+      base.params.printStock === printStock || catalog.canPrint(filmStock, base.params.printStock) ||
+      !canComparePaper(base, catalog) || !canComparePaper(candidate, catalog)) return null;
+  const original = catalog.stock(base.params.printStock), replacement = catalog.stock(printStock);
+  if (original?.stage !== 'printing' || replacement?.stage !== 'printing' || !catalog.canPrint(filmStock, printStock)) return null;
+  return t('filmTrials.paperChanged', { original: original.name, replacement: replacement.name });
+}
+
 function sameTrialSource(opened: Sidecar, live: Sidecar) {
   if (opened === live) return true;
   // A pending autosave can acknowledge the same draft while the sheet is
@@ -320,6 +332,7 @@ function TrialSamples({ trial, continuous, source, close, choose, pin }: {
           <span>{catalog.coverURL(stock.id) && <img src={catalog.coverURL(stock.id)!} alt="" />}{stock.name}</span>
         </button>)}
       </div>
+      <div role="status" data-testid="film-trials-paper-change">{paperChangeNotice(trial, catalog)}</div>
       {applyError && <div role="alert">{applyError}</div>}
       <div className="dialog-actions">
         <button className="btn" disabled={!ready || candidate === pinned} onClick={pin}>{t('filmTrials.pinBAsA')}</button>

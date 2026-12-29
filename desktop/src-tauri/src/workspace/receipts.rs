@@ -13,6 +13,63 @@ fn fixture(root: &Path) -> (Arc<Workspace>, SidecarStore, PathBuf) {
 }
 
 #[test]
+fn first_edit_belongs_to_the_open_source_and_reader_session() {
+    let home = tempfile::tempdir().unwrap();
+    let (w, store, image) = fixture(home.path());
+    let _lease = w.enter().unwrap();
+    fs::write(&image, b"before").unwrap();
+    let initial = w.snapshot(&store, &image).unwrap();
+    assert_eq!(initial, w.snapshot(&store, &image).unwrap());
+    assert!(initial["raw"].is_null());
+    assert!(w.load(&store, &image).unwrap().is_none());
+    let draft = json!({"edit":"old", "_spkRevision":initial["token"]});
+    let stamp = initial["token"]["stamp"].as_str().unwrap();
+    let other = home.path().join("other.png");
+    fs::write(&other, b"before").unwrap();
+    assert_eq!(w.save(&store, &other, &draft).unwrap_err(), CONFLICT);
+    assert!(w.portrait_swap(&store, &other, stamp, Some(json!({}))).is_err());
+    let reopened = Workspace::new(home.path().to_owned());
+    assert_eq!(reopened.save(&store, &image, &draft).unwrap_err(), CONFLICT);
+    fs::rename(&other, &image).unwrap();
+    assert_eq!(w.save(&store, &image, &draft).unwrap_err(), CONFLICT);
+    assert!(w.portrait_swap(&store, &image, stamp, Some(json!({}))).is_err());
+    assert!(!store.path_for(&image).exists());
+    assert!(!store.path_for(&other).exists());
+    let fresh = w.snapshot(&store, &image).unwrap();
+    let new = json!({"edit":"fresh", "_spkRevision":fresh["token"]});
+    w.save(&store, &image, &new).unwrap();
+    assert_eq!(w.save(&store, &image, &new).unwrap_err(), CONFLICT);
+    let disk = store.load(&image).unwrap().unwrap();
+    assert_eq!(disk["edit"], "fresh");
+    assert!(disk.get("_spkRevision").is_none());
+}
+
+#[test]
+fn replacement_source_invalidates_saved_editor_and_portrait_receipts() {
+    let home = tempfile::tempdir().unwrap();
+    let (w, store, image) = fixture(home.path());
+    fs::write(&image, b"source A").unwrap();
+    let _lease = w.enter().unwrap();
+    let saved = w.save(&store, &image, &json!({"edit":"A"})).unwrap();
+    let draft = w.load(&store, &image).unwrap().unwrap();
+    let before = fs::read(&saved.path).unwrap();
+    let replacement = home.path().join("replacement.png");
+    fs::write(&replacement, b"source B").unwrap();
+    let mtime = image.metadata().unwrap().modified().unwrap();
+    File::options().write(true).open(&replacement).unwrap().set_modified(mtime).unwrap();
+    fs::rename(replacement, &image).unwrap();
+    let stamp = saved.token["stamp"].as_str().unwrap();
+    assert_eq!(w.portrait_swap(&store, &image, stamp, Some(json!({"edit":"late"}))).unwrap_err(),
+        "EXTERNAL_EDIT_CONFLICT");
+    assert_eq!(w.save(&store, &image, &draft).unwrap_err(), CONFLICT);
+    assert_eq!(fs::read(&saved.path).unwrap(), before);
+    let mut fresh = w.load(&store, &image).unwrap().unwrap();
+    fresh["edit"] = json!("new");
+    w.save(&store, &image, &fresh).unwrap();
+    assert_eq!(fs::read(image).unwrap(), b"source B");
+}
+
+#[test]
 fn receipts_expire_on_commit_not_on_read() {
     let home = tempfile::tempdir().unwrap();
     let (w, store, image) = fixture(home.path());
@@ -174,7 +231,9 @@ fn portrait_apply_and_undo_reject_same_contents_after_another_commit() {
     let _lease = w.enter().unwrap();
     let a = json!({"edit":"A"});
     let b = json!({"edit":"B"});
-    let preview = w.portrait_swap(&store, &image, "missing", Some(a.clone())).unwrap();
+    let empty = w.snapshot(&store, &image).unwrap();
+    let stamp = empty["token"]["stamp"].as_str().unwrap();
+    let preview = w.portrait_swap(&store, &image, stamp, Some(a.clone())).unwrap();
     let changed = w.portrait_swap(&store, &image, &preview, Some(b.clone())).unwrap();
     let fresh = w.portrait_swap(&store, &image, &changed, Some(a.clone())).unwrap();
     let before = fs::read(store.path_for(&image)).unwrap();
