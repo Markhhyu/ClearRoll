@@ -22,12 +22,13 @@ function compareStyle(source: Sidecar, target: Sidecar, versions: readonly numbe
   return curves ? (hsl ? 'both' : 'curves') : (hsl ? 'hsl' : 'same');
 }
 
-/** A draft may finish its own scheduled save, which advances the token.
- * Its content still has to match the entire snapshot taken when pinned. */
+/** If the draft finished its own save, use that exact stamp. A later
+ * save of identical content must not revive the old pin. */
 function validSource(source: StyleSource, { raw, token }: EditSnapshot, versions: readonly number[]) {
   const saved = asRecipe(raw);
+  const confirmed = source.draft && source.draftReceipt?.stamp ? source.draftReceipt : source.recipe.raw._spkRevision;
   return safeSource(saved, versions, isPairPath(source.path)) && sidecarContent(raw) === source.baseline &&
-    (source.draft || matchesPreviewRevision(token, source.recipe.raw._spkRevision));
+    matchesPreviewRevision(token, confirmed);
 }
 
 /** Reads are bounded to one outstanding request. Validate the stored

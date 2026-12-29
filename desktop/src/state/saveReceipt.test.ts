@@ -40,6 +40,48 @@ function deferred() {
 
 beforeEach(() => { save.mockReset(); pairSave.mockReset(); });
 
+it('observes just one draft stamp without starting a save or sharing the write receipt', async () => {
+  const { queue, edit } = editor();
+  expect(queue.observePendingSave()).toBeUndefined();
+  edit(1);
+  const pin = queue.observePendingSave();
+  expect(queue.observePendingSave()).toBe(pin);
+  expect(save).not.toHaveBeenCalled();
+  save.mockResolvedValueOnce({ path: 'photo', token: { stamp: 'first', other: 'private' } });
+  expect(await queue.flushSave()).toBe(true);
+  expect(pin).toStrictEqual({ stamp: 'first' });
+  expect(queue.observePendingSave()).toBeUndefined();
+  for (const value of [2, 1]) {
+    edit(value);
+    save.mockResolvedValueOnce({ path: 'photo', token: { stamp: 'later-' + value } });
+    expect(await queue.flushSave()).toBe(true);
+  }
+  expect(pin).toStrictEqual({ stamp: 'first' });
+  expect(save).toHaveBeenCalledTimes(3);
+});
+
+it.each(['supersede', 'reopen', 'conflict', 'normal'])('binds a pin during an in-flight save (%s)', async action => {
+  const { queue, edit, reopen } = editor();
+  let finish!: (value: unknown) => void;
+  save.mockImplementationOnce(() => new Promise(done => { finish = done; }));
+  edit(1);
+  const first = queue.flushSave();
+  await Promise.resolve();
+  expect(save).toHaveBeenCalledTimes(1);
+  const pin = queue.observePendingSave();
+  if (action === 'reopen') reopen();
+  if (action === 'conflict') queue.markExternalConflict();
+  if (action === 'supersede') {
+    edit(2);
+    save.mockResolvedValueOnce({ path: 'photo', token: { stamp: 'second' } });
+  }
+  const newer = action === 'supersede' ? queue.observePendingSave() : undefined;
+  finish({ path: 'photo', token: { stamp: 'first' } });
+  expect(await first).toBe(action === 'normal' || action === 'supersede');
+  expect(pin).toEqual(action === 'normal' ? { stamp: 'first' } : {});
+  if (action === 'supersede') expect(newer).toEqual({ stamp: 'second' });
+});
+
 it('chains the first receipt to a newer edit, without rebasing the old payload', async () => {
   const { queue, edit, read } = editor(), first = deferred();
   save.mockResolvedValueOnce({ path: 'photo', token: 'second' });
