@@ -86,10 +86,15 @@ class RejectedEdit(TestCase):
             self.assertTrue(self.view(clean, 2) == first, "auto exposure changed in clean session")
             self.assertTrue(self.view(edited, 2) == first, "auto exposure changed after rejection")
         # A stale frame cannot pass this control.
-        with self.session(auto_exposure=False) as manual:
-            initial = self.view(manual, 1)
-            good(self.host, "set_params", dict(session=manual, delta=delta))
-            self.assertTrue(initial[1] != self.view(manual, 2)[1], "manual exposure returned stale pixels")
+        with self.session(auto_exposure=False) as clean, self.session(auto_exposure=False) as edited:
+            initial = self.view(clean, 1)
+            self.assertTrue(self.view(edited, 1) == initial, "initial manual frames differ")
+            self.reject(edited)
+            for sid in (edited, clean):
+                good(self.host, "set_params", dict(session=sid, delta=delta))
+            expected = self.view(clean, 2)
+            self.assertTrue(initial[1] != expected[1], "manual exposure returned stale pixels")
+            self.assertTrue(self.view(edited, 2) == expected, "stale manual image after refusal")
 
     def test_tier_switch(self):
         with self.session() as clean, self.session() as edited:
@@ -128,7 +133,15 @@ class RejectedEdit(TestCase):
             # Positive controls are separate: render_view requires encoded ProPhoto.
             good(self.host, "render_view", dict(session=edited, generation=4, **request,
                                                 source_geometry=geometry))
-            self.assertNotEqual(grid(edited, 5)[:2], original[:2])
+            accepted = grid(edited, 5)[:2]
+            self.assertNotEqual(accepted, original[:2])
+            # Already matching engine parameters must not suppress the host
+            # snapshot. The next request omits geometry and relies on it.
+            good(self.host, "set_params", dict(session=clean, delta=dict(
+                geometry_crop_w=.5, geometry_flip_h=True)))
+            good(self.host, "render_view", dict(session=clean, generation=4, **request,
+                                                source_geometry=geometry))
+            self.assertEqual(grid(clean, 5)[:2], accepted)
         with self.session() as changed:
             good(self.host, "set_params", dict(session=changed, delta=output))
             self.render(changed, space="sRGB")
