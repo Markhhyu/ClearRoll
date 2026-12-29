@@ -1,13 +1,13 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { OpenResult, ViewportROI } from '@shared/protocol';
+import type { OpenResult } from '@shared/protocol';
 import { decodeWire, isRawPath } from '@shared/whiteBalance';
 import { pairSnapshotFor } from '@shared/pair';
 import { stockRecipe } from '@shared/filmLook';
-import { clamp, fullDelta, jsonEqual } from '@shared/params';
+import { clamp, fullDelta } from '@shared/params';
 import { legacyProcessVersions, renderProcessVersion, type Sidecar } from '@shared/sidecar';
-import { captureExportFrames, renderProof, type ExportJob, type FrameToExport } from '../export/exporter';
-import { clearPreparedSession, prepareSessionForRecipe, type RecipePrepHost } from '../export/recipePrep';
+import { captureExportFrames, renderProof, type ExportJob } from '../export/exporter';
+import { clearPreparedSession } from '../export/recipePrep';
 import { instantCaptionSettings } from '../export/captionSettings';
 import { DEFAULT_RECIPES } from '../export/recipes';
 import { hostPort } from '../ports/host';
@@ -16,6 +16,7 @@ import { canEditPhotoVariants, selectFilmStock, sessionStore, setParams, undoBou
 import { settingsStore } from '../state/settings';
 import { TrialComparison, TrialImage, type TrialDetail } from './TrialComparison';
 import { renderTrialPair, trialPair, type TrialSample as Sample } from './trialDetail';
+import { canInspect, sameTrialHost, SAMPLE_EDGE, trialPreparation, trialRenderer } from './trialSession';
 
 type TrialMode = 'film' | 'paper' | 'strip';
 
@@ -67,33 +68,7 @@ function paperChangeNotice({ mode, base, candidate }: ReturnType<typeof startPag
   return t('filmTrials.paperChanged', { original: original.name, replacement: replacement.name });
 }
 
-function sameTrialSource(opened: Sidecar, live: Sidecar) {
-  if (opened === live) return true;
-  // A pending autosave can acknowledge the same draft while the sheet is
-  // open. Never copy its old revision back into the editor on Apply.
-  if (opened.params !== live.params || opened.raw === live.raw) return false;
-  const withoutReceipt = (sc: Sidecar) => ({ ...sc, raw: { ...sc.raw, _spkRevision: undefined } });
-  return jsonEqual(withoutReceipt(opened), withoutReceipt(live));
-}
-
-function sameTrialHost(source: SessionState, live: SessionState) {
-  // Updating AI settings replaces the editor's hello. A new host handshake
-  // replaces the ready state's hello even when it reuses both session IDs.
-  if (source.hostState.phase === 'ready') {
-    return live.hostState.phase === 'ready' && live.hostState.hello === source.hostState.hello;
-  }
-  return source.hostState === live.hostState && source.hello === live.hello;
-}
-
-function canInspect(source: SessionState, live: SessionState) {
-  return sameTrialHost(source, live) && live.engineSession === source.engineSession && live.selection === source.selection &&
-    live.pair === source.pair && live.displaySpace === source.displaySpace && live.catalog === source.catalog &&
-    !live.externalEditConflict && !live.retouchBusy && !live.subjectDetecting && !live.batchExporting && !live.exportOpen &&
-    !live.developing && !live.redecoding && !live.nativeSizePending && sameTrialSource(source.sidecar, live.sidecar);
-}
-
 const PAGE_SIZE = 4;
-const SAMPLE_EDGE = 800;
 
 function exposureLabel(stops: number) {
   return `${stops > 0 ? '+' : ''}${Number(stops.toFixed(2))} EV`;
@@ -145,12 +120,7 @@ function TrialSamples({ trial, continuous, source, close, choose, pin }: {
   const { mode, base, pinned, candidate } = trial;
   const { sidecar, selection, catalog, gate, nativeSize, metadata, pair, pairInfo, hello } = source;
   const [opened, setOpened] = useState<OpenResult | null>(null);
-  // The shared port outlives the process. Scope brush sync to this opening
-  // and supply material roots on individual frames, never on the editor.
-  const [preparation] = useState<RecipePrepHost>(() => {
-    const host = hostPort();
-    return { retouchSync: host.retouchSync?.bind(host) };
-  });
+  const [preparation] = useState(trialPreparation);
   const trialSession = opened?.session;
   const jobs = useRef(Promise.resolve());
   const generation = useRef(0);
@@ -237,25 +207,7 @@ function TrialSamples({ trial, continuous, source, close, choose, pin }: {
       const live = sessionStore.getState();
       return !obsolete && (pending ? canInspect(source, live) : sameTrialHost(source, live) && !live.batchExporting);
     };
-    const render = async (frame: FrameToExport, region?: ViewportROI) => {
-      const progressId = 'film-trial-' + crypto.randomUUID();
-      job = { session: trialSession, progressId };
-      try {
-        const prepared = await prepareSessionForRecipe(preparation, trialSession, frame, {
-          catalog, methods: hello.methods, processVersions: hello.process_versions,
-          paramOverrides: { preview_long_edge: SAMPLE_EDGE }, progressId,
-          assertCurrent() { if (!active()) throw Error(t('filmTrials.cancelled')); },
-        });
-        if (!active()) throw Error(t('filmTrials.cancelled'));
-        return await hostPort().renderView(trialSession, region ? 'full' : 'live', {
-          profile_roots: prepared.profileRoots,
-          adjustments: frame.adjustments, geometry: frame.geometry, source_geometry: prepared.sourceGeometry,
-          process_version: prepared.processVersion, params: prepared.params,
-          display, long_edge: region ? 0 : SAMPLE_EDGE, progress_id: progressId, generation: ++generation.current,
-          ...(region ? { viewport_roi: region, format: 'rgba8', cache_display_frame: false } : {}),
-        });
-      } finally { job = null; }
-    };
+    const render = trialRenderer(source, trialSession, preparation, generation, active, value => { job = value; });
     const fill = async (recipeSidecar: Sidecar): Promise<Sample> => {
       const [item] = await captureExportFrames([selection], {
         path: selection, session: trialSession, sidecar: structuredClone(recipeSidecar),

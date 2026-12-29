@@ -16,6 +16,14 @@ export interface TrialPair {
   geometry: Geometry;
 }
 
+// A live tier may round a subsampled dimension. A differently framed
+// print must not be treated as the same coordinate system.
+export function matchesTrialGeometry(sample: Size, frame: FrameToExport) {
+  if (!frame.native || ![sample.width, sample.height].every(n => Number.isSafeInteger(n) && n > 0)) return false;
+  const out = outputSize(frame.geometry, frame.native);
+  return Math.abs(sample.width * out.height - sample.height * out.width) <= out.width + out.height;
+}
+
 export function trialPair(hello: HelloResult | null, opened: OpenResult | null,
   left?: TrialSample, right?: TrialSample): TrialPair | null {
   if (!hello?.capabilities?.raw_navigation_v2 || !hello.view_options?.includes('viewport_roi') ||
@@ -31,12 +39,7 @@ export function trialPair(hello: HelloResult | null, opened: OpenResult | null,
         frame.pair || frame.scenePlacement || frame.noFilm || edgeEffective(frame.params.filmEdge, frame.gate) ||
         (frame.sourceGeometry && !isIdentity(frame.sourceGeometry)) ||
         (frame.retouch?.length && !hello.methods?.includes('retouch_sync'))) return null;
-    // Live tiers can round a subsampled dimension, but a differently framed
-    // print must not be treated as the same coordinate system.
-    const out = outputSize(frame.geometry, frame.native);
-    if (sample.width < 1 || sample.height < 1 ||
-        Math.abs(sample.width * out.height - sample.height * out.width) > out.width + out.height) return null;
-    return frame;
+    return matchesTrialGeometry(sample, frame) ? frame : null;
   };
   const a = eligible(left), b = eligible(right);
   if (!a || !b || a.path !== b.path || !jsonEqual(a.geometry, b.geometry)) return null;

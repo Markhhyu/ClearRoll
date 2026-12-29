@@ -63,6 +63,7 @@ import { clamp, edrFilmMismatch, supportsTriXD76 } from '@shared/params';
 import { useOutput } from '../canvas/output';
 import { paintOutput } from '../image/colorSpace';
 import { FilmTrials } from './FilmTrials';
+import { TrialMatrix } from './TrialMatrix';
 import { PresetSection } from './PresetSection';
 import { useFramePaperStyle, usePaperStyles } from '../state/borders';
 import { StockList } from './StockList';
@@ -371,6 +372,7 @@ function FilmSection() {
       ]}
     >
       <FilmTrials key={trialPath} />
+      <TrialMatrix />
       <div className="film-tabs" role="tablist" aria-label={t('leftRail.filmAndInstant')}>
         <button
           role="tab"

@@ -13,6 +13,7 @@ pub mod framing;
 pub mod host;
 pub mod pairs;
 pub mod pool;
+mod trial;
 pub mod shm_ring;
 pub mod frame_cache;
 pub mod agent_files;
@@ -762,6 +763,7 @@ pub fn run() {
                     let host = Arc::clone(&state.host);
                     let pool = Arc::clone(&state.pool);
                     tauri::async_runtime::block_on(async move {
+                        pool.end_trial(None).await;
                         pool.shutdown().await;
                         host.shutdown().await;
                     });
@@ -785,6 +787,9 @@ pub fn run() {
             pool_restart,
             pool_request,
             pool_shutdown,
+            trial::trial_begin,
+            trial::trial_request,
+            trial::trial_end,
             diagnostics::diagnostics_get,
             diagnostics::diagnostics_set,
             diagnostics::diagnostics_clear_logs,

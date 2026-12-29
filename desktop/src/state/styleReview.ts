@@ -22,9 +22,13 @@ function compareStyle(source: Sidecar, target: Sidecar, versions: readonly numbe
   return curves ? (hsl ? 'both' : 'curves') : (hsl ? 'hsl' : 'same');
 }
 
+export function sameStyleRecipe(a: Sidecar, b: Sidecar) {
+  return sidecarContent(encodeSidecar(a)) === sidecarContent(encodeSidecar(b));
+}
+
 /** If the draft finished its own save, use that exact stamp. A later
  * save of identical content must not revive the old pin. */
-function validSource(source: StyleSource, { raw, token }: EditSnapshot, versions: readonly number[]) {
+export function validStyleSource(source: StyleSource, { raw, token }: EditSnapshot, versions: readonly number[]) {
   const saved = asRecipe(raw);
   const confirmed = source.draft && source.draftReceipt?.stamp ? source.draftReceipt : source.recipe.raw._spkRevision;
   return safeSource(saved, versions, isPairPath(source.path)) && sidecarContent(raw) === source.baseline &&
@@ -39,9 +43,8 @@ export async function inspectStyles(
 ): Promise<StyleRow[] | null> {
   if (!current() || !paths.length || paths.includes(source.path) || !safeSource(source.recipe, versions, isPairPath(source.path))) return null;
   const pinned = structuredClone(await load(source.path));
-  if (!current() || !validSource(source, pinned, versions)) return null;
-  if (live.path === source.path && (!safeSource(live.recipe, versions) ||
-    sidecarContent(encodeSidecar(live.recipe)) !== sidecarContent(encodeSidecar(source.recipe)))) return null;
+  if (!current() || !validStyleSource(source, pinned, versions)) return null;
+  if (live.path === source.path && (!safeSource(live.recipe, versions) || !sameStyleRecipe(live.recipe, source.recipe))) return null;
   const rows: StyleRow[] = [];
   const originals = new Map<string, EditSnapshot>();
   for (const path of paths) {
