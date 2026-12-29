@@ -44,6 +44,32 @@ fn sample(req: tauri::ipc::Request<'_>, dir: tauri::State<PathBuf>) -> Result<()
     }
 }
 
+// All COM calls are on the WebView thread. A fresh mapping for each immutable
+// synthetic frame avoids cross-frame reuse while the JS consumer is active.
+fn post(view: tauri::webview::PlatformWebview, data: &[u8], n: u8) -> windows_core::Result<()> {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_ONLY, ICoreWebView2_17, ICoreWebView2Environment12,
+    };
+    use windows_core::{HSTRING, Interface};
+    let metadata = HSTRING::from(format!("{{\"n\":{n}}}"));
+    // SAFETY: the COM handles live for the whole call. The just-created buffer has
+    // data.len() writable bytes, distinct from data. No native writes after posting.
+    unsafe {
+        let env: ICoreWebView2Environment12 = view.environment().cast()?;
+        let web: ICoreWebView2_17 = view.controller().CoreWebView2()?.cast()?;
+        let buffer = env.CreateSharedBuffer(data.len() as u64)?;
+        let mut output = std::ptr::null_mut();
+        buffer.Buffer(&mut output)?;
+        assert!(!output.is_null());
+        std::ptr::copy_nonoverlapping(data.as_ptr(), output, data.len());
+        web.PostSharedBufferToScript(
+            &buffer,
+            COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_ONLY,
+            &metadata,
+        )
+    }
+}
+
 fn main() {
     let dir = PathBuf::from(std::env::args_os().nth(1).unwrap())
         .canonicalize()
@@ -52,6 +78,9 @@ fn main() {
     assert_eq!(bytes.len(), 1920 * 1280 * 4);
     let fenced = dir.join("fence.flag").exists();
     let transport = dir.join("transport.flag").exists();
+    let paired = dir.join("paired.flag").exists();
+    let shared = dir.join("shared.flag").exists();
+    assert!(!shared || (paired && transport));
     let upload = dir.join("upload.flag").exists() || transport;
     tauri::Builder::default()
         .manage(dir.clone())
@@ -89,16 +118,27 @@ fn main() {
                             break;
                         }
                         if n == 0 && last.is_none() {
-                            let _ = w.eval(format!("if(window.beginFrame && !window.started) window.beginFrame({id},{upload},{fenced});"));
+                            let _ = w.eval(format!("if(window.beginFrame && !window.started) window.beginFrame({id},{upload},{fenced},{paired},{shared});"));
                             if dir.join("web.json").exists() { last = Some(0); }
                             thread::sleep(Duration::from_millis(5));
                             continue;
                         }
                         if last != Some(n) {
-                            let next = if transport {
-                                w.state::<FrameTransport>().insert_with_policy(bytes.clone(), false)
-                            } else { 0 };
-                            if w.eval(format!("window.advance({n},{next})")).is_err() { break; }
+                            if transport {
+                                let mut frame = bytes.clone();
+                                // (1,0) has opposite x/y parity, never sampled by this shader.
+                                if paired { frame[4..7].copy_from_slice(&[n,255-n,85]); }
+                                if shared {
+                                    if w.with_webview(move |view| {
+                                        if let Err(e) = post(view, &frame, n) {
+                                            eprintln!("shared buffer post failed: {e}");
+                                        }
+                                    }).is_err() { break; }
+                                } else {
+                                    let id = w.state::<FrameTransport>().insert_with_policy(frame, false);
+                                    if w.eval(format!("window.advance({n},{id})")).is_err() { break; }
+                                }
+                            } else if w.eval(format!("window.advance({n},0)")).is_err() { break; }
                             last = Some(n);
                         }
                     }

@@ -382,6 +382,8 @@ dependencies = [
  "log",
  "tauri",
  "tauri-build",
+ "webview2-com",
+ "windows-core",
 ]
 
 [[package]]

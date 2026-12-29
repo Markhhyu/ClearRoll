@@ -42,7 +42,7 @@ def pattern():
     return Image.fromarray(rgb.astype(np.uint8))
 
 
-def produce(out, install, matrix=False):
+def produce(out, install, matrix=False, policy=None, reverse=False):
     if not __debug__:
         raise RuntimeError("Use normal Python with validation enabled")
     out.mkdir(parents=True)
@@ -65,18 +65,22 @@ def produce(out, install, matrix=False):
         gpu = hello["backend"]
         assert gpu["available"] and gpu["api"] == "vulkan" and gpu["render_core"] == "native-vulkan"
         assert Path(hello["resources_dir"]).resolve() == resources.resolve()
-        info = dict(device=gpu.get("device"), api=gpu["api"], core=gpu["render_core"],
-                    version=hello.get("version"), cases=[])
+        info = dict(device=gpu["device_name"], api=gpu["api"], core=gpu["render_core"],
+                    version=hello["host_version"], cases=[])
         rows = [("kodak_vision3_50d", "kodak_2383")]
         if matrix:
             rows.extend([("kodak_vision3_50d", "kodak_2393"),
                          ("kodak_portra_400", "kodak_portra_endura"),
                          ("kodak_ektar_100", "kodak_portra_endura")])
+        info["product_defaults"] = policy
+        if reverse:
+            rows.reverse()
         for ev in ([0, -1, 1] if matrix else [0]):
             for film, paper in rows:
                 recipe = dict(BASE, film_stock=film, print_stock=paper, exposure_compensation_ev=ev)
                 start = time.monotonic()
-                opened, _ = call("open", dict(path=str(src), params=recipe, process_version=2))
+                params = recipe if policy is None else dict(recipe, product_defaults=policy)
+                opened, _ = call("open", dict(path=str(src), params=params, process_version=2))
                 assert opened["process_version"] == 2
                 session = opened["session"]
                 readback, _ = call("get_params", dict(session=session))
@@ -92,7 +96,7 @@ def produce(out, install, matrix=False):
                 call("close", dict(session=session))
                 data = np.frombuffer(pixels, np.uint8).reshape(1280, 1920, 4)
                 assert data[:, :, 3].min() == 255
-                if not info["cases"]:
+                if ev == 0 and (film, paper) == ("kodak_vision3_50d", "kodak_2383"):
                     info["digest"] = hashlib.sha256(pixels).hexdigest()
                     (out / "input.rgba").write_bytes(pixels)
                     Image.fromarray(data).save(out / "input.png")
@@ -100,6 +104,8 @@ def produce(out, install, matrix=False):
                     Image.fromarray(data).convert("RGB").resize((384, 256), Image.Resampling.LANCZOS).save(
                         out / f"tile-{ev}-{film}-{paper}.png")
                 info["cases"].append(dict(ev=ev, film=film, paper=paper, first_ms=elapsed, repeat=True,
+                                          output=hashlib.sha256(pixels).hexdigest(),
+                                          grey=int(data[96, 960, 1]),
                                           patches=[data[450, x, :3].tolist() for x in (560, 900)]))
         h.call("shutdown")
         assert h.p.wait(timeout=15) == 0
@@ -113,4 +119,13 @@ def produce(out, install, matrix=False):
 
 
 if __name__ == "__main__":
-    produce(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), "--matrix" in sys.argv)
+    import argparse
+    cli = argparse.ArgumentParser()
+    cli.add_argument("out", type=Path)
+    cli.add_argument("install", type=Path)
+    cli.add_argument("--matrix", action="store_true")
+    cli.add_argument("--reverse", action="store_true")
+    cli.add_argument("--defaults", choices=["true", "false"])
+    args = cli.parse_args()
+    policy = {"true": True, "false": False, None: None}[args.defaults]
+    produce(args.out.resolve(), args.install.resolve(), args.matrix, policy, args.reverse)

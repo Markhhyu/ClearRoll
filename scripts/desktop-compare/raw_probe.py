@@ -13,6 +13,8 @@ from raw03a_synth import write_dng
 
 
 def probe(out, install):
+    if not __debug__:
+        raise RuntimeError("validation disabled")
     out.mkdir(parents=True)
     # 24 uniform patches. Known input gains. Short and long share the same geometry.
     def signal(x, y):

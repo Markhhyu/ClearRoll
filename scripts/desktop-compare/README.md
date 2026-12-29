@@ -1,10 +1,10 @@
 # Windows 桌面画布对照
 
-研究工具，独立于产品构建。只处理本工具生成的图，不传入用户库、用户设置或照片。先看 [实验登记](PLAN.md)。测试时会创建 960×640 置顶窗口，保持显示模式。计时到 GPU 完成回执，检查帧仅保存测试程序自己渲染的合成图，不读取桌面。输出目录须空闲且事先不存在，每次从新的目录开始。
+研究工具，独立于产品构建。只处理本工具生成的图，不传入用户库、用户设置或照片。先看 [三端登记](PLAN.md)、[传帧登记](BRIDGE.md) 和 [测量结果](../../docs/imaging-next/CANVAS-CROSSOVER.md)。测试时会创建 960×640 置顶窗口，保持显示模式。计时到 GPU 完成回执，检查帧仅保存测试程序自己渲染的合成图，不读取桌面。输出目录须空闲且事先不存在，每次从新的目录开始。
 
 ## 环境
 
-工作站需要 Windows、可用的 Vulkan 显卡、WebView2、主屏可见桌面、NVIDIA 驱动及 nvidia-smi、Python 3.12+、NumPy、Pillow 和 psutil。构建需要 CMake、Ninja、Qt 6.8.3 MSVC 2022 x64 与 ShaderTools、Rust 1.100.1 及产品前端依赖。Qt 私有头用于查询实际设备。前端使用已安装的 React、React DOM 和 esbuild。Qt 的 SDK 目录包含 bin、plugins、qml。
+工作站需要 Windows、可用的 Vulkan 显卡、WebView2、主屏可见桌面、NVIDIA 驱动及 nvidia-smi、Python 3.12+、NumPy、Pillow 和 psutil。构建需要 CMake、Ninja、Qt 6.8.3 MSVC 2022 x64 与 ShaderTools、Rust 1.100.1 及产品前端依赖。Qt 私有头用于查询实际设备及等待 GPU 空闲。WebView2 必须支持 ICoreWebView2_17 和 ICoreWebView2Environment12。Qt 管线缓存可能使用系统 Known Folder，变更环境变量不能保证清空该专用缓存。前端使用已安装的 React、React DOM 和 esbuild。Qt 的 SDK 目录包含 bin、plugins、qml。
 
 以下在仓库根目录运行。遵守本地实验互斥，编译与桌面测量分开执行。CMD 或 PowerShell 中的路径按本机调整。构建与各自的 Cargo 目标目录均放在临时目录，禁止在产品桌面配置上运行。
 
@@ -42,11 +42,23 @@ cargo test --locked --release --manifest-path "$src/rust/Cargo.toml" --target-di
 python -B "$src/drive.py" "$lab/config.json" "$lab/pilot" --pilot all
 python -B "$src/drive.py" "$lab/config.json" "$lab/crossover"
 python -B "$src/summarize.py" "$lab/crossover/complete.json" "$lab/summary.json"
-python -B "$src/view.py" "$lab/summary.json" "$lab/chart" "$lab/compare.html"
+python -B "$src/drive.py" "$lab/config.json" "$lab/bridge-pilot" --bridge --pilot all
+python -B "$src/drive.py" "$lab/config.json" "$lab/bridge" --bridge
+python -B "$src/summarize.py" "$lab/bridge/complete.json" "$lab/bridge.json" --bridge
+python -B "$src/samples.py" "$lab/crossover/complete.json" "$lab/bridge/complete.json" "$lab/samples.csv"
+python -B "$src/fixture.py" "$lab/reverse" $installed --matrix --reverse
+python -B "$src/fixture.py" "$lab/explicit" $installed --matrix --defaults false
+python -B "$src/fixture.py" "$lab/product" $installed --matrix --defaults true
+python -B "$src/view.py" "$lab/summary.json" "$lab/chart" "$lab/compare.html" "$lab/bridge.json" "$lab/product"
+python -B "$src/installed.py" "$lab/ui-film" $product $installed --film-check
 python -B "$src/installed.py" "$lab/installed" $product $installed
 python -B "$src/raw_probe.py" "$lab/bayer" $installed
 python -B "$src/workflow.py" "$lab/workflow"
 ```
+
+首轮测量原型固定在提交 `947a2e36`，传帧复测用新增共享分支的同一可执行文件各跑 A、B。复现原始三端代码时从对应提交独立构建，使用现版统计器重算。当前版本保留所有模式。三端实验在试次目录以 `fence.flag` 选择完成回执，不运行历史可见性探针。配置变动、计数错误或任何超时均需保留失败目录，不能拼接。屏幕刷新率来自 Windows 主屏报告，测试环境限单 NVIDIA 独显传感器、Qt 和 Rust 的 Vulkan 离散设备、非回退 NVIDIA WebGPU。
+
+`--film-check` 在专用输出目录中复制并扩展产品验证驱动，使用产品工作树已有 Playwright 依赖。核对驱动来源及插入点，参考版本为 `40974fa7`。开图、调参和样本统计均来自隔离的已安装桌面。每个材料组合按 −1、0、+1、0 顺序读回完整 sidecar 和 print 采样。比较四个宿主矩阵时按材料和 EV 对齐每幅完整输出的摘要。选择开图策略的 product_defaults 不属于可回读参数，单独用输出验证。
 
 单独的安装版测试调用产品 live-verify 的 perf 套件，记录应用提交、20 次曝光编辑和进程资源，不与画布数据合并。核对实际二进制版本，脚本仓库提交号只指向脚本。测试桥仅限本机临时配置。完整登记需核对程序退出、设备、报告状态和实际样本数。
 

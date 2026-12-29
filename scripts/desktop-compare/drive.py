@@ -126,7 +126,7 @@ def validate_backend(arm, mode, folder, log):
     return lines
 
 
-def run(hz, config, run_dir, source, arm, mode, block):
+def run(hz, config, run_dir, source, arm, mode, block, variant=None):
     run_dir.mkdir()
     env = isolated(run_dir)
     program = Path(config[arm])
@@ -143,6 +143,10 @@ def run(hz, config, run_dir, source, arm, mode, block):
         (run_dir / "upload.flag").touch()
     if mode == "transfer":
         (run_dir / "transport.flag").touch()
+    if variant:
+        (run_dir / "paired.flag").touch()
+        if variant == "B":
+            (run_dir / "shared.flag").touch()
     times, checks = [], []
     (run_dir / "fence.flag").touch()
     done = run_dir / "done.txt"
@@ -185,7 +189,11 @@ def run(hz, config, run_dir, source, arm, mode, block):
                     proc.kill()
                     proc.wait(timeout=5)
     backend = validate_backend(arm, mode, run_dir, log.read_text(errors="replace"))
-    return dict(arm=arm, mode=mode, block=block, hz=hz, endpoint="fence",
+    if variant:
+        require(backend.get("paired") is True and backend.get("shared") is (variant == "B")
+                and backend.get("stamps") == 52 and backend.get("released") == (52 if variant == "B" else 0),
+                "bad transport count")
+    return dict(arm=arm, mode=mode, block=block, hz=hz, endpoint="fence", variant=variant,
                 first=first, total=total, timing=times, warm=warm, checks=checks, usage=usage,
                 backend=backend, p50=stats.median(times), p95=sorted(times)[45],
                 peak=max(times), stalls=sum(t > 50 for t in times))
@@ -196,7 +204,9 @@ def execute():
     p.add_argument("config", type=Path)
     p.add_argument("out", type=Path)
     p.add_argument("--pilot", choices=("T", "Q", "R", "all"))
+    p.add_argument("--bridge", action="store_true")
     args = p.parse_args()
+    require(not args.bridge or args.pilot in (None, "all"), "bridge pilot requires all")
     cfg = json.loads(args.config.read_text(encoding="utf-8-sig"))
     base = args.out.resolve()
     base.mkdir(parents=True)
@@ -212,7 +222,9 @@ def execute():
     start = clock()
     orders = ORDERS if not args.pilot else (("TQR" if args.pilot == "all" else args.pilot),)
     report = {"before": before, "digest": digest, "pilot": args.pilot, "rows": [], "loads": []}
-    for mode in ("resident", "upload", "transfer"):
+    if args.bridge:
+        orders = ("AB",) if args.pilot else ("AB", "BA", "BA", "AB", "AB", "BA")
+    for mode in (("transfer",) if args.bridge else ("resident", "upload", "transfer")):
         for block, order in enumerate(orders):
             gpu = sensor()
             cpu = psutil.cpu_percent(interval=.25)
@@ -220,14 +232,16 @@ def execute():
             readings = gpu.split(", ")
             require(float(readings[3]) < 80 and float(readings[4]) < float(readings[5])*.84,
                     "device budget exceeded")
-            for arm in order:
+            for symbol in order:
+                variant = symbol if args.bridge else None
+                arm = "T" if variant else symbol
                 if mode == "transfer" and arm != "T":
                     continue
                 require(clock()-start < 900, "batch time limit")
-                label = f"{mode}-{block}-{arm}"
+                label = f"{mode}-{block}-{symbol}"
                 print(label, flush=True)
                 require(desktop_hz() == hz, 'display mode changed')
-                row = run(hz, cfg, base / label, source, arm, mode, block)
+                row = run(hz, cfg, base / label, source, arm, mode, block, variant)
                 print("start, median, p95, peak:", row["first"], row["p50"], row["p95"], row["peak"], flush=True)
                 report["rows"].append(row)
                 (base / "partial.json").write_text(json.dumps(report), encoding="utf8")

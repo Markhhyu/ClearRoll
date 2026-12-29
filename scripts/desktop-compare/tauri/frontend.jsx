@@ -28,7 +28,7 @@ const shader = `
   let gain=0.75+f32(n%9u)*0.0625;
   return vec4f(clamp((color-0.5)*gain+0.5,vec3f(0),vec3f(1)),1);
 }`;
-window.beginFrame = async (first, upload, fenced) => {
+window.beginFrame = async (first, upload, fenced, paired, shared) => {
   window.started=true;
   let error;
   const fail = e => {
@@ -51,10 +51,11 @@ window.beginFrame = async (first, upload, fenced) => {
     const metadata={vendor:info.vendor,architecture:info.architecture,device:info.device,
       description:info.description,fallback:info.isFallbackAdapter,format,upload,ua:navigator.userAgent};
     if (info.isFallbackAdapter) throw Error('software adapter');
+    let released=0, stamps=0;
     let count=0, writes=0, loads=1, last=-1;
     window.finish = async () => {
       await d.queue.onSubmittedWorkDone();
-      await report({...metadata,count,writes,loads,last,error});
+      await report({...metadata,count,writes,loads,last,error,paired,shared,stamps,released});
     };
     const draw = view => {
       const enc=d.createCommandEncoder();
@@ -79,14 +80,28 @@ window.beginFrame = async (first, upload, fenced) => {
       }
       await window.__TAURI__.core.invoke('sample',bytes,{headers:{'x-frame':String(n)}});
     };
-    window.advance=async(n,id)=>{
+    if(shared) window.chrome.webview.addEventListener('sharedbufferreceived', e => {
+      window.advance(e.additionalData.n,0,e.getBuffer());
+    });
+    window.advance=async(n,id,buffer)=>{
       try {
         if (id) { pixels=await load(id); loads++; }
+        if (buffer) { pixels=new Uint8Array(buffer); loads++; }
+        if (paired && n>0) {
+          if (n!==last+1 || shared!==Boolean(buffer) || pixels.length!==1920*1280*4 ||
+              pixels[4]!==n || pixels[5]!==255-n || pixels[6]!==85) throw Error('wrong frame');
+          stamps++;
+        }
         if (!tex || upload) {
           tex?.destroy();
           tex=d.createTexture({size:[1920,1280],format:'rgba8unorm',
             usage:GPUTextureUsage.COPY_DST|GPUTextureUsage.TEXTURE_BINDING});
           d.queue.writeTexture({texture:tex},pixels,{bytesPerRow:1920*4},[1920,1280]);
+          if(buffer) {
+            window.chrome.webview.releaseBuffer(buffer);
+            pixels=null;
+            released++;
+          }
           writes++;
           bind=d.createBindGroup({layout:pipeline.getBindGroupLayout(0),
             entries:[{binding:0,resource:tex.createView()},{binding:1,resource:{buffer:uniform}}]});
@@ -95,7 +110,7 @@ window.beginFrame = async (first, upload, fenced) => {
         draw(ctx.getCurrentTexture().createView());
         count++;
         last=n;
-        if (n===0) await report({...metadata,count,writes,loads,last,error});
+        if (n===0) await report({...metadata,count,writes,loads,last,error,paired,shared,stamps,released});
         if (fenced) {
           await d.queue.onSubmittedWorkDone();
           await window.__TAURI__.core.invoke('done',{n});
