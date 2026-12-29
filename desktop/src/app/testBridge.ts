@@ -1195,7 +1195,7 @@ export async function initTestBridge(): Promise<ClearRollTestBridge | null> {
           instantCaptionSettings(),
           { development: settings.instantDevelopment, gloss: settings.instantGloss, paper },
         );
-        const targets = new ExportTargets();
+        const targets = new ExportTargets(prepared);
         const { results, workers } = await runBatch({
           items: prepared,
           wantedWorkers: opts.workers ?? (settings.renderPoolWorkers || 1),

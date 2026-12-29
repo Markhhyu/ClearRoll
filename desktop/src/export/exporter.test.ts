@@ -50,8 +50,9 @@ beforeEach(() => {
   fake.probe.mockResolvedValue({ width: 6000, height: 4000, metadata: { datetime_original: '2026-10-01T12:00:00' } });
   fake.open.mockResolvedValue({ session: 'private-di', width: 6000, height: 4000 });
   fake.close.mockResolvedValue(undefined);
-  fake.request.mockResolvedValue({ result: { path: 'D:/out/image.jpg', width: 3000, height: 2000,
-    bytes: 123, timings_ms: { total: 123 } }, payload: new Uint8Array() });
+  fake.request.mockImplementation(async (_method, request) => ({
+    result: { path: request.path, width: 3000, height: 2000, bytes: 123, timings_ms: { total: 123 } }, payload: new Uint8Array(),
+  }));
 });
 
 it('delivers the frozen PV2 LUT pin to both proof and export outside the ordinary grade', async () => {
@@ -199,6 +200,113 @@ describe('frozen PV2 output', () => {
       }
     },
   );
+});
+
+describe('delivery protection', () => {
+  const output = () => ({ ...recipe(), existing: 'overwrite' as const, folder: { kind: 'fixed' as const, path: 'D:/out' },
+    subfolder: '', naming: { ...recipe().naming, tokens: ['originalName' as const] } });
+  const send = (targets = new ExportTargets(), path = frame().path) =>
+    exportFrame(output(), { ...frame(), path }, catalog, ['export_frame'], { targets });
+
+  it('never escalates a late destination conflict to overwrite', async () => {
+    fake.request.mockRejectedValueOnce(Object.assign(new Error('destination exists'), { code: 'destination_exists' }));
+    expect(await send()).toMatchObject({ kind: 'failed' });
+    expect(fake.request).toHaveBeenCalledOnce();
+    expect(fake.request.mock.calls[0]![1].overwrite).toBe(false);
+  });
+
+  it('keeps a late arrival safe from the next overwrite lane too', async () => {
+    const targets = new ExportTargets();
+    fake.pathExists.mockResolvedValueOnce(false).mockResolvedValue(true);
+    fake.request.mockRejectedValueOnce(Object.assign(new Error('destination exists: D:/out/a.jpg'), { code: 'io_error' }));
+    await send(targets);
+    expect(await send(targets, 'E:/other/a.NEF')).toMatchObject({ kind: 'failed' });
+    expect(fake.request).toHaveBeenCalledOnce();
+  });
+
+  it('does not claim failure when the host cannot stat a file after committing it', async () => {
+    fake.pathExists.mockResolvedValueOnce(false).mockResolvedValue(true);
+    fake.request.mockRejectedValueOnce(Object.assign(new Error('cannot stat written file: D:/out/a.jpg'), { code: 'io_error' }));
+    expect(await send()).toMatchObject({ kind: 'unconfirmed', observation: 'present' });
+    expect(fake.request).toHaveBeenCalledOnce();
+  });
+
+  it('protects a same-batch output even with explicit overwrite and differing Windows case', async () => {
+    const targets = new ExportTargets();
+    fake.pathExists.mockResolvedValue(true);
+    const results = await Promise.all([send(targets), send(targets, 'E:/photos/A.NEF')]);
+    expect(results.map(r => r.kind).sort()).toEqual(['failed', 'written']);
+    expect(fake.request).toHaveBeenCalledOnce();
+    expect(fake.request.mock.calls[0]![1].overwrite).toBe(true);
+  });
+
+  it('protects the source and other inputs before a lane starts', async () => {
+    fake.pathExists.mockResolvedValue(true);
+    expect(await send(undefined, 'd:\\OUT\\a.jpg')).toMatchObject({ kind: 'failed' });
+    const targets = new ExportTargets([{ path: 'D:/out/./A.jpg', error: 'offline' }]);
+    expect(await send(targets)).toMatchObject({ kind: 'failed' });
+    expect(fake.request).not.toHaveBeenCalled();
+  });
+
+  it.each(['timeout', 'host_exited'])('checks the exact path on %s and keeps the name blocked', async code => {
+    fake.pathExists.mockResolvedValueOnce(false).mockResolvedValue(true);
+    fake.request.mockRejectedValueOnce(Object.assign(new Error(code), { code }));
+    const targets = new ExportTargets();
+    expect(await send(targets)).toMatchObject({ kind: 'unconfirmed', path: 'D:/out/a.jpg', observation: 'present' });
+    expect(fake.pathExists.mock.calls).toEqual([['D:/out/a.jpg'], ['D:/out/a.jpg']]);
+    expect(await send(targets, 'E:/other/a.NEF')).toMatchObject({ kind: 'failed' });
+    expect(fake.request).toHaveBeenCalledOnce();
+  });
+
+  it('does not confuse an existing file with a successful replacement', async () => {
+    fake.pathExists.mockResolvedValue(true);
+    fake.request.mockRejectedValueOnce(new Error('broken IPC'));
+    expect(await send()).toMatchObject({ kind: 'unconfirmed', observation: 'existing' });
+    expect(fake.request).toHaveBeenCalledOnce();
+  });
+
+  it('does not trust a different receipt path or use it for file access', async () => {
+    fake.request.mockResolvedValueOnce({ result: { path: 'D:/wrong.jpg', width: 5, height: 3 }, payload: new Uint8Array() });
+    fake.pathExists.mockResolvedValueOnce(false).mockRejectedValueOnce(new Error('stat failed'));
+    expect(await send()).toMatchObject({ kind: 'unconfirmed', path: 'D:/out/a.jpg', observation: 'unavailable' });
+    expect(fake.pathExists.mock.calls).toEqual([['D:/out/a.jpg'], ['D:/out/a.jpg']]);
+    expect(fake.request).toHaveBeenCalledOnce();
+  });
+
+  it('normalizes Windows aliases without walking above the drive or share', () => {
+    const targets = new ExportTargets();
+    targets.hold('D:/out/a.jpg');
+    targets.hold('\\\\server\\share\\out\\b.jpg');
+    expect(targets.has('d:/../OUT/a.jpg')).toBe(true);
+    expect(targets.has('\\\\?\\D:\\out\\A.jpg')).toBe(true);
+    expect(targets.has('\\\\?\\UNC\\server\\share\\..\\out\\B.jpg')).toBe(true);
+  });
+
+  it('treats a zero-byte receipt as uncertain and skips another attempt at that name', async () => {
+    const targets = new ExportTargets();
+    fake.request.mockResolvedValueOnce({ result: { path: 'D:/out/a.jpg', width: 8, height: 6, bytes: 0 }, payload: new Uint8Array() });
+    expect(await send(targets)).toMatchObject({ kind: 'unconfirmed' });
+    expect(await exportFrame({ ...output(), existing: 'skip' }, frame(), catalog, ['export_frame'], { targets }))
+      .toMatchObject({ kind: 'skipped', reserved: true });
+    expect(fake.request).toHaveBeenCalledOnce();
+  });
+
+  it('keeps distinct POSIX names and protects both pair inputs', () => {
+    const targets = new ExportTargets();
+    targets.protect({ ...frame(), pair: { ...newPair('/out'), left: newHole('/out/A.jpg'), right: newHole('/out/B.jpg') } });
+    expect(targets.has('/out/A.jpg')).toBe(true);
+    expect(targets.has('/out/B.jpg')).toBe(true);
+    expect(targets.has('/out/a.jpg')).toBe(false);
+  });
+
+  it('holds an uncertain suffix even when a late write is not visible yet', async () => {
+    const targets = new ExportTargets();
+    fake.request.mockResolvedValueOnce({ result: { path: 'D:/out/a.jpg', width: NaN, height: 3 }, payload: new Uint8Array() });
+    const write = () => exportFrame({ ...output(), existing: 'addSuffix' }, frame(), catalog, ['export_frame'], { targets });
+    expect(await write()).toMatchObject({ kind: 'unconfirmed', observation: 'unseen' });
+    expect(await write()).toMatchObject({ kind: 'written', path: 'D:/out/a-2.jpg' });
+    expect(fake.request).toHaveBeenCalledTimes(2);
+  });
 });
 
 it('retries with a suffix when a destination appears after name resolution', async () => {
@@ -509,7 +617,7 @@ describe('host frame export', () => {
     f.decode.temperature = 2000;
     r.quality = 10;
     pending.resolve();
-    expect(await run).toEqual({ kind: 'written', path: 'D:/out/image.jpg', width: 3000, height: 2000, carriesEdits: true });
+    expect(await run).toEqual({ kind: 'written', path: fake.request.mock.calls[0]![1].path, width: 3000, height: 2000, carriesEdits: true });
     expect(fake.request).toHaveBeenCalledOnce();
     const [method, args, options] = fake.request.mock.calls[0]!;
     expect(method).toBe('export_frame');
@@ -579,15 +687,15 @@ describe('host frame export', () => {
     await exportFrame(recipe(), f, catalog, ['export_frame']);
     expect(fake.request.mock.calls[0]![1].decode).toBeUndefined();
   });
-  it('rejects a host reply containing a full image payload', async () => {
+  it('checks the requested path when a file receipt unexpectedly carries pixels', async () => {
     fake.request.mockResolvedValue({ result: { path: 'x', width: 1, height: 1 }, payload: new Uint8Array(8) });
-    expect(await exportFrame(recipe(), frame(), catalog, ['export_frame'])).toMatchObject({ kind: 'failed', message: expect.stringContaining('image data') });
+    expect(await exportFrame(recipe(), frame(), catalog, ['export_frame'])).toMatchObject({ kind: 'unconfirmed', observation: 'unseen' });
   });
   it('sends a frozen Cineon export to the dedicated host path and reports disk failure', async () => {
     const r = recipe(); r.format = 'di'; r.existing = 'overwrite';
     fake.pathExists.mockResolvedValue(true);
     const f = frame(); f.params.exposureCompensationEV = 2;
-    fake.request.mockRejectedValue(new Error('disk full'));
+    fake.request.mockRejectedValue(Object.assign(new Error('disk full'), { code: 'io_error' }));
     expect(await exportFrame(r, f, catalog, ['export_cineon'])).toEqual({ kind: 'failed', message: 'disk full' });
     expect(fake.request).toHaveBeenCalledWith('export_cineon', expect.objectContaining({ session: 'editor', overwrite: true,
       params: fullDelta(f.params, f.gate, catalog), geometry: f.geometry, long_edge: 0 }), expect.anything());

@@ -22,6 +22,8 @@ import { exportHostPort, type ExportEndpoint } from '../ports/exportHost';
 import { baseName, dirName, joinPath, platform } from '../platform';
 import { catalogForRecipe, prepareSessionForRecipe } from './recipePrep';
 import { type ExportRecipe, extensionOf, hostFormat, resolveTarget, stem, stockToken } from './recipes';
+import { ExportTargets, verifyExport, type UnconfirmedExport } from './exportDelivery';
+export { ExportTargets } from './exportDelivery';
 
 function normalizeFrameStocks(sidecar: Sidecar, catalog: StockCatalog): FilmParams {
   const p = sidecar.params;
@@ -63,8 +65,9 @@ export interface FrameToExport {
 }
 
 export type ExportOutcome =
+  | UnconfirmedExport
   | { kind: 'written'; path: string; width: number; height: number; carriesEdits: boolean }
-  | { kind: 'skipped'; path: string }
+  | { kind: 'skipped'; path: string; reserved?: true }
   | { kind: 'cancelled' }
   | { kind: 'failed'; message: string };
 
@@ -316,46 +319,6 @@ function checkedHostFormat(recipe: ExportRecipe, outputFormats: ExportControl['o
   return format;
 }
 
-function exportPathKey(path: string): string {
-  if (!/^(?:[a-z]:|\\\\)/i.test(path)) return path;
-  return path.replace(/\\/g, '/').toLowerCase();
-}
-
-export class ExportTargets {
-  private readonly reserved = new Set<string>();
-  private readonly writers = new Map<string, Promise<unknown>>();
-
-  /** Claim a free name after the async stat, before another lane can use it. */
-  async reserve(path: string, exists: (path: string) => Promise<boolean>): Promise<boolean> {
-    const key = exportPathKey(path);
-    if (this.reserved.has(key) || await exists(path) || this.reserved.has(key)) return false;
-    this.reserved.add(key);
-    return true;
-  }
-
-  release(path: string): void {
-    this.reserved.delete(exportPathKey(path));
-  }
-
-  /** Skip and overwrite keep their policy while same-name writes run in turn. */
-  async writeInOrder<T>(path: string, write: () => Promise<T>): Promise<T> {
-    const key = exportPathKey(path);
-    const next = (this.writers.get(key) ?? Promise.resolve()).catch(() => {}).then(write);
-    this.writers.set(key, next);
-    try {
-      return await next;
-    } finally {
-      if (this.writers.get(key) === next) this.writers.delete(key);
-    }
-  }
-}
-
-function destinationExists(error: unknown): boolean {
-  if (!(error instanceof Error)) return false;
-  const { code } = error as Error & { code?: string };
-  return code === 'destination_exists' || (code === 'io_error' && error.message.startsWith('destination exists: '));
-}
-
 /** Ordinary output follows the saved display mode. DI requires film simulation
  * and uses the negative's film-side geometry and placement. */
 export function diMaskRefusal(format: ExportRecipe['format'], adjustments: Adjustments) {
@@ -463,7 +426,8 @@ export async function exportFrame(
     await platform().ensureDir(dir);
     const extension = extensionOf(r);
     const firstPath = joinPath(dir, `${base}.${extension}`);
-    const reserved = r.existing === 'addSuffix' ? control.targets : undefined;
+    const targets = control.targets ?? new ExportTargets();
+    targets.protect(f);
     // Session IDs are local to the interactive host, not portable to a pool
     // worker. A worker must decode this job's source using the frozen recipe.
     const session = control.transport ? undefined : f.session;
@@ -480,48 +444,45 @@ export async function exportFrame(
       color_space: r.colorSpace, long_edge: r.format === 'di' ? 0 : r.longEdge,
     };
     const write = async (): Promise<ExportOutcome> => {
-      const conflicts = new Set<string>();
       const exists = (path: string) => platform().pathExists(path);
-      let overwrite = false;
+      if (cancelled()) return { kind: 'cancelled' };
+      if (r.existing !== 'addSuffix' && targets.has(firstPath)) {
+        return r.existing === 'skip' ? { kind: 'skipped', path: firstPath, reserved: true }
+          : { kind: 'failed', message: t('exporter.protectedTarget', { path: firstPath }) };
+      }
       for (let attempt = 0; ; attempt++) {
         if (cancelled()) return { kind: 'cancelled' };
-        const target = overwrite ? { path: firstPath, overwrite: true }
-          : await resolveTarget(dir, base, extension, r.existing, async (path) => {
-            if (conflicts.has(exportPathKey(path))) return true;
-            return reserved ? !await reserved.reserve(path, exists) : exists(path);
-          }, joinPath);
+        const target = await resolveTarget(dir, base, extension, r.existing,
+          async (path) => r.existing === 'addSuffix' ? !await targets.reserve(path, exists) : exists(path), joinPath);
         if (!target) return cancelled() ? { kind: 'cancelled' } : { kind: 'skipped', path: firstPath };
-        try {
-          if (cancelled()) return { kind: 'cancelled' };
-          const job = { session: session ?? '', progressId: `export-${Date.now()}-${++exportSerial}` };
-          control.active?.(job);
-          const res = await transport.request(r.format === 'di' ? 'export_cineon' : 'export_frame', {
-            ...request, path: target.path, overwrite: target.overwrite, progress_id: job.progressId,
-          }, { timeoutMs: 1_800_000 });
-          if (res.payload.byteLength) throw new Error(t('exporter.exportFrameUnexpectedlyReturnedImageData'));
-          const { path, width, height, timings_ms } = res.result;
-          if (typeof path !== 'string' || typeof width !== 'number' || typeof height !== 'number' || width <= 0 || height <= 0)
-            throw new Error(t('exporter.theEngineReturnedInvalidExportDimensions'));
-          const totalMs = Math.round(performance.now() - started);
-          if (!control.transport || totalMs >= 5000) {
-            platform().log('info', `export (${format}, ${width}x${height}) host ms: ${JSON.stringify(timings_ms ?? {})} · TOTAL ${totalMs}`);
-          }
-          return { kind: 'written', path, width, height, carriesEdits: r.format !== 'di' };
-        } catch (error) {
-          if (!destinationExists(error) || target.overwrite || attempt >= 8) throw error;
+        if (cancelled()) return { kind: 'cancelled' };
+        const job = { session: session ?? '', progressId: `export-${Date.now()}-${++exportSerial}` };
+        control.active?.(job);
+        const result = await verifyExport(target, () => transport.request(r.format === 'di' ? 'export_cineon' : 'export_frame', {
+          ...request, path: target.path, overwrite: target.overwrite, progress_id: job.progressId,
+        }, { timeoutMs: 1_800_000 }));
+        // A late arrival belongs to someone else. Keep it protected from later lanes too.
+        targets.hold(target.path);
+        if (result.kind === 'conflict') {
           if (cancelled()) return { kind: 'cancelled' };
           if (r.existing === 'skip') return { kind: 'skipped', path: target.path };
-          overwrite = r.existing === 'overwrite';
-          conflicts.add(exportPathKey(target.path));
-        } finally {
-          reserved?.release(target.path);
+          if (r.existing !== 'addSuffix' || attempt >= 8)
+            return { kind: 'failed', message: t('exporter.lateConflict', { path: target.path }) };
+          // The suffix reservation stays held. Resolve a different name.
+          continue;
         }
+        if (result.kind === 'unconfirmed') return result;
+        const { width, height, timings } = result;
+        const totalMs = Math.round(performance.now() - started);
+        if (!control.transport || totalMs >= 5000) {
+          platform().log('info', `export (${format}, ${width}x${height}) host ms: ${JSON.stringify(timings ?? {})} · TOTAL ${totalMs}`);
+        }
+        return { kind: 'written', path: target.path, width, height, carriesEdits: r.format !== 'di' };
       }
     };
-    return await (control.targets && r.existing !== 'addSuffix'
-      ? control.targets.writeInOrder(firstPath, write) : write());
+    return await (r.existing !== 'addSuffix' ? targets.writeInOrder(firstPath, write) : write());
   } catch (e) {
-    if (cancelled() && (e as { code?: string }).code === 'cancelled') return { kind: 'cancelled' };
+    if (cancelled() && (e as { code?: string } | null)?.code === 'cancelled') return { kind: 'cancelled' };
     return { kind: 'failed', message: e instanceof Error ? e.message : String(e) };
   } finally {
     control.active?.(null);

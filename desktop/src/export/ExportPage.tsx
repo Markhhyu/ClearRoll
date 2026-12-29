@@ -28,6 +28,7 @@ import {
   type ExportRecipe, type NameToken, type WatermarkFont, DEFAULT_RECIPES, NAME_TOKENS, EXPORT_SPACES,
   decodeRecipes, editRecipe, extensionOf, recipeList, recipeSummary, workingCopySource,
 } from './recipes';
+import { checkTarget } from './exportDelivery';
 import { projectExports } from './projectExports';
 import {
   captureExportFrames, diMaskRefusal, exportCube, exportFrame, ExportTargets, renderProof, hostWrites,
@@ -42,6 +43,16 @@ import { instantCaptionSettings } from './captionSettings';
 import { poolPort } from '../ports/pool';
 
 type ExportLogItem = { name: string; outcome: ExportOutcome; refreshPath?: string };
+
+function outcomeText(outcome: ExportOutcome) {
+  switch (outcome.kind) {
+    case 'written': return '→ ' + outcome.path;
+    case 'skipped': return t(outcome.reserved ? 'exportPage.skippedReserved' : 'exportPage.skippedExists', { path: outcome.path });
+    case 'cancelled': return t('exportPage.cancelled');
+    case 'unconfirmed': return outcome.message;
+    case 'failed': return hostMessage(outcome.message);
+  }
+}
 
 const TOKEN_LABEL: Record<NameToken, () => string> = {
   originalName: () => t('exportPage.orgName'),
@@ -414,7 +425,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
       // starts the pool, and releases both before it returns.
       const budget = settingsStore.getState();
       const batchStarted = performance.now();
-      const targets = new ExportTargets();
+      const targets = new ExportTargets(prepared);
       const pool = poolPort();
       const { results } = await runBatch({
         items: prepared,
@@ -475,6 +486,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
       let writtenCount = 0;
       let skippedCount = 0;
       let failedCount = 0;
+      let unconfirmedCount = 0;
       let cancelledCount = 0;
       for (let index = 0; index < prepared.length; index++) {
         const item = prepared[index]!;
@@ -483,6 +495,8 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
         if (outcome.kind === 'failed') {
           failedCount += 1;
           platform().log('error', `export ${baseName(item.path)}: ${JSON.stringify(outcome)}`);
+        } else if (outcome.kind === 'unconfirmed') {
+          unconfirmedCount += 1;
         } else if (outcome.kind === 'written') {
           writtenCount += 1;
         } else if (outcome.kind === 'skipped') {
@@ -493,8 +507,8 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
         outcomes.push(outcome);
       }
       platform().log(
-        failedCount > 0 ? 'warn' : 'info',
-        `export batch finished: total=${prepared.length} written=${writtenCount} skipped=${skippedCount} failed=${failedCount} cancelled=${cancelledCount} elapsed_ms=${Math.round(performance.now() - batchStarted)}`,
+        failedCount || unconfirmedCount ? 'warn' : 'info',
+        `export batch finished: total=${prepared.length} written=${writtenCount} skipped=${skippedCount} failed=${failedCount} unconfirmed=${unconfirmedCount} cancelled=${cancelledCount} elapsed_ms=${Math.round(performance.now() - batchStarted)}`,
       );
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
@@ -514,7 +528,8 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
       tracker.finish(stop.current);
     }
     const written = outcomes.filter((item) => item.kind === 'written');
-    if (stop.current) {
+    const unconfirmed = outcomes.filter((item) => item.kind === 'unconfirmed');
+    if (stop.current && !unconfirmed.length) {
       if (projectWarning) setNotice({
         message: t('exportPage.exported', { value: written.length }) + ' ' + projectWarning, path: written[0]?.path,
       });
@@ -522,9 +537,14 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
     }
     const failures = outcomes.filter((item) => item.kind === 'failed');
     const skipped = outcomes.filter((item) => item.kind === 'skipped').length;
-    if (failures.length) {
+    if (failures.length || unconfirmed.length) {
       const summary = t('exportPage.writtenSkippedFailed', { value: written.length, skipped, valueNext: failures.length });
-      await platform().message(t('exportPage.exportFinished'), [summary, failures[0]!.message, projectWarning].filter(Boolean).join('\n'), 'warning');
+      const details = [summary, failures[0]?.message, projectWarning];
+      if (unconfirmed.length) {
+        details.push(t('exportPage.unconfirmed', { value: unconfirmed.length }),
+          ...unconfirmed.slice(0, 3).map(item => item.message));
+      }
+      await platform().message(t('exportPage.exportFinished'), details.filter(Boolean).join('\n'), 'warning');
     } else if (written.length || skipped) {
       if (written.length) {
         await remember(recipe);
@@ -534,6 +554,13 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
       setNotice({ message: [summary, projectWarning].filter(Boolean).join(' '), path: written[0]?.path });
       if (open && fromEditor.current && !refresh) setPages({ exportOpen: false });
     }
+  };
+
+  const recheck = async (row: ExportLogItem) => {
+    if (row.outcome.kind !== 'unconfirmed') return;
+    const outcome = await checkTarget(row.outcome);
+    // Ignore a late check if another batch has replaced the log.
+    setLog(rows => rows.map(entry => entry === row ? { ...row, outcome } : entry));
   };
 
   const cancel = () => {
@@ -875,8 +902,16 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
                   : t('exportPage.thisEngineCannotExportTheCompleteFrame')}
               </div>
               {log.map((l, i) => (
-                <div key={i} className="caption mono" style={{ color: l.outcome.kind === 'failed' ? 'var(--hist-r)' : undefined }}>
-                  {l.name}: {l.outcome.kind === 'written' ? `→ ${l.outcome.path}` : l.outcome.kind === 'skipped' ? t('exportPage.skippedExists', { path: l.outcome.path }) : l.outcome.kind === 'cancelled' ? t('exportPage.cancelled') : hostMessage(l.outcome.message)}
+                <div key={i} className="caption mono" style={{ color: l.outcome.kind === 'failed' || l.outcome.kind === 'unconfirmed' ? 'var(--hist-r)' : undefined }}>
+                  {l.name}: {outcomeText(l.outcome)}
+                  {l.outcome.kind === 'unconfirmed' && (
+                    <button className="btn" disabled={batch} onClick={() => void recheck(l)}>{t('exportPage.checkAgain')}</button>
+                  )}
+                  {l.outcome.kind === 'unconfirmed' && (l.outcome.observation === 'present' || l.outcome.observation === 'existing') && (
+                    <button className="btn" onClick={() => {
+                      if (l.outcome.kind === 'unconfirmed') void platform().reveal(l.outcome.path);
+                    }}>{t('exportPage.showInFolder')}</button>
+                  )}
                   {l.refreshPath && framePaths.has(l.refreshPath) && (
                     <button className="btn" data-testid="refresh-export-recipe" disabled={batch || !recipesReady || !supported}
                       onClick={() => void run([l.refreshPath!], l)}>
