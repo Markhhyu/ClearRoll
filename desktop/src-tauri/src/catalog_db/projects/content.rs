@@ -11,21 +11,82 @@ use std::{
 pub(super) const MATCHED: &str = "matched";
 pub(super) const UNKNOWN: &str = "unknown";
 
-fn evidence(v: &Value) -> Option<&str> {
-    v["contentSha256"].as_str().filter(|s| {
-        s.len() == 64
-            && s.bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    })
+pub(super) fn valid_digest(s: &str) -> bool {
+    s.len() == 64
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-// An output key is distinct from the legacy case-folded *source* key.
+fn evidence(v: &Value) -> Option<&str> {
+    v["contentSha256"].as_str().filter(|s| valid_digest(s))
+}
+
+// Match desktop/src/shared/outputIdentity.ts for aliases. This key is only for
+// grouping/superseding versions, never permission to open a different path.
 pub(super) fn key(s: &str) -> String {
-    if cfg!(windows) {
-        s.to_lowercase().replace('/', "\\")
+    let drive = |s: &str| {
+        s.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+            && s.as_bytes().get(1) == Some(&b':')
+    };
+    let windows = drive(s) || matches!(s.as_bytes(), [b'/' | b'\\', b'/' | b'\\', ..]);
+    let name = if windows {
+        let normalized = s.to_lowercase().replace('\\', "/");
+        if let Some(tail) = normalized.strip_prefix("//?/unc/") {
+            format!("//{tail}")
+        } else {
+            normalized
+                .strip_prefix("//?/")
+                .unwrap_or(&normalized)
+                .to_owned()
+        }
     } else {
         s.to_owned()
+    };
+    let root = if drive(&name) && name.as_bytes().get(2) == Some(&b'/') {
+        &name[..3]
+    } else if name.starts_with("//") {
+        "//"
+    } else if name.starts_with('/') {
+        "/"
+    } else {
+        ""
+    };
+    let mut parts = Vec::new();
+    let floor = if root == "//" { 2 } else { 0 };
+    for part in name[root.len()..].split('/') {
+        match part {
+            "" | "." => {}
+            ".." if parts.len() > floor && parts.last() != Some(&"..") => {
+                parts.pop();
+            }
+            ".." => {
+                if root.is_empty() {
+                    parts.push(part)
+                }
+            }
+            _ => parts.push(if windows {
+                part.trim_end_matches(['.', ' '])
+            } else {
+                part
+            }),
+        }
     }
+    format!("{root}{}", parts.join("/"))
+}
+
+#[test]
+fn aliases_have_one_output_key_but_unix_case_is_significant() {
+    let expected = "c:/pictures/out.jpg";
+    for alias in [
+        r"C:\Pictures\.\Out.jpg",
+        r"\\?\C:\Pictures\tmp\..\Out.jpg",
+        r"c:/pictures//OUT.jpg. ",
+    ] {
+        assert_eq!(key(alias), expected)
+    }
+    assert_eq!(key(r"\\?\UNC\Host\Share\..\X.JPG"), "//host/share/x.jpg");
+    assert_eq!(key("/photo/./sub/../A.jpg"), "/photo/A.jpg");
+    assert_ne!(key("/photo/A.jpg"), key("/photo/a.jpg"));
 }
 
 pub(super) fn output<'a>(project: &'a Value, file: &Value) -> Option<&'a Value> {
