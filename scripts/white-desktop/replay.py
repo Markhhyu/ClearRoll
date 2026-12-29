@@ -133,7 +133,11 @@ if __name__ == '__main__':
     if opts.emit is not None and (opts.run != '52485310599' or opts.folder is None):
         parser.error('only the restart has a partial comparison')
     if opts.run is None:
-        check_summary(receipt.read_bytes())
+        data = receipt.read_bytes()
+        exact(sha(data), 'f9ecf3b09793bb07c4b7e0e31cfbbf26aae758d354070a6a67a9b4ec1c034488')
+        exact(sha((DOCS / 'M-WHITE-R4.audit.txt').read_bytes()),
+              '49f357b5eee8f5802786f6d52d32dfd08c6950901c5fed217d163d427fde01db')
+        check_summary(data)
     elif opts.folder is None:
         parser.error('pass one unpacked directory for the selected run')
     else:

@@ -1,5 +1,7 @@
 # ClearRoll 下一代成像引擎研发规划
 
+[第四版第三轮 · 同名材料换版](M-WHITE-R4.md) · [#457](https://github.com/Markhhyu/ClearRoll/pull/457)。实测范围、两次停批及下一次准入条件见报告。[RAW-01](RAW01-ENTRY-R4.md) 与 [C1](C1-ENTRY-R4.md) 只做静态准备。
+
 **第二版（终版）· 2026-12-16 · 研究分支 `research/imaging-next` · 成像候选仍待前置验证，技术栈五阶段已合入研究线**
 
 [原版全文（61776a8）](https://github.com/Markhhyu/ClearRoll/blob/61776a8c2049288d97e30441e7193a42d06b73d8/docs/imaging-next/README.md) · [29 项修订对照与依据](REVISION-2.md) · [拟议的两轮安排](WORK.md#next-two) · [实际进度](BOARD.md)

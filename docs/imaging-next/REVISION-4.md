@@ -40,6 +40,8 @@
 
 ### 3. 同名材料换版
 
+[第三轮实测](M-WHITE-R4.md)确认两路交互成片受影响。软件 Vulkan 的池化准入不成立。撤回构建核验失败，暂停且无产品提名。以下保留原计划。
+
 只验证实际支持的材料包切换会不会让预览或交付错用上一版。M 的[缓存键](https://github.com/Markhhyu/ClearRoll/blob/ad670d9752eb8a844f41fa7653fdc7a26b91c5b9/engine/src/core/setup_cache.cpp#L31-L67)与[参考光输入](WHITE-CACHE.md)值得核对。以下是连续研究的三份草稿，均未合入冻结 R。
 
 | 证据 | 能说明什么 | 仍不能说明什么 |

@@ -1,0 +1,23 @@
+52485310599 stopped. Sealed files 140 manifest 73fe2669f28ed35c135b501b6a8c4b0e1a912072ab0486c3fe72f00b3daf942f
+Last checked effective/BAB/checked then spk_core_setup ran. Withdrawal blocked by object mismatch.
+Only setup_cache.cpp.o differs on withdrawal. Base, effective, withdrawal object SHA256
+ceffad2e0f4d141974b993b24c8e81d84508f306eb7a15b7e32ce46b69456ce7
+554e021f0243220f8ba85777a7af1ce865b3482a224826659a6c723dcb96f931
+f3684d70ea9dd0572f910866435742e6d4001667fa3e28eeac130c5cdcd4568b
+entry: 5 opens, 9 custom lookups, old pin retained
+preview cold A vs B (224813, 1, 8516)
+base ABA 1 preview count/first/max (222912, 1, 1916)
+base BAB 1 preview count/first/max (223468, 1, 2217)
+preview different outputs {'base': 2, 'effective': 0}
+current cold A vs B (238284, 0, 3144)
+base ABA 1 current count/first/max (237739, 0, 492)
+base BAB 1 current count/first/max (237890, 0, 520)
+current different outputs {'base': 2, 'effective': 0}
+matched routes: ['preview', 'current']
+preview ABA middle vs cold count/first/max (222912, 1, 1916) => (0, None, 0)
+preview BAB middle vs cold count/first/max (223468, 1, 2217) => (0, None, 0)
+current ABA middle vs cold count/first/max (237739, 0, 492) => (0, None, 0)
+current BAB middle vs cold count/first/max (237890, 0, 520) => (0, None, 0)
+13 interactive hosts, 24 full frames, 24 in-session TIFFs with print_cached=true.
+Rejected controls 23 ['false-completion', 'premature-withdrawal', 'withdrawal-as-identical', 'missing-drift', 'other-host', 'other-object', 'A-as-B', 'wrong-owner', 'wrong-table', 'wrong-root', 'stale', 'live', 'truncated-rgba', 'one-code', 'truncated-tiff', 'preview-ABA-stale-pixels', 'preview-ABA-old-table', 'preview-BAB-stale-pixels', 'preview-BAB-old-table', 'current-ABA-stale-pixels', 'current-ABA-old-table', 'current-BAB-stale-pixels', 'current-BAB-old-table']
+STOPPED. Withdrawal desktop unrun. No completed study or nomination.
