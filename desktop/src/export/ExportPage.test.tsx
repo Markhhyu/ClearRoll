@@ -374,6 +374,60 @@ describe('export progress and completion', () => {
     expect(fake.message).toHaveBeenCalledOnce();
   });
 
+  it('keeps quick export receipts available for review without sending another request', async () => {
+    fake.storeRead.mockImplementation(async (_area, file) => file === 'last-used.json' ? DEFAULT_RECIPES[0]!.id : null);
+    sessionStore.setState({ exportOpen: false });
+    fake.request.mockRejectedValueOnce(new Error('lost reply'));
+    await mount(); await click(div.querySelector('[data-testid=quick-current]')!); await settle();
+    const path = fake.request.mock.calls[0]![1].path;
+    expect(div.querySelector('[data-testid=review-exports]')).not.toBeNull();
+    await click(div.querySelector('[data-testid=quick-current]')!); await settle();
+    expect(fake.request).toHaveBeenCalledOnce();
+    await act(async () => sessionStore.setState({ exportOpen: true }));
+    expect(run().disabled).toBe(true);
+    fake.pathExists.mockResolvedValueOnce(true);
+    await click([...div.querySelectorAll('button')].find(b => b.textContent === 'Check again')!); await settle();
+    expect(fake.pathExists).toHaveBeenLastCalledWith(path);
+    expect(div.textContent).toContain('A file is present');
+    expect(run().disabled).toBe(true);
+    await click(div.querySelector('[data-testid=reviewed-export]')!);
+    expect(run().disabled).toBe(false);
+    expect(fake.request).toHaveBeenCalledOnce();
+    expect(fake.saveProjectOutputs).toHaveBeenCalledExactlyOnceWith([]);
+    expect(fake.workspaceBegin).toHaveBeenCalledOnce();
+    expect(fake.storeWrite).not.toHaveBeenCalled();
+  });
+
+  it('retains unresolved outputs across unrelated batches and prevents an overlapping write', async () => {
+    const fixed = { ...DEFAULT_RECIPES[0]!, id: 'fixed', name: 'Delivery', existing: 'overwrite',
+      folder: { kind: 'fixed', path: 'D:/out' }, subfolder: '', naming: { tokens: ['originalName'] } };
+    fake.storeRead.mockImplementation(async (_area, file) => file === 'recipes.json' ? [fixed] : fixed.id);
+    sessionStore.setState({ selection: 'D:/A/001.NEF', picked: [] });
+    fake.request.mockRejectedValueOnce(new Error('lost reply'));
+    await mount(); await click(run()); await settle();
+    expect(run().disabled).toBe(true);
+    await act(async () => sessionStore.setState({ selection: 'd:/a/001.nef' }));
+    expect(run().disabled).toBe(true);
+    await act(async () => sessionStore.setState({ selection: 'D:/B/001.NEF' }));
+    expect(run().disabled).toBe(false);
+    await click(run()); await settle();
+    expect(fake.request).toHaveBeenCalledOnce();
+    expect(fake.message.mock.calls.at(-1)![1]).toContain('Cannot overwrite an input');
+    await act(async () => sessionStore.setState({ selection: 'D:/B/002.NEF' }));
+    await click(run()); await settle();
+    expect(fake.request.mock.calls.map(([, p]) => p.path)).toEqual(['D:/out/001.jpg', 'D:/out/002.jpg']);
+    const review = div.querySelector('[data-testid=export-review]')!;
+    expect(review.textContent).toContain('D:/A/001.NEF');
+    expect(review.textContent).toContain('D:/out/001.jpg');
+    const later = deferred<boolean>();
+    fake.pathExists.mockReturnValueOnce(later.promise);
+    await click([...div.querySelectorAll('button')].find(b => b.textContent === 'Check again')!);
+    await click(div.querySelector('[data-testid=reviewed-export]')!);
+    await act(async () => later.resolve(true));
+    expect(div.querySelector('[data-testid=export-review]')).toBeNull();
+    expect(fake.request).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps a missing receipt visible when a stop races the transport error', async () => {
     const pending = deferred<ReturnType<typeof reply>>();
     fake.request.mockReturnValueOnce(pending.promise);
@@ -566,6 +620,49 @@ describe('export progress and completion', () => {
     expect(div.textContent).toContain('a.NEF: →');
     expect(div.textContent).toContain('b.NEF: →');
     expect(refresh()).toBeNull();
+  });
+
+  it.each(['written', 'unconfirmed', 'input'])('protects the %s path across single-photo refresh and reopening', async kind => {
+    const recipe = { ...DEFAULT_RECIPES[0]!, id: 'fixed', name: 'Delivery', existing: 'overwrite',
+      folder: { kind: 'fixed', path: 'D:/out' }, subfolder: '', naming: { tokens: ['originalName'] } };
+    const first = kind === 'input' ? 'D:/out/001.jpg' : 'D:/A/001.NEF';
+    const other = 'D:/B/001.NEF';
+    sessionStore.setState({ selection: first, picked: [first, other] });
+    fake.storeRead.mockImplementation(async (_area, file) => file === 'recipes.json' ? [recipe] : recipe.id);
+    fake.sidecarLoad.mockResolvedValue(encodeSidecar({ ...newSidecar(), processVersion: 2 }));
+    fake.pathExists.mockResolvedValue(true);
+    if (kind === 'unconfirmed') fake.request.mockRejectedValueOnce(new Error('lost reply'));
+    await mount(); await click(run()); await settle();
+    const attempts = kind === 'input' ? 0 : 1;
+    expect(fake.request).toHaveBeenCalledTimes(attempts);
+    if (attempts) expect(fake.request.mock.calls[0]![1].path).toBe('D:/out/001.jpg');
+    await act(async () => sessionStore.setState({ exportOpen: false }));
+    await act(async () => sessionStore.setState({ exportOpen: true }));
+    fake.sidecarLoad.mockResolvedValue(encodeSidecar(newSidecar()));
+    fake.confirm.mockResolvedValue(true);
+    const refresh = () => div.querySelector<HTMLButtonElement>('[data-testid=refresh-export-recipe]')!;
+    await click(refresh()); await settle();
+    expect(fake.request).toHaveBeenCalledTimes(attempts);
+    expect(fake.confirm).not.toHaveBeenCalled();
+    expect(fake.message.mock.calls.at(-1)![1]).toContain('Cannot overwrite an input');
+    expect(refresh().disabled).toBe(false);
+    expect(sessionStore.getState().batchExporting).toBe(false);
+  });
+
+  it('reserves a suffix for a refreshed photo while the original file is still invisible', async () => {
+    const fixed = { ...DEFAULT_RECIPES[0]!, id: 'fixed', name: 'Delivery', folder: { kind: 'fixed', path: 'D:/out' },
+      subfolder: '', naming: { tokens: ['originalName'] } };
+    sessionStore.setState({ selection: 'D:/A/001.NEF', picked: ['D:/A/001.NEF', 'D:/B/001.NEF'] });
+    fake.storeRead.mockImplementation(async (_area, file) => file === 'recipes.json' ? [fixed] : fixed.id);
+    fake.sidecarLoad.mockResolvedValue(encodeSidecar({ ...newSidecar(), processVersion: 2 }));
+    fake.request.mockRejectedValueOnce(new Error('lost reply'));
+    await mount(); await click(run()); await settle();
+    fake.sidecarLoad.mockResolvedValue(encodeSidecar(newSidecar()));
+    fake.confirm.mockResolvedValue(true);
+    await click(div.querySelector('[data-testid=refresh-export-recipe]')!); await settle();
+    expect(fake.request.mock.calls.map(([, args]) => args.path)).toEqual(['D:/out/001.jpg', 'D:/out/001-2.jpg']);
+    expect(fake.saveProjectOutputs.mock.calls.at(-1)![0]).toEqual([expect.objectContaining({ path: 'D:/out/001-2.jpg' })]);
+    expect(div.textContent).toContain('No file visible yet');
   });
 
   it('uses the confirmed overwrite name when an invalid capture date falls back to today', async () => {

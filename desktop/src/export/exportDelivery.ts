@@ -4,7 +4,7 @@ import type { ExportEndpoint } from '../ports/exportHost';
 import type { FrameToExport, PreparedExportFrame } from './exporter';
 
 // Lexical aliases only. The host's atomic no-replace is still authoritative.
-function pathKey(path: string) {
+export function pathKey(path: string) {
   const windows = /^(?:[a-z]:|[\\/]{2})/i.test(path);
   const name = windows
     ? path.replace(/\\/g, '/').toLowerCase().replace(/^\/\/\?\/unc\//, '//').replace(/^\/\/\?\//, '')
@@ -28,7 +28,10 @@ export class ExportTargets {
   private readonly reserved = new Set<string>();
   private readonly writers = new Map<string, Promise<unknown>>();
 
-  constructor(items: readonly PreparedExportFrame[] = []) {
+  constructor(items: readonly PreparedExportFrame[] = [], pendingOutputs: readonly string[] = []) {
+    // These names may still be committed by a previous batch, even if a
+    // filesystem check cannot see them yet.
+    for (const path of pendingOutputs) this.hold(path);
     for (const item of items) {
       this.hold(item.path);
       if ('frame' in item) this.protect(item.frame);

@@ -1,0 +1,15 @@
+.export-review {
+  margin: 10px;
+  padding: 10px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  font-size: var(--fs-small);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  max-height: 35vh;
+  overflow-y: auto;
+}
+.export-review-item { border-top: 1px solid var(--rule); margin-top: 8px; padding-top: 8px; }
+.export-review .caption { white-space: normal; }
+.export-review-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }

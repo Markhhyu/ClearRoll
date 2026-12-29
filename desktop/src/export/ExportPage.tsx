@@ -28,7 +28,7 @@ import {
   type ExportRecipe, type NameToken, type WatermarkFont, DEFAULT_RECIPES, NAME_TOKENS, EXPORT_SPACES,
   decodeRecipes, editRecipe, extensionOf, recipeList, recipeSummary, workingCopySource,
 } from './recipes';
-import { checkTarget } from './exportDelivery';
+import { checkTarget, pathKey, type UnconfirmedExport } from './exportDelivery';
 import { projectExports } from './projectExports';
 import {
   captureExportFrames, diMaskRefusal, exportCube, exportFrame, ExportTargets, renderProof, hostWrites,
@@ -41,8 +41,14 @@ import { packedExportRecipe, packedWatermark } from './packRecipes';
 const CollageDialog = lazy(() => import('./CollageDialog').then((m) => ({ default: m.CollageDialog })));
 import { instantCaptionSettings } from './captionSettings';
 import { poolPort } from '../ports/pool';
+import './exportReview.css';
 
-type ExportLogItem = { name: string; outcome: ExportOutcome; refreshPath?: string };
+type ExportLogItem = {
+  name: string;
+  outcome: ExportOutcome;
+  source?: string;
+  refreshPath?: string;
+};
 
 function outcomeText(outcome: ExportOutcome) {
   switch (outcome.kind) {
@@ -169,6 +175,9 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
   const [packWatermarks, setPackWatermarks] = useState<PackPreset[]>([]);
   const [current, setCurrent] = useState(0);
   const [log, setLog] = useState<ExportLogItem[]>([]);
+  // Only a fresh batch replaces its reservations. A retry after editing a
+  // refused photo must keep the original inputs and every claimed destination.
+  const reservations = useRef<ExportTargets | null>(null);
   const [progress, setProgress] = useState<ExportProgress | null>(null);
   // Keep the dialog's count, cached proofs and rebuilds on the same selection.
   const [collageFrames, setCollageFrames] = useState<readonly string[] | null>(null);
@@ -210,8 +219,8 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
     return () => { live = false; };
   }, [open]);
 
-  // Keep only actionable refusals when returning from a correction in the
-  // editor. A refresh always recaptures the photo and asks for confirmation.
+  // A lost receipt still needs review after quick export or a trip to the
+  // editor. Only the original refused row can request a single-photo retry.
   useEffect(() => {
     if (!open) setCollageFrames(null);
     if (!open) { fromEditor.current = false; setScope('selected'); }
@@ -220,7 +229,8 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
       setProgress(null);
       const visible = new Set(state.picked);
       if (state.selection) visible.add(state.selection);
-      setLog((rows) => rows.filter(({ refreshPath }) => refreshPath && visible.has(refreshPath)));
+      setLog(rows => rows.filter(row => row.outcome.kind === 'unconfirmed' ||
+        (row.refreshPath && visible.has(row.refreshPath))));
     }
   }, [open]);
 
@@ -354,6 +364,10 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
 
   const frames = useMemo(() => scope === 'selected' && picked.length ? picked : selection ? [selection] : [], [scope, picked, selection]);
   const framePaths = useMemo(() => new Set(frames), [frames]);
+  const pending = log.filter((row): row is ExportLogItem & { source: string; outcome: UnconfirmedExport } =>
+    row.source !== undefined && row.outcome.kind === 'unconfirmed');
+  const pendingSources = new Set(pending.map(row => pathKey(row.source)));
+  const needsReview = (paths: readonly string[]) => pendingSources.size > 0 && paths.some(path => pendingSources.has(pathKey(path)));
   const writesEdits = hostWrites(hello?.methods as string[] | undefined);
   const spaceSupported = ['sRGB', 'display-p3', 'prophoto'].includes(r.colorSpace) || !!hello?.export_spaces?.includes(r.colorSpace);
   const supported = r.format === 'di' ? gate.digitalIntermediate && !!hello?.methods?.includes('export_cineon') : writesEdits && spaceSupported;
@@ -367,7 +381,10 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
 
   const run = async (paths = [...frames], refresh?: ExportLogItem) => {
     if (!recipesReady || !paths.length || sessionStore.getState().batchExporting) return;
-    if (refresh && (!supported || !refresh.refreshPath || paths.length !== 1 || paths[0] !== refresh.refreshPath || !framePaths.has(refresh.refreshPath))) return;
+    if (needsReview(paths)) return;
+    const retryTargets = refresh && reservations.current;
+    if (refresh && (!supported || !retryTargets || !log.includes(refresh) || !refresh.refreshPath ||
+        paths.length !== 1 || paths[0] !== refresh.refreshPath || !framePaths.has(refresh.refreshPath))) return;
     // This snapshot includes unsaved edits to the selected photo. No later
     // state read supplies parameters to an already-started batch.
     const state = sessionStore.getState();
@@ -388,7 +405,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
     stop.current = false;
     const controller = new AbortController();
     batchAbort.current = controller;
-    if (!refresh) setLog([]);
+    if (!refresh) setLog(rows => rows.filter(row => row.outcome.kind === 'unconfirmed'));
     const tracker = trackBatch(paths.length, setProgress);
     sessionStore.setState({ batchExporting: true });
     const outputs = projectExports();
@@ -401,6 +418,9 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
         instantCaptionSettings(),
         { development: settingsStore.getState().instantDevelopment, gloss: settingsStore.getState().instantGloss, paper },
         { format: recipe.format, processVersions });
+      const targets = retryTargets ?? new ExportTargets(prepared,
+        log.flatMap(row => row.outcome.kind === 'unconfirmed' ? [row.outcome.path] : []));
+      reservations.current = targets;
       if (refresh) {
         const item = prepared[0];
         if (!item || stop.current) return;
@@ -409,8 +429,14 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
           const frame = Number.isFinite(Date.parse(item.frame.dateTaken ?? '')) ? item.frame
             : { ...item.frame, dateTaken: new Date().toISOString() };
           const { dir, base } = await targetFor(recipe, frame, state.catalog);
-          const message = refreshSummary(recipe, frame, joinPath(dir, base + '.' + extensionOf(recipe)));
           if (stop.current) return;
+          const destination = joinPath(dir, base + '.' + extensionOf(recipe));
+          targets.protect(frame);
+          if (recipe.existing === 'overwrite' && targets.has(destination)) {
+            await platform().message(t('helpExport'), t('exporter.protectedTarget', { path: destination }), 'warning');
+            return;
+          }
+          const message = refreshSummary(recipe, frame, destination);
           const confirmed = await platform().confirm(t('helpExport'), message, 'warning');
           if (!confirmed || stop.current) {
             stop.current = true;
@@ -425,7 +451,6 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
       // starts the pool, and releases both before it returns.
       const budget = settingsStore.getState();
       const batchStarted = performance.now();
-      const targets = new ExportTargets(prepared);
       const pool = poolPort();
       const { results } = await runBatch({
         items: prepared,
@@ -478,7 +503,8 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
             });
           if ('frame' in item) outputs.add(item.frame, outcome);
           tracker.settle(lane, outcome.kind === 'cancelled');
-          const row = { name, outcome, refreshPath: 'error' in item && (item.incompatible || refresh) ? item.path : undefined };
+          const row = { name, outcome, source: item.path,
+            refreshPath: 'error' in item && (item.incompatible || refresh) ? item.path : undefined };
           setLog((rows) => refresh ? rows.map((entry) => entry === refresh ? row : entry) : [...rows, row]);
           return outcome;
         },
@@ -559,7 +585,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
   const recheck = async (row: ExportLogItem) => {
     if (row.outcome.kind !== 'unconfirmed') return;
     const outcome = await checkTarget(row.outcome);
-    // Ignore a late check if another batch has replaced the log.
+    // A check can finish after dismissal or after another check replaced this row.
     setLog(rows => rows.map(entry => entry === row ? { ...row, outcome } : entry));
   };
 
@@ -585,7 +611,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
   };
   const quick = (next: typeof scope) => {
     const paths = next === 'selected' ? [...picked] : selection ? [selection] : [];
-    if (!lastRecipe || !canExport(paths) || lastRecipe.id !== r.id) { configure(next); return; }
+    if (needsReview(paths) || !lastRecipe || !canExport(paths) || lastRecipe.id !== r.id) { configure(next); return; }
     void run(paths);
   };
   const result = notice && <div className="export-notice" role="status">
@@ -600,7 +626,11 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
     const summary = [r.format.toUpperCase(), r.colorSpace, [destination, r.subfolder].filter(Boolean).join('/')].join(' · ');
     return <><div className="quick-export">
       {batch ? <><span role="status">{progress ? <ProgressText progress={progress} /> : t('exportPage.exporting')}</span><button className="btn" onClick={cancel}>{t('exportPage.stop')}</button></> : <>
-        {lastRecipe && <span className="quick-summary" title={summary}>{summary}</span>}
+        {pending.length > 0
+          ? <button className="btn" data-testid="review-exports" onClick={() => configure('selected')}>
+              {t('exportPage.reviewPending', { count: pending.length })}
+            </button>
+          : lastRecipe && <span className="quick-summary" title={summary}>{summary}</span>}
         <button className="btn" disabled={disabled} onClick={() => quick('current')} data-testid="quick-current">{currentLabel}</button>
         <DropdownMenu.Root><DropdownMenu.Trigger asChild>
           <button className="btn" disabled={disabled} aria-label={t('exportPage.exportOptions')}>▾</button>
@@ -633,7 +663,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
             <button className="btn" onClick={() => setPages({ exportOpen: false })} style={{ marginRight: 8 }}>
               {t('collageDialog.close')}
             </button>
-            <button className="btn primary" disabled={!recipesReady || !frames.length || !canExport(frames)} onClick={() => void run()} data-testid="export-run">
+            <button className="btn primary" disabled={!recipesReady || !frames.length || !canExport(frames) || needsReview(frames)} onClick={() => void run()} data-testid="export-run">
               {frames.length > 1 ? selectedLabel : currentLabel}
             </button>
           </>
@@ -648,6 +678,24 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
       <div className="export-body">
         <aside className="rail left" style={{ pointerEvents: batch ? 'none' : undefined }}>
           <div className="rail-scroll">
+            {pending.length > 0 && <div className="export-review" data-testid="export-review">
+              <strong>{t('exportPage.reviewPending', { count: pending.length })}</strong>
+              <div className="caption">{t('exportPage.reviewHint')}</div>
+              {pending.map(row => {
+                const { outcome } = row;
+                return <div key={outcome.path} className="export-review-item">
+                  <div className="caption mono">{row.source}</div>
+                  <div role="status">{outcome.message}</div>
+                  <div className="export-review-actions">
+                    <button className="btn" disabled={batch} onClick={() => void recheck(row)}>{t('exportPage.checkAgain')}</button>
+                    {(outcome.observation === 'present' || outcome.observation === 'existing') &&
+                      <button className="btn" onClick={() => void platform().reveal(outcome.path)}>{t('exportPage.showInFolder')}</button>}
+                    <button className="btn" data-testid="reviewed-export" disabled={batch}
+                      onClick={() => setLog(rows => rows.filter(entry => entry !== row))}>{t('exportPage.reviewed')}</button>
+                  </div>
+                </div>;
+              })}
+            </div>}
             <Section
               id="exp-recipes"
               title={t('exportPage.exportFormula')}
@@ -901,17 +949,9 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
                   ? t('exportPage.theFileIsTheCanvasSFrame')
                   : t('exportPage.thisEngineCannotExportTheCompleteFrame')}
               </div>
-              {log.map((l, i) => (
-                <div key={i} className="caption mono" style={{ color: l.outcome.kind === 'failed' || l.outcome.kind === 'unconfirmed' ? 'var(--hist-r)' : undefined }}>
+              {log.map((l, i) => l.outcome.kind !== 'unconfirmed' && (
+                <div key={i} className="caption mono" style={{ color: l.outcome.kind === 'failed' ? 'var(--hist-r)' : undefined }}>
                   {l.name}: {outcomeText(l.outcome)}
-                  {l.outcome.kind === 'unconfirmed' && (
-                    <button className="btn" disabled={batch} onClick={() => void recheck(l)}>{t('exportPage.checkAgain')}</button>
-                  )}
-                  {l.outcome.kind === 'unconfirmed' && (l.outcome.observation === 'present' || l.outcome.observation === 'existing') && (
-                    <button className="btn" onClick={() => {
-                      if (l.outcome.kind === 'unconfirmed') void platform().reveal(l.outcome.path);
-                    }}>{t('exportPage.showInFolder')}</button>
-                  )}
                   {l.refreshPath && framePaths.has(l.refreshPath) && (
                     <button className="btn" data-testid="refresh-export-recipe" disabled={batch || !recipesReady || !supported}
                       onClick={() => void run([l.refreshPath!], l)}>
