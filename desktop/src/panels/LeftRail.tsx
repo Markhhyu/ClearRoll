@@ -13,6 +13,7 @@ import {
   copySettings,
   pasteSettings,
   setGeometry,
+  beginGeometryGesture,
   setPages,
   setParams,
   selectFilmStock,
@@ -40,6 +41,7 @@ import {
   requestAutoLevel,
   type AutoLevelStatus,
 } from '../state/session';
+import { toolGeometry } from '../state/geometry';
 import { DEFAULT_PROCESS_VERSION, LINEAR_PROCESS_VERSION, sidecarProcessVersion } from '@shared/sidecar';
 import { EDGE_FORMATS, dateCamera, dateEffective, datePrints, edgeEffective, stockSupportsEdge } from '@shared/filmEdge';
 import { CLIPBOARD_GROUPS, type ClipboardGroup } from '@shared/clipboard';
@@ -107,7 +109,7 @@ function NavigatorSection() {
   const view = useSession((s) => s.view);
   const canvasPx = useSession((s) => s.canvasPx);
   const native = useSession((s) => s.nativeSize);
-  const geometry = useSession((s) => s.sidecar.geometry);
+  const geometry = useSession(toolGeometry);
   const o = native ? outputSize(geometry, native) : null;
   // The part of the output the canvas shows, in output uv.
   const vis =
@@ -669,7 +671,10 @@ function PrintSection() {
 // --------------------------------------------------------------------- Crop
 
 function CropSection() {
-  const g = useSession((s) => s.sidecar.geometry);
+  const g = useSession(toolGeometry);
+  // End pointer capture and discard queued slider frames on editor changes.
+  const owner = useSession(s => JSON.stringify([s.selection, s.engineSession, !!s.cropSnapshot,
+    s.sidecar.params.filmEdge.active, s.sidecar.params.filmEdge.format]));
   const gateHeld = useSession((s) => edgeEffective(s.sidecar.params.filmEdge, s.gate));
   const pair = useSession((s) => s.pair);
   const native = useSession((s) => s.nativeSize);
@@ -717,10 +722,12 @@ function CropSection() {
       <ScrubSlider
         label={t('cropStraighten')}
         sublabel={t('leftRail.ctrlDragAHorizonOrVerticalOn')}
+        key={owner}
         value={g.angle}
         range={[-45, 45]}
         snap={0.5}
         format={(v) => signed(1)(v) + '°'}
+        onBeginGesture={() => beginGeometryGesture()}
         onChange={(v) => setGeometry((q) => straightened(q, v, size), { coalesce: true })}
         testId="straighten"
       />
