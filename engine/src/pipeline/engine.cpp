@@ -36,6 +36,7 @@
 #include <sstream>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #if defined(_WIN32)
@@ -628,6 +629,16 @@ struct spk_engine {
 
 namespace {
 
+// Film Edge snaps its margins to the tier's pixels. Plan its raster using
+// exactly the same truncation as the downscale, before allocating any image.
+std::pair<uint32_t, uint32_t> downscale_dimensions(const Image& src, uint32_t max_size) {
+    const uint32_t longest = std::max(src.h, src.w);
+    if (max_size == 0 || longest <= max_size) return {src.w, src.h};
+    const double scale = double(max_size) / double(longest);
+    return {std::max(1u, uint32_t(double(src.w) * scale)),
+            std::max(1u, uint32_t(double(src.h) * scale))};
+}
+
 // The tier downscale: `utils/preview.resize_for_preview` on device, i.e.
 // skimage's anti-aliased `resize(order=1)` with its exact parameters -- a
 // separable Gaussian prefilter with sigma = max(0, (factor - 1) / 2) per axis,
@@ -635,11 +646,8 @@ namespace {
 // 0.5. It is a port and not a different downscale: its output feeds the film
 // simulation.
 bool downscale(gpu::Gpu* gpu, const Image& src, uint32_t max_size, Image& out, std::string& error) {
-    const uint32_t longest = std::max(src.h, src.w);
-    if (max_size == 0 || longest <= max_size) { out = src; return true; }
-    const double scale = double(max_size) / double(longest);
-    const uint32_t oh = std::max(1u, uint32_t(double(src.h) * scale));
-    const uint32_t ow = std::max(1u, uint32_t(double(src.w) * scale));
+    const auto [ow, oh] = downscale_dimensions(src, max_size);
+    if (ow == src.w && oh == src.h) { out = src; return true; }
     const double factors[2] = {double(src.h) / double(oh), double(src.w) / double(ow)};
 
     Image cur = src;
@@ -4255,6 +4263,22 @@ uint64_t print_exposure_map_hash(const float* ev, size_t count) {
     return hash;
 }
 }  // namespace
+
+bool spk::view::print_exposure_context(spk_session* session, const char* tier_name, bool need_canvas,
+                                       PrintExposureContext& out, std::string& error) {
+    out = {};
+    const Tier* tier = find_tier(tier_name);
+    if (!session || !tier) { error = "dodge/burn: invalid session or tier"; return false; }
+    std::lock_guard<std::mutex> guard(session->lock);
+    const auto it = session->tiers.find(tier->name);
+    out.map_resident = it != session->tiers.end() && it->second.print_exposure_map;
+    if (!need_canvas || !session->params.film_render.overscan.active) return true;
+    if (!session->pipeline) { error = "dodge/burn: missing pipeline"; return false; }
+    const auto [w, h] = downscale_dimensions(session->source, tier_long_edge(session->params, *tier));
+    // The complete canvas for this input shape, without changing the last
+    // rendered layout. Scaling a full-resolution border can be one row off.
+    return session->pipeline->full_output_size(w, h, out.canvas_w, out.canvas_h, error);
+}
 
 bool spk::view::set_print_exposure_map(spk_session* session, const char* tier_name,
                                        const float* ev, uint32_t gw, uint32_t gh,
