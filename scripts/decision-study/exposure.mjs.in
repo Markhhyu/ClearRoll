@@ -1,0 +1,90 @@
+    await record('Real control and legacy term', 'film', async () => {
+      const rows = [];
+      const settle = async (before = -1) => {
+        await page.waitForFunction(v => {
+          const s = globalThis.__CLEARROLL_TEST__.getState();
+          return s.lastError || (s.imageVersion > v && s.badge === 'full' &&
+            s.print?.tier === 'full' && !s.developing && !s.redecoding && !!s.engineSession);
+        }, before, {timeout: opts.timeoutMs});
+        const failed = await page.evaluate(() => !!globalThis.__CLEARROLL_TEST__.getState().lastError);
+        if (failed) throw Error('render failed');
+      };
+      const read = () => page.evaluate(() => {
+        const api = globalThis.__CLEARROLL_TEST__;
+        const s = api.getState(), p = api.getFullSidecar().params, f = api.sampleFrameStats();
+        if (s.hello.api !== 'vulkan' || s.frameKind !== 'raw' || p.autoExposure ||
+            !f || !Number.isFinite(f.meanLuma) || f.tier !== 'full') throw Error('surface');
+        return {v:s.imageVersion, paper:p.printStock, film:p.filmStock, baseline:p.exposureBaselineEV,
+          legacy:p.exposureCompensationEV, mean:f.meanLuma, samples:f.sampleCount};
+      });
+      const save = async () => {
+        const dir = join(exportDir, 'case'+rows.length);
+        mkdirSync(dir, {recursive:true});
+        const ok = await page.evaluate(async dir => {
+          const out = await globalThis.__CLEARROLL_TEST__.exportCurrent({
+            dir, format:'tiff', bitDepth:16, colorSpace:'srgb', longEdge:1536, existing:'skip'
+          });
+          return out.kind === 'written';
+        },dir);
+        if (!ok) throw Error('export');
+      };
+      await waitForIdleRender(page,opts.timeoutMs);
+      await page.evaluate(() => {
+        const api = globalThis.__CLEARROLL_TEST__;
+        api.showModule('develop');
+        api.zoomToFit();
+      });
+      await page.locator('#darkroom-preDev').click({timeout:6000});
+      const slider = page.getByTestId('film-exposure').locator('[role="slider"]');
+      for (const [paper, legacy] of [['2383',0],['2393',0],['2393',0.5]]) {
+        const v = await page.evaluate(([paper, legacy]) => {
+          const api = globalThis.__CLEARROLL_TEST__, v = api.getState().imageVersion;
+          api.setParams({filmStock:'kodak_vision3_50d',printStock:'kodak_'+paper,autoExposure:false,
+            exposureBaselineEV:0.25-legacy,exposureCompensationEV:legacy,grainActive:false,
+            glareActive:false,halationActive:false,digitalIntermediate:false,scanFilm:false,printBrightnessStops:0});
+          return v;
+        }, [paper,legacy]);
+        await settle(v);
+        for (const target of [-1,0,1,0]) {
+          await slider.scrollIntoViewIfNeeded({timeout:6000});
+          await slider.hover({timeout:6000});
+          const before = await read();
+          const xy = await slider.evaluate((s,t) => {
+            const r=s.getBoundingClientRect();
+            const lo=Number(s.getAttribute('aria-valuemin')),hi=Number(s.getAttribute('aria-valuemax'));
+            if (r.width < 40 || t < lo || t > hi) throw Error('range');
+            return [r.x+r.width*(t-lo)/(hi-lo),r.y+r.height/2];
+          },target);
+          await page.mouse.click(...xy);
+          await settle(before.v);
+          const row = await read();
+          if (Math.abs(row.baseline+row.legacy-target) > 0.08 || row.legacy !== legacy ||
+              row.paper !== 'kodak_'+paper || row.film !== 'kodak_vision3_50d') {
+            throw Error('control '+JSON.stringify(row));
+          }
+          await save();
+          rows.push({...row,target});
+          writeFileSync(join(outDir,'result.json'),JSON.stringify(rows));
+        }
+      }
+      const swap = async path => {
+        const v = await page.evaluate(async path => {
+          const a=globalThis.__CLEARROLL_TEST__,n=a.getState().imageVersion;
+          await a.openPaths([path]);
+          return n;
+        },path);
+        await waitForIdleRender(page,opts.timeoutMs);
+        await settle(v);
+        if (!await page.evaluate(p => globalThis.__CLEARROLL_TEST__.getState().selection===p,path))
+          throw Error('selection');
+      };
+      await swap(join(dirname(photoPath),'other.arw'));
+      await swap(photoPath);
+      const reopened = await read();
+      await save();
+      rows.push({...reopened,target:'reopen'});
+      writeFileSync(join(outDir,'result.json'),JSON.stringify(rows));
+      return {rows:rows.length};
+    });
+    writeReports();
+    return;
