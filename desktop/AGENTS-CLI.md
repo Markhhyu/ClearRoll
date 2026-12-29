@@ -59,10 +59,11 @@ that has a `compare_preview` binding is verified implicitly even when no token
 is passed; changing the patch, a stale sidecar or source, switching the active
 variant, swapping, disabling or tampering with a pack, changing rendering
 preferences or revoking access fails closed. Once `compare_preview` has been
-attempted on a photo in the session, any failed comparison leaves that photo
-blocked and any consumed binding rejects later implicit edits, even with a
-different patch or key order or after an intervening version switch; run a new
-successful `compare_preview` before editing again in that session. Direct edits
+attempted on a photo in the session, a failure (including invalid arguments
+with a known path or an unreadable second image) blocks implicit edits on that
+photo. A consumed binding also rejects later implicit edits, even with a
+different patch or key order or after an intervening version switch. Run a new
+successful `compare_preview` before retrying an implicit edit. Direct edits
 in a fresh session with no prior `compare_preview` on that photo, and standalone
 CLI edits without a token, remain supported. The implicit session state is not
 shared between OS processes: a separate CLI `edit` must pass the explicit token
@@ -121,12 +122,19 @@ per-operation; inspect the reported state before repeating an export.
 candidate analytics, diff, and previews. Both sides are rendered under the same
 conditions; the engine encodes the compared pixel buffers directly when
 `write_image` is available, otherwise both sides use the same preview render
-configuration. The JSON body keeps the candidate path in `preview` and adds
-`baselinePreview`, `previews` metadata and `previewOrder` (`candidate`,
-`baseline`). MCP returns both JPEG image blocks in that order; the CLI keeps
-`-o`/`--output` for the candidate and adds `--baseline-output` for an explicit
-baseline path, so no extra permanent file is created implicitly. Temporary MCP
-previews are removed after reading or on error. `diff` reports `comparable`,
+configuration. MCP returns both JPEG blocks in `previewOrder` (candidate,
+baseline) with dimensions in `previews`. With `preview: false` and no output
+paths, a successful comparison still returns a binding but no images. Either
+`output` or `baseline_output` requests the image pair even with `preview: false`.
+A binding alone does not confirm that anyone saw the images.
+
+Only retained files get path fields. CLI `-o` or `--output` sets `preview` and
+`previews.candidate.path`. `--baseline-output` sets `baselinePreview` and
+`previews.baseline.path`. `--preview` saves a candidate copy and sets `preview`.
+The nested candidate path points to `-o` if supplied, otherwise to that copy.
+Temporary images are cleaned up after use or on error.
+
+`diff` reports `comparable`,
 `reason`, baseline and candidate dimensions, and `sampleCount`. Different
 dimensions, zero samples, invalid or truncated buffers, invalid dimensions or
 stride, and format mismatch are incomparable and emit `null` diff metrics

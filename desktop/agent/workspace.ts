@@ -678,7 +678,6 @@ export class Workspace {
         diff: diffPixels(baseline.buffer, candidate.buffer, { maxSamples: 8192 }),
       };
       if (args.preview === false && !args.output && !args.baseline_output) {
-        this.pendingPreviews.set(previewKey(this.path), { token, status: 'active' });
         return { body };
       }
       let tempDir: string | undefined;
@@ -698,14 +697,14 @@ export class Workspace {
         }
         throw error;
       }
-      body.preview = candidatePath;
-      body.baselinePreview = baselinePath;
+      // The transport still needs both files. Only explicit destinations survive cleanup.
+      if (args.output) body.preview = candidatePath;
+      if (args.baseline_output) body.baselinePreview = baselinePath;
       body.previews = {
-        baseline: { side: 'baseline', path: baselinePath, long_edge: edge, width: baseline.buffer.width, height: baseline.buffer.height },
-        candidate: { side: 'candidate', path: candidatePath, long_edge: edge, width: candidate.buffer.width, height: candidate.buffer.height },
+        baseline: { side: 'baseline', path: body.baselinePreview, long_edge: edge, width: baseline.buffer.width, height: baseline.buffer.height },
+        candidate: { side: 'candidate', path: body.preview, long_edge: edge, width: candidate.buffer.width, height: candidate.buffer.height },
       };
       body.previewOrder = ['candidate', 'baseline'];
-      this.pendingPreviews.set(previewKey(this.path), { token, status: 'active' });
       const result: Result = {
         body,
         preview: candidatePath,
@@ -722,7 +721,12 @@ export class Workspace {
     }
   }
 
+  blockComparison(path: string) {
+    this.pendingPreviews.set(previewKey(absolute(path)), { token: '', status: 'blocked' });
+  }
+
   async call(name: string, args: ToolArgs): Promise<Result> {
+    if (name === 'compare_preview' && typeof args.path === 'string') this.blockComparison(args.path);
     // A preview belongs to this call until both session restoration and
     // lease release succeed. Only then can the CLI/MCP consumer clean it up.
     let temporary: string | undefined;
@@ -733,6 +737,10 @@ export class Workspace {
     };
     try {
       const result = await this.callWithLease(name, args, preview);
+      if (name === 'compare_preview') {
+        const { token } = result.body as { token: string };
+        this.pendingPreviews.set(previewKey(this.path), { token, status: 'active' });
+      }
       this.transientDirs.clear();
       return temporary ? { ...result, temporary } : result;
     } catch (error) {
@@ -794,7 +802,6 @@ export class Workspace {
       let compareSnapshot: unknown;
       if (name === 'compare_preview' && typeof args.path === 'string') {
         const comparePath = absolute(args.path);
-        this.pendingPreviews.set(previewKey(comparePath), { token: '', status: 'blocked' });
         compareSnapshot = await this.files.call('binding_snapshot', { path: comparePath });
       }
       if (projectTools.some((tool) => tool.name === name)) {
