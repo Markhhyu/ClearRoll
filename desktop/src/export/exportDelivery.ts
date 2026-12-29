@@ -96,6 +96,9 @@ export async function verifyExport(target: Target, send: () => ReturnType<Export
   try {
     reply = await send();
   } catch (error) {
+    // The CLI/MCP adapter may refuse the destination before sending anything.
+    // Do not probe a refused path as if it had a missing write receipt.
+    if (error instanceof Error && 'refused' in error && error.refused === true) throw error;
     const code = (error as { code?: string } | null)?.code;
     if (code === 'destination_exists' ||
         (code === 'io_error' && error instanceof Error && error.message.startsWith('destination exists: '))) {

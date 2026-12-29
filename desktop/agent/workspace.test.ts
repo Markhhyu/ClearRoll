@@ -424,6 +424,38 @@ describe('agent saved display mode', () => {
     expect(fake.call.mock.calls.some(([method]) => method === 'track_export')).toBe(false);
   });
 
+  it('does not register or retry an unconfirmed export even when the requested file exists', async () => {
+    fake.pathExists.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    fake.request.mockResolvedValueOnce({
+      result: { path: 'D:/other/wrong.jpg', width: 3000, height: 2000 },
+      payload: Buffer.alloc(0),
+    });
+    await expect(workspace().call('export_image', { path, folder: 'D:/out' })).rejects.toMatchObject({
+      outcome: {
+        write: { state: 'unknown' },
+        export: { state: 'unknown' },
+        registration: { state: 'not_applicable' },
+        readBack: { export: { state: 'unknown' } },
+      },
+    });
+    expect(fake.request).toHaveBeenCalledOnce();
+    expect(fake.pathExists).toHaveBeenLastCalledWith(fake.request.mock.calls[0]![1].path);
+    expect(fake.call.mock.calls.some(([method]) => method === 'track_export')).toBe(false);
+  });
+
+  it('keeps a failed safety check separate from a lost write receipt', async () => {
+    const base = fake.call.getMockImplementation()!;
+    fake.call.mockImplementation(async (method, params) => {
+      if (method === 'export_target_check') throw new Error('Timed out: service exited');
+      return base(method, params);
+    });
+    await expect(workspace().call('export_image', { path, folder: 'D:/out' })).rejects.toMatchObject({
+      refused: true, outcome: { write: { state: 'not_written' }, export: { state: 'not_written' } },
+    });
+    expect(fake.request).not.toHaveBeenCalled();
+    expect(fake.pathExists).toHaveBeenCalledOnce();
+  });
+
   it('reports unknown exports with the attempted target for empty readback or lost replies', async () => {
     const base = fake.call.getMockImplementation()!;
     const fs = await import('node:fs/promises');
