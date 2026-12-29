@@ -13,9 +13,7 @@ mod content;
 pub(crate) mod pending;
 mod projection;
 mod write;
-pub(crate) fn content_status(output: &Value) -> &'static str {
-    content::status(output)
-}
+
 type Result<T> = std::result::Result<T, String>;
 type Entries = HashMap<String, Value>;
 

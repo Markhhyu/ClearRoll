@@ -443,23 +443,22 @@ impl<'a> Workspace<'a> {
                                         registration.get("readBack").cloned().unwrap_or_else(
                                             || json!({"state": registration["state"].clone()}),
                                         );
-                                    let content = registration["readBack"]["contentStatus"]
-                                        .as_str()
-                                        .unwrap_or_else(|| {
-                                            crate::catalog_db::projects::content_status(
-                                                &result.body["outcome"],
-                                            )
-                                        });
                                     if let Some(fields) = result.body["outcome"].as_object_mut() {
                                         fields.remove("contentSha256");
                                     }
-                                    let mut check = result.body["export"]["readBack"].clone();
-                                    check["contentStatus"] = json!(content);
-                                    if content != "matched" {
-                                        check["state"] = json!("unknown");
+                                    // Unlinked exports retain their file metadata check only.
+                                    if registration["state"] != "not_applicable" {
+                                        let content = registration["readBack"]["contentStatus"]
+                                            .as_str()
+                                            .unwrap_or("unknown");
+                                        let mut check = result.body["export"]["readBack"].clone();
+                                        check["contentStatus"] = json!(content);
+                                        if content != "matched" {
+                                            check["state"] = json!("unknown");
+                                        }
+                                        result.body["export"]["readBack"] = check.clone();
+                                        result.body["readBack"]["export"] = check;
                                     }
-                                    result.body["export"]["readBack"] = check.clone();
-                                    result.body["readBack"]["export"] = check;
                                     if matches!(
                                         registration["state"].as_str(),
                                         Some("failed" | "unknown")

@@ -176,6 +176,11 @@ def check_projects(root, cli, good, tool):
     assert good('get_edit', {'path': path})['adjustments']['exposure'] == .3
     exported = good('export_image', {'path': path, 'folder': str(root/'project export')})
     assert 'projectWarning' not in exported, exported
+    assert exported['registration']['state'] == 'recorded'
+    assert exported['readBack']['export'] == exported['export']['readBack']
+    assert exported['readBack']['export']['contentStatus'] == 'matched'
+    assert exported['readBack']['registration']['contentStatus'] == 'matched'
+    assert 'contentSha256' not in exported['outcome']
     listing = good('project_media', {**project, 'kind': 'outputs'})
     output = listing['items'][0]
     assert output['path'] == exported['files'][0] and output['grade']['id'] == copy['activeVariantId'], output
@@ -388,6 +393,11 @@ def run(app,host,resources,agents=None,exe=None,extra_inputs=(),native=False,lau
                 preview=root/'预览.jpg';good('preview_image',{'path':str(image),'output':str(preview),'long_edge':128});assert preview.read_bytes()[:2]==b'\xff\xd8'
                 before=preview.read_bytes();assert tool('preview_image',{'path':str(image),'output':str(preview)})['isError'];assert preview.read_bytes()==before
                 export=good('export_image',{'path':str(image),'folder':str(root/'导出')});assert len(export['files'])==1 and Path(export['files'][0]).is_file()
+                assert export['registration']['state'] == 'not_applicable'
+                assert export['readBack']['export'] == export['export']['readBack']
+                assert export['readBack']['export']['state'] == 'verified'
+                assert 'contentStatus' not in export['readBack']['export']
+                assert 'contentSha256' not in export['outcome']
                 pair=root/'半格.spektrapair'
                 recipe={'schemaVersion':1,'folder':str(root),'left':{'path':str(image)},'right':None,'spacingMM':1,'onStrip':False,'turned':False}
                 pair.write_text(json.dumps(recipe),encoding='utf-8')

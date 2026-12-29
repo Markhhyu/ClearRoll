@@ -112,8 +112,10 @@ A lost host reply or a missing, empty or unexpected destination gives `unknown`
 with the attempted path for inspection. Registration compares the actual local
 file against the SHA-256 receipt from the writer before updating linked
 projects. The digest stays in the project record and is omitted from tool
-results. A successful write may have an unconfirmed registration. Check
-`readBack.export.contentStatus` and the registration readback. A failed
+results. When registration is `not_applicable`, a verified export readback
+checks only the destination and file metadata and omits `contentStatus`.
+For linked projects, a successful write may have an unconfirmed registration.
+Check `readBack.export.contentStatus` and the registration readback. A failed
 post-commit readback makes the registration `unknown`.
 When the file is written but registration fails, inspect the reported path and
 catalog instead of blindly retrying into a suffixed duplicate. Retries are
