@@ -5,6 +5,7 @@ import argparse
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from host_edit_evidence import EditEvidence
 from host_proof import good, tiff_pixels
 from host_smoke import Host, write_png
 
@@ -35,14 +36,13 @@ def request(sid, generation, geometry, brush, export_path=None):
     return args
 
 
-def series(command, source, export, steps):
+def series(command, source, export, steps, evidence):
     # Each reference starts in its own process. Reusing a session, including
     # across preview and export, could make a stale image its own reference.
     host = Host(command)
     frames, hits, uploads = [], [], []
     try:
-        hello, _ = good(host, "hello")
-        assert hello["backend"]["render_core"] == "native-vulkan"
+        evidence.observe(host)
         opened, _ = good(host, "open", dict(path=str(source), params=PARAMS, process_version=2))
         sid = opened["session"]
         assert opened["process_version"] == 2
@@ -76,16 +76,14 @@ def series(command, source, export, steps):
         good(host, "close", dict(session=sid))
         return frames, hits, uploads
     finally:
-        if host.p.poll() is None:
-            good(host, "shutdown")
-            host.p.wait(timeout=20)
+        evidence.shutdown(host)
 
 
-def check(command, source, export, name, target):
-    (cold, blank), hits, uploads = series(command, source, export, [(target, True), (target, False)])
+def check(command, source, export, name, target, evidence):
+    (cold, blank), hits, uploads = series(command, source, export, [(target, True), (target, False)], evidence)
     assert hits[0] is False and uploads[0] is True and cold != blank
     (initial, repeat, hot, back), hits, uploads = series(
-        command, source, export, [(g, True) for g in (BASE, BASE, target, BASE)])
+        command, source, export, [(g, True) for g in (BASE, BASE, target, BASE)], evidence)
     assert initial == repeat == back and initial != cold
     assert uploads == [True, False, False, False], uploads
     changed = sum(hot[i:i+6] != cold[i:i+6] for i in range(0, len(hot), 6))
@@ -104,6 +102,9 @@ if __name__ == "__main__":
         source = Path(tmp) / "gradient.png"
         write_png(source, 320, 240)
         command = [args.host, "--resources", args.resources]
-        results = [check(command, source, export, name, target)
-                   for export in (False, True) for name, target in TARGETS.items()]
-        assert len(results) == 4 and all(results), results
+        evidence = EditEvidence()
+        results = {("TIFF16" if export else "live") + "_" + name:
+                   check(command, source, export, name, target, evidence)
+                   for export in (False, True) for name, target in TARGETS.items()}
+        assert len(results) == 4 and all(results.values()), results
+        evidence.report(list(results))

@@ -59,6 +59,28 @@ Windows 上运行 Python 工具时使用 `py -3` 或已确认的虚拟环境解�
 - 桌面测试桥用 `CLEARROLL_TEST_BRIDGE=1` 启用。需要时补非模态操作，用 `window.__CLEARROLL_TEST__.getState()` 或 `getFullSidecar()` 读回状态。断言应覆盖像素、直方图、文件内容或明确状态。
 - 宿主协议测试入口为 `.github/scripts/host_hello.py`、`desktop/src/export/realhost.test.ts` 和 `desktop/agent/smoke.py`。关键流程接入 `desktop/scripts/live-verify.mjs` 或 `scripts/agent-verify.mjs`。使用 `ctest --test-dir build/windows -N` 核实用例清单，成像对照可用 `engine/tools/film_ab_review.py`。
 
+<a id="edit-regressions"></a>
+
+### 按改动核对原生编辑回归
+
+从仓库根目录运行。先按下节在当前工作树的独立构建目录重建宿主，启用测试和 Python。构建目录可在工作树外。复核已合入的改动时，基线应选合入前的提交。检查当前分支时先刷新 `origin/main`。
+
+```powershell
+node scripts/agent-verify.mjs --mode edit --base origin/main --build-dir build/windows
+```
+
+[选择规则](../scripts/verify-edits.mjs)从共同祖先起核对提交、暂存、未暂存和未跟踪文件，改名保留旧路径。纯文档只跑仓库检查，省略 `--build-dir` 即可。核对报告的 `edit_plan` 和文件清单，按实际影响重复传入 `--require rejected_edit`、`--require print_geometry` 或 `--require overscan_grid` 追加检查。未命中规则不代表其他验证已完成。
+
+| 触发示例 | 原生合成回归 | 最低证据 |
+| --- | --- | --- |
+| 仅修改 [拒绝编辑用例](../engine/tests/host_rejected_edit.py) | `rejected_edit` | 下一笔合法编辑、切档、帧快照 |
+| 修改笔迹处理或片门几何 | [print_geometry](../engine/tests/host_print_geometry.py) 和 [overscan_grid](../engine/tests/host_overscan_grid.py) | 翻转及移动分别核实时预览和 TIFF16。另核线性印相、预览、导出、网格回收及切档 |
+| 修改共享引擎、会话提交或检查工具 | 以上三组 | 由当次原生 Vulkan 宿主完成全部子项 |
+
+按终端给出的路径查 `verify-report.json` 与 `verify-report.md`。必验项须注册在本工作树的构建中，且实际运行并返回[原生回执](../engine/tests/host_edit_evidence.py)。缺项时退出非零。检查 CTest 命令、实际宿主和资源目录、宿主文件摘要与子项清单。若显式提供 `--host-dir`，应指向该构建的 `engine/host`。此入口不自动改用其他宿主，也不接受网页模拟代替原生检查。
+
+本检查不重建宿主，目录匹配不能证明二进制已随源码更新。保留构建记录，由集成人将报告与实际提交对照。仍须按改动补完整 CTest、实拍、桌面和导出验收。用 `node --test scripts/verify-edits.test.mjs` 单独复查选择与判定逻辑。该命令使用模拟回执。
+
 ### 1. 改动引擎或渲染（`engine/`）
 1. **本机编译与 CTest**。从仓库根目录启动 PowerShell，替换依赖根目录。当前会话直接调用脚本，避免跨 `pwsh -File` 传数组。并行测试使用当前工作树的独立构建目录。
 
