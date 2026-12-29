@@ -5,16 +5,29 @@ import { newSidecar } from '@shared/sidecar';
 
 const f = vi.hoisted(() => ({
   begin: vi.fn(async () => 61), end: vi.fn(), swap: vi.fn(), load: vi.fn(),
-  set: vi.fn(), index: vi.fn(), save: vi.fn(async () => true),
+  pending: vi.fn(() => false), set: vi.fn(), index: vi.fn(), save: vi.fn(async () => true),
 }));
 vi.mock('../platform', () => ({
   platform: () => ({ workspaceBegin: f.begin, workspaceEnd: f.end, portraitSwap: f.swap, sidecarLoad: f.load }),
 }));
 vi.mock('./session', () => ({
-  sessionStore: { getState: () => ({ selection: 'unrelated' }), setState: f.set }, flushSave: f.save,
+  sessionStore: { getState: () => ({ selection: 'unrelated' }), setState: f.set }, flushSave: f.save, hasPendingEdits: f.pending,
 }));
 vi.mock('./library', () => ({ indexPortraitEdits: f.index }));
-beforeEach(() => { vi.clearAllMocks(); });
+beforeEach(() => { vi.clearAllMocks(); f.pending.mockReturnValue(false); });
+
+it('does not flush a draft to scan portraits, including one queued during lease acquisition', async () => {
+  f.pending.mockReturnValue(true);
+  await expect(scanPortraits(['a'], {})).rejects.toThrow();
+  expect(f.begin).not.toHaveBeenCalled();
+  f.pending.mockReturnValue(false);
+  f.begin.mockImplementationOnce(async () => { f.pending.mockReturnValue(true); return 61; });
+  await expect(scanPortraits(['a'], {})).rejects.toThrow();
+  expect(f.save).not.toHaveBeenCalled();
+  expect(f.load).not.toHaveBeenCalled();
+  expect(f.end).toHaveBeenCalledWith(61);
+  expect(f.set).toHaveBeenLastCalledWith({ batchExporting: false });
+});
 
 it('keeps a second person distinct while merging adjacent YuNet detections', () => {
   const a = { x: 15, y: 20, w: 75, h: 95, score: .96 };

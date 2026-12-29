@@ -7,8 +7,8 @@ import { previewPortrait } from '../state/portraitLight';
 import { scanPortraits, applyPortraits } from '../state/portraitBatch';
 import { blend, controls, loss, propose, signature, sliders, type Sliders } from '@shared/referenceGrade';
 import { hostPort } from '../ports/host';
-import { applyReviewMarks, libraryStore, openSelection, selectVisiblePaths, showFolder, setFilters, setLibraryOpen, visibleEntries } from '../state/library';
-import { canEditPhotoVariants, flushSave, previewLiveGrade, sessionStore, setAdjustments, undoBoundary } from '../state/session';
+import { applyReviewMarks, libraryStore, selectVisiblePaths, showFolder, setFilters, setLibraryOpen, visibleEntries } from '../state/library';
+import { canEditPhotoVariants, flushSave, focusForReview, hasPendingEdits, previewLiveGrade, sessionStore, setAdjustments, undoBoundary } from '../state/session';
 import { inspect, sheet, source } from './liveImages';
 import { sampleControl, type SampleArgs } from './sampleControl';
 
@@ -57,7 +57,7 @@ function snapshot(a: Args) {
     folders: a.findFolder ? folderGroups(libraryPhotos(l.catalog.entries))
       .filter(f => f.path.toLowerCase().includes(a.findFolder!.toLowerCase())).slice(0, 200) : undefined,
     anchor: l.anchor, total: rows.length, offset, busy: l.busy, exporting: s.batchExporting,
-    current: s.selection, ready: !l.open && canEditPhotoVariants(s), saving: s.savingEdits,
+    current: s.selection, ready: !l.open && canEditPhotoVariants(s), saving: s.savingEdits, pendingEdits: hasPendingEdits(),
     conflict: s.externalEditConflict, status: s.status, lastError: s.lastError,
     grade: s.selection ? sliders(s.sidecar.adjustments) : null, film: s.sidecar.params.filmStock,
     portrait: s.selection ? portraitLayers(s.sidecar.adjustments) : [],
@@ -81,15 +81,20 @@ async function focus(a: Args) {
     if (a.paths) selectVisiblePaths(a.paths);
   } else {
     ensure(a.target && !a.flag && !a.folder && !a.paths, 'Choose one visible target');
-    const [entry] = resolveRows([a.target]);
-    ensure(!editor().externalEditConflict && !editor().retouchBusy && !editor().redecoding
-      && !editor().developing && !editor().cropSnapshot, 'Finish current edit first');
-    const prev = editor().selection;
-    ensure(await flushSave(), 'Could not save current edit');
-    ready();
-    ensure(editor().selection === prev && resolveRows([a.target])[0] === entry);
-    await openSelection([a.target], a.target);
-    ensure(editor().selection === a.target, 'Could not open photo');
+    const target = a.target;
+    const rows = visibleEntries();
+    const entry = resolveRows([target], rows)[0]!;
+    const { catalog, filters, sort, selection, open } = library();
+    const files = rows.map(e => ({ path: e.path, name: e.name, size: e.size, mtime_ms: e.mtimeMs }));
+    await focusForReview(entry.folder, files, target, () => {
+      ready();
+      const now = library();
+      ensure(now.catalog === catalog && now.filters === filters && now.sort === sort &&
+        now.selection === selection && now.open === open && resolveRows([target])[0] === entry);
+    });
+    ensure(editor().selection === target, 'Could not open photo');
+    selectVisiblePaths([target]);
+    setLibraryOpen(false);
   }
   return snapshot({ limit: 1 });
 }

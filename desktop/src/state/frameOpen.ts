@@ -5,6 +5,22 @@ import { GEOMETRY_DEFAULT } from '@shared/geometry';
 import { decodePair, encodePair, isPairPath, PAIR_SIDES, type HalfFramePair, type PairHole } from '@shared/pair';
 import { FILM_FRAME_CUSTOM, type FeatureGate } from '@shared/params';
 import { decodeSidecar, newSidecar, type Sidecar } from '@shared/sidecar';
+import type { SessionState } from './session';
+
+// Recheck the owner after I/O. A save can finish before the read returns,
+// so an empty queue alone does not mean the original editor is still ours.
+export function createReviewGuard(get: () => SessionState, pending: () => boolean, validate: () => void) {
+  const before = get();
+  return () => {
+    const now = get();
+    if (pending() || now.selection !== before.selection || now.engineSession !== before.engineSession ||
+        now.sidecar !== before.sidecar || now.pair !== before.pair || now.cropSnapshot || now.retouchBusy ||
+        now.developing || now.redecoding || now.retouchDraft.strokes.length) {
+      throw new Error('Finish current edit before switching photos');
+    }
+    validate();
+  };
+}
 
 interface DraftDeps {
   readSidecar(path: string): Promise<unknown>;

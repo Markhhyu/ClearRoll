@@ -29,6 +29,16 @@ impl Versions {
         self.portrait_created.remove(key);
     }
 
+    // Portrait apply and undo use the same stamp as editor saves. Comparing
+    // the content digest alone accepts stale previews after A -> B -> A.
+    fn portrait_revision(&self, image: &Path, key: &Path, disk: &Option<Value>) -> Result<String, String> {
+        if disk.is_none() {
+            return Ok("missing".into());
+        }
+        let token = self.token(image, key, disk)?;
+        token["stamp"].as_str().map(str::to_owned).ok_or_else(|| CONFLICT.into())
+    }
+
     fn token(&self, image: &Path, key: &Path, disk: &Option<Value>) -> Result<Value, String> {
         let base = revision(disk);
         // Atomic replacements by other processes also count, even if the
@@ -88,7 +98,7 @@ impl Workspace {
         let mut versions = self.versions.lock().map_err(|e| e.to_string())?;
         let disk = store.load(image)?;
         let key = store.path_for(image);
-        if revision(&disk) != expected || !image.is_file() {
+        if !image.is_file() || versions.portrait_revision(image, &key, &disk)? != expected {
             return Err("EXTERNAL_EDIT_CONFLICT".into());
         }
         if let Some(mut value) = next {
@@ -103,7 +113,7 @@ impl Workspace {
             store.remove(image)?;
         }
         versions.changed(&key);
-        let applied = revision(&store.load(image)?);
+        let applied = versions.portrait_revision(image, &key, &store.load(image)?)?;
         if disk.is_none() {
             versions.portrait_created.insert(key, applied.clone());
         }
