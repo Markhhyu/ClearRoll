@@ -802,6 +802,7 @@ pub fn run() {
             catalog::catalog_thumb_clear,
             catalog_db::catalog_db_load,
             catalog_db::projects::catalog_agent_revision,
+            catalog_db::projects::catalog_output_status,
             catalog_db::catalog_db_save,
             catalog_db::catalog_db_upsert_entries,
             catalog_db::catalog_db_delete_entries,
