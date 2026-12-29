@@ -28,7 +28,7 @@ type Args = Sliders & SampleArgs & {
 type Request = { name: string; args: Args; id: string; access: string };
 type Marks = Map<string, Pick<CatalogEntry, 'flag' | 'rating'>>;
 type Undo = { token: string; run: () => Promise<unknown> };
-type Plan = { token: string; apply: (paths?: string[]) => Promise<{ result: object; revert: Undo['run'] }> };
+type Plan = { token: string; apply: (paths?: string[]) => Promise<{ result: object; revert?: Undo['run'] }> };
 let plan: Plan | undefined;
 let last: Undo | undefined;
 let currentAccess: string | undefined;
@@ -196,7 +196,7 @@ async function grade(a: Args, access: string) {
       ensure(chosen.length && (!paths || chosen.length === paths.length));
       resolveRows(chosen.map(r => r.path));
       const { undo, ...result } = await applyPortraits(chosen, access);
-      return { result, revert: undo };
+      return { result, revert: result.changed > 0 ? undo : undefined };
     } };
     const images = [];
     for (const r of batch.rows.slice(0, 6)) {
@@ -284,6 +284,8 @@ async function commit(a: Args) {
   ensure(active && active.token === a.token, 'Expired plan');
   plan = undefined;
   const { result, revert } = await active.apply(a.paths);
+  // A fully skipped batch did not create a new undoable write.
+  if (!revert) return { ...result, undoToken: null };
   last = { token: uid(), run: revert };
   return { ...result, undoToken: last.token };
 }

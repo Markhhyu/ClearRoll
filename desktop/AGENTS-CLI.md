@@ -244,7 +244,8 @@ MCP returns images directly. The CLI returns a base64 PNG in `contactSheet`.
 3. Inspect source photos with `live_sheet` using up to 36 visible paths in
    reading order. A detail crop uses `size` as a percent of the short side
    and optional `centerX` and `centerY` percentages. For explicit overrides,
-   `live_mark` creates a new plan for listed paths, flag and/or rating.
+   `live_mark` creates a plan for changed flags and/or ratings on listed paths;
+   an entirely unchanged request returns a null token and does not write.
 4. `live_apply` takes the latest plan's token. A cull may specify a subset
    of suggested paths. Use `live_focus` with `{"view":"library","flag":"none"}`
    to see unflagged photos. Previously picked photos use their own filter.
@@ -330,8 +331,10 @@ This also works with reference/personal grades. For batch preview add
 `paths` (1–24 visible photo paths per request) and omit the global grade.
 The result contains per-photo measurements, skipped reasons and a contact
 sheet of the first six pairs. Apply the token with `live_apply`, optionally
-narrowing to previewed paths. Pass its undo token to `live_undo`. Check
-changed/restored counts and skipped reasons on both calls.
+narrowing to previewed paths. Pass its non-null undo token to `live_undo`.
+If every row is skipped, the apply result has `undoToken:null`; the prior
+successful undo remains available in `live_state`. Check changed/restored
+counts and skipped reasons on both calls.
 
 ## Build and validation
 
