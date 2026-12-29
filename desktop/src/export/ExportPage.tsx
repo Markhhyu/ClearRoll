@@ -437,6 +437,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
         { format: recipe.format, processVersions });
       const targets = retryTargets ?? new ExportTargets(prepared,
         log.flatMap(row => row.outcome.kind === 'unconfirmed' ? [row.outcome.path] : []));
+      if (retryTargets) retryTargets.protectInputs(prepared);
       reservations.current = targets;
       if (refresh) {
         const item = prepared[0];
@@ -448,10 +449,14 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
           const { dir, base } = await targetFor(recipe, frame, state.catalog);
           if (stop.current) return;
           const destination = joinPath(dir, base + '.' + extensionOf(recipe));
-          targets.protect(frame);
-          if (recipe.existing === 'overwrite' && targets.has(destination)) {
-            await platform().message(t('helpExport'), t('exporter.protectedTarget', { path: destination }), 'warning');
-            return;
+          if (recipe.existing === 'overwrite') {
+            const refusal = targets.has(destination) ? 'exporter.protectedTarget'
+              : targets.unreadablePair && await platform().pathExists(destination) ? 'exporter.unknownPairInputs' : null;
+            if (stop.current) return;
+            if (refusal) {
+              await platform().message(t('helpExport'), t(refusal, { path: destination }), 'warning');
+              return;
+            }
           }
           const message = refreshSummary(recipe, frame, destination);
           const confirmed = await platform().confirm(t('helpExport'), message, 'warning');

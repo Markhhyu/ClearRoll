@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionState } from '../state/session';
 import type * as PlatformModule from '../platform';
-import { newPair } from '@shared/pair';
+import { newHole, newPair } from '@shared/pair';
 import { ALL_FEATURES } from '@shared/params';
 import { copyPhotoVariant, encodeSidecar, newSidecar } from '@shared/sidecar';
 import { createLocalAdjustment } from '@shared/localAdjust';
@@ -12,7 +12,7 @@ import { EMPTY_CATALOG } from '@shared/stocks';
 
 const libState = vi.hoisted(() => ({ entries: [] as unknown[], open: false }));
 const fake = vi.hoisted(() => ({
-  select: vi.fn(), request: vi.fn(), renderProof: vi.fn(), cancel: vi.fn(), probe: vi.fn(), sidecarLoad: vi.fn(),
+  select: vi.fn(), request: vi.fn(), renderProof: vi.fn(), cancel: vi.fn(), probe: vi.fn(), sidecarLoad: vi.fn(), pairLoad: vi.fn(),
   ensureDir: vi.fn(), pathExists: vi.fn(), log: vi.fn(), storeRead: vi.fn(), storeWrite: vi.fn(), pickFolder: vi.fn(), paint: vi.fn(),
   saveProjectOutputs: vi.fn(), workspaceBegin: vi.fn(), workspaceEnd: vi.fn(),
   onEvent: vi.fn(), message: vi.fn(), confirm: vi.fn(), reveal: vi.fn(),
@@ -783,6 +783,32 @@ describe('export progress and completion', () => {
     expect(fake.message.mock.calls.at(-1)![1]).toContain('Cannot overwrite an input');
     expect(refresh().disabled).toBe(false);
     expect(sessionStore.getState().batchExporting).toBe(false);
+  });
+
+  it.each(['changed', 'unreadable'])('protects original inputs after a failed pair refresh (%s) and another photo retry', async scenario => {
+    const fixed = { ...DEFAULT_RECIPES[0]!, id: 'fixed', name: 'Delivery', existing: 'overwrite',
+      folder: { kind: 'fixed', path: 'D:/out' }, subfolder: '', naming: { tokens: ['originalName'] } };
+    const path = 'D:/photos/pair.spektrapair';
+    const pair = { ...newPair('D:/out'), left: newHole('D:/out/A.jpg'), right: newHole('D:/out/C.jpg') };
+    fake.storeRead.mockImplementation(async (_area, file) => file === 'recipes.json' ? [fixed] : fixed.id);
+    sessionStore.setState({ picked: [path, 'D:/photos/b.NEF'] });
+    fake.sidecarLoad.mockResolvedValue(encodeSidecar({ ...newSidecar(), processVersion: 2 }));
+    fake.pairLoad.mockResolvedValueOnce(pair);
+    fake.pathExists.mockResolvedValue(true);
+    fake.confirm.mockResolvedValue(true);
+    const retries = () => div.querySelectorAll<HTMLButtonElement>('[data-testid=refresh-export-recipe]');
+    await mount(); await click(run()); await settle();
+    expect(retries()).toHaveLength(2);
+    if (scenario === 'changed') fake.pairLoad.mockResolvedValueOnce({ ...pair, right: newHole('D:/out/B.jpg') });
+    else fake.pairLoad.mockRejectedValueOnce(new Error('cannot read pair'));
+    await click(retries()[0]!); await settle();
+    expect(fake.pairLoad).toHaveBeenCalledTimes(2);
+    fake.sidecarLoad.mockResolvedValue(encodeSidecar(newSidecar()));
+    await click(retries()[1]!); await settle();
+    expect(fake.request).not.toHaveBeenCalled();
+    expect(fake.confirm).not.toHaveBeenCalled();
+    expect(fake.message.mock.calls.at(-1)![1]).toContain('D:/out/b.jpg');
+    expect(retries()).toHaveLength(2);
   });
 
   it('reserves a suffix for a refreshed photo while the original file is still invisible', async () => {
