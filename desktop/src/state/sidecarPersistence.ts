@@ -24,6 +24,9 @@ export function createSidecarPersistence({
 }: SidecarPersistenceDependencies) {
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
   let savePending = false;
+  // Review and reload prepare an editable frame. Opening it alone must
+  // not persist defaults, metadata or normalizations. A real edit opts in.
+  let reviewOnly = false;
   let saveRevision = 0;
   let owner = 0;
   let saveTask: Promise<boolean> | null = null;
@@ -37,6 +40,7 @@ export function createSidecarPersistence({
 
   function scheduleSave() {
     if (!canSave(get())) return;
+    reviewOnly = false;
     savePending = true;
     saveRevision++;
     clearSaveTimer();
@@ -137,14 +141,15 @@ export function createSidecarPersistence({
 
   return {
     scheduleSave,
+    scheduleDerivedSave() { if (!reviewOnly) scheduleSave(); },
     flushSave,
     markExternalConflict,
-    get hasPendingDocument() { return savePending; },
     get hasPendingWrites() { return savePending || pendingPairDecodes.size > 0 || saveTask !== null; },
     get activeWrite() { return saveTask; },
     discardPendingWrites: retireOwner,
-    adoptSavedSelection(path: string, raw: unknown, pairDocument: string | null) {
+    adoptSavedSelection(path: string, raw: unknown, pairDocument: string | null, review = false) {
       retireOwner();
+      reviewOnly = review;
       savedPair = pairDocument ? { path, value: pairDocument } : null;
       savedDocument = { path, content: sidecarContent(raw) };
     },

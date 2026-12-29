@@ -23,6 +23,7 @@ type PairControllerState = Pick<SessionState,
 
 interface PairControllerDeps extends PairActionDeps<PairControllerState> {
   flushSave(): Promise<boolean>;
+  scheduleDerivedSave(): void;
   newEditorSidecar(path: string): Sidecar;
   select(path: string): Promise<void>;
   saveFrameOrder(): void;
@@ -90,7 +91,7 @@ export function createPairController(deps: PairControllerDeps) {
   function adoptPairMeterReadings(requested: HalfFramePair, info: PairInfo | undefined, requestedMethod: FilmParams['autoExposureMethod']) {
     const s = get(); if (!s.pair) return;
     const pair = pairWithMeterReadings(s.pair, requested, info, s.sidecar.params.autoExposureMethod, requestedMethod);
-    if (pair !== s.pair) { set({ pair }); scheduleSave(); }
+    if (pair !== s.pair) { set({ pair }); deps.scheduleDerivedSave(); }
   }
 
   function setPairLayer(pairLayer: PairLayer) {

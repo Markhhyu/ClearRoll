@@ -5,11 +5,13 @@ import type { HelloResult, HostState } from '@shared/protocol';
 import type * as StocksModule from '@shared/stocks';
 import type * as SessionModule from './session';
 import { StockCatalog } from '@shared/stocks';
+import { addImportedFiles, emptyCatalog, FILTERS_DEFAULT } from '@shared/catalog';
 import type { FileEntry } from '../platform';
 
 const fake = vi.hoisted(() => ({
   loadCatalog: vi.fn(),
   state: vi.fn(),
+  read: vi.fn(),
   diskSidecars: new Map<string, unknown>(),
   open: vi.fn(async () => ({ session: 's1', width: 6, height: 4, kind: 'raw', metadata: { orientation: 1 } })),
   close: vi.fn(async () => {}),
@@ -37,7 +39,7 @@ vi.mock('../ports/host', () => ({
 vi.mock('../platform', () => ({
   platform: () => ({
     log: () => {},
-    sidecarLoad: async (path: string) => fake.diskSidecars.get(path) ?? null,
+    sidecarLoad: fake.read,
     sidecarSave: async (path: string, doc: unknown) => {
       fake.diskSidecars.set(path, doc);
       return path;
@@ -74,6 +76,7 @@ beforeEach(async () => {
   fake.state.mockResolvedValue(ready);
   fake.loadCatalog.mockResolvedValue(catalog);
   fake.diskSidecars.clear();
+  fake.read.mockImplementation(async (path: string) => fake.diskSidecars.get(path) ?? null);
   let seq = 0;
   fake.open.mockImplementation(async () => ({
     session: `s${++seq}`,
@@ -142,5 +145,115 @@ describe('openCollection session preservation', () => {
     expect(fake.open).toHaveBeenCalledTimes(2);
     expect(session.sessionStore.getState().engineSession).toBe('s2');
     expect(session.sessionStore.getState().sidecar.params.filmStock).toBe('cinestill_800t');
+  });
+});
+
+describe('live review and editor ownership', () => {
+  const folder = '/photos/roll';
+  const entries = makeEntries(['a', 'b']);
+  const a = entries[0]!.path, b = entries[1]!.path;
+  const state = () => session.sessionStore.getState();
+  const edit = (exposure: number) => session.setAdjustments(old => ({ ...old, exposure }));
+  async function setup() {
+    const { libraryStore } = await import('./library');
+    const { desktopAction } = await import('../app/desktopControl');
+    const data = addImportedFiles(emptyCatalog(), folder, entries, 1000).catalog;
+    libraryStore.setState({ ready: true, open: true, catalog: data, persistedCatalog: data,
+      selection: [], filters: { ...FILTERS_DEFAULT }, busy: null, error: null });
+    return { library: libraryStore.getState, action: desktopAction,
+      focus: (target: string) => desktopAction('live_focus', { view: 'edit', target }) };
+  }
+
+  it('refuses live focus before flushing a queued adjustment and leaves its original timer alone', async () => {
+    const { action, focus, library } = await setup();
+    await session.openCollection(folder, entries, a);
+    await session.flushSave();
+    const before = fake.diskSidecars.get(a);
+    edit(0.75);
+    const draft = state().sidecar;
+    await expect(focus(b)).rejects.toThrow(/edit/i);
+    expect(await action('live_state', {})).toMatchObject({ pendingEdits: true, saving: false });
+    expect(state().selection).toBe(a);
+    expect(state().sidecar).toBe(draft);
+    expect(library().open).toBe(true);
+    expect(fake.diskSidecars.get(a)).toBe(before);
+    await vi.advanceTimersByTimeAsync(501);
+    expect(fake.diskSidecars.get(a)).toMatchObject({ adjustments: { exposure: 0.75 } });
+    expect(await action('live_state', {})).toMatchObject({ pendingEdits: false });
+  });
+
+  it('reviews two new photos without autosaving open-time defaults, then saves a real edit', async () => {
+    const { focus, library } = await setup();
+    await focus(a);
+    await vi.advanceTimersByTimeAsync(600);
+    await focus(b);
+    await vi.advanceTimersByTimeAsync(600);
+    expect(state().selection).toBe(b);
+    expect(library().open).toBe(false);
+    expect(fake.diskSidecars.size).toBe(0);
+    edit(0.5);
+    await session.select(a);
+    expect(fake.diskSidecars.get(b)).toMatchObject({ adjustments: { exposure: 0.5 } });
+  });
+
+  it('refuses to reuse a stale editor after an identical rewrite of the focused photo', async () => {
+    const { focus } = await setup();
+    const doc = { version: 1, params: { filmStock: 'cinestill_800t' } };
+    fake.diskSidecars.set(a, { ...doc, _spkRevision: { stamp: 'first' } });
+    await focus(a);
+    await focus(a);
+    expect(fake.open).toHaveBeenCalledTimes(1);
+    const latest = { ...doc, _spkRevision: { stamp: 'second' } };
+    fake.diskSidecars.set(a, latest);
+    await expect(focus(a)).rejects.toThrow(/changed/i);
+    await vi.advanceTimersByTimeAsync(600);
+    expect(fake.diskSidecars.get(a)).toBe(latest);
+  });
+
+  it('does not recreate a removed document when reloading after a portrait undo', async () => {
+    const { focus } = await setup();
+    fake.diskSidecars.set(a, { version: 1 });
+    await focus(a);
+    fake.diskSidecars.delete(a);
+    await session.select(a, { externalReload: true });
+    await vi.advanceTimersByTimeAsync(600);
+    expect(fake.diskSidecars.has(a)).toBe(false);
+    edit(0.35);
+    await vi.advanceTimersByTimeAsync(600);
+    expect(fake.diskSidecars.get(a)).toMatchObject({ adjustments: { exposure: 0.35 } });
+  });
+
+  it('keeps the old editor when a new adjustment arrives during the target read', async () => {
+    const { focus } = await setup();
+    await session.openCollection(folder, entries, a);
+    await session.flushSave();
+    const before = fake.diskSidecars.get(a);
+    let finish!: () => void;
+    const reading = new Promise<null>(resolve => { finish = () => resolve(null); });
+    fake.read.mockImplementation((path: string) => path === b ? reading : Promise.resolve(before));
+    const pending = focus(b);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fake.read).toHaveBeenCalledWith(b);
+    edit(0.6);
+    finish();
+    await expect(pending).rejects.toThrow();
+    expect(state().selection).toBe(a);
+    expect(state().sidecar.adjustments.exposure).toBe(0.6);
+    expect(fake.diskSidecars.get(a)).toBe(before);
+    expect(fake.close).not.toHaveBeenCalled();
+  });
+
+  it('does not discard a new edit queued by completion of the last save before handoff', async () => {
+    await session.openCollection(folder, entries, a);
+    await session.flushSave();
+    fake.read.mockImplementationOnce(async () => { edit(0.2); return null; });
+    const unsubscribe = session.sessionStore.subscribe((now, prev) => {
+      if (prev.savingEdits && !now.savingEdits) edit(0.8);
+    });
+    try { await session.select(b); } finally { unsubscribe(); }
+    expect(state().selection).toBe(a);
+    expect(state().sidecar.adjustments.exposure).toBe(0.8);
+    await session.flushSave();
+    expect(fake.diskSidecars.get(a)).toMatchObject({ adjustments: { exposure: 0.8 } });
   });
 });

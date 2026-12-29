@@ -473,6 +473,10 @@ static bool packbits_decode(const uint8_t* src, size_t n, std::vector<uint8_t>& 
     return true;
 }
 
+// stb_impl.cpp uses the host image allocator for zlib output too. Its
+// aligned payload is not the allocation base that std::free expects.
+using StbiInflated = std::unique_ptr<char, decltype(&stbi_image_free)>;
+
 static bool decode_tiff(const std::vector<uint8_t>& file, Raster& out, bool header_only, std::string& error) {
     TiffBytes t(file.data(), file.size());
     uint32_t ifd0;
@@ -557,10 +561,10 @@ static bool decode_tiff(const std::vector<uint8_t>& file, Raster& out, bool head
                     case 32773: ok = packbits_decode(src, cnt, block, expect); break;
                     default: {
                         int got = 0;
-                        char* data = stbi_zlib_decode_malloc_guesssize(reinterpret_cast<const char*>(src), int(cnt), int(expect), &got);
+                        StbiInflated data(stbi_zlib_decode_malloc_guesssize(
+                            reinterpret_cast<const char*>(src), int(cnt), int(expect), &got), stbi_image_free);
                         ok = data != nullptr;
-                        if (ok) { block.assign(data, data + got); }
-                        std::free(data);
+                        if (ok) block.assign(data.get(), data.get() + got);
                     }
                 }
                 if (!ok) { error = "TIFF strip decompression failed"; return false; }
@@ -656,8 +660,9 @@ static void png_chunks(const std::vector<uint8_t>& f, std::vector<uint8_t>& icc,
             while (name < len && body[name]) ++name;
             if (name + 2 < len) {
                 int got = 0;
-                char* data = stbi_zlib_decode_malloc(reinterpret_cast<const char*>(body + name + 2), int(len - name - 2), &got);
-                if (data) { icc.assign(data, data + got); std::free(data); }
+                StbiInflated data(stbi_zlib_decode_malloc(
+                    reinterpret_cast<const char*>(body + name + 2), int(len - name - 2), &got), stbi_image_free);
+                if (data) icc.assign(data.get(), data.get() + got);
             }
         } else if (std::memcmp(type, "eXIf", 4) == 0) {
             TiffBytes t(body, len);
