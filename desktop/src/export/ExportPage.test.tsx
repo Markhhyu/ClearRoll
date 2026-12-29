@@ -4,16 +4,17 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionState } from '../state/session';
 import type * as PlatformModule from '../platform';
+import { newHole, newPair } from '@shared/pair';
 import { ALL_FEATURES } from '@shared/params';
-import { encodeSidecar, newSidecar } from '@shared/sidecar';
+import { copyPhotoVariant, encodeSidecar, newSidecar } from '@shared/sidecar';
 import { createLocalAdjustment } from '@shared/localAdjust';
 import { EMPTY_CATALOG } from '@shared/stocks';
 
 const libState = vi.hoisted(() => ({ entries: [] as unknown[], open: false }));
 const fake = vi.hoisted(() => ({
-  select: vi.fn(), request: vi.fn(), renderProof: vi.fn(), cancel: vi.fn(), probe: vi.fn(), sidecarLoad: vi.fn(),
+  select: vi.fn(), request: vi.fn(), renderProof: vi.fn(), cancel: vi.fn(), probe: vi.fn(), sidecarLoad: vi.fn(), pairLoad: vi.fn(),
   ensureDir: vi.fn(), pathExists: vi.fn(), log: vi.fn(), storeRead: vi.fn(), storeWrite: vi.fn(), pickFolder: vi.fn(), paint: vi.fn(),
-  workspaceBegin: vi.fn(), workspaceEnd: vi.fn(),
+  saveProjectOutputs: vi.fn(), workspaceBegin: vi.fn(), workspaceEnd: vi.fn(),
   onEvent: vi.fn(), message: vi.fn(), confirm: vi.fn(), reveal: vi.fn(),
   output: { width: 1, height: 1, colorSpace: 'display-p3', data: new Uint8Array([180, 120, 80, 255]) },
 }));
@@ -42,7 +43,7 @@ vi.mock('../state/library', () => {
     libraryStore: { getState: () => ({ catalog: { entries: lib.entries } }) },
     useLibrary: <T,>(selector: (s: { catalog: { entries: unknown[] } }) => T) =>
       selector({ catalog: { entries: lib.entries } }),
-    saveProjectOutputs: vi.fn(),
+    saveProjectOutputs: fake.saveProjectOutputs,
     setLibraryOpen: (v: boolean) => { lib.open = v; },
   };
 });
@@ -55,6 +56,7 @@ vi.mock('../controls/controls', () => ({
   Section: ({ children }: { children: ReactNode }) => <section>{children}</section>,
   Checkbox: () => null, NumberField: () => null, PillMenu: () => null, ScrubSlider: () => null,
 }));
+import * as batchRunner from './batchRunner';
 import { ExportPage } from './ExportPage';
 import { DEFAULT_RECIPES } from './recipes';
 import { sessionStore } from '../state/session';
@@ -68,7 +70,7 @@ function deferred<T>() {
   const promise = new Promise<T>((a, b) => { resolve = a; reject = b; });
   return { promise, resolve, reject };
 }
-const reply = () => ({ result: { path: 'D:/out/image.jpg', width: 3000, height: 2000 }, payload: new Uint8Array() });
+const reply = (path: string) => ({ result: { path, width: 3000, height: 2000 }, payload: new Uint8Array() });
 async function mount() {
   div = document.createElement('div'); document.body.append(div);
   root = createRoot(div);
@@ -98,7 +100,7 @@ beforeEach(() => {
   fake.ensureDir.mockResolvedValue(undefined);
   fake.pathExists.mockResolvedValue(false);
   fake.probe.mockResolvedValue({ width: 6000, height: 4000, metadata: {} });
-  fake.request.mockResolvedValue(reply());
+  fake.request.mockImplementation(async (_method, params) => reply(params.path));
   fake.cancel.mockResolvedValue(true);
   fake.workspaceBegin.mockResolvedValue(71);
   fake.workspaceEnd.mockResolvedValue(undefined);
@@ -169,11 +171,11 @@ describe('export page batch integration', () => {
     sessionStore.setState({ sidecar: selected });
     fake.sidecarLoad.mockResolvedValue(encodeSidecar(background));
     const pending = deferred<ReturnType<typeof reply>>();
-    fake.request.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(reply());
+    fake.request.mockReturnValueOnce(pending.promise);
     await mount(); await click(div.querySelector('[data-testid=export-run]')!);
     expect(fake.request.mock.calls[0]![1]).toMatchObject({ source_path: 'D:/photos/b.NEF', no_film: true, adjustments: { exposure: -.5 } });
     selected.noFilm = false; selected.adjustments.exposure = 8;
-    await act(async () => { pending.resolve(reply()); });
+    await act(async () => { pending.resolve(reply(fake.request.mock.calls[0]![1].path)); });
     expect(fake.request.mock.calls[1]![1]).toMatchObject({ source_path: 'D:/photos/a.NEF', no_film: true,
       adjustments: { exposure: 1.25 }, geometry: { quarterTurns: 1, crop: { width: .7 } },
       source_geometry: { quarterTurns: 0, crop: { width: 1 } } });
@@ -183,7 +185,7 @@ describe('export page batch integration', () => {
     sessionStore.getState().sidecar.adjustments.exposure = 1.5;
     const before = sessionStore.getState();
     const pending = deferred<ReturnType<typeof reply>>();
-    fake.request.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(reply());
+    fake.request.mockReturnValueOnce(pending.promise);
     await mount();
     expect(fake.paint).not.toHaveBeenCalled();
     expect(div.textContent).toContain('Update the engine to use export soft proofing');
@@ -198,7 +200,7 @@ describe('export page batch integration', () => {
     // Even an external mutation after the first job started cannot change
     // the selected photo's already-frozen export snapshot.
     sessionStore.getState().sidecar.adjustments.exposure = 9;
-    await act(async () => { pending.resolve(reply()); });
+    await act(async () => { pending.resolve(reply(fake.request.mock.calls[0]![1].path)); });
     expect(fake.request).toHaveBeenCalledTimes(2);
     expect(fake.request.mock.calls[1]![1]).toMatchObject({ session: 'editor',
       source_path: 'D:/photos/a.NEF', adjustments: { exposure: 1.5 } });
@@ -263,7 +265,7 @@ describe('export progress and completion', () => {
     const unsubscribe = vi.fn();
     fake.onEvent.mockReturnValue(unsubscribe);
     const pending = deferred<ReturnType<typeof reply>>();
-    fake.request.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(reply());
+    fake.request.mockReturnValueOnce(pending.promise);
     await mount(); await click(run());
     const job = fake.request.mock.calls[0]![1] as { progress_id: string };
     expect(bar().getAttribute('aria-valuenow')).toBe('0');
@@ -275,7 +277,7 @@ describe('export progress and completion', () => {
     await progress({ progress_id: job.progress_id, fraction: 1, stage: 'done' });
     expect(bar().getAttribute('aria-valuenow')).toBe('50');
     expect(unsubscribe).not.toHaveBeenCalled();
-    await act(async () => { pending.resolve(reply()); });
+    await act(async () => { pending.resolve(reply(fake.request.mock.calls[0]![1].path)); });
     await settle();
     expect(bar().getAttribute('aria-valuenow')).toBe('100');
     expect(div.textContent).toContain('2 of 2 processed');
@@ -291,7 +293,7 @@ describe('export progress and completion', () => {
       progress({ progress_id: fake.request.mock.calls[i]![1].progress_id, stage, fraction });
     await event(0, 'done', 1);
     expect(div.textContent).not.toContain('done 100%');
-    await act(async () => first.resolve(reply()));
+    await act(async () => first.resolve(reply(fake.request.mock.calls[0]![1].path)));
     await settle();
     expect(fake.request).toHaveBeenCalledTimes(2);
     expect(div.textContent).toContain('1 of 2 processed');
@@ -305,19 +307,19 @@ describe('export progress and completion', () => {
     await event(1, 'render', 0);
     expect(Number(bar().getAttribute('aria-valuenow'))).toBeGreaterThanOrEqual(during);
     expect(div.textContent).not.toContain('smart removal');
-    await act(async () => second.resolve(reply()));
+    await act(async () => second.resolve(reply(fake.request.mock.calls[1]![1].path)));
     await settle();
     expect(bar().getAttribute('aria-valuenow')).toBe('100');
   });
 
   it('a frame that fails mid-stage leaves no stage behind either', async () => {
     const pending = deferred<ReturnType<typeof reply>>();
-    fake.request.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(reply());
+    fake.request.mockReturnValueOnce(pending.promise);
     await mount(); await click(run());
     const job = fake.request.mock.calls[0]![1] as { progress_id: string };
     await progress({ progress_id: job.progress_id, fraction: 0.4, stage: 'render' });
     expect(div.textContent).toContain('rendering 40%');
-    await act(async () => { pending.reject(new Error('disk full')); });
+    await act(async () => { pending.reject(Object.assign(new Error('disk full'), { code: 'io_error' })); });
     await settle();
     expect(div.querySelector('[data-testid=export-status]')!.textContent).toBe('2 of 2 processed');
     expect(div.textContent).not.toContain('%');
@@ -336,7 +338,7 @@ describe('export progress and completion', () => {
     expect(div.querySelector('[data-testid=export-status]')!.textContent).toBe('0 of 2 processed · stopped');
     expect(bar().getAttribute('aria-valuenow')).toBe('0');
     expect(div.textContent).toContain('cancelled');
-    // Closed and opened again: nothing of the stopped batch remains.
+    // Reopening clears inline progress. Details are available only on demand.
     await act(async () => { sessionStore.setState({ exportOpen: false }); });
     await act(async () => { sessionStore.setState({ exportOpen: true }); });
     expect(div.querySelector('[data-testid=export-status]')!.textContent).toBe('');
@@ -344,6 +346,285 @@ describe('export progress and completion', () => {
     expect(div.textContent).not.toContain('stopped');
     expect(run()).toBeTruthy();
   });
+  const receiptRows = () => [...document.querySelectorAll('[data-testid=export-receipt] li')];
+  const openReceipt = async () => {
+    await click(div.querySelector<HTMLButtonElement>('[data-testid=last-export]')!);
+    return receiptRows();
+  };
+
+  it('keeps the original order and distinguishes a cancelled job from the unstarted tail after reopening', async () => {
+    const paths = ['D:/first/a.NEF', 'D:/photos/a.NEF', 'D:/last/a.NEF'];
+    sessionStore.setState({ picked: paths });
+    const pending = deferred<ReturnType<typeof reply>>();
+    fake.request.mockImplementationOnce(async (_method, params) => reply(params.path)).mockReturnValueOnce(pending.promise);
+    fake.cancel.mockImplementation(async () => { pending.reject(Object.assign(new Error('cancelled'), { code: 'cancelled' })); return true; });
+    await mount(); await click(run());
+    await click([...div.querySelectorAll('button')].find((b) => b.textContent === 'Stop')!);
+    await settle();
+    await act(async () => { sessionStore.setState({ exportOpen: false }); });
+    await act(async () => { sessionStore.setState({ exportOpen: true, picked: [paths[1]!] }); });
+    const rows = await openReceipt();
+    expect(rows.map(row => row.getAttribute('data-result'))).toEqual(['written', 'cancelled', 'notStarted']);
+    paths.forEach((path, i) => expect(rows[i]?.textContent).toContain(path));
+    expect(rows[0]?.textContent).toContain(fake.request.mock.calls[0]![1].path);
+    expect(rows[0]?.textContent).toContain('3000 × 2000');
+    const filter = document.querySelector<HTMLSelectElement>('[data-testid=export-receipt] select')!;
+    await act(async () => { filter.value = 'notStarted'; filter.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(receiptRows()).toHaveLength(1);
+    expect(receiptRows()[0]?.textContent).toContain('D:/last/a.NEF');
+    expect(fake.request).toHaveBeenCalledTimes(2);
+    expect(fake.message).not.toHaveBeenCalled();
+  });
+
+  it('shows all selected photos as unstarted when stopped while reading the first sidecar', async () => {
+    const sidecar = deferred<null>();
+    fake.sidecarLoad.mockReturnValueOnce(sidecar.promise);
+    await mount(); await click(run());
+    await click([...div.querySelectorAll('button')].find((b) => b.textContent === 'Stop')!);
+    await act(async () => { sidecar.resolve(null); });
+    await settle();
+    expect((await openReceipt()).map(row => row.getAttribute('data-result'))).toEqual(['notStarted', 'notStarted']);
+    expect(fake.request).not.toHaveBeenCalled();
+  });
+
+  it('keeps a confirmed output when another lane fails and does not count a queue error as a failed photo', async () => {
+    const runner = vi.spyOn(batchRunner, 'runBatch').mockImplementationOnce(async (options) => {
+      await options.runOne(options.items[1]!, 0, undefined);
+      throw new Error('lane offline');
+    });
+    try {
+      await mount(); await click(run()); await settle();
+      expect(fake.message).toHaveBeenCalledWith('Export finished',
+        expect.stringContaining('1 written, 0 skipped, 0 failed.'), 'warning');
+      expect(fake.message.mock.calls[0]![1]).toContain('lane offline');
+      const rows = await openReceipt();
+      expect(rows.map(row => row.getAttribute('data-result'))).toEqual(['notStarted', 'written']);
+      expect(rows[1]?.textContent).toContain('D:/photos/a.NEF');
+      expect(document.querySelector('[data-testid=export-receipt]')?.textContent).toContain('lane offline');
+      expect(fake.request).toHaveBeenCalledOnce();
+      expect(fake.saveProjectOutputs).toHaveBeenCalledOnce();
+    } finally {
+      runner.mockRestore();
+    }
+  });
+
+  it('checks a lost reply without registering that file or resending it', async () => {
+    fake.request.mockRejectedValueOnce(Object.assign(new Error('gone'), { code: 'host_exited' }));
+    fake.pathExists.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    await mount(); await click(run()); await settle();
+    const [lost, confirmed] = fake.request.mock.calls.map(([, args]) => args.path);
+    expect(fake.request).toHaveBeenCalledTimes(2);
+    expect(fake.message.mock.calls[0]![1]).toContain('1 written, 0 skipped, 0 failed.');
+    expect(fake.message.mock.calls[0]![1]).toContain('1 unconfirmed');
+    expect(fake.message.mock.calls[0]![1]).toContain(lost);
+    expect(fake.saveProjectOutputs).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({ path: confirmed })]);
+    expect(div.textContent).toContain('A file is present');
+    expect(sessionStore.getState().batchExporting).toBe(false);
+    await click([...div.querySelectorAll('button')].find(b => b.textContent === 'Show in folder')!);
+    expect(fake.reveal).toHaveBeenCalledExactlyOnceWith(lost);
+    const rows = await openReceipt();
+    expect(rows.map(row => row.getAttribute('data-result'))).toEqual(['unconfirmed', 'written']);
+    expect(rows[0]?.textContent).toContain(lost);
+    expect(rows[0]?.textContent).not.toContain('A file is present');
+    expect(fake.request).toHaveBeenCalledTimes(2);
+    expect(fake.saveProjectOutputs).toHaveBeenCalledOnce();
+  });
+
+  it('can check a late file again without exporting or registering it', async () => {
+    fake.request.mockRejectedValueOnce(Object.assign(new Error('timed out'), { code: 'timeout' }));
+    await mount(); await click(run()); await settle();
+    const path = fake.request.mock.calls[0]![1].path;
+    expect(div.textContent).toContain('No file visible yet');
+    fake.pathExists.mockResolvedValueOnce(true);
+    await click([...div.querySelectorAll('button')].find(b => b.textContent === 'Check again')!); await settle();
+    expect(fake.pathExists).toHaveBeenLastCalledWith(path);
+    expect(div.textContent).toContain('A file is present');
+    expect(fake.request).toHaveBeenCalledTimes(2);
+    expect(fake.saveProjectOutputs).toHaveBeenCalledOnce();
+    expect(fake.message).toHaveBeenCalledOnce();
+  });
+
+  it('reviews a stopped quick export from the options menu without a second write', async () => {
+    fake.storeRead.mockImplementation(async (_area, file) => file === 'last-used.json' ? DEFAULT_RECIPES[0]!.id : null);
+    sessionStore.setState({ exportOpen: false });
+    const pending = deferred<ReturnType<typeof reply>>();
+    fake.request.mockReturnValueOnce(pending.promise);
+    fake.cancel.mockImplementation(async () => { pending.reject(Object.assign(new Error('cancelled'), { code: 'cancelled' })); return true; });
+    await mount(); await click(div.querySelector('[data-testid=quick-current]')!);
+    await click([...div.querySelectorAll('button')].find(b => b.textContent === 'Stop')!);
+    await settle();
+    // A newly selected incomplete pair blocks writes, but not receipt review.
+    await act(async () => sessionStore.setState({ selection: 'D:/photos/pair.spektrapair', pair: newPair('D:/photos') }));
+    expect(div.querySelector<HTMLButtonElement>('[data-testid=quick-current]')?.disabled).toBe(true);
+    expect(div.querySelector<HTMLButtonElement>('[aria-label="Export options"]')?.disabled).toBe(false);
+    await act(async () => {
+      div.querySelector('[aria-label="Export options"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    const entries = [...document.querySelectorAll<HTMLElement>('[role=menuitem]')];
+    const entry = entries.find(item => item.textContent === 'Last export')!;
+    expect(entries.filter(item => !item.hasAttribute('data-disabled'))).toEqual([entry]);
+    await act(async () => { entry.click(); });
+    expect(receiptRows().map(row => row.getAttribute('data-result'))).toEqual(['cancelled']);
+    expect(receiptRows()[0]?.textContent).toContain('D:/photos/a.NEF');
+    await click(document.querySelector('[data-testid=export-receipt] button')!);
+    expect(receiptRows()).toHaveLength(0);
+    expect(fake.request).toHaveBeenCalledOnce();
+    expect(fake.storeWrite).not.toHaveBeenCalled();
+  });
+
+  it('keeps quick export receipts available for review without sending another request', async () => {
+    fake.storeRead.mockImplementation(async (_area, file) => file === 'last-used.json' ? DEFAULT_RECIPES[0]!.id : null);
+    sessionStore.setState({ exportOpen: false });
+    fake.request.mockRejectedValueOnce(new Error('lost reply'));
+    await mount(); await click(div.querySelector('[data-testid=quick-current]')!); await settle();
+    const path = fake.request.mock.calls[0]![1].path;
+    expect(div.querySelector('[data-testid=review-exports]')).not.toBeNull();
+    await click(div.querySelector('[data-testid=quick-current]')!); await settle();
+    expect(fake.request).toHaveBeenCalledOnce();
+    await act(async () => sessionStore.setState({ exportOpen: true }));
+    expect(run().disabled).toBe(true);
+    fake.pathExists.mockResolvedValueOnce(true);
+    await click([...div.querySelectorAll('button')].find(b => b.textContent === 'Check again')!); await settle();
+    expect(fake.pathExists).toHaveBeenLastCalledWith(path);
+    expect(div.textContent).toContain('A file is present');
+    expect(run().disabled).toBe(true);
+    await click(div.querySelector('[data-testid=reviewed-export]')!);
+    expect(run().disabled).toBe(false);
+    expect(fake.request).toHaveBeenCalledOnce();
+    expect(fake.saveProjectOutputs).toHaveBeenCalledExactlyOnceWith([]);
+    expect(fake.workspaceBegin).toHaveBeenCalledOnce();
+    expect(fake.storeWrite).not.toHaveBeenCalled();
+  });
+
+  it('keeps the original recipe in a pending receipt after another batch and a file recheck', async () => {
+    const first = copyPhotoVariant(structuredClone(newSidecar()), 'scan', 'Morning scan');
+    first.params.scanFilm = true;
+    first.adjustments.exposure = 1.25;
+    sessionStore.setState({ picked: [], sidecar: first,
+      hello: { methods: ['export_frame'], process_versions: [1, 2] } as SessionState['hello'] });
+    fake.request.mockRejectedValueOnce(new Error('lost reply'));
+    await mount(); await click(run()); await settle();
+    const lost = fake.request.mock.calls[0]![1].path;
+    const original = 'Morning scan · PV1 · ' + first.params.filmStock + ' · Scan film';
+    const [row] = await openReceipt();
+    expect(row?.textContent).toContain(original);
+    expect(row?.textContent).toContain(DEFAULT_RECIPES[0]!.name + ' · JPEG');
+    await click(document.querySelector('[data-testid=export-receipt] button')!);
+
+    const second = copyPhotoVariant(structuredClone(newSidecar()), 'print', 'Evening print');
+    second.processVersion = 2;
+    await act(async () => sessionStore.setState({ selection: 'D:/photos/b.NEF', sidecar: second }));
+    await act(async () => { div.querySelectorAll<HTMLElement>('.recipe-list .stock-row')[2]!.click(); });
+    await click(run()); await settle();
+    const [latest] = await openReceipt();
+    expect(latest?.textContent).toContain('Evening print · PV2');
+    expect(latest?.textContent).toContain(DEFAULT_RECIPES[2]!.name + ' · PNG');
+    await click(document.querySelector('[data-testid=export-receipt] button')!);
+
+    fake.pathExists.mockResolvedValueOnce(true);
+    await click([...div.querySelectorAll('button')].find(b => b.textContent === 'Check again')!); await settle();
+    expect(fake.pathExists).toHaveBeenLastCalledWith(lost);
+    const review = div.querySelector('[data-testid=export-review]')!.textContent;
+    expect(review).toContain('A file is present');
+    expect(review).toContain(original);
+    expect(review).toContain('1.25');
+    expect(review).toContain(DEFAULT_RECIPES[0]!.name + ' · JPEG');
+    expect(review).not.toContain('Evening print');
+    expect(review).not.toContain('PNG');
+    expect(fake.request).toHaveBeenCalledTimes(2);
+  });
+
+  it('retains unresolved outputs across unrelated batches and prevents an overlapping write', async () => {
+    const fixed = { ...DEFAULT_RECIPES[0]!, id: 'fixed', name: 'Delivery', existing: 'overwrite',
+      folder: { kind: 'fixed', path: 'D:/out' }, subfolder: '', naming: { tokens: ['originalName'] } };
+    fake.storeRead.mockImplementation(async (_area, file) => file === 'recipes.json' ? [fixed] : fixed.id);
+    sessionStore.setState({ selection: 'D:/A/001.NEF', picked: [] });
+    fake.request.mockRejectedValueOnce(new Error('lost reply'));
+    await mount(); await click(run()); await settle();
+    expect(run().disabled).toBe(true);
+    await act(async () => sessionStore.setState({ selection: 'd:/a/001.nef' }));
+    expect(run().disabled).toBe(true);
+    await act(async () => sessionStore.setState({ selection: 'D:/B/001.NEF' }));
+    expect(run().disabled).toBe(false);
+    await click(run()); await settle();
+    expect(fake.request).toHaveBeenCalledOnce();
+    expect(fake.message.mock.calls.at(-1)![1]).toContain('Cannot overwrite an input');
+    await act(async () => sessionStore.setState({ selection: 'D:/B/002.NEF' }));
+    await click(run()); await settle();
+    expect(fake.request.mock.calls.map(([, p]) => p.path)).toEqual(['D:/out/001.jpg', 'D:/out/002.jpg']);
+    const review = div.querySelector('[data-testid=export-review]')!;
+    expect(review.textContent).toContain('D:/A/001.NEF');
+    expect(review.textContent).toContain('D:/out/001.jpg');
+    const later = deferred<boolean>();
+    fake.pathExists.mockReturnValueOnce(later.promise);
+    await click([...div.querySelectorAll('button')].find(b => b.textContent === 'Check again')!);
+    await click(div.querySelector('[data-testid=reviewed-export]')!);
+    await act(async () => later.resolve(true));
+    expect(div.querySelector('[data-testid=export-review]')).toBeNull();
+    expect(fake.request).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps a missing receipt visible when a stop races the transport error', async () => {
+    const pending = deferred<ReturnType<typeof reply>>();
+    fake.request.mockReturnValueOnce(pending.promise);
+    fake.cancel.mockImplementation(async () => { pending.reject(new Error('broken IPC')); return true; });
+    await mount(); await click(run());
+    await click([...div.querySelectorAll('button')].find(b => b.textContent === 'Stop')!); await settle();
+    expect(fake.message.mock.calls[0]![1]).toContain('No file visible yet');
+    expect(fake.request).toHaveBeenCalledOnce();
+    expect(fake.saveProjectOutputs).toHaveBeenCalledExactlyOnceWith([]);
+    expect(sessionStore.getState().batchExporting).toBe(false);
+  });
+
+  it('keeps the written file accessible when quick export registration is unconfirmed', async () => {
+    fake.storeRead.mockImplementation(async (_area, file) => file === 'last-used.json' ? DEFAULT_RECIPES[0]!.id : null);
+    sessionStore.setState({ exportOpen: false });
+    fake.saveProjectOutputs.mockResolvedValueOnce('unconfirmed');
+    await mount(); await click(div.querySelector('[data-testid=quick-current]')!); await settle();
+    expect(div.textContent).toContain('1 exported');
+    expect(div.textContent).toContain('Project update unconfirmed');
+    await click([...div.querySelectorAll('button')].find((button) => button.textContent === 'Open folder')!);
+    expect(fake.reveal).toHaveBeenCalledExactlyOnceWith(fake.request.mock.calls[0]![1].path);
+    expect(fake.request).toHaveBeenCalledOnce();
+    expect(fake.saveProjectOutputs).toHaveBeenCalledOnce();
+    expect(sessionStore.getState().batchExporting).toBe(false);
+  });
+
+  it('unlocks after a rejected registration and clears the warning on a later confirmed export', async () => {
+    fake.saveProjectOutputs.mockRejectedValueOnce(new Error('response lost')).mockResolvedValueOnce('saved');
+    await mount(); await click(run()); await settle();
+    expect(div.textContent).toContain('Project update unconfirmed');
+    expect(sessionStore.getState().batchExporting).toBe(false);
+    expect(fake.request).toHaveBeenCalledTimes(2);
+    await click(run()); await settle();
+    expect(div.textContent).toContain('2 exported');
+    expect(div.textContent).not.toContain('Project update unconfirmed');
+    expect(fake.saveProjectOutputs).toHaveBeenCalledTimes(2);
+  });
+
+  it('reports both the file failure and the uncertain project update without counting a second failure', async () => {
+    fake.request.mockRejectedValueOnce(Object.assign(new Error('disk full'), { code: 'io_error' }));
+    fake.saveProjectOutputs.mockResolvedValueOnce('unconfirmed');
+    await mount(); await click(run()); await settle();
+    expect(fake.message.mock.calls[0]![1]).toContain('1 written, 0 skipped, 1 failed.\ndisk full');
+    expect(fake.message.mock.calls[0]![1]).toContain('Project update unconfirmed');
+    expect(fake.request).toHaveBeenCalledTimes(2);
+  });
+
+  it('also warns about completed files when stopping during the next export', async () => {
+    const pending = deferred<ReturnType<typeof reply>>();
+    fake.request.mockImplementationOnce(async (_method, params) => reply(params.path)).mockReturnValueOnce(pending.promise);
+    fake.cancel.mockImplementation(async () => { pending.reject(Object.assign(new Error('cancelled'), { code: 'cancelled' })); return true; });
+    fake.saveProjectOutputs.mockResolvedValueOnce('unconfirmed');
+    await mount(); await click(run());
+    await click([...div.querySelectorAll('button')].find((button) => button.textContent === 'Stop')!);
+    await settle();
+    expect(div.textContent).toContain('1 exported Project update unconfirmed');
+    expect(div.textContent).toContain(fake.request.mock.calls[0]![1].path);
+    expect(sessionStore.getState().batchExporting).toBe(false);
+    expect(fake.message).not.toHaveBeenCalled();
+  });
+
   it('reports completion inline and reveals the file only on request', async () => {
     libState.entries = [{}];
     await mount(); await click(run()); await settle();
@@ -352,7 +633,7 @@ describe('export progress and completion', () => {
     expect(libState.open).toBe(false);
     expect(fake.reveal).not.toHaveBeenCalled();
     await click([...div.querySelectorAll('button')].find((button) => button.textContent === 'Open folder')!);
-    expect(fake.reveal).toHaveBeenCalledExactlyOnceWith('D:/out/image.jpg');
+    expect(fake.reveal).toHaveBeenCalledExactlyOnceWith(fake.request.mock.calls[0]![1].path);
   });
   it('exports the current photo when filtering leaves just one different pick', async () => {
     sessionStore.setState({ picked: ['D:/photos/c.NEF'] });
@@ -477,6 +758,75 @@ describe('export progress and completion', () => {
     expect(refresh()).toBeNull();
   });
 
+  it.each(['written', 'unconfirmed', 'input'])('protects the %s path across single-photo refresh and reopening', async kind => {
+    const recipe = { ...DEFAULT_RECIPES[0]!, id: 'fixed', name: 'Delivery', existing: 'overwrite',
+      folder: { kind: 'fixed', path: 'D:/out' }, subfolder: '', naming: { tokens: ['originalName'] } };
+    const first = kind === 'input' ? 'D:/out/001.jpg' : 'D:/A/001.NEF';
+    const other = 'D:/B/001.NEF';
+    sessionStore.setState({ selection: first, picked: [first, other] });
+    fake.storeRead.mockImplementation(async (_area, file) => file === 'recipes.json' ? [recipe] : recipe.id);
+    fake.sidecarLoad.mockResolvedValue(encodeSidecar({ ...newSidecar(), processVersion: 2 }));
+    fake.pathExists.mockResolvedValue(true);
+    if (kind === 'unconfirmed') fake.request.mockRejectedValueOnce(new Error('lost reply'));
+    await mount(); await click(run()); await settle();
+    const attempts = kind === 'input' ? 0 : 1;
+    expect(fake.request).toHaveBeenCalledTimes(attempts);
+    if (attempts) expect(fake.request.mock.calls[0]![1].path).toBe('D:/out/001.jpg');
+    await act(async () => sessionStore.setState({ exportOpen: false }));
+    await act(async () => sessionStore.setState({ exportOpen: true }));
+    fake.sidecarLoad.mockResolvedValue(encodeSidecar(newSidecar()));
+    fake.confirm.mockResolvedValue(true);
+    const refresh = () => div.querySelector<HTMLButtonElement>('[data-testid=refresh-export-recipe]')!;
+    await click(refresh()); await settle();
+    expect(fake.request).toHaveBeenCalledTimes(attempts);
+    expect(fake.confirm).not.toHaveBeenCalled();
+    expect(fake.message.mock.calls.at(-1)![1]).toContain('Cannot overwrite an input');
+    expect(refresh().disabled).toBe(false);
+    expect(sessionStore.getState().batchExporting).toBe(false);
+  });
+
+  it.each(['changed', 'unreadable'])('protects original inputs after a failed pair refresh (%s) and another photo retry', async scenario => {
+    const fixed = { ...DEFAULT_RECIPES[0]!, id: 'fixed', name: 'Delivery', existing: 'overwrite',
+      folder: { kind: 'fixed', path: 'D:/out' }, subfolder: '', naming: { tokens: ['originalName'] } };
+    const path = 'D:/photos/pair.spektrapair';
+    const pair = { ...newPair('D:/out'), left: newHole('D:/out/A.jpg'), right: newHole('D:/out/C.jpg') };
+    fake.storeRead.mockImplementation(async (_area, file) => file === 'recipes.json' ? [fixed] : fixed.id);
+    sessionStore.setState({ picked: [path, 'D:/photos/b.NEF'] });
+    fake.sidecarLoad.mockResolvedValue(encodeSidecar({ ...newSidecar(), processVersion: 2 }));
+    fake.pairLoad.mockResolvedValueOnce(pair);
+    fake.pathExists.mockResolvedValue(true);
+    fake.confirm.mockResolvedValue(true);
+    const retries = () => div.querySelectorAll<HTMLButtonElement>('[data-testid=refresh-export-recipe]');
+    await mount(); await click(run()); await settle();
+    expect(retries()).toHaveLength(2);
+    if (scenario === 'changed') fake.pairLoad.mockResolvedValueOnce({ ...pair, right: newHole('D:/out/B.jpg') });
+    else fake.pairLoad.mockRejectedValueOnce(new Error('cannot read pair'));
+    await click(retries()[0]!); await settle();
+    expect(fake.pairLoad).toHaveBeenCalledTimes(2);
+    fake.sidecarLoad.mockResolvedValue(encodeSidecar(newSidecar()));
+    await click(retries()[1]!); await settle();
+    expect(fake.request).not.toHaveBeenCalled();
+    expect(fake.confirm).not.toHaveBeenCalled();
+    expect(fake.message.mock.calls.at(-1)![1]).toContain('D:/out/b.jpg');
+    expect(retries()).toHaveLength(2);
+  });
+
+  it('reserves a suffix for a refreshed photo while the original file is still invisible', async () => {
+    const fixed = { ...DEFAULT_RECIPES[0]!, id: 'fixed', name: 'Delivery', folder: { kind: 'fixed', path: 'D:/out' },
+      subfolder: '', naming: { tokens: ['originalName'] } };
+    sessionStore.setState({ selection: 'D:/A/001.NEF', picked: ['D:/A/001.NEF', 'D:/B/001.NEF'] });
+    fake.storeRead.mockImplementation(async (_area, file) => file === 'recipes.json' ? [fixed] : fixed.id);
+    fake.sidecarLoad.mockResolvedValue(encodeSidecar({ ...newSidecar(), processVersion: 2 }));
+    fake.request.mockRejectedValueOnce(new Error('lost reply'));
+    await mount(); await click(run()); await settle();
+    fake.sidecarLoad.mockResolvedValue(encodeSidecar(newSidecar()));
+    fake.confirm.mockResolvedValue(true);
+    await click(div.querySelector('[data-testid=refresh-export-recipe]')!); await settle();
+    expect(fake.request.mock.calls.map(([, args]) => args.path)).toEqual(['D:/out/001.jpg', 'D:/out/001-2.jpg']);
+    expect(fake.saveProjectOutputs.mock.calls.at(-1)![0]).toEqual([expect.objectContaining({ path: 'D:/out/001-2.jpg' })]);
+    expect(div.textContent).toContain('No file visible yet');
+  });
+
   it('uses the confirmed overwrite name when an invalid capture date falls back to today', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date(2026, 4, 1, 23, 59));
@@ -545,12 +895,12 @@ describe('export progress and completion', () => {
   });
 
   it('shows completion totals and the cause on partial or total failure', async () => {
-    fake.request.mockRejectedValueOnce(new Error('disk full')).mockResolvedValueOnce(reply());
+    fake.request.mockRejectedValueOnce(Object.assign(new Error('disk full'), { code: 'io_error' }));
     await mount(); await click(run()); await settle();
     expect(fake.message.mock.calls[0]).toEqual(['Export finished', '1 written, 0 skipped, 1 failed.\ndisk full', 'warning']);
     expect(div.querySelector('[data-testid=refresh-export-recipe]')).toBeNull();
     expect(fake.reveal).not.toHaveBeenCalled();
-    fake.request.mockRejectedValue(new Error('disk full'));
+    fake.request.mockRejectedValue(Object.assign(new Error('disk full'), { code: 'io_error' }));
     await click(run()); await settle();
     expect(fake.message.mock.calls[1]![1]).toContain('0 written, 0 skipped, 2 failed.');
   });

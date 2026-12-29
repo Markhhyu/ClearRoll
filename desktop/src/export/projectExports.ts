@@ -2,6 +2,16 @@ import type { FinishedPhoto } from '@shared/creativeProject';
 import { saveProjectOutputs } from '../state/library';
 import type { ExportOutcome, FrameToExport } from './exporter';
 
+// The file is already written. Even an unexpected registration error must not
+// turn it into a failed export or prevent the batch from unlocking.
+export async function registerOutputs(outputs: readonly FinishedPhoto[]) {
+  try {
+    return await saveProjectOutputs(outputs);
+  } catch {
+    return 'unconfirmed' as const;
+  }
+}
+
 export function projectSource(frame: FrameToExport, carriesEdits = true) {
   const { params, noFilm, variant } = frame;
   return { source: frame.path.toLowerCase(), grade: {
@@ -21,6 +31,6 @@ export function projectExports() {
         exportedAt: Date.now(), width: outcome.width, height: outcome.height,
       });
     },
-    flush: () => saveProjectOutputs([...writes.values()]),
+    flush: () => registerOutputs([...writes.values()]),
   };
 }

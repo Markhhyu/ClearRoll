@@ -14,8 +14,7 @@ import { settingsStore } from '../state/settings';
 import { instantFrameFamily } from '@shared/instantFrame';
 import { ScrubSlider } from '../controls/controls';
 import { DEFAULT_RECIPES, type ExportRecipe } from './recipes';
-import { projectSource } from './projectExports';
-import { saveProjectOutputs } from '../state/library';
+import { projectSource, registerOutputs } from './projectExports';
 import { captureExportFrames, renderProof } from './exporter';
 import { instantCaptionSettings } from './captionSettings';
 import {
@@ -241,10 +240,11 @@ export function CollageDialog({ frames, onClose }: { frames: readonly string[]; 
     try {
       await platform().saveImage(path, new Uint8Array(await blob.arrayBuffer()));
       const exportedAt = Date.now();
-      await saveProjectOutputs(rendered.map((source) => ({
+      const registration = await registerOutputs(rendered.map((source) => ({
         ...source, path, exportedAt, width: out.width, height: out.height,
       })));
-      setStatus(t('collageDialog.saved', { path }));
+      const saved = t('collageDialog.saved', { path });
+      setStatus(registration === 'unconfirmed' ? saved + ' ' + t('exportPage.projectUnconfirmed') : saved);
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
     }

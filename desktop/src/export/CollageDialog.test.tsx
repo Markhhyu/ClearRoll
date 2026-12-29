@@ -9,13 +9,14 @@ import { registerPackPaperStyles } from '@shared/instantFrame';
 import type * as CollageModule from './collage';
 import { CollageDialog } from './CollageDialog';
 
-const fake = vi.hoisted(() => ({ state: {}, sidecarLoad: vi.fn(), renderProof: vi.fn(), drawCollage: vi.fn() }));
+const fake = vi.hoisted(() => ({ state: {}, pickSave: vi.fn(), saveImage: vi.fn(), saveProjectOutputs: vi.fn(), sidecarLoad: vi.fn(), renderProof: vi.fn(), drawCollage: vi.fn() }));
 vi.mock('../state/session', () => ({
   sessionStore: { getState: () => fake.state },
   useSession: (select: (state: unknown) => unknown) => select(fake.state),
 }));
+vi.mock('../state/library', () => ({ saveProjectOutputs: fake.saveProjectOutputs }));
 vi.mock('../platform', () => ({
-  platform: () => ({ sidecarLoad: fake.sidecarLoad, log() {} }),
+  platform: () => ({ pickSave: fake.pickSave, saveImage: fake.saveImage, sidecarLoad: fake.sidecarLoad, log() {} }),
 }));
 vi.mock('../ports/exportHost', () => ({
   exportHostPort: () => ({
@@ -62,6 +63,20 @@ afterEach(async () => {
 async function openCollage() {
   await act(async () => root.render(<CollageDialog frames={[currentPath, savedPath]} onClose={() => {}} />));
 }
+
+it('distinguishes a saved collage from an unconfirmed project update', async () => {
+  fake.pickSave.mockResolvedValueOnce('/out/collage.jpg');
+  fake.saveProjectOutputs.mockResolvedValueOnce('unconfirmed');
+  vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((callback) => {
+    callback(new Blob(['jpeg']));
+  });
+  await openCollage();
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-testid=collage-save]')!.click());
+  expect(document.body.textContent).toContain('Saved /out/collage.jpg');
+  expect(document.body.textContent).toContain('Project update unconfirmed');
+  expect(fake.saveImage).toHaveBeenCalledOnce();
+  expect(fake.saveProjectOutputs).toHaveBeenCalledOnce();
+});
 
 it('renders selected and offline frames with their own paper, not a global choice', async () => {
   await openCollage();

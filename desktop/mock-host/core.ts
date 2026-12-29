@@ -1135,8 +1135,9 @@ export class MockHost {
         const edge = method === 'export_cineon' ? 0 : Number(p.long_edge ?? 0);
         const scale = edge > 0 ? Math.min(1, edge / Math.max(out.width, out.height)) : 1;
         await this.progress(p);
+        // This layout mock writes no file. A reported size of zero means a real empty output.
         return { result: { path: String(p.path), width: Math.max(1, Math.round(out.width * scale)),
-          height: Math.max(1, Math.round(out.height * scale)), bytes: 0, color_space: p.color_space ?? 'srgb',
+          height: Math.max(1, Math.round(out.height * scale)), color_space: p.color_space ?? 'srgb',
           generation: p.generation, print_cached: !noFilm && (editor?.viewPrints.has('full') ?? false), exif_copied: true,
           ...(method === 'export_cineon' ? { encoding: 'cineon', primaries: 'ProPhoto RGB', view_luts: [] } : {}),
           timings_ms: { print: 0, post: 0, readback: 0, encode_write: 0, total: 0 }, mock: true } };

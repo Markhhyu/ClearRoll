@@ -960,10 +960,12 @@ export class Workspace {
           outputFormats: this.hello.output_formats,
           transport: guardedTransport,
         });
-        if (written.kind === 'failed' || written.kind === 'cancelled') {
+        if (written.kind === 'failed' || written.kind === 'cancelled' || written.kind === 'unconfirmed') {
           const rawMessage = written.kind === 'cancelled' ? 'Export cancelled' : written.message;
-          const unknown = /__transport__:|cannot stat written|Timed out:|service exited|host exited|not running/i.test(rawMessage);
           const message = rawMessage.replace(/^(?:__transport__:\s*)+/, '');
+          const refused = written.kind === 'failed' && /source photograph cannot be overwritten|Cannot verify export target safety/i.test(message);
+          const unknown = written.kind === 'unconfirmed' ||
+            (!refused && /__transport__:|cannot stat written|Timed out:|service exited|host exited|not running/i.test(rawMessage));
           const attempted = attemptedPath ? resolve(attemptedPath) : undefined;
           const outcome = unknown
             ? {
@@ -976,7 +978,6 @@ export class Workspace {
                 },
               }
             : { write: { state: 'not_written' }, export: { state: 'not_written', error: message }, registration: { state: 'not_applicable' } };
-          const refused = /source photograph cannot be overwritten|Cannot verify export target safety/i.test(message);
           throw withOutcome(refused ? new Refused(message) : new Error(message), outcome);
         }
         if (written.kind === 'skipped') {
