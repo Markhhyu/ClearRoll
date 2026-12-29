@@ -167,7 +167,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
   const pinnedBorder = sidecar.packs?.border;
   const cardPaper = useFramePaperStyle(sidecar.border ?? (pinnedBorder ? undefined : paper), pinnedBorder);
   const engineSession = useSession((s) => s.engineSession);
-  const developing = useSession((s) => s.developing || s.redecoding);
+  const developing = useSession((s) => s.developing || s.redecoding || s.nativeSizePending);
   const display = useSession((s) => s.displaySpace);
   const metadata = useSession((s) => s.metadata);
   const pair = useSession((s) => s.pair);
@@ -411,6 +411,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
     const processVersions = [...(state.hello?.process_versions ?? legacyProcessVersions)];
     const selected = state.selection ? {
       path: state.selection, sidecar: structuredClone(state.sidecar),
+      nativeSizePending: state.nativeSizePending,
       session: !state.developing && !state.redecoding ? state.engineSession ?? undefined : undefined,
       native: state.nativeSize ?? undefined, dateTaken: state.metadata?.datetime_original, metadata: state.metadata,
       pair: state.pair, pairInfo: state.pairInfo,

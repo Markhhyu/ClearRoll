@@ -344,7 +344,8 @@ function TrialSamples({ trial, continuous, source, close, choose, pin }: {
 
 export function FilmTrials() {
   const [open, setOpen] = useState(false);
-  const ready = useSession((s) => !!s.selection && !!s.engineSession && !s.batchExporting && !s.developing && !s.redecoding && !!s.hello?.methods?.includes('render_proof'));
+  const ready = useSession((s) => !!s.selection && !!s.engineSession && !s.batchExporting && !s.developing &&
+    !s.redecoding && !s.nativeSizePending && !!s.hello?.methods?.includes('render_proof'));
   return <Dialog.Root open={open && ready} onOpenChange={setOpen}>
     <Dialog.Trigger asChild><button className="btn trial-trigger" data-testid="film-trials-trigger" disabled={!ready}>{t('filmTrials.compareFilmsOnThisPhoto')}</button></Dialog.Trigger>
     {open && ready && <TrialSheet close={() => setOpen(false)} />}

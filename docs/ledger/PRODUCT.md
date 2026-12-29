@@ -6,6 +6,8 @@
 
 **第五版接手**　[首项与分工](../product/ROADMAP-5.md#first)更新优先级。[编辑被拒后再提交](../product/PHOTO-WORKFLOW-5.md#rejected-edit)单独修复，P-39 与 P-13 分别验收。下表旧版状态只对原提交有效。
 
+**第五版主线进展**　[拒绝编辑后继续操作](https://github.com/Markhhyu/ClearRoll/pull/483)、[P-39 翻转和等尺寸平移](https://github.com/Markhhyu/ClearRoll/pull/484)、[P-13 同名成片被替换](https://github.com/Markhhyu/ClearRoll/pull/485)和 [P-39 超扫首帧与切档](https://github.com/Markhhyu/ClearRoll/pull/486)已合入主线。带胶片边框的旧作还要按[取景与历史对照](../product/PHOTO-WORKFLOW-5.md#gate-history)核对撤销、调直、重开和提前导出。运行中的取消和实际屏幕显示仍各需独立证据。主线结果不替代安装版复验。
+
 “已实现”限于该行描述的范围。“待核”表示先检查原证据适用的提交、环境和用例，仅补缺项。“有限定实测”引用历史记录。本表没有重新执行测试。P0 仅阻断受影响的路径和依赖项，排入台账不授予写入、数据访问、实验、合并或发布权限。
 
 **已有实测的归属**　`9aadb849` 已有手动镜头重开记录。`86eddf40` 另有两版迁移、大 RAW 开关胶片及逐张和队列对照、10 组 19 步和 CLI/MCP 专项。`f31ebe02` 的标签包仅复核部分路径。P-01、P-02 先核这些差异，不从零重做。单项证据不自动转移到现在的主线。

@@ -20,7 +20,6 @@ import {
   type FilmSide,
   ALL_FEATURES,
   FILM_FRAME_CUSTOM,
-  filmFormatMM,
   filmFrameNamed,
   normalizeStockPair,
 
@@ -28,13 +27,13 @@ import {
   clamp,
 } from '@shared/params';
 import { type Adjustments } from '@shared/adjustments';
-import { type Geometry, GEOMETRY_DEFAULT, outputSize, withLockedRatio } from '@shared/geometry';
+import { type Geometry, frameFilmFormat, GEOMETRY_DEFAULT, outputSize, withLockedRatio } from '@shared/geometry';
 import { instantFrameFamily, instantTargetRatio } from '@shared/instantFrame';
 import { wireRetouchOps } from '@shared/retouch';
-import { cachedDisplayDescriptor, previewEdge, previewParams, viewFormatFor, viewLongEdge } from './displayRecipe';
+import { cachedDisplayDescriptor, previewEdge, previewParams, singleGate, stateForView, viewFormatFor, viewLongEdge } from './displayRecipe';
 export { viewLongEdge } from './displayRecipe';
 import { createRetouchActions, RETOUCH_DRAFT_DEFAULT, RETOUCH_INITIAL, type RetouchState } from './retouch';
-import { canvasGeometryFor, edgeEffective, gateFramed, resolveFilmEdgeParams, sourceGeometryFor } from '@shared/filmEdge';
+import { canvasGeometryFor, edgeEffective, gateFramed, resolveFilmEdgeParams, sourceGeometryFor, stagedGateFramed } from '@shared/filmEdge';
 import { type HalfFramePair, type PairLayer, type PairPlacement, type PairSide, PAIR_SIDES,
   decodePair, encodePair, isPairPath, pairFilmFormat, pairRects, pairSnapshotFor, pairWithMeterReadings, resolvePairParams } from '@shared/pair';
 import {
@@ -740,7 +739,7 @@ const renderSync: RenderSyncState = {
 };
 
 const sessionRuntime = createSessionRuntime({
-  get, set, sync: renderSync, hostViews, hostProcessVersions, viewLongEdge, viewFormatFor, previewEdge,
+  get, getForView: () => stateForView(get()), set, sync: renderSync, hostViews, hostProcessVersions, viewLongEdge, viewFormatFor, previewEdge,
   cameraDescriptor, cachedDisplayDescriptor, cacheDisplay, wireParams, resolveProfileRoots, reportStaleProfiles,
   foregroundWork, resumePreviewsWhenIdle, flushSave, resolveCurrentFilmEdge, adoptPairMeterReadings,
   refreshOriginal: () => {
@@ -1148,9 +1147,13 @@ function resolveCurrentFilmEdge() {
   const s = get();
   if (!s.nativeSize) return;
   let sc = s.sidecar;
-  if (!s.pair && edgeEffective(sc.params.filmEdge, s.gate)) {
-    const geometry = gateFramed(sc.geometry, sc.params.filmEdge, s.nativeSize);
-    if (!jsonEqual(geometry, sc.geometry)) sc = { ...sc, geometry, heldCrop: sc.heldCrop ?? sc.geometry };
+  if (singleGate(s)) {
+    // Only full dimensions can establish a new persistent crop. Keep the
+    // original available even if the user switches photos before promotion.
+    const fit = s.nativeSizePending ? stagedGateFramed : gateFramed;
+    const geometry = fit(sc.geometry, sc.params.filmEdge, s.nativeSize);
+    if (!jsonEqual(geometry, sc.geometry) && (!s.nativeSizePending || !sc.heldCrop))
+      sc = { ...sc, geometry: s.nativeSizePending ? sc.geometry : geometry, heldCrop: sc.heldCrop ?? sc.geometry };
   }
   const params = s.pair ? resolvePairParams(sc.params, s.pair, s.pairInfo?.left?.metadata ?? s.metadata, s.pairInfo?.right?.metadata ?? null, s.catalog)
     : resolveFilmEdgeParams(sc.params, sc.geometry, s.metadata, s.catalog, s.nativeSize);
@@ -1167,8 +1170,15 @@ function edgeTransition(sc: Sidecar, next: FilmParams): Sidecar {
     return { ...sc, params: { ...next, filmEdge: { ...next.filmEdge, format: '135_half', pair: true } }, geometry: GEOMETRY_DEFAULT, heldCrop: null };
   }
   if (!was && now) heldCrop = geometry;
-  if (was && !now) { geometry = heldCrop ?? { ...geometry, lockedRatio: null }; heldCrop = null; }
-  if (now && s.nativeSize && (!was || next.filmEdge.format !== sc.params.filmEdge.format)) geometry = gateFramed(geometry, next.filmEdge, s.nativeSize);
+  if (was && !now) {
+    geometry = heldCrop ?? { ...geometry, lockedRatio: null };
+    heldCrop = null;
+    if (s.nativeSize && !s.nativeSizePending)
+      next = { ...next, filmFormatMM: frameFilmFormat(next.filmSide, next.sideLengthMM, geometry, s.nativeSize,
+        settingsStore.getState().recalculateEffectsAfterCrop) };
+  }
+  if (now && s.nativeSize && !s.nativeSizePending && (!was || next.filmEdge.format !== sc.params.filmEdge.format))
+    geometry = gateFramed(geometry, next.filmEdge, s.nativeSize);
   return { ...sc, params: next, geometry, heldCrop, state: sc.state === 'processed' ? 'stale' : sc.state };
 }
 
@@ -1176,9 +1186,10 @@ function randomSeed(max = 2147483647) { return (crypto.getRandomValues(new Uint3
 export function changeFilmBody() { filmActions().changeFilmBody(); }
 export function advanceFilm() { filmActions().advanceFilm(); }
 export function flipFilmGate() {
-  const s = get();
-  if (s.nativeSize && edgeEffective(s.sidecar.params.filmEdge, s.gate))
-    setGeometry((g) => gateFramed(g, s.sidecar.params.filmEdge, s.nativeSize!, (g.lockedRatio ?? 1) < 1));
+  const s = stateForView(get());
+  if (!s.nativeSize || !singleGate(s)) return;
+  const { geometry, params } = s.sidecar;
+  setGeometry(() => gateFramed(geometry, params.filmEdge, s.nativeSize!, (geometry.lockedRatio ?? 1) < 1));
 }
 async function seedFilmEdge(path: string, gen: number, reviewIndex?: number) {
   if (get().sidecar.params.filmEdge.seeded) return;
@@ -1425,9 +1436,13 @@ async function redecodeNow(reason: 'white-balance' | 'full-resolution' = 'white-
       status: '',
     });
     lastOriginalKey = null;
+    const beforeGate = get().sidecar;
+    const promotion = s.nativeSizePending && !get().pair;
+    if (promotion) resolveFullFormat();
     const cur = get();
     if (
       fullResolution
+      && (!promotion || (cur.sidecar === beforeGate && renderSync.sentParams?.filmFormatMM === cur.sidecar.params.filmFormatMM))
       && preGen === renderScheduler.current
       && !!frameImages.print
       && hostViews()
@@ -1521,6 +1536,7 @@ function restore(e: UndoEntry) {
     }),
   });
   if (noFilm !== s.sidecar.noFilm) discardModePreview();
+  if (e.nativeSizePending && !s.nativeSizePending && s.nativeSize && !e.pair) resolveFullFormat();
   for (const side of PAIR_SIDES) {
     const hole = e.pair?.[side];
     if (hole && !jsonEqual(hole.decode, s.pair?.[side]?.decode))
@@ -1540,6 +1556,7 @@ function restore(e: UndoEntry) {
 function historySnapshot(): UndoEntry {
   const s = get();
   return { noFilm: s.sidecar.noFilm, processVersion: s.sidecar.processVersion, params: s.sidecar.params, adjustments: s.sidecar.adjustments,
+    ...(s.nativeSizePending ? { nativeSizePending: true } : {}),
     geometry: s.sidecar.geometry, heldCrop: s.sidecar.heldCrop, pair: s.pair, decode: s.sidecar.decode,
     placementNeedsFit: s.sidecar.placementNeedsFit,
     curatedLookId: s.sidecar.curatedLookId,
@@ -1564,26 +1581,17 @@ export function historyJump(index: number) {
 
 // ------------------------------------------------------------ film format
 
-function aspectOf(): number {
-  const n = get().nativeSize;
-  if (!n) return 1.5;
-  const g = get().sidecar.geometry;
-  if (settingsStore.getState().recalculateEffectsAfterCrop) {
-    const o = outputSize(g, n);
-    return Math.max(o.width, o.height) / Math.min(o.width, o.height);
-  }
-  return Math.max(n.width, n.height) / Math.max(1, Math.min(n.width, n.height));
-}
-
-function cropScale(): number {
-  if (!settingsStore.getState().recalculateEffectsAfterCrop) return 1;
-  const c = get().sidecar.geometry.crop;
-  return 1 / Math.max(Math.max(c.width, c.height), 1e-3);
-}
-
 function derived(side: FilmSide, mm: number) {
-  if (get().pair) return pairFilmFormat({ ...get().sidecar.params, filmSide: side, sideLengthMM: mm }, get().pair!);
-  return filmFormatMM(side, mm, aspectOf(), cropScale());
+  const s = get();
+  if (s.pair) return pairFilmFormat({ ...s.sidecar.params, filmSide: side, sideLengthMM: mm }, s.pair);
+  return frameFilmFormat(side, mm, s.sidecar.geometry, s.nativeSize, settingsStore.getState().recalculateEffectsAfterCrop);
+}
+
+/** A gate can be turned off between the first print and full decode.
+ * Derive the final film size for the current crop even in that case. */
+function resolveFullFormat() {
+  if (singleGate(get())) resolveCurrentFilmEdge();
+  updateFilmFormat();
 }
 
 // -------------------------------------------------------------- half frames
@@ -1770,15 +1778,21 @@ export function removeSelectedFrames() {
   return removeFrames(targets);
 }
 
-export function recomputeFilmFormat() {
+function updateFilmFormat(): boolean {
+  if (get().nativeSizePending && !get().pair) return false;
   const p = get().sidecar.params;
   const mm = derived(p.filmSide, p.sideLengthMM);
   // Derived, not an edit: no undo step (the Mac writes it before the open).
   if (Math.abs(mm - p.filmFormatMM) > 0.001) {
     set({ sidecar: { ...get().sidecar, params: { ...get().sidecar.params, filmFormatMM: mm } } });
     scheduleDerivedSave();
-    void requestPrint();
+    return true;
   }
+  return false;
+}
+
+export function recomputeFilmFormat() {
+  if (updateFilmFormat()) void requestPrint();
 }
 
 export function setFilmFrame(id: string) {

@@ -6,7 +6,7 @@ import { createGeometryActions, type GeometryActionState } from './geometry';
 
 function harness(over: Partial<GeometryActionState> = {}, hostViews = true) {
   let state: GeometryActionState = {
-    sidecar: newSidecar(), pair: null, nativeSize: null, gate: ALL_FEATURES,
+    sidecar: newSidecar(), pair: null, nativeSize: null, nativeSizePending: false, retouchActive: false, gate: ALL_FEATURES,
     selection: '/a.ARW', savedGeometry: {}, tool: 'select', batchExporting: false,
     cropSnapshot: null, autoLevelStatus: { phase: 'idle' },
     ...over,

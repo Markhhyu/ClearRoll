@@ -27,6 +27,16 @@
 
 从仓库根目录执行 `ctest --test-dir build/windows -R '^spk_host_overscan_grid_workflow$' --output-on-failure --no-tests=error`，非默认构建目录替换路径。[回归用例](../../engine/tests/host_overscan_grid.py)还覆盖旋转、缩放取整、实时转全尺寸、预览尺寸变更和空修整同步。宿主从[当前档位](../../engine/src/pipeline/engine.cpp)取得画布和笔迹网格驻留情况，再[决定是否重新上传](../../engine/host/mask_handlers.cpp)。网格被回收后第一帧须恢复笔迹，下一帧继续复用。回退时保留此用例核对原版首帧失败。
 
+<a id="gate-history"></a>
+
+#### 撤销和重开后保留原取景
+
+沿用上面的旧作，在满幅附近选一个贴边裁框。将同一笔从 +1.5 EV 改到 +0.75 EV，依次撤销、重做、撤销、保存、重开。两种曝光必须能区分。每次回到同一曝光，检查保存的裁框、调直前尺寸、种子、精细画面和 TIFF16。逐档比像素，另核 ICC，单独记录创建时间。再用调直控件设 6°，保存重开后归零，应恢复初始取景和导出尺寸。
+
+[片门适配](../../desktop/src/shared/filmEdge.ts)须保留合法裁框。贴边取整后反复按面积重算，会移动另一条边，还可能把临时缩小的范围当成调直前的取景。[分段预览](../../desktop/src/state/displayRecipe.ts)只在显示时适配临时尺寸。全尺寸到达后按原始裁剪求最终结果。若其间换片或开始[导出](../../desktop/src/export/exporter.ts)，用完整尺寸和冻结的编辑计算，不能直接取用半尺寸会话。关闭边框应恢复先前的取景，显示与导出按同一构图推导胶片尺寸。
+
+从仓库根目录运行 `npm --prefix desktop run test -- src/shared/filmEdge.test.ts src/state/session-film-edge.test.ts`。覆盖奇数边长、过期比例锁、竖幅重置、预览时交换片门方向、关边框及未选中照片的导出快照。回退时保留测试，先核实旧作撤销和调直归零确实失败。原生桌面的上屏像素和导出须另做同条件对照。
+
 <a id="rejected-edit"></a>
 
 ### 参数被拒绝后，下一笔有效编辑仍应正常

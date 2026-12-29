@@ -5,17 +5,20 @@
 // per-frame geometry, the effects recompute and the render request. The
 // session injects those side effects, so the rule is testable without a store.
 
-import { edgeEffective, gateFramed } from '@shared/filmEdge';
+import { gateFramed } from '@shared/filmEdge';
 import { jsonEqual, type FeatureGate } from '@shared/params';
 import { GEOMETRY_DEFAULT, type Geometry } from '@shared/geometry';
 import type { HalfFramePair } from '@shared/pair';
 import type { Sidecar } from '@shared/sidecar';
+import { singleGate } from './displayRecipe';
 import { settingsStore } from './settings';
 
 export interface GeometryActionState {
   sidecar: Sidecar;
   pair: HalfFramePair | null;
   nativeSize: { width: number; height: number } | null;
+  nativeSizePending: boolean;
+  retouchActive: boolean;
   gate: FeatureGate;
   selection: string | null;
   savedGeometry: Record<string, Geometry>;
@@ -49,9 +52,19 @@ export function createGeometryActions<S extends GeometryActionState>(deps: Geome
   function setGeometry(fn: (g: Geometry) => Geometry, opts: { coalesce?: boolean } = {}) {
     const s = deps.get();
     if (s.pair || s.batchExporting) return; // a pair's holes are placed independently; batch export locks edits
-    let next = fn(s.sidecar.geometry);
-    if (s.nativeSize && edgeEffective(s.sidecar.params.filmEdge, s.gate))
-      next = gateFramed(next, s.sidecar.params.filmEdge, s.nativeSize, (next.lockedRatio ?? 1) >= 1);
+    const previous = s.sidecar.geometry;
+    let next = fn(previous);
+    if (s.nativeSize && singleGate(s)) {
+      // Partial resize actions can inherit the old straightening limit.
+      // A move or an angle change must retain the existing limit.
+      if (next.angle === previous.angle && next.intendedSize === previous.intendedSize &&
+          (next.crop.width !== previous.crop.width || next.crop.height !== previous.crop.height))
+        next = { ...next, intendedSize: { width: next.crop.width, height: next.crop.height } };
+      // Reset clears the lock, so derive the direction from the source.
+      if (!s.nativeSizePending)
+        next = gateFramed(next, s.sidecar.params.filmEdge, s.nativeSize,
+          next.lockedRatio == null ? undefined : next.lockedRatio >= 1);
+    }
     if (jsonEqual(next, s.sidecar.geometry)) return;
     if (!opts.coalesce) deps.pushUndo();
     deps.set({ sidecar: { ...s.sidecar, geometry: next },
