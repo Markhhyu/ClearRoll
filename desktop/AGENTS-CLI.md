@@ -263,7 +263,13 @@ MCP returns images directly. The CLI returns a base64 PNG in `contactSheet`.
 6. Read back with `live_state`. `live_undo` accepts the last successful
    apply's `undoToken` in the `token` field while the desktop is running.
    Keep the same photo open for grade undo. A later user change invalidates
-   conflicting actions. After a timeout inspect state before retrying.
+   conflicting actions.
+
+Turning Agent access off invalidates queued calls, plans and undo tokens.
+After re-enabling access, read `live_state` and preview again. If access
+changed during an apply or undo, or a call timed out, check the saved edits
+before retrying. A write already in progress may have completed. For a
+portrait batch, check each photo before selecting any remaining work.
 
 ### Reference samples and plans
 

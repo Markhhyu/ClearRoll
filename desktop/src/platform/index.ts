@@ -49,7 +49,7 @@ export interface Platform {
   renameImage(from: string, to: string): Promise<void>;
   sidecarLoad(image: string): Promise<unknown | null>;
   sidecarSave(image: string, sidecar: unknown): Promise<string | { path: string; token: unknown }>;
-  portraitSwap?(image: string, expected: string, next: unknown): Promise<string>;
+  portraitSwap?(image: string, expected: string, next: unknown, access?: string): Promise<string>;
   sidecarPath(image: string): Promise<string>;
   workspaceBegin(): Promise<number>;
   workspaceEnd(token: number): Promise<void>;

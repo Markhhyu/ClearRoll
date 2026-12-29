@@ -42,6 +42,22 @@ it('cancels without writing and always releases the workspace and editing locks'
   expect(f.end).toHaveBeenCalledWith(61);
   expect(f.set).toHaveBeenLastCalledWith({ batchExporting: false });
 });
+it('binds each apply and undo to the preview grant and stops on revocation', async () => {
+  const item = { path: 'a', revision: 'missing', previous: null, next: newSidecar() } as PortraitRow;
+  const reason = 'AGENT_ACCESS_CHANGED';
+  f.swap.mockResolvedValueOnce('written-a').mockRejectedValueOnce(reason).mockRejectedValueOnce(reason);
+  const action = await applyPortraits([item, { ...item, path: 'b' }, { ...item, path: 'c' }], 'first');
+  expect(f.swap).toHaveBeenLastCalledWith('b', 'missing', expect.any(Object), 'first');
+  expect(action.changed).toBe(1);
+  expect(action.skipped).toEqual([{ path: 'b', reason }, { path: 'c', reason }]);
+  const restored = await action.undo();
+  expect(restored.restored).toBe(0);
+  expect(restored.skipped).toEqual([{ path: 'a', reason }]);
+  expect(f.swap).toHaveBeenLastCalledWith('a', 'written-a', null, 'first');
+  expect(f.swap).toHaveBeenCalledTimes(3);
+  expect(f.end).toHaveBeenCalledTimes(2);
+});
+
 it('only undoes successfully changed rows and skips later conflicts', async () => {
   const item = { path: 'a', revision: 'missing', previous: null, next: newSidecar() } as PortraitRow;
   f.swap.mockResolvedValueOnce('written-a').mockRejectedValueOnce(new Error('conflict')).mockRejectedValueOnce(new Error('new edit'));
@@ -49,7 +65,7 @@ it('only undoes successfully changed rows and skips later conflicts', async () =
   expect(action.changed).toBe(1);
   expect(action.skipped).toEqual([{ path: 'b', reason: 'conflict' }]);
   const restored = await action.undo();
-  expect(f.swap).toHaveBeenLastCalledWith('a', 'written-a', null);
+  expect(f.swap).toHaveBeenLastCalledWith('a', 'written-a', null, undefined);
   expect(f.swap).toHaveBeenCalledTimes(3);
   expect(restored.restored).toBe(0);
   expect(restored.skipped).toEqual([{ path: 'a', reason: 'new edit' }]);

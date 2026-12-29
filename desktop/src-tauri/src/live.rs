@@ -1,7 +1,7 @@
 //! Single local mailbox shared by the installed CLI and the running desktop.
 //! The desktop owns edits and the normal workspace lease. Never hold that
 //! lease while waiting for a render or an editor save in the other process.
-use crate::{agent_files, files, resolve_app_data_dir};
+use crate::{agent_files, files, resolve_app_data_dir, source_revision};
 use serde_json::{Value, json};
 use std::{
     fs::{self, File},
@@ -14,6 +14,28 @@ const REQUEST: &str = "desktop-request.json";
 const ACTIVE: &str = "desktop-active.json";
 const RESPONSE: &str = "desktop-response.json";
 const MAX_BYTES: usize = 2 * 1024 * 1024;
+const ACCESS_CHANGED: &str = "Agent access changed. Check live-state before retrying.";
+
+// Settings replaces access.json atomically. Check both sides of the read so
+// even a quick off/on cycle cannot re-authorize an earlier desktop request.
+fn access_revision(root: &Path) -> Option<String> {
+    let path = root.join("Agents/access.json");
+    let stamp = source_revision::read(&path)?;
+    (agent_files::enabled(root) && source_revision::read(&path).as_ref() == Some(&stamp))
+        .then_some(stamp)
+}
+
+fn check_access(root: &Path, access: &str) -> Result<(), String> {
+    if access_revision(root).as_deref() != Some(access) {
+        return Err(ACCESS_CHANGED.into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn desktop_check_access(app: AppHandle, access: String) -> Result<(), String> {
+    check_access(&resolve_app_data_dir(&app)?, &access)
+}
 
 fn now() -> i64 {
     chrono::Utc::now().timestamp_millis()
@@ -40,9 +62,7 @@ fn clear(dir: &Path) {
 }
 
 pub(crate) fn send(root: &Path, name: &str, args: &Value) -> Result<Value, String> {
-    if !agent_files::enabled(root) {
-        return Err("Agent access is disabled".into());
-    }
+    let access = access_revision(root).ok_or("Agent access is disabled or unavailable")?;
     let dir = root.join("Agents");
     let lock = File::options()
         .read(true)
@@ -55,7 +75,7 @@ pub(crate) fn send(root: &Path, name: &str, args: &Value) -> Result<Value, Strin
         .map_err(|_| "Another desktop call is active")?;
     clear(&dir);
     let id = format!("{}-{}", std::process::id(), now());
-    let msg = json!({"id":id, "name":name, "args":args, "expires":now()+5000});
+    let msg = json!({"id":id, "name":name, "args":args, "expires":now()+5000, "access":access});
     let bytes = serde_json::to_vec(&msg).map_err(|e| e.to_string())?;
     if bytes.len() > MAX_BYTES {
         return Err("Desktop request too large".into());
@@ -68,6 +88,7 @@ pub(crate) fn send(root: &Path, name: &str, args: &Value) -> Result<Value, Strin
                 if r["id"] != id {
                     return Err("Mismatched desktop reply".into());
                 }
+                check_access(root, &access)?;
                 if let Some(err) = r["error"].as_str() {
                     return Err(err.into());
                 }
@@ -91,16 +112,23 @@ pub(crate) fn send(root: &Path, name: &str, args: &Value) -> Result<Value, Strin
 fn take(root: &Path) -> Result<Option<Value>, String> {
     let dir = root.join("Agents");
     let path = dir.join(REQUEST);
-    if !path.is_file() || !agent_files::enabled(root) {
+    if !path.is_file() {
         return Ok(None);
     }
     fs::rename(path, dir.join(ACTIVE)).map_err(|e| e.to_string())?;
     let msg = read(&dir.join(ACTIVE), MAX_BYTES)?;
-    if msg["expires"].as_i64().unwrap_or_default() < now() {
+    if !msg["id"].is_string() {
         return Ok(None);
     }
-    let name = msg["name"].as_str().ok_or("Missing tool")?;
-    if let Err(error) = crate::agent::validate_live(name, &msg["args"]) {
+    let access = msg["access"].as_str().unwrap_or_default();
+    let validation = if msg["expires"].as_i64().unwrap_or_default() < now() {
+        Err("Desktop request expired".into())
+    } else {
+        check_access(root, access).and_then(|()| {
+            crate::agent::validate_live(msg["name"].as_str().ok_or("Missing tool")?, &msg["args"])
+        })
+    };
+    if let Err(error) = validation {
         reply(root, &json!({"id":msg["id"],"error":error}))?;
         return Ok(None);
     }
@@ -114,14 +142,15 @@ pub fn desktop_take(app: AppHandle) -> Result<Option<Value>, String> {
 
 fn reply(root: &Path, response: &Value) -> Result<(), String> {
     let dir = root.join("Agents");
-    let id = read(&dir.join(ACTIVE), MAX_BYTES)?["id"].clone();
-    if !id.is_string() || response["id"] != id {
+    let active = read(&dir.join(ACTIVE), MAX_BYTES)?;
+    let id = &active["id"];
+    if !id.is_string() || response["id"] != *id {
         return Err("Stale desktop response".into());
     }
-    let bytes = if agent_files::enabled(root) {
+    let bytes = if check_access(root, active["access"].as_str().unwrap_or_default()).is_ok() {
         serde_json::to_vec(response).map_err(|e| e.to_string())?
     } else {
-        json!({"id":id,"error":"Agent access disabled"})
+        json!({"id":id,"error":ACCESS_CHANGED})
             .to_string()
             .into_bytes()
     };
@@ -169,6 +198,46 @@ mod tests {
     }
 
     #[test]
+    fn access_change_invalidates_queued_requests_and_active_replies() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let dir = root.join("Agents");
+        fs::create_dir(&dir).unwrap();
+        let set_access = |enabled| {
+            files::write_atomic(
+                &dir.join("access.json"),
+                json!({"enabled":enabled}).to_string().as_bytes(),
+            )
+            .unwrap();
+        };
+        for (active, reenable) in [(false, true), (true, true), (false, false), (true, false)] {
+            set_access(true);
+            std::thread::scope(|s| {
+                let client = s.spawn(|| send(root, "live_state", &json!({})));
+                for _ in 0..200 {
+                    if dir.join(REQUEST).exists() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                let before = active.then(|| take(root).unwrap().unwrap());
+                set_access(false);
+                if reenable {
+                    set_access(true);
+                }
+                let late = take(root).unwrap();
+                if let Some(q) = before.or_else(|| late.clone()) {
+                    reply(root, &json!({"id":q["id"],"result":{"count":42}})).unwrap();
+                }
+                let result = client.join().unwrap();
+                assert!(late.is_none(), "dispatched a request from a previous grant");
+                assert_eq!(result.unwrap_err(), ACCESS_CHANGED);
+            });
+            assert!(!dir.join(ACTIVE).exists() && !dir.join(RESPONSE).exists());
+        }
+    }
+
+    #[test]
     fn live_access_expiry_and_cleanup() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
@@ -176,8 +245,18 @@ mod tests {
         fs::create_dir(&dir).unwrap();
         assert!(send(root, "live_state", &json!({})).is_err());
         fs::write(dir.join("access.json"), r#"{"enabled":true}"#).unwrap();
-        fs::write(dir.join(REQUEST), r#"{"expires":1}"#).unwrap();
-        assert!(take(root).unwrap().is_none());
+        let access = access_revision(root).unwrap();
+        for (expires, stamp, error) in [
+            (1, json!(access), "Desktop request expired"),
+            (now() + 5000, Value::Null, ACCESS_CHANGED),
+        ] {
+            let q = json!({"id":"old", "name":"live_state", "args":{}, "expires":expires, "access":stamp});
+            fs::write(dir.join(REQUEST), q.to_string()).unwrap();
+            assert!(take(root).unwrap().is_none());
+            assert_eq!(read(&dir.join(RESPONSE), MAX_BYTES).unwrap(), json!({"id":"old", "error":error}));
+        }
+        reply(root, &json!({"id":"old", "result":{"count":42}})).unwrap();
+        assert_eq!(read(&dir.join(RESPONSE), MAX_BYTES).unwrap(), json!({"id":"old", "error":ACCESS_CHANGED}));
         std::thread::scope(|s| {
             let client = s.spawn(|| send(root, "live_state", &json!({})));
             for _ in 0..200 {
@@ -187,6 +266,7 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(10));
             }
             let q = take(root).unwrap().unwrap();
+            assert_eq!(q["access"], access);
             assert!(take(root).unwrap().is_none());
             assert!(reply(root, &json!({"id":"wrong"})).is_err());
             reply(root, &json!({"id":q["id"],"result":{"count":42}})).unwrap();
