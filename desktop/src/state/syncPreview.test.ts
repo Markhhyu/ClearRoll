@@ -1,5 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { DEFAULT_CLIPBOARD_GROUPS, GROUP_PATHS } from '@shared/clipboard';
+import { previewSyncFields } from '@shared/recipeProjection';
+import { decodeSidecar } from '@shared/sidecar';
 import { deselectSyncTargets, previewLibrarySync } from './syncPreview';
 
 const fake = vi.hoisted(() => ({
@@ -211,6 +213,51 @@ it('compares same-length curves, HSL resets and slider values without exposing g
     { kind: 'hsl', band: 'magenta', axis: 'hue', before: '18', after: '0' },
   ]);
   expect(JSON.stringify(changes).length).toBeLessThan(1000);
+});
+
+it('shows the exact wheel and vignette values reset in the active version only', async () => {
+  const saved = { adjustments: {
+    colorBalance: { master: { saturation: 7 }, shadows: { hue: 210, saturation: 25 },
+      midtones: { luminance: -4.5 }, highlights: { hue: 55 }, balance: -12 },
+    vignette: { amount: -30, midpoint: 65 },
+  } };
+  const target = { ...source, activeVariantId: 'print', variants: [
+    { id: 'other', recipe: { adjustments: { vignette: { amount: 82 } } } },
+    { id: 'print', name: 'Soft', recipe: { adjustments: { ...saved.adjustments, exposure: -1 } } },
+  ] };
+  fake.load.mockImplementation(async id => id === 'a' ? source : target);
+  const row = (await preview())!.rows[0]!;
+  expect(row.variant).toBe('Soft');
+  expect(row.changes).toHaveLength(2);
+  expect(row.changes.find(c => c.path === 'adjustments.colorBalance')).toMatchObject({ active: true, details: [
+    { kind: 'wheel', zone: 'master', axis: 'saturation', before: '7', after: '0' },
+    { kind: 'wheel', zone: 'shadows', axis: 'hue', before: '210', after: '0' },
+    { kind: 'wheel', zone: 'shadows', axis: 'saturation', before: '25', after: '0' },
+    { kind: 'wheel', zone: 'midtones', axis: 'luminance', before: '-4.5', after: '0' },
+    { kind: 'wheel', zone: 'highlights', axis: 'hue', before: '55', after: '0' },
+    { kind: 'balance', before: '-12', after: '0' },
+  ] });
+  expect(row.changes.find(c => c.path === 'adjustments.vignette')).toMatchObject({ active: true, details: [
+    { kind: 'vignette', axis: 'amount', before: '-30', after: '0' },
+    { kind: 'vignette', axis: 'midpoint', before: '65', after: '50' },
+  ] });
+  expect(fake.save).not.toHaveBeenCalled();
+});
+
+it('shows only selected grade fields and skips identical axes', () => {
+  const settings = decodeSidecar({ adjustments: {
+    colorBalance: { shadows: { hue: 210, saturation: 25 } }, vignette: { midpoint: 65 },
+  } });
+  const target = decodeSidecar({ adjustments: { colorBalance: { shadows: { hue: 210 } } } });
+  const clip = { sourceName: 'A', settings };
+  expect(previewSyncFields({ ...clip, groups: ['exposure'] }, target, [1, 2], false, false)).toEqual([]);
+  const changes = previewSyncFields({ ...clip, groups: ['postGrade'] }, target, [1, 2], false, false);
+  expect(changes.find(c => c.path === 'adjustments.colorBalance')?.details).toEqual([
+    { kind: 'wheel', zone: 'shadows', axis: 'saturation', before: '0', after: '25' },
+  ]);
+  expect(changes.find(c => c.path === 'adjustments.vignette')?.details).toEqual([
+    { kind: 'vignette', axis: 'midpoint', before: '50', after: '65' },
+  ]);
 });
 
 it('only deselects marked targets by path and preserves the source and unmarked order', async () => {

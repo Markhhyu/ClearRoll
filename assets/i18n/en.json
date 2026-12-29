@@ -1151,6 +1151,7 @@
  "syncPreview.field.curves": "Curves",
  "syncPreview.field.colorBalance": "Color balance",
  "syncPreview.field.vignette": "Vignette",
+ "syncPreview.field.midpoint": "Midpoint",
  "syncPreview.field.film": "Film pack",
  "syncPreview.field.print": "Paper pack",
  "syncPreview.field.lut": "LUT pack",

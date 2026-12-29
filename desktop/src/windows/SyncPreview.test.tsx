@@ -65,10 +65,20 @@ it('filters saved differences by photo without reading again and refreshes the o
   const hsl = { path: 'adjustments.hsl', active: false, details: [
     { kind: 'hsl', band: 'orange', axis: 'hue', before: '0', after: '-8' },
   ] };
+  const color = { path: 'adjustments.colorBalance', active: false, details: [
+    { kind: 'wheel', zone: 'shadows', axis: 'hue', before: '210', after: '0' },
+    { kind: 'balance', before: '-12', after: '0' },
+  ] };
+  const vignette = { path: 'adjustments.vignette', active: true, details: [
+    { kind: 'vignette', axis: 'amount', before: '-30', after: '0' },
+    { kind: 'vignette', axis: 'midpoint', before: '65', after: '50' },
+  ] };
   const rows = [
     ...Array.from({ length: 24 }, (_, i) => ({ path: String(i), status: 'unchanged', changes: [] })),
-    { path: 'new.raw', status: 'fresh', changes: [exposure] },
+    { path: 'new.raw', status: 'fresh', changes: [exposure, color] },
     { path: 'old.raw', status: 'saved', variant: 'Print', changes: [exposure, { ...exposure, active: true }, hsl] },
+    { path: 'tone.raw', status: 'saved', variant: 'Soft', changes: [color, { ...color, active: true }, vignette] },
+    { path: 'edges.raw', status: 'saved', changes: [{ ...vignette, active: false }] },
     { path: 'stale.raw', status: 'stale', changes: [] },
   ];
   fake.preview.mockResolvedValueOnce({ source: 'first.raw', rows })
@@ -91,6 +101,23 @@ it('filters saved differences by photo without reading again and refreshes the o
     await filter('syncPreview.field.hsl');
     expect(dialog.querySelector('dl')?.textContent).toContain(t('hslMixer.band.orange'));
     expect(dialog.querySelector('dl')?.textContent).toContain('0 → -8');
+    await filter('syncPreview.field.colorBalance');
+    expect(select.selectedOptions[0]?.textContent).toContain('(1)');
+    expect(dialog.querySelectorAll('summary')).toHaveLength(1);
+    expect(dialog.querySelector('summary')?.textContent).toContain('tone.raw');
+    const details = dialog.querySelector('dl')!.textContent;
+    expect(details).toContain([t('syncPreview.active'), t('syncPreview.field.colorBalance'),
+      t('exposureShadows'), t('gradeTab.hue')].join(' · '));
+    expect(details).toContain('210 → 0');
+    expect(details).toContain(t('colorBalance.balance'));
+    expect(details).toContain('-12 → 0');
+    expect(details).toContain(t('syncPreview.field.midpoint'));
+    expect(details).toContain('65 → 50');
+    await filter('syncPreview.field.vignette');
+    expect(select.selectedOptions[0]?.textContent).toContain('(2)');
+    expect(dialog.querySelectorAll('summary')).toHaveLength(2);
+    expect(dialog.textContent).toContain('edges.raw');
+    expect(dialog.textContent).toContain('-30 → 0');
     await filter('unavailable');
     expect(dialog.querySelector('.sync-preview-row')?.textContent).toContain(t('syncPreview.stale'));
     await act(async () => { dialog.querySelector('input')!.click(); });

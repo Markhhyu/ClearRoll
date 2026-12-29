@@ -17,6 +17,14 @@ function detailName(detail: Detail) {
     const axis = { hue: 'gradeTab.hue', sat: 'syncPreview.field.saturation', lum: 'hslMixer.lightness' } as const;
     return t(`hslMixer.band.${detail.band}`) + ' · ' + t(axis[detail.axis]);
   }
+  if (detail.kind === 'wheel') {
+    const zone = { master: 'gradeTab.master', shadows: 'exposureShadows',
+      midtones: 'balanceMidtones', highlights: 'exposureHighlights' } as const;
+    const axis = { hue: 'gradeTab.hue', saturation: 'exposureSaturation', luminance: 'gradeTab.luminance' } as const;
+    return t(zone[detail.zone]) + ' · ' + t(axis[detail.axis]);
+  }
+  if (detail.kind === 'balance') return t('colorBalance.balance');
+  if (detail.kind === 'vignette') return t(detail.axis === 'amount' ? 'filmTab.amount' : 'syncPreview.field.midpoint');
   if (detail.kind === 'zone') {
     const zone = { highlights: 'curveParamHighlights', lights: 'curveParamLights',
       darks: 'curveParamDarks', shadows: 'curveParamShadows' } as const;
@@ -31,6 +39,8 @@ const focus = [
   { label: 'clipWhiteBalance', paths: [...GROUP_PATHS.whiteBalance, 'adjustments.temperature', 'adjustments.tint'] },
   { label: 'syncPreview.field.curves', paths: ['adjustments.curves', 'params.decodeCurve', 'params.decodeCurveText'] },
   { label: 'syncPreview.field.hsl', paths: ['adjustments.hsl'] },
+  { label: 'syncPreview.field.colorBalance', paths: ['adjustments.colorBalance'] },
+  { label: 'syncPreview.field.vignette', paths: ['adjustments.vignette'] },
 ] satisfies { label: StringKey; paths: string[] }[];
 
 function filters(rows: Row[]) {
