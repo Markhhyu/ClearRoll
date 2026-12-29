@@ -133,6 +133,33 @@ describe('film edge and date back session', () => {
     await open('/owned/reopened.ARW');
     await check(1.5, 0);
   });
+  it.each([true, false])('refits a private crop and its history when full RAW dimensions arrive (apply=%s)', async apply => {
+    const sc = structuredClone(newSidecar());
+    const full = { width: 4000, height: 3000 };
+    const promote = await holdPreview(sc, full, 'crop');
+    const free = { ...GEOMETRY_DEFAULT, crop: { x: .2, y: .1, width: .5, height: .5 } };
+    session.setTool('crop');
+    session.setGeometry(() => free);
+    session.setParams(p => ({ ...p, filmEdge: { ...p.filmEdge, active: true, seeded: true, format: '135' } }));
+    await session.flushSave();
+    for (const [, data] of fake.save.mock.calls) expect(decodeSidecar(data).geometry).toEqual(sc.geometry);
+    await promote();
+    const edge = state().sidecar.params.filmEdge;
+    const accepted = gateFramed(sc.geometry, edge, full);
+    const candidate = gateFramed(free, edge, full);
+    expect(candidate).not.toEqual(accepted);
+    expect(state().sidecar.geometry).toEqual(accepted);
+    expect(state().cropSnapshot?.geometry).toEqual(candidate);
+    session.undo();
+    expect(state().cropSnapshot?.geometry).toEqual(accepted);
+    session.redo();
+    expect(state().cropSnapshot?.geometry).toEqual(candidate);
+    if (apply) session.applyCrop(); else session.cancelCrop();
+    await session.flushSave();
+    expect(state().sidecar.geometry).toEqual(apply ? candidate : accepted);
+    expect(decodeSidecar(fake.save.mock.calls.at(-1)![1]).geometry).toEqual(apply ? candidate : accepted);
+  });
+
   it.each([null, 1.5])('fits stale gate %s for display without saving the staged crop', async lock => {
     const sc = structuredClone(newSidecar());
     sc.params.filmEdge = { ...sc.params.filmEdge, active: true, seeded: true, format: '135' };

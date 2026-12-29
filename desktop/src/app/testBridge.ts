@@ -72,6 +72,7 @@ import {
 import { host } from '../host/client';
 import { renderRequestCount } from '../host/tauriTransport';
 import { measureLinearHighlights, sampleNextLinearCommit } from '../state/session';
+import { toolGeometry } from '../state/geometry';
 import { POOL_MAX_WORKERS, poolAvailable, poolEnsure, poolShutdown, poolTransport } from '../host/pool';
 import { platform, type TestBridgeLogs } from '../platform';
 import { packPort, type InstalledPack } from '../ports/packs';
@@ -594,6 +595,7 @@ function channelMean(bins: Uint32Array, total: number): number {
 
 function buildStateSnapshot(): ClearRollTestStateSnapshot {
   const s = sessionStore.getState();
+  const geometry = toolGeometry(s);
   const st = settingsStore.getState();
   const lib = libraryStore.getState();
   const pr = presetsStore.getState();
@@ -655,11 +657,11 @@ function buildStateSnapshot(): ClearRollTestStateSnapshot {
       lensCorrection: s.sidecar.decode.lensCorrection,
     },
     geometry: {
-      crop: structuredClone(s.sidecar.geometry.crop),
-      angle: s.sidecar.geometry.angle,
-      quarterTurns: s.sidecar.geometry.quarterTurns,
-      flipH: s.sidecar.geometry.flipH,
-      flipV: s.sidecar.geometry.flipV,
+      crop: structuredClone(geometry.crop),
+      angle: geometry.angle,
+      quarterTurns: geometry.quarterTurns,
+      flipH: geometry.flipH,
+      flipV: geometry.flipV,
     },
     adjustments: {
       enabled: s.sidecar.adjustments.enabled,

@@ -108,6 +108,7 @@ export interface ScrubSliderProps {
   format?: (v: number) => string;
   parse?: (s: string) => number | null;
   onChange: (v: number) => void;
+  onBeginGesture?: () => void;
   onCommit?: (v: number) => void;
   /** Return true when the canvas consumed a pointer update locally. */
   onPreview?: (v: number, inputAt: number) => boolean;
@@ -122,6 +123,7 @@ export interface ScrubSliderProps {
 }
 
 export function ScrubSlider(p: ScrubSliderProps) {
+  const startGesture = () => (p.onBeginGesture ?? beginGesture)();
   const { label, sublabel, value, range, zero = 0, snap, format = (v) => v.toFixed(2), onChange, onCommit, onPreview, disabled, reason, blocked, gradient } = p;
   const track = useRef<HTMLDivElement>(null);
   const [text, setText] = useState<string | null>(null);
@@ -165,7 +167,7 @@ export function ScrubSlider(p: ScrubSliderProps) {
       rafId.current = null;
     }
     pendingValue.current = null;
-    beginGesture();
+    startGesture();
     // Click on the track jumps there; then the drag is relative.
     const v = lo + clamp((e.clientX - r.left) / r.width, 0, 1) * (hi - lo);
     const start = e.detail > 1 ? value : v;
@@ -217,7 +219,7 @@ export function ScrubSlider(p: ScrubSliderProps) {
     const n = (p.parse ?? parseSigned)(text);
     setText(null);
     if (n != null && Number.isFinite(n)) {
-      beginGesture();
+      startGesture();
       onChange(clamp(n, lo, hi));
       onCommit?.(clamp(n, lo, hi));
     }
@@ -239,7 +241,7 @@ export function ScrubSlider(p: ScrubSliderProps) {
         onLostPointerCapture={onPointerUp}
         onDoubleClick={() => {
           if (disabled) return;
-          beginGesture();
+          startGesture();
           onChange(zero);
           onCommit?.(zero);
         }}
@@ -280,7 +282,7 @@ export function ScrubSlider(p: ScrubSliderProps) {
           if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
             e.preventDefault();
             const step = snap ?? (hi - lo) / 100;
-            beginGesture();
+            startGesture();
             const v = clamp(value + (e.key === 'ArrowUp' ? step : -step), lo, hi);
             onChange(v);
             onCommit?.(v);

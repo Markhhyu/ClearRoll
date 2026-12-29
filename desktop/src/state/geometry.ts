@@ -13,6 +13,51 @@ import type { Sidecar } from '@shared/sidecar';
 import { singleGate } from './displayRecipe';
 import { settingsStore } from './settings';
 
+/** Only the crop controls and canvas see this history. The editor's sidecar
+ * remains the document for saves, other edits, snapshots and exports. */
+export interface CropDraft {
+  base: Geometry;
+  geometry: Geometry;
+  /** A free crop temporarily hidden by a gate enabled during this draft. */
+  held?: Geometry;
+  undo: Geometry[];
+  redo: Geometry[];
+  coalescing: boolean;
+}
+
+export function startCrop(geometry: Geometry): CropDraft {
+  return { base: geometry, geometry, undo: [], redo: [], coalescing: false };
+}
+
+/** Geometry history belongs to a single film gate. Never restore a removed
+ * or differently shaped lock from that history, even via a local undo. */
+export function changeCropGate(draft: CropDraft, base: Geometry, wasFramed: boolean,
+  fit: ((g: Geometry) => Geometry) | null): CropDraft {
+  const held = wasFramed ? draft.held : draft.geometry;
+  const visible = fit ? fit(draft.geometry) : held ?? base;
+  const next = startCrop(base);
+  if (fit && held) next.held = held;
+  if (!jsonEqual(visible, base)) {
+    next.geometry = visible;
+    next.undo.push(base);
+  }
+  return next;
+}
+
+export function toolGeometry(s: Pick<GeometryActionState, 'cropSnapshot' | 'sidecar' | 'tool'>): Geometry {
+  const draft = s.tool === 'crop' && s.cropSnapshot;
+  return draft && draft.geometry !== draft.base ? draft.geometry : s.sidecar.geometry;
+}
+
+export function stepCrop(draft: CropDraft, direction: 'undo' | 'redo'): CropDraft {
+  const from = draft[direction];
+  const geometry = from.at(-1);
+  if (!geometry) return draft;
+  const other = direction === 'undo' ? 'redo' : 'undo';
+  return { ...draft, geometry, coalescing: false, [direction]: from.slice(0, -1),
+    [other]: [...draft[other], draft.geometry] };
+}
+
 export interface GeometryActionState {
   sidecar: Sidecar;
   pair: HalfFramePair | null;
@@ -24,7 +69,7 @@ export interface GeometryActionState {
   savedGeometry: Record<string, Geometry>;
   tool: string;
   batchExporting: boolean;
-  cropSnapshot: Geometry | null;
+  cropSnapshot: CropDraft | null;
   autoLevelStatus: { phase: string };
 }
 
@@ -42,6 +87,7 @@ export interface GeometryActionDeps<S extends GeometryActionState> {
 
 export interface GeometryActions {
   setGeometry(fn: (g: Geometry) => Geometry, opts?: { coalesce?: boolean }): void;
+  finishCrop(): void;
   resetCrop(): void;
   applyCrop(): void;
   cancelCrop(): void;
@@ -52,7 +98,7 @@ export function createGeometryActions<S extends GeometryActionState>(deps: Geome
   function setGeometry(fn: (g: Geometry) => Geometry, opts: { coalesce?: boolean } = {}) {
     const s = deps.get();
     if (s.pair || s.batchExporting) return; // a pair's holes are placed independently; batch export locks edits
-    const previous = s.sidecar.geometry;
+    const previous = toolGeometry(s);
     let next = fn(previous);
     if (s.nativeSize && singleGate(s)) {
       // Partial resize actions can inherit the old straightening limit.
@@ -65,14 +111,34 @@ export function createGeometryActions<S extends GeometryActionState>(deps: Geome
         next = gateFramed(next, s.sidecar.params.filmEdge, s.nativeSize,
           next.lockedRatio == null ? undefined : next.lockedRatio >= 1);
     }
-    if (jsonEqual(next, s.sidecar.geometry)) return;
-    if (!opts.coalesce) deps.pushUndo();
+    if (jsonEqual(next, previous)) return;
+    if (s.tool === 'crop') {
+      const draft = s.cropSnapshot ?? startCrop(previous);
+      const undo = opts.coalesce && draft.coalescing ? draft.undo : [...draft.undo, previous].slice(-60);
+      const cropSnapshot: CropDraft = { ...draft, geometry: jsonEqual(next, draft.base) ? draft.base : next,
+        undo, redo: [], coalescing: !!opts.coalesce };
+      deps.set({ cropSnapshot } as Partial<S>);
+      return;
+    }
+    commit(s, next, opts.coalesce);
+  }
+
+  function commit(s: S, next: Geometry, coalesce = false) {
+    if (!coalesce) deps.pushUndo();
     deps.set({ sidecar: { ...s.sidecar, geometry: next },
       savedGeometry: s.selection ? { ...s.savedGeometry, [s.selection]: next } : s.savedGeometry } as Partial<S>);
     deps.scheduleSave();
     deps.resolveCurrentFilmEdge();
     if (settingsStore.getState().recalculateEffectsAfterCrop) deps.recomputeFilmFormat();
     if (deps.hostViews() && deps.get().tool !== 'crop' && !deps.get().batchExporting) deps.requestPrint();
+  }
+
+  /** Called exactly once on a normal tool exit, before requesting its print. */
+  function finishCrop() {
+    const s = deps.get();
+    if (!s.cropSnapshot || s.batchExporting || s.pair) return;
+    const geometry = toolGeometry(s);
+    if (!jsonEqual(geometry, s.sidecar.geometry)) commit(s, geometry);
   }
 
   function resetCrop() {
@@ -88,21 +154,11 @@ export function createGeometryActions<S extends GeometryActionState>(deps: Geome
     }
   }
 
-  /** Leave crop mode without keeping any of this session's crop/rotate edits. */
+  /** Discard only the draft. Other edits and their revision may have advanced. */
   function cancelCrop() {
     const s = deps.get();
     if (s.batchExporting || s.tool !== 'crop') return;
-    const snapshot = s.cropSnapshot;
-    if (!snapshot) { deps.setTool('select'); return; }
-    deps.set({
-      sidecar: { ...s.sidecar, geometry: snapshot },
-      savedGeometry: s.selection ? { ...s.savedGeometry, [s.selection]: snapshot } : s.savedGeometry,
-      cropSnapshot: null,
-      autoLevelStatus: { phase: 'idle' },
-    } as Partial<S>);
-    deps.resolveCurrentFilmEdge();
-    if (settingsStore.getState().recalculateEffectsAfterCrop) deps.recomputeFilmFormat();
-    deps.scheduleSave();
+    deps.set({ cropSnapshot: null, autoLevelStatus: { phase: 'idle' } } as Partial<S>);
     deps.setTool('select');
   }
 
@@ -114,5 +170,5 @@ export function createGeometryActions<S extends GeometryActionState>(deps: Geome
     deps.setTool('select');
   }
 
-  return { setGeometry, resetCrop, applyCrop, cancelCrop, resetCropToOriginal };
+  return { setGeometry, finishCrop, resetCrop, applyCrop, cancelCrop, resetCropToOriginal };
 }

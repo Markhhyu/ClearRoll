@@ -76,7 +76,7 @@ import { IMPORT_PREVIEW_LONG_EDGE, IMPORT_PREVIEW_MAX_BYTES, renderScheduler } f
 import { createFilmActions, type FilmActions } from './filmActions';
 import { CLIPBOARD_INITIAL, createClipboardActions, type ClipboardActions, type ClipboardState } from './clipboard';
 import { applyPagePatch, PAGES_INITIAL, type PagePatch, type PagesState } from './pages';
-import { createGeometryActions, type GeometryActions } from './geometry';
+import { changeCropGate, createGeometryActions, startCrop, stepCrop, toolGeometry, type CropDraft, type GeometryActions } from './geometry';
 import { createPairController, type PairController } from './pairController';
 import { createAdjustmentActions, type AdjustmentActions } from './adjustments';
 import { createMaskActions, hasDrawableMask, MASK_INITIAL, type MaskState } from './masks';
@@ -174,8 +174,8 @@ export interface SessionState extends ViewSliceState, ClipboardState, PagesState
   exposureReadings: { key: string; ev: number }[];
   // view
   tool: Tool;
-  /** Geometry when Crop was entered; Cancel restores it. */
-  cropSnapshot: Geometry | null;
+  /** In-memory composition and its private undo history. */
+  cropSnapshot: CropDraft | null;
   /** Crop ▸ Auto level requests, answered by the canvas (see AutoLevelStatus). */
   autoLevelRequest: number;
   autoLevelStatus: AutoLevelStatus;
@@ -834,7 +834,7 @@ export async function relinkPacks(): Promise<void> {
       }
     }
   }
-  if (JSON.stringify(packs) === JSON.stringify(s.sidecar.packs)) return;
+  if ((profileRelinked && s.cropSnapshot) || JSON.stringify(packs) === JSON.stringify(s.sidecar.packs)) return;
   set({ sidecar: { ...s.sidecar, packs } });
   scheduleSave();
   if (!await flushSave()) return;
@@ -1056,6 +1056,16 @@ export function flushSave(): Promise<boolean> {
   return sidecarPersistence.flushSave();
 }
 
+/** Ordinary navigation and clean shutdown have always kept the framing.
+ * An autosave, export or background flush must never accept a draft. */
+async function saveBeforeLeaving(expected = get().cropSnapshot): Promise<boolean> {
+  // Resolving a dropped file, folder or sidecar can outlive the crop that
+  // was visible when the user requested the switch.
+  if (get().cropSnapshot && get().cropSnapshot !== expected) return false;
+  if (get().tool === 'crop') applyCrop();
+  return await flushSave() && !get().cropSnapshot;
+}
+
 const journalPath = (path: string) => /^[a-z]:[\\/]/i.test(path) ? path.replaceAll('\\', '/').toLowerCase() : path.replaceAll('\\', '/');
 function currentHasExternalChange() {
   const s = get();
@@ -1120,9 +1130,10 @@ export async function reloadExternalEdits(): Promise<void> {
   if (activeWrite) await activeWrite;
   const s = get();
   if (!s.selection || s.batchExporting || s.developing || s.redecoding) return;
-  if (s.externalEditConflict && !await platform().confirm(t('session.reloadExternalEdits'),
+  if ((s.externalEditConflict || s.cropSnapshot) && !await platform().confirm(t('session.reloadExternalEdits'),
     t('session.reloadTheSavedVersionThisDiscardsThe'))) return;
-  if (get().selection !== s.selection || get().sidecar !== s.sidecar || get().pair !== s.pair) return;
+  if (get().selection !== s.selection || get().sidecar !== s.sidecar || get().pair !== s.pair || get().cropSnapshot !== s.cropSnapshot) return;
+  if (s.cropSnapshot) cancelCrop();
   sidecarPersistence.discardPendingWrites();
   await select(s.selection, { externalReload: true });
 }
@@ -1177,8 +1188,11 @@ function edgeTransition(sc: Sidecar, next: FilmParams): Sidecar {
       next = { ...next, filmFormatMM: frameFilmFormat(next.filmSide, next.sideLengthMM, geometry, s.nativeSize,
         settingsStore.getState().recalculateEffectsAfterCrop) };
   }
-  if (now && s.nativeSize && !s.nativeSizePending && (!was || next.filmEdge.format !== sc.params.filmEdge.format))
-    geometry = gateFramed(geometry, next.filmEdge, s.nativeSize);
+  if (was !== now || (now && next.filmEdge.format !== sc.params.filmEdge.format)) {
+    const fit = (g: Geometry) => s.nativeSize && !s.nativeSizePending ? gateFramed(g, next.filmEdge, s.nativeSize) : g;
+    if (now) geometry = fit(geometry);
+    if (s.cropSnapshot) set({ cropSnapshot: changeCropGate(s.cropSnapshot, geometry, was, now ? fit : null) });
+  }
   return { ...sc, params: next, geometry, heldCrop, state: sc.state === 'processed' ? 'stale' : sc.state };
 }
 
@@ -1188,7 +1202,7 @@ export function advanceFilm() { filmActions().advanceFilm(); }
 export function flipFilmGate() {
   const s = stateForView(get());
   if (!s.nativeSize || !singleGate(s)) return;
-  const { geometry, params } = s.sidecar;
+  const geometry = toolGeometry(s), { params } = s.sidecar;
   setGeometry(() => gateFramed(geometry, params.filmEdge, s.nativeSize!, (geometry.lockedRatio ?? 1) < 1));
 }
 async function seedFilmEdge(path: string, gen: number, reviewIndex?: number) {
@@ -1305,9 +1319,10 @@ export function fitInstantPrint() {
   if (!s.selection || !s.nativeSize || s.batchExporting || s.pair) return;
   const family = instantFrameFamily(s.sidecar.params.filmStock);
   if (!family) return;
-  const out = outputSize(s.sidecar.geometry, s.nativeSize);
+  const geometry = toolGeometry(s);
+  const out = outputSize(geometry, s.nativeSize);
   const target = instantTargetRatio(family, out.width, out.height);
-  const turns = ((s.sidecar.geometry.quarterTurns % 4) + 4) % 4;
+  const turns = ((geometry.quarterTurns % 4) + 4) % 4;
   // lockedRatio is the crop's pixel ratio; a quarter turn swaps the output.
   const sourceRatio = turns % 2 === 1 ? 1 / target : target;
   setGeometry((g) => withLockedRatio(g, sourceRatio, s.nativeSize!));
@@ -1497,6 +1512,12 @@ function isRawFrame(): boolean {
   return !!s.selection && isRawPath(s.selection);
 }
 
+export function beginGeometryGesture() {
+  const draft = get().cropSnapshot;
+  if (!draft) return beginGesture();
+  if (draft.coalescing) set({ cropSnapshot: { ...draft, coalescing: false } });
+}
+
 export function beginGesture() {
   // A new drag/key action is an undo boundary even when it follows a prior
   // gesture quickly; updates within this gesture still coalesce normally.
@@ -1564,11 +1585,20 @@ function historySnapshot(): UndoEntry {
     ...(s.sidecar.retouch?.length ? { retouch: s.sidecar.retouch } : {}) };
 }
 
+function stepCropHistory(direction: 'undo' | 'redo') {
+  const s = get();
+  if (!s.cropSnapshot) return false;
+  if (s.selection && !s.batchExporting) set({ cropSnapshot: stepCrop(s.cropSnapshot, direction) });
+  return true;
+}
+
 export function undo() {
+  if (stepCropHistory('undo')) return;
   historyActions().undo();
 }
 
 export function redo() {
+  if (stepCropHistory('redo')) return;
   historyActions().redo();
 }
 
@@ -1576,6 +1606,7 @@ export function redo() {
  * the present). Forward states move onto the redo stack in order, so a jump
  * and later Redo walk back through exactly the states this stack held. */
 export function historyJump(index: number) {
+  if (get().cropSnapshot) return;
   historyActions().historyJump(index);
 }
 
@@ -1590,7 +1621,18 @@ function derived(side: FilmSide, mm: number) {
 /** A gate can be turned off between the first print and full decode.
  * Derive the final film size for the current crop even in that case. */
 function resolveFullFormat() {
-  if (singleGate(get())) resolveCurrentFilmEdge();
+  if (singleGate(get())) {
+    resolveCurrentFilmEdge();
+    const { cropSnapshot: draft, sidecar, nativeSize } = get();
+    if (draft && nativeSize) {
+      // The draft and its undo entries were edited against the first RAW
+      // view. Fit them at full size without making any of them persistent.
+      const fit = (g: Geometry) => g === draft.base ? sidecar.geometry
+        : gateFramed(g, sidecar.params.filmEdge, nativeSize);
+      set({ cropSnapshot: { ...draft, base: sidecar.geometry, geometry: fit(draft.geometry),
+        undo: draft.undo.map(fit), redo: draft.redo.map(fit) } });
+    }
+  }
   updateFilmFormat();
 }
 
@@ -1737,7 +1779,7 @@ export async function removeFrames(paths: readonly string[]) {
     // The open frame's settings go to disk first. `flushSave` reports its
     // own failure and leaves the save pending; a frame whose settings are
     // not saved, or that sits on an external edit conflict, stays.
-    if (!await flushSave()) {
+    if (!await saveBeforeLeaving()) {
       const why = get().lastError;
       set({ status: why ? t('session.notRemoved', { why }) : t('session.notRemovedTheOpenPhotoHasUnsaved') });
       return;
@@ -1825,12 +1867,13 @@ export function setSideLengthMM(mm: number) {
 
 export async function openFolder(dir: string) {
   if (get().batchExporting) return;
+  const cropAtOpen = get().cropSnapshot;
   try {
     const files = await platform().listImages(dir);
     // An explicit folder open restores only that folder's pair recipes.
     // Single-file open below never scans the parent or revives an old roll.
     if (platform().pairList) files.push(...await platform().pairList(dir));
-    await setLibrary(dir, files);
+    await setLibrary(dir, files, { cropAtOpen });
     settingsStore.getState().set('lastFolder', dir);
     rememberFolder(dir);
     const first = get().frames[0];
@@ -1850,6 +1893,7 @@ export async function openFolder(dir: string) {
 /** One door for dropped, argv and dialog paths (`Session.dropped(files:)`). */
 export async function openPaths(paths: string[]) {
   if (get().batchExporting || !paths.length) return;
+  const cropAtOpen = get().cropSnapshot;
   try {
     let entries = await platform().expandPaths(paths);
     if (!entries.length) {
@@ -1889,7 +1933,7 @@ export async function openPaths(paths: string[]) {
       copiedPair = true;
       return imported;
     }));
-    await setLibrary(folder, entries);
+    await setLibrary(folder, entries, { cropAtOpen });
     // Every photo opened here becomes a catalog entry too, so the library shows
     // what has been opened before. Going through the tiny action registry avoids
     // a static module cycle or ineffective dynamic import of library.ts.
@@ -1910,12 +1954,13 @@ export async function openPaths(paths: string[]) {
 async function setLibrary(
   folder: string,
   files: FileEntry[],
-  options: { preserveActive?: boolean; picked?: string[]; review?: boolean } = {},
+  options: { preserveActive?: boolean; picked?: string[]; review?: boolean; cropAtOpen?: CropDraft | null },
 ) {
   foregroundWork();
   cancelAdjacentPrefetch();
   files = frameOrder.apply(folder, files);
-  if ((!options.review && !await flushSave()) || hasPendingEdits()) throw new Error(get().lastError ??
+  const saved = options.review || (options.preserveActive ? await flushSave() : await saveBeforeLeaving(options.cropAtOpen));
+  if (!saved || hasPendingEdits()) throw new Error(get().lastError ??
     t('session.theCurrentPhotoHasUnsavedSettings'));
   // Re-entering the same library page must not throw away thumbnails that are
   // already decoded: that made the strip visibly rebuild itself every time.
@@ -2001,6 +2046,7 @@ export async function openCollection(folder: string, files: FileEntry[], focusPa
         sidecarContent(disk.raw) === sidecarPersistence.documentContent(target);
     }
     await setLibrary(folder, files, {
+      cropAtOpen: cur.cropSnapshot,
       preserveActive,
       picked: picked.includes(target) ? picked : undefined,
     });
@@ -2156,7 +2202,7 @@ export function canEditPhotoVariants(s: SessionState): boolean {
 export function createPhotoVariant(name: string): void {
   const s = get();
   const label = name.trim();
-  if (!label || !canEditPhotoVariants(s)) return;
+  if (!label || s.cropSnapshot || !canEditPhotoVariants(s)) return;
   set({ sidecar: copyPhotoVariant(s.sidecar, crypto.randomUUID(), label), undo: [], redo: [] });
   resetUndoCoalescing(-Infinity);
   scheduleSave();
@@ -2219,6 +2265,7 @@ export async function select(path: string, options: {
 } = {}): Promise<void> {
   const prior = get();
   const restoreDocument = options.variantId !== undefined || options.snapshotId !== undefined;
+  if (prior.cropSnapshot && (options.externalReload || restoreDocument)) return;
   if (!restoreDocument && !options.externalReload && path === prior.selection && prior.engineSession) {
     if (navigation.pending) {
       abandonDraft('superseded');
@@ -2262,14 +2309,15 @@ export async function select(path: string, options: {
   const { raw, loaded, pair, sources, pairDocument } = draft;
   // Read first while the old editor stays usable. An edit made during that
   // I/O wins; never close its engine or replace its snapshot with disk data.
-  if (options.externalReload && (get().selection !== prior.selection || get().sidecar !== prior.sidecar || get().pair !== prior.pair || sidecarPersistence.hasPendingWrites)) {
+  if (options.externalReload && (get().selection !== prior.selection || get().sidecar !== prior.sidecar || get().pair !== prior.pair ||
+      get().cropSnapshot !== prior.cropSnapshot || sidecarPersistence.hasPendingWrites)) {
     if (get().selection === prior.selection) sidecarPersistence.markExternalConflict();
     return;
   }
   // The old editor remains live while the next sidecar is read. Drain any
   // edits made during that read before committing the selection.
   if (options.review) options.review.check();
-  else if (!options.externalReload && (!await flushSave() || gen !== frameOpen.current || hasPendingEdits())) return;
+  else if (!options.externalReload && (!await saveBeforeLeaving(prior.cropSnapshot) || gen !== frameOpen.current || hasPendingEdits())) return;
   let sidecar = draft.sidecar;
   if (restoreDocument) {
     const current = get();
@@ -2889,13 +2937,19 @@ export function noteFitZoom(z: number) {
 }
 
 export function setTool(tool: Tool) {
+  if (get().batchExporting && (tool === 'crop' || get().tool === 'crop')) return;
   clearMaskEditing();
   if (tool === 'crop' && get().pair) { togglePairPlacing(); return; }
   if (tool === 'select' && get().pairPlacing) { togglePairPlacing(); return; }
   const previous = get().tool;
   const leavingRetouch = get().retouchActive;
-  if (tool === 'crop' && previous !== 'crop') set({ cropSnapshot: structuredClone(get().sidecar.geometry) });
-  if (previous === 'crop' && tool !== 'crop') set({ cropSnapshot: null });
+  if (tool === 'crop' && previous !== 'crop') set({ cropSnapshot: startCrop(get().sidecar.geometry) });
+  if (previous === 'crop' && tool !== 'crop') {
+    undoBoundary();
+    geometryActions().finishCrop();
+    undoBoundary();
+    set({ cropSnapshot: null, autoLevelStatus: { phase: 'idle' } });
+  }
   if (previous === 'neutral' && tool !== 'neutral') {
     renderScheduler.bumpNeutral();
     neutralPairSide = null;
@@ -3026,7 +3080,7 @@ export async function refreshPackCatalog() {
 
 export async function prepareWindowClose(): Promise<boolean> {
   cancelSolve();
-  if (await flushSave()) return true;
+  if (await saveBeforeLeaving()) return true;
   await platform().message(t('session.editsCouldNotBeSaved'), get().lastError ??
     t('session.yourEditsAreStillOpenTryClosing'), 'warning');
   return false;
@@ -3041,7 +3095,7 @@ export async function boot() {
   platform().onDrop((paths) => void openPaths(paths));
   const launch = await platform().takeLaunchPaths();
   if (launch.length) await openPaths(launch);
-  if (platform().kind === 'browser') window.addEventListener('beforeunload', () => void flushSave());
+  if (platform().kind === 'browser') window.addEventListener('beforeunload', () => void saveBeforeLeaving());
   if (platform().kind === 'tauri' && !agentPollTimer) {
     void pollAgentChanges();
     agentPollTimer = setInterval(() => void pollAgentChanges(), 2000);
