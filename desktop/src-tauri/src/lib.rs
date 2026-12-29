@@ -837,6 +837,7 @@ pub fn run() {
             agent_changes,
             live::desktop_take,
             live::desktop_check_access,
+            live::desktop_review_sources,
             live::desktop_reply,
             agent_files::agent_access_get,
             agent_files::agent_access_set,

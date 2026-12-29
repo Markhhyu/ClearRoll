@@ -246,7 +246,11 @@ MCP returns images directly. The CLI returns a base64 PNG in `contactSheet`.
    and optional `centerX` and `centerY` percentages. For explicit overrides,
    `live_mark` creates a new plan for listed paths, flag and/or rating.
 4. `live_apply` takes the latest plan's token. A cull may specify a subset
-   of suggested paths. Use `live_focus` with `{"view":"library","flag":"none"}`
+   of suggested paths. The desktop checks each marked source and all
+   members of each selected burst, including the keeper. If one has changed
+   or disappeared, the whole selection stays untouched. Preview again.
+   Undo checks only the written photos and preserves later manual changes.
+   Use `live_focus` with `{"view":"library","flag":"none"}`
    to see unflagged photos. Previously picked photos use their own filter.
 5. Open a visible photo with `live_focus` and `{"view":"edit","target":"…"}`.
    Wait for `live_state.ready`. Call `live_grade` with absolute paths, for example

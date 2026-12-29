@@ -737,6 +737,8 @@ export async function applyReviewMarks(marks: Map<string, { rating: Rating; flag
     if (store().catalog === next) set({ catalog });
     throw new Error(store().error ?? 'Library changed during save. Check live-state.');
   }
+  // A later manual rating may already be in the UI while this save completes.
+  return entries.filter(entry => marks.has(entry.path));
 }
 
 export async function setRating(rating: Rating, paths: string[] = store().selection): Promise<void> {
