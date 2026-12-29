@@ -10,7 +10,7 @@ import zlib
 import struct
 
 HERE = Path(__file__).resolve().parent
-M = '05eefb824f9434b69534556ddb327e7a4730f79e'
+M = '073a7ad7195c9939ae7f5f52f26ca4d997377149'
 PACK = 'org.example.white-route'
 PAYLOAD = {'A': '7fc421c1698b5e5d40b140377a7179b3bb6b640fcd7daabccd4c7b3d9b667593',
            'B': 'a6a044c40c72481d135cde23d85fa73aadb0081d6b6d084ff01cb5ea7fb0d015'}

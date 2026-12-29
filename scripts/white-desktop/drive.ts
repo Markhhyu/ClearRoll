@@ -71,7 +71,9 @@ async function r3Drive(b, cfg) {
     const ready = await b.waitForHostReady(60000);
     await send('ready', { cfg, seq, ready });
     check(ready.hello?.api === 'vulkan' && /llvmpipe/i.test(ready.hello.device), 'unexpected renderer');
+    await r3Window().setFullscreen(true);
     b.setSettings({ previewLongEdge: 1080, previewGamut: 'srgb' });
+    await delay(600);
     if (seq === 'entry') {
       await activate('A');
       let rejected = '';
@@ -90,7 +92,8 @@ async function r3Drive(b, cfg) {
       pinned('A');
       await send('reselect', { state: b.getState(), sidecar: b.getFullSidecar(), saved: await platform().sidecarLoad(path('A')) });
     } else {
-      const recipe = { format: 'tiff', bitDepth: 16, colorSpace: 'srgb', longEdge: 0, existing: 'addSuffix' };
+      const recipe = { format: 'tiff', bitDepth: 16, colorSpace: 'sRGB', longEdge: 0,
+        instantFrame: false, existing: 'addSuffix' };
       const paths = [];
       for (let i = 0; i < seq.length; i++) {
         const label = seq[i];
