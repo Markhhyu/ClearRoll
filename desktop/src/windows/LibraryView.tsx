@@ -199,7 +199,9 @@ function formatDate(ms: number): string {
 }
 
 /** The metadata side panel: file facts plus catalogue metadata for the selection. */
-function MetadataPanel({ entries, selection }: { entries: CatalogEntry[]; selection: string[] }) {
+function MetadataPanel({ entries, selection, syncScope, syncHint }: {
+  entries: CatalogEntry[]; selection: string[]; syncScope: string; syncHint: string;
+}) {
   const pinned = useFlow(s => !!s.source);
   const collapsed = useSettings((s) => s.libraryInfoCollapsed);
   const stocks = useSession((s) => s.catalog);
@@ -264,9 +266,10 @@ function MetadataPanel({ entries, selection }: { entries: CatalogEntry[]; select
           <span>{t('libraryView.label')}</span>
           <LabelSwatches value={sharedLabel} onChange={(l) => void setColorLabel(l, selection)} />
         </div>
+        {!pinned && <div className="library-meta-sub" title={syncHint}>{syncScope}</div>}
         {!pinned && <SyncPreviewButton wide />}
         {!pinned && <div className="inline-action-tip">
-          <button className="library-btn library-meta-wide" onClick={() => void syncDevelopSettings()} data-testid="library-sync">
+          <button className="library-btn library-meta-wide" onClick={() => void syncDevelopSettings()} title={syncHint} data-testid="library-sync">
             {t('libraryView.syncSettings')}
           </button>
           <HelpTip text={t('libraryView.copiesDevelopSettingsFromTheLastSelected')} />
@@ -511,6 +514,13 @@ export function LibraryView({ positionRef }: { positionRef: RefObject<LibraryPos
     const visible = new Set(entries.map(entry => entry.path));
     return picks.filter(path => visible.has(path));
   }, [picks, entries]);
+  // Range selection and Select All can move focus independently of the last
+  // entry used by syncDevelopSettings. Never describe the anchor as the source.
+  const source = picks.at(-1);
+  const syncScope = source && picks.length === selection.length
+    ? t('syncPreview.scope', { count: picks.length - 1, source: baseName(source) })
+    : t('syncPreview.hidden');
+  const syncHint = source && picks.length === selection.length ? syncScope + ' · ' + source : syncScope;
   const pinned = useFlow(s => !!s.source);
   const referencePath = useLibrary((s) => s.referencePath);
   const busy = useLibrary((s) => s.busy);
@@ -1145,7 +1155,7 @@ export function LibraryView({ positionRef }: { positionRef: RefObject<LibraryPos
                 ＋ {t('libraryView.addSelection')}
               </button>
               {!pinned && selection.length > 1 && <SyncPreviewButton />}
-              {!pinned && <button className="library-btn" disabled={selection.length < 2} onClick={() => void syncDevelopSettings()} data-testid="library-sync-inline">
+              {!pinned && <button className="library-btn" disabled={selection.length < 2} onClick={() => void syncDevelopSettings()} title={syncHint} data-testid="library-sync-inline">
                 {t('libraryView.syncSettings')}
               </button>}
             </div>
@@ -1205,7 +1215,7 @@ export function LibraryView({ positionRef }: { positionRef: RefObject<LibraryPos
           )}
         </div>
 
-        <MetadataPanel entries={catalog.entries} selection={selection} />
+        <MetadataPanel entries={catalog.entries} selection={selection} syncScope={syncScope} syncHint={syncHint} />
       </div>
       <div className="library-footer">
         <LibraryStylePreview />

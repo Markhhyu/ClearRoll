@@ -4,7 +4,7 @@ import { GROUP_PATHS } from '@shared/clipboard';
 import { t, type StringKey } from '../i18n';
 import { baseName } from '../platform';
 import { libraryStore } from '../state/library';
-import { previewLibrarySync, type SyncPreview } from '../state/syncPreview';
+import { deselectSyncTargets, previewLibrarySync, type SyncPreview } from '../state/syncPreview';
 import './syncPreview.css';
 
 type Row = SyncPreview['rows'][number];
@@ -90,7 +90,14 @@ function Changes({ row, label }: { row: Row; label: string }) {
   );
 }
 
-function PreviewBody({ refresh }: { refresh: () => void }) {
+function PreviewBody({ refresh, close }: { refresh: () => void; close: () => void }) {
+  const [excluded, setExcluded] = useState<ReadonlySet<string>>(() => new Set<string>());
+  const toggle = (path: string) => setExcluded(previous => {
+    const next = new Set(previous);
+    if (next.has(path)) next.delete(path);
+    else next.add(path);
+    return next;
+  });
   const [filter, setFilter] = useState('all');
   const [report, setReport] = useState<SyncPreview | null>();
   const [limit, setLimit] = useState(pageSize);
@@ -122,6 +129,9 @@ function PreviewBody({ refresh }: { refresh: () => void }) {
   }
   const label = (path: string) => duplicates.has(baseName(path).toLowerCase()) ? path : baseName(path);
   const options = filters(rows);
+  if (excluded.size || filter === 'excluded') {
+    options.push({ id: 'excluded', title: t('syncPreview.pending'), rows: rows.filter(row => excluded.has(row.path)) });
+  }
   const shown = options.find(option => option.id === filter)?.rows ?? rows;
   const saved = rows.filter(row => row.status === 'saved').length;
   const fresh = rows.filter(row => row.status === 'fresh').length;
@@ -138,20 +148,40 @@ function PreviewBody({ refresh }: { refresh: () => void }) {
           </option>)}
         </select>
       </label>
-      <button className="library-btn" onClick={refresh}>{t('dialogs.refresh')}</button>
+      <button className="library-btn" onClick={refresh}>
+        {t(excluded.size ? 'syncPreview.refreshReset' : 'dialogs.refresh')}
+      </button>
     </div>
     <div key={filter} className="sync-preview-list">
-      {shown.slice(0, limit).map(row => <Changes key={row.path} row={row} label={label(row.path)} />)}
+      {shown.slice(0, limit).map(row => (
+        <div className="sync-preview-item" key={row.path}>
+          <Changes row={row} label={label(row.path)} />
+          <label className="sync-preview-exclude">
+            <input type="checkbox" checked={excluded.has(row.path)} onChange={() => toggle(row.path)}
+              aria-label={t('syncPreview.excludePhoto', { name: label(row.path) })} />
+            {t('syncPreview.exclude')}
+          </label>
+        </div>
+      ))}
+      {!shown.length && <p>{t('syncPreview.nonePending')}</p>}
       {shown.length > limit && <button className="library-btn" onClick={() => setLimit(limit + pageSize)}>{t('syncPreview.more')}</button>}
     </div>
     <p>{t('syncPreview.footer')}</p>
+    <div className="sync-preview-actions">
+      <span role="status">{t('syncPreview.selection', { count: excluded.size, left: rows.length - excluded.size })}</span>
+      <button className="library-btn" disabled={!excluded.size} onClick={() => {
+        if (deselectSyncTargets(report, excluded)) close();
+        else setReport(null);
+      }}>{t('syncPreview.update')}</button>
+    </div>
   </>;
 }
 
 export function SyncPreviewButton({ wide = false }: { wide?: boolean }) {
   const [revision, setRevision] = useState(0);
+  const [open, setOpen] = useState(false);
   return (
-    <Dialog.Root>
+    <Dialog.Root open={open} onOpenChange={setOpen}>
       <Dialog.Trigger className={wide ? 'library-btn library-meta-wide' : 'library-btn'}>{t('syncPreview.title')}</Dialog.Trigger>
       <Dialog.Portal>
         <Dialog.Overlay className="library-modal-backdrop sync-preview-overlay" />
@@ -161,7 +191,7 @@ export function SyncPreviewButton({ wide = false }: { wide?: boolean }) {
             <Dialog.Close className="library-btn">{t('flow.close')}</Dialog.Close>
           </div>
           <Dialog.Description>{t('syncPreview.hint')}</Dialog.Description>
-          <PreviewBody key={revision} refresh={() => setRevision(n => n + 1)} />
+          <PreviewBody key={revision} refresh={() => setRevision(n => n + 1)} close={() => setOpen(false)} />
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

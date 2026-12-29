@@ -6,7 +6,7 @@ import { decodeSidecar, legacyProcessVersions, newSidecar, type Sidecar } from '
 import { editorOwns, hasOpenDraft } from '../app/selection';
 import { baseName, platform } from '../platform';
 import { hostPort } from '../ports/host';
-import { libraryStore, visibleEntries } from './library';
+import { libraryStore, selectVisiblePaths, visibleEntries } from './library';
 import { flowStore } from './photoFlow';
 import { checkMaterials } from './recipeMaterials';
 
@@ -26,6 +26,22 @@ type PreviewRow = {
 export interface SyncPreview {
   source: string;
   rows: PreviewRow[];
+  selectionCurrent: () => boolean;
+}
+
+// Only narrow the original Library selection. The filter, expanded rows and
+// page size are presentation state and must never determine membership.
+export function deselectSyncTargets(report: SyncPreview, excluded: ReadonlySet<string>): boolean {
+  if (!excluded.size || !report.selectionCurrent()) return false;
+  const { selection } = libraryStore.getState();
+  if (selection.length !== report.rows.length + 1 || selection.at(-1) !== report.source ||
+      report.rows.some((row, i) => row.path !== selection[i]) || excluded.has(report.source)) return false;
+  const allowed = new Set(visibleEntries().map(entry => entry.path));
+  if (!selection.every(path => allowed.has(path))) return false;
+  const remaining = selection.filter(path => !excluded.has(path));
+  if (selection.length - remaining.length !== excluded.size) return false;
+  selectVisiblePaths(remaining);
+  return true;
 }
 
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
@@ -110,5 +126,5 @@ export async function previewLibrarySync(signal: AbortSignal): Promise<SyncPrevi
   }
   if (!valid() || !jsonEqual(await platform().sidecarLoad(source), raw) || !valid()) return null;
   if (rows.some(row => row.status !== 'blocked' && editorOwns(row.path))) return null;
-  return { source, rows };
+  return { source, rows, selectionCurrent: valid };
 }

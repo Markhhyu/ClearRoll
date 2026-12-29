@@ -29,7 +29,17 @@
 .sync-preview dl dt { flex: 0 1 45%; }
 .sync-preview dl dd { min-width: 0; }
 .sync-preview-list { overflow: auto; min-height: 75px; overflow-wrap: anywhere; }
-.sync-preview-row, .sync-preview-changes { border-top: 1px solid var(--rule); padding: 9px 4px; }
+.sync-preview-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: start;
+  border-top: 1px solid var(--rule);
+  padding: 9px 4px;
+}
+.sync-preview-exclude { display: inline-flex; gap: 4px; align-items: center; cursor: pointer; }
+.sync-preview-exclude input { accent-color: var(--accent); margin: 0; }
+.sync-preview-actions { display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
 .sync-preview summary { cursor: pointer; }
 .sync-preview-row span:last-child { color: var(--dim); flex-shrink: 0; max-width: 50%; }
 .sync-preview summary span:last-child { float: right; color: var(--accent); margin-left: 8px; }

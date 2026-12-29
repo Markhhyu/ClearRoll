@@ -1,14 +1,14 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { DEFAULT_CLIPBOARD_GROUPS, GROUP_PATHS } from '@shared/clipboard';
-import { previewLibrarySync } from './syncPreview';
+import { deselectSyncTargets, previewLibrarySync } from './syncPreview';
 
 const fake = vi.hoisted(() => ({
-  load: vi.fn(), save: vi.fn(), owns: vi.fn(), draft: vi.fn(), materials: vi.fn(),
+  load: vi.fn(), save: vi.fn(), choose: vi.fn(), owns: vi.fn(), draft: vi.fn(), materials: vi.fn(),
   paths: [] as string[], entries: [] as { path: string }[], pinned: false,
 }));
 vi.mock('./library', () => ({
   libraryStore: { getState: () => ({ selection: fake.paths, open: true }) },
-  visibleEntries: () => fake.entries,
+  visibleEntries: () => fake.entries, selectVisiblePaths: fake.choose,
 }));
 vi.mock('./photoFlow', () => ({ flowStore: { getState: () => ({ source: fake.pinned }) } }));
 vi.mock('../app/selection', () => ({ editorOwns: fake.owns, hasOpenDraft: fake.draft }));
@@ -30,6 +30,7 @@ const preview = () => previewLibrarySync(new AbortController().signal);
 beforeEach(() => {
   vi.resetAllMocks();
   fake.pinned = false;
+  fake.choose.mockImplementation((paths: string[]) => { fake.paths = paths; });
   select('c', 'a');
   fake.load.mockImplementation(async path => path === 'a' ? source : before);
 });
@@ -211,6 +212,43 @@ it('compares same-length curves, HSL resets and slider values without exposing g
   ]);
   expect(JSON.stringify(changes).length).toBeLessThan(1000);
 });
+
+it('only deselects marked targets by path and preserves the source and unmarked order', async () => {
+  select('a/01.raw', 'later', 'b/01.raw', 'earlier', 'a');
+  const report = (await preview())!;
+  fake.load.mockClear();
+  expect(deselectSyncTargets(report, new Set(['b/01.raw']))).toBe(true);
+  expect(fake.paths).toEqual(['a/01.raw', 'later', 'earlier', 'a']);
+  expect(deselectSyncTargets(report, new Set(['later']))).toBe(false);
+  expect(fake.choose).toHaveBeenCalledTimes(1);
+  expect(fake.load).not.toHaveBeenCalled();
+  expect(fake.save).not.toHaveBeenCalled();
+});
+
+it('never removes the source, accepts no foreign targets and can leave only the source selected', async () => {
+  const report = (await preview())!;
+  for (const marks of [[], ['a'], ['x', 'c']]) expect(deselectSyncTargets(report, new Set(marks))).toBe(false);
+  expect(fake.choose).not.toHaveBeenCalled();
+  expect(deselectSyncTargets(report, new Set(['c']))).toBe(true);
+  expect(fake.paths).toEqual(['a']);
+  expect(fake.save).not.toHaveBeenCalled();
+});
+
+it.each(['close', 'same paths reselected', 'filter', 'pinned', 'draft', 'reorder'])(
+  'refuses a stale exclusion after %s', async reason => {
+    const controller = new AbortController();
+    const report = (await previewLibrarySync(controller.signal))!;
+    if (reason === 'close') controller.abort();
+    if (reason === 'same paths reselected') fake.paths = fake.paths.slice();
+    if (reason === 'filter') fake.entries = [];
+    if (reason === 'pinned') fake.pinned = true;
+    if (reason === 'draft') fake.draft.mockReturnValue(true);
+    if (reason === 'reorder') fake.paths.reverse();
+    expect(deselectSyncTargets(report, new Set(['c']))).toBe(false);
+    expect(fake.choose).not.toHaveBeenCalled();
+    expect(fake.save).not.toHaveBeenCalled();
+  },
+);
 
 it('covers default sync field labels in both languages', async () => {
   const en = (await import('../../../assets/i18n/en.json')).default;
