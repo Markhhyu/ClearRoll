@@ -17,6 +17,8 @@
 
 ## 机身误认与旁路
 
+后续[同一张 RAW 在升档和导出后还认得出机型吗？](CAMERA-RAW-R4.md)按产品 `05eefb82` 区分原句柄重算、完整重解码和两种私有导出，给出同帧反例。仅做静态分析，下列原登记与停止决定不变。
+
 [宿主](https://github.com/Markhhyu/ClearRoll/blob/86eddf402de0ba116ff5ece3c51d6d1ed70b0df3/engine/host/session_handlers.cpp#L1268-L1283)在厂商或型号非空时用空格拼接提示。[默认 off](https://github.com/Markhhyu/ClearRoll/blob/86eddf402de0ba116ff5ece3c51d6d1ed70b0df3/engine/src/core/params_schema_generated.hpp#L32-L35)。[auto 分支](https://github.com/Markhhyu/ClearRoll/blob/86eddf402de0ba116ff5ece3c51d6d1ed70b0df3/engine/src/pipeline/pipeline.cpp#L284-L301)把整个提示作为第二个参数交给[子串匹配](https://github.com/Markhhyu/ClearRoll/blob/86eddf402de0ba116ff5ece3c51d6d1ed70b0df3/engine/src/core/camera_ssf.cpp#L194-L201)。A7R II 判定靠前，后续只要含 sony、ilce-、a7 或 fx3 就可能选 A7 IV。旧 [C1](CAMERA-C1.md) 的 12/13 是历史应拒集合的错配数。GPU 采集曾停批，函数测试的外层收尾失败仍保留。当前 M 的实际选择、色差和误配率均未测。
 
 | 沿用[原字节与编号](../../engine/tests/imaging_next/camera/c1_cases.py) | 目标与检查 |
