@@ -7,6 +7,7 @@ import math
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from host_edit_evidence import EditEvidence
 from host_proof import good, tiff_pixels
 from host_smoke import Host, write_png
 
@@ -102,12 +103,13 @@ def check_tier_switch(host, photo, live_reference):
             assert grid["uploaded"] == (n == 2) and reply["print_cached"] == (n == 3)
             results.append(pixels)
         good(host, "close", dict(session=sid))
-    assert all(frame == results[0] for frame in results)
+    assert len(results) == 4 and all(frame == results[0] for frame in results)
 
 
 def check_eviction(host, photo, reference):
     # Both preview sizes exceed this image. The host key stays identical,
     # but the engine discarded the tier (including its exposure map).
+    checked = set()
     for operation in ("set_params", "snapshot", "retouch_sync"):
         opened, _ = good(host, "open", dict(path=str(photo), params=dict(PARAMS, preview_long_edge=1600),
                                            process_version=2))
@@ -132,7 +134,9 @@ def check_eviction(host, photo, reference):
             assert memory["persistent"]["print_exposure_map_bytes"] >= grid["bytes"]
             assert grid["uploaded"] == (n != 3) and reply["print_cached"] == (n == 3), (operation, n)
             assert data == reference, (operation, n)
+            checked.add((operation, n))
         good(host, "close", dict(session=sid))
+    assert len(checked) == 9
 
 
 if __name__ == "__main__":
@@ -143,9 +147,9 @@ if __name__ == "__main__":
     parser.add_argument("--resources", required=True)
     args = parser.parse_args()
     host = Host([args.host, "--resources", args.resources])
+    evidence, cases = EditEvidence(), []
     try:
-        hello, _ = good(host, "hello")
-        assert hello["backend"]["render_core"] == "native-vulkan"
+        evidence.observe(host)
         with TemporaryDirectory(prefix="clearroll-grid-") as tmp:
             source = Path(tmp) / "chart.png"
             write_png(str(source), 320, 214)
@@ -155,6 +159,8 @@ if __name__ == "__main__":
                 assert first == second == third == reference and first != blank, method
                 if method == "render_linear_print":
                     check_eviction(host, source, reference)
+                    cases.append("eviction")
+                cases.append(method)
                 print(method, "first optical print matches stable and prewarmed results", flush=True)
             scaled = Path(tmp) / "scaled.png"
             write_png(str(scaled), 900, 600)
@@ -162,10 +168,8 @@ if __name__ == "__main__":
             blank, reference = sequence(host, scaled, "render_linear_print", 0, True, scaled=True)
             assert first == second == third == reference and first != blank
             check_tier_switch(host, scaled, reference)
+            cases.append("tier_switch")
             print("tier border rounding, live-to-full and same-size map recovery passed", flush=True)
-        good(host, "shutdown")
-        assert host.p.wait(timeout=20) == 0
     finally:
-        if host.p.poll() is None:
-            host.p.kill()
-            host.p.wait(timeout=20)
+        evidence.shutdown(host)
+    evidence.report(cases)

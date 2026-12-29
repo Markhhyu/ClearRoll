@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, TextTestRunner, defaultTestLoader
 
+from host_edit_evidence import EditEvidence
 from host_proof import good
 from host_smoke import Host, write_png
 
@@ -158,15 +159,15 @@ if __name__ == "__main__":
         RejectedEdit.photo = str(Path(tmp) / "gradient.png")
         write_png(RejectedEdit.photo, 192, 128)
         host = RejectedEdit.host = Host([args.host, "--resources", args.resources])
+        evidence = EditEvidence()
         try:
-            hello, _ = good(host, "hello")
-            if hello["backend"]["render_core"] != "native-vulkan":
-                raise RuntimeError("native Vulkan host required")
+            evidence.observe(host)
             suite = defaultTestLoader.loadTestsFromTestCase(RejectedEdit)
+            cases = [test.id().split(".")[-1] for test in suite]
             result = TextTestRunner(verbosity=2).run(suite)
-            if not result.wasSuccessful() or not result.testsRun:
+            if (not result.wasSuccessful() or result.skipped or result.expectedFailures
+                    or not result.testsRun or result.testsRun != len(cases)):
                 raise SystemExit(1)
         finally:
-            if host.p.poll() is None:
-                good(host, "shutdown")
-                host.p.wait(timeout=20)
+            evidence.shutdown(host)
+        evidence.report(cases)

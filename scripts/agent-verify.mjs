@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import os from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { verifyEdits } from './verify-edits.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const desktopDir = join(repoRoot, 'desktop');
@@ -94,6 +95,8 @@ finally:
 function parseArgs(argv) {
   const opts = {
     mode: 'fast',
+    base: null,
+    require: [],
     buildDir: null,
     hostDir: null,
     python: null,
@@ -105,7 +108,11 @@ function parseArgs(argv) {
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === '--mode') opts.mode = argv[++i] ?? 'fast';
+    if (['--mode', '--base', '--require', '--build-dir', '--host-dir', '--python', '--live-exe', '--photo', '--out'].includes(a)
+        && (!argv[i + 1] || argv[i + 1].startsWith('--'))) throw new Error(a + ' requires a value');
+    if (a === '--mode') opts.mode = argv[++i];
+    else if (a === '--base') opts.base = argv[++i];
+    else if (a === '--require') opts.require.push(argv[++i]);
     else if (a === '--build-dir') opts.buildDir = argv[++i] ? resolve(argv[i]) : null;
     else if (a === '--host-dir') opts.hostDir = argv[++i] ? resolve(argv[i]) : null;
     else if (a === '--python') opts.python = argv[++i] ?? null;
@@ -116,9 +123,11 @@ function parseArgs(argv) {
     else if (a === '--out') opts.out = argv[++i] ? resolve(argv[i]) : null;
     else if (a === '--help' || a === '-h') {
       console.log(`Usage: node scripts/agent-verify.mjs [options]
-  --mode fast|full     'fast' runs core checks. 'full' requests all gates. Check the report for skips.
+  --mode fast|full|edit  fast and full report skips. edit requires selected native edit regressions.
+  --base <ref>         edit only. Compare from merge base (default origin/main), including local edits
+  --require <suite>    edit only, repeat to add rejected_edit, print_geometry or overscan_grid
   --build-dir <dir>    CMake build dir (e.g. build/windows)
-  --host-dir <dir>     Staged host dir containing clearroll-host[.exe] & engine/
+  --host-dir <dir>     Staged host for fast/full. In edit this must match <build-dir>/engine/host
   --python <exe>       Python executable with numpy/scipy for engine physics checks
   --live-exe <exe>     Installed ClearRoll binary for real WebView2/Vulkan & migration checks
   --photo <path>       Optional RAW/TIFF test photo passed to live-verify
@@ -126,12 +135,14 @@ function parseArgs(argv) {
   --e2e                Include the Playwright UI E2E suite (also enabled by --mode full)
   --out <dir>          Output directory for verify-report.json & verify-report.md`);
       process.exit(0);
-    }
+    } else throw new Error('Unknown verification option ' + a);
   }
+  if (!['fast', 'full', 'edit'].includes(opts.mode)) throw new Error('Unknown mode ' + opts.mode);
+  if (opts.mode !== 'edit' && (opts.base || opts.require.length)) throw new Error('--base and --require need --mode edit');
   return opts;
 }
 
-function runCmd(cmd, args, cwd, envExtra = {}) {
+function runCmd(cmd, args, cwd, envExtra = {}, timeout) {
   const started = Date.now();
   const res = spawnSync(cmd, args, {
     cwd,
@@ -139,10 +150,11 @@ function runCmd(cmd, args, cwd, envExtra = {}) {
     encoding: 'utf8',
     maxBuffer: 32 * 1024 * 1024,
     windowsHide: true,
+    timeout,
     shell: process.platform === 'win32' && /\.(cmd|bat)$/i.test(cmd),
   });
   return {
-    status: res.status ?? (res.error ? 1 : 0),
+    status: res.status ?? 1,
     ms: Date.now() - started,
     stdout: res.stdout ?? '',
     stderr: res.stderr ?? '',
@@ -213,9 +225,6 @@ function main() {
   const outDir = opts.out ?? mkdtempSync(join(os.tmpdir(), 'clearroll-agent-verify-'));
   mkdirSync(outDir, { recursive: true });
 
-  const buildDir = detectBuildDir(opts.buildDir);
-  const hostDir = detectHostDir(opts.hostDir);
-  const pythonBin = detectPython(opts.python);
   const results = [];
 
   const pushResult = (row) => {
@@ -228,16 +237,10 @@ function main() {
     const t0 = Date.now();
     const rVer = runCmd(process.execPath, ['scripts/check-versions.mjs'], repoRoot);
     const rHyg = runCmd(process.execPath, ['scripts/check-hygiene.mjs'], repoRoot);
-    const rTests = runCmd(
-      process.execPath,
-      [
-        '--test',
-        'scripts/guardrails.test.mjs',
-        '.github/scripts/windows-release.test.mjs',
-        'desktop/scripts/windows-imports.test.mjs',
-      ],
-      repoRoot,
-    );
+    const tests = ['--test', 'scripts/guardrails.test.mjs', 'scripts/verify-edits.test.mjs',
+      '.github/scripts/windows-release.test.mjs', 'desktop/scripts/windows-imports.test.mjs'];
+    const command = 'node scripts/check-versions.mjs && node scripts/check-hygiene.mjs && node ' + tests.join(' ');
+    const rTests = runCmd(process.execPath, tests, repoRoot);
     const ok = rVer.status === 0 && rHyg.status === 0 && rTests.status === 0;
     const passMatch = rTests.stdout.match(/pass\s+(\d+)/);
     pushResult({
@@ -247,10 +250,19 @@ function main() {
       summary: ok
         ? `versions + hygiene + ${passMatch?.[1] ?? 'all'} guardrail unit tests passed`
         : `Guardrails failed (ver=${rVer.status}, hyg=${rHyg.status}, tests=${rTests.status})`,
-      command: 'node scripts/check-versions.mjs && node scripts/check-hygiene.mjs && node --test ...',
-      howToVerify: 'node scripts/check-versions.mjs && node scripts/check-hygiene.mjs && node --test scripts/guardrails.test.mjs .github/scripts/windows-release.test.mjs desktop/scripts/windows-imports.test.mjs',
+      command,
+      howToVerify: command,
     });
   }
+
+  if (opts.mode === 'edit') {
+    verifyEdits(repoRoot, opts, (cmd, args) => runCmd(cmd, args, repoRoot, {}, 210_000), pushResult);
+    return writeReport(opts, results, outDir);
+  }
+
+  const buildDir = detectBuildDir(opts.buildDir);
+  const hostDir = detectHostDir(opts.hostDir);
+  const pythonBin = detectPython(opts.python);
 
   // 2. Engine CTest
   if (buildDir && existsSync(join(buildDir, 'CTestTestfile.cmake'))) {
@@ -596,6 +608,10 @@ function main() {
     });
   }
 
+  writeReport(opts, results, outDir);
+}
+
+function writeReport(opts, results, outDir) {
   const done = results.filter((r) => r.status === 'PASS' || r.status === 'FAIL');
   const skipped = results.filter((r) => r.status === 'SKIP');
   const failed = results.filter((r) => r.status === 'FAIL');
@@ -608,12 +624,14 @@ function main() {
     `- **Pass / Fail / Skip**: ${results.filter((r) => r.status === 'PASS').length} / ${failed.length} / ${skipped.length}`,
     '',
     '## 一、做了什么',
-    ...done.map((r) => `- **[${r.status}] \`${r.id}\`** (${r.ms} ms)：${r.summary}`),
+    ...done.map((r) => `- **[${r.status}] \`${r.id}\`** (${r.ms} ms)：${r.summary}` +
+      (opts.mode === 'edit' && r.command ? `\n  - \`${r.command}\`` : '')),
     '',
     '## 二、没做什么',
+    ...(opts.mode === 'edit' ? ['- 本次仅检查编辑回归，不含实拍、桌面或全量验收。'] : []),
     ...(skipped.length
       ? skipped.map((r) => `- **[SKIP] \`${r.id}\`**：${r.summary}`)
-      : ['- 无跳过项。']),
+      : opts.mode === 'edit' ? ['- 必验项缺失、禁用或被跳过均计为失败。'] : ['- 无跳过项。']),
     '',
     '## 三、维护者怎么自己核对',
     ...results.map((r) => `- \`${r.id}\`：\`${r.howToVerify}\``),
