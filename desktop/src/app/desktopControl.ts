@@ -102,25 +102,57 @@ async function focus(a: Args) {
   return snapshot({ limit: 1 });
 }
 
-function markPlan(rows: CatalogEntry[], patch: { flag?: Flag; rating?: Rating }, cull: boolean) {
-  const { filters, selection, catalog } = library();
-  const token = uid();
-  plan = undefined;
+async function reviewSources(paths: string[], access: string) {
+  const stamps = await invoke<(string | null)[]>('desktop_review_sources', { paths, access });
+  ensure(stamps.length === paths.length, 'Could not verify the reviewed photos');
+  return new Map(paths.map((path, i) => [path, stamps[i] ?? null]));
+}
+
+type Sources = ReadonlyMap<string, string | null>;
+async function checkReviewSources(paths: string[], expected: Sources, access: string) {
+  const current = await reviewSources(paths, access);
+  ensure(paths.every(path => current.get(path) && current.get(path) === expected.get(path)),
+    'A reviewed photo changed or is unavailable. Review the photos again.');
+}
+
+function reviewScope() {
+  const { catalog, filters, selection } = library();
+  return { catalog, filters, selection };
+}
+
+function checkReviewScope(scope: ReturnType<typeof reviewScope>, cull: boolean) {
+  ready();
+  const current = library();
+  ensure(current.open && current.filters === scope.filters && current.catalog === scope.catalog
+    && (!cull || current.selection === scope.selection));
+}
+
+function createMarkPlan(sources: Sources, access: string, rows: CatalogEntry[],
+  patch: { flag?: Flag; rating?: Rating }, groups: ReturnType<typeof bursts> | false) {
   if (!rows.length) return null;
+  const scope = reviewScope();
+  const token = uid();
   plan = { token, async apply(paths) {
-    ensure(library().open && filters === library().filters && library().catalog === catalog
-      && (!cull || library().selection === selection));
-    ensure(!paths || cull, 'Only a cull plan can be narrowed');
+    checkReviewScope(scope, !!groups);
+    ensure(!paths || groups, 'Only a cull plan can be narrowed');
     const chosen = paths ? resolveRows(paths, rows) : rows;
-    ensure(resolveRows(chosen.map(e => e.path)).every((e, i) => e === chosen[i]));
+    const targets = chosen.map(e => e.path);
+    // A reject decision also depends on the keeper and the rest of its burst.
+    const selected = new Set(targets);
+    const dependencies = groups ? groups.filter(g => g.reject.some(path => selected.has(path)))
+      .flatMap(g => g.members.map(m => m.path)) : targets;
+    await checkReviewSources(dependencies, sources, access);
+    checkReviewScope(scope, !!groups);
+    ensure(resolveRows(targets).every((e, i) => e === chosen[i]));
     const before: Marks = new Map(), after: Marks = new Map();
     for (const e of chosen) {
       before.set(e.path, { flag: e.flag, rating: e.rating });
       after.set(e.path, { flag: patch.flag ?? e.flag, rating: patch.rating ?? e.rating });
     }
-    await applyReviewMarks(after);
-    const saved = library().catalog.entries.filter(e => after.has(e.path));
+    const saved = await applyReviewMarks(after);
     return { result: { changed: after.size, visible: visibleEntries().length }, async revert() {
+      await checkReviewSources(targets, sources, access);
+      ready();
       const current = new Map(library().catalog.entries.map(e => [e.path, e]));
       ensure(saved.every(e => current.get(e.path) === e), 'A reviewed photo changed after application');
       await applyReviewMarks(before);
@@ -130,25 +162,31 @@ function markPlan(rows: CatalogEntry[], patch: { flag?: Flag; rating?: Rating },
   return token;
 }
 
-async function review(a: Args, cull: boolean) {
+async function review(a: Args, cull: boolean, access: string) {
+  plan = undefined;
   ensure(library().open, 'Open library first');
-  const scope = library();
+  const scope = reviewScope();
   const rows = visibleEntries();
+  // Resolve only visible paths before asking the desktop for any file metadata.
+  const entries = !cull ? resolveRows(a.paths ?? [], rows)
+    : a.scope === 'selection' ? resolveRows(scope.selection, rows) : rows;
+  ensure(entries.length && entries.length <= 2000, 'Select 1–2000 photos');
+  const start = performance.now();
+  const sources = await reviewSources(entries.map(e => e.path), access);
+  checkReviewScope(scope, cull);
+  if (!cull) ensure(entries.every(e => sources.get(e.path)), 'A reviewed photo is unavailable.');
+  const markPlan = createMarkPlan.bind(null, sources, access);
   if (!cull) {
     ensure(a.flag !== 'all' && (a.flag || a.rating !== undefined) && a.paths, 'Supply flag or rating');
     return { count: a.paths.length, token: markPlan(resolveRows(a.paths), { flag: a.flag, rating: a.rating }, false) };
   }
-  const entries = a.scope === 'selection' ? resolveRows(scope.selection) : rows;
-  ensure(entries.length && entries.length <= 2000, 'Select 1–2000 photos');
-  const start = performance.now();
-  const { items, skipped } = await inspect(entries);
-  ready();
-  ensure(library().open && library().catalog === scope.catalog && library().filters === scope.filters
-    && library().selection === scope.selection);
+  const { items, skipped } = await inspect(entries, sources);
   const groups = bursts(items, a.seconds ?? 15, a.mode ?? 'balanced');
+  if (groups.length) await checkReviewSources(groups.flatMap(g => g.members.map(m => m.path)), sources, access);
+  checkReviewScope(scope, true);
   const paths = groups.flatMap(g => g.reject);
   return { groups, skipped, total: entries.length, suggested: paths.length,
-    token: markPlan(paths.length ? resolveRows(paths, entries) : [], { flag: 'reject' }, true),
+    token: markPlan(paths.length ? resolveRows(paths, entries) : [], { flag: 'reject' }, groups),
     elapsedMs: Math.round(performance.now() - start) };
 }
 
@@ -299,8 +337,8 @@ export async function desktopAction(name: string, a: Args, access: string) {
   switch (name) {
     case 'live_samples': case 'live_plan': return sampleControl(name, a);
     case 'live_focus': return focus(a);
-    case 'live_mark': return review(a, false);
-    case 'live_cull': return review(a, true);
+    case 'live_mark': return review(a, false, access);
+    case 'live_cull': return review(a, true, access);
     case 'live_grade': return grade(a, access);
     case 'live_apply': return commit(a);
     case 'live_undo': {
