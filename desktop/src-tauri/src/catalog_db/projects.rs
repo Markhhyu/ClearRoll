@@ -10,6 +10,7 @@ use std::{collections::HashMap, path::Path, sync::Arc};
 use tauri::{AppHandle, State};
 
 mod content;
+pub(crate) mod pending;
 mod projection;
 mod write;
 pub(crate) fn content_status(output: &Value) -> &'static str {
@@ -481,12 +482,16 @@ pub(crate) fn record(root: &Path, mut output: Value) -> Result<Value> {
             verified = false;
         }
     }
+    // A concurrent writer can win between the first check and SQLite commit.
+    // Preserve the writer's original record, but never claim the new bytes.
+    let state = content::status(&output);
+    verified &= state == content::MATCHED;
     let mut body = json!({
         "state": if verified { "recorded" } else { "unknown" },
         "projects": recorded,
         "readBack": {
             "state": if verified { "verified" } else { "unknown" },
-            "contentStatus":content::MATCHED,
+            "contentStatus":state,
             "outputs": found,
         },
     });

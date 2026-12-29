@@ -11,12 +11,14 @@ use std::{
 pub(super) const MATCHED: &str = "matched";
 pub(super) const UNKNOWN: &str = "unknown";
 
+pub(super) fn valid_digest(s: &str) -> bool {
+    s.len() == 64
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
 fn evidence(v: &Value) -> Option<&str> {
-    v["contentSha256"].as_str().filter(|s| {
-        s.len() == 64
-            && s.bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    })
+    v["contentSha256"].as_str().filter(|s| valid_digest(s))
 }
 
 // An output key is distinct from the legacy case-folded *source* key.
