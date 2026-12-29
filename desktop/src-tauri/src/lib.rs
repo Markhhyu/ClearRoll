@@ -202,8 +202,16 @@ async fn sidecar_save(app: AppHandle, image: String, sidecar: Value, receipt: Op
 }
 
 #[tauri::command]
-fn portrait_swap(state: State<'_, AppState>, image: String, expected: String, next: Option<Value>) -> Result<String, String> {
+fn portrait_swap(
+    app: AppHandle, state: State<'_, AppState>, image: String, expected: String,
+    next: Option<Value>, access: Option<String>,
+) -> Result<String, String> {
     let _lease = state.workspace.enter()?;
+    // Check each live row here, after the lease and IPC handoff. The manual
+    // portrait panel runs independently of the Agent switch.
+    if let Some(access) = access {
+        live::desktop_check_access(app, access).map_err(|_| "AGENT_ACCESS_CHANGED")?;
+    }
     state.workspace.portrait_swap(&state.sidecars, std::path::Path::new(&image), &expected, next)
 }
 
@@ -822,6 +830,7 @@ pub fn run() {
             workspace_end,
             agent_changes,
             live::desktop_take,
+            live::desktop_check_access,
             live::desktop_reply,
             agent_files::agent_access_get,
             agent_files::agent_access_set,

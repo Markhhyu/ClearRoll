@@ -160,26 +160,26 @@ describe('live review and editor ownership', () => {
     const data = addImportedFiles(emptyCatalog(), folder, entries, 1000).catalog;
     libraryStore.setState({ ready: true, open: true, catalog: data, persistedCatalog: data,
       selection: [], filters: { ...FILTERS_DEFAULT }, busy: null, error: null });
-    return { library: libraryStore.getState, action: desktopAction,
-      focus: (target: string) => desktopAction('live_focus', { view: 'edit', target }) };
+    return { library: libraryStore.getState, liveState: () => desktopAction('live_state', {}, 'test'),
+      focus: (target: string) => desktopAction('live_focus', { view: 'edit', target }, 'test') };
   }
 
   it('refuses live focus before flushing a queued adjustment and leaves its original timer alone', async () => {
-    const { action, focus, library } = await setup();
+    const { liveState, focus, library } = await setup();
     await session.openCollection(folder, entries, a);
     await session.flushSave();
     const before = fake.diskSidecars.get(a);
     edit(0.75);
     const draft = state().sidecar;
     await expect(focus(b)).rejects.toThrow(/edit/i);
-    expect(await action('live_state', {})).toMatchObject({ pendingEdits: true, saving: false });
+    expect(await liveState()).toMatchObject({ pendingEdits: true, saving: false });
     expect(state().selection).toBe(a);
     expect(state().sidecar).toBe(draft);
     expect(library().open).toBe(true);
     expect(fake.diskSidecars.get(a)).toBe(before);
     await vi.advanceTimersByTimeAsync(501);
     expect(fake.diskSidecars.get(a)).toMatchObject({ adjustments: { exposure: 0.75 } });
-    expect(await action('live_state', {})).toMatchObject({ pendingEdits: false });
+    expect(await liveState()).toMatchObject({ pendingEdits: false });
   });
 
   it('reviews two new photos without autosaving open-time defaults, then saves a real edit', async () => {

@@ -114,20 +114,27 @@ export function scanPortraits(paths: string[], options: AutoPortrait, progress?:
 
 // A single workspace lease excludes agent writes. Each file additionally
 // checks the revision captured at preview (or at apply for undo).
-function writeRows(rows: Restore[], applying: boolean) {
+function writeRows(rows: Restore[], applying: boolean, access?: string) {
   return locked(async () => {
     const swap = platform().portraitSwap;
     if (!swap) throw new Error(t('portrait.error'));
     const changed: Restore[] = [], skipped: Failure[] = [];
     const saved = new Map<string, Sidecar | null>();
-    for (const row of rows) {
+    for (const [index, row] of rows.entries()) {
       try {
         const next = applying ? (row as PortraitRow).next : null;
         const value = next ? encodeSidecar(next) : row.previous;
-        const revision = await swap(row.path, row.revision, value);
+        const revision = await swap(row.path, row.revision, value, access);
         changed.push({ path: row.path, previous: row.previous, revision });
         saved.set(row.path, next ?? (row.previous ? decodeSidecar(row.previous) : null));
-      } catch (e) { skipped.push({ path: row.path, reason: reason(e) }); }
+      } catch (e) {
+        const message = reason(e);
+        if (message === 'AGENT_ACCESS_CHANGED') {
+          for (const { path } of rows.slice(index)) skipped.push({ path, reason: message });
+          break;
+        }
+        skipped.push({ path: row.path, reason: message });
+      }
     }
     const current = state().selection;
     const warnings: string[] = [];
@@ -141,12 +148,12 @@ function writeRows(rows: Restore[], applying: boolean) {
   });
 }
 
-export async function applyPortraits(rows: PortraitRow[]) {
-  const result = await writeRows(rows, true);
+export async function applyPortraits(rows: PortraitRow[], access?: string) {
+  const result = await writeRows(rows, true, access);
   return {
     changed: result.changed.length, skipped: result.skipped, warnings: result.warnings,
     async undo() {
-      const restored = await writeRows(result.changed, false);
+      const restored = await writeRows(result.changed, false, access);
       return { restored: restored.changed.length, skipped: restored.skipped, warnings: restored.warnings };
     },
   };
