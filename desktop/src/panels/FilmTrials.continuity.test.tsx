@@ -45,12 +45,20 @@ const portra = 'kodak_portra_400';
 const vision = 'kodak_vision3_50d';
 const paper = 'kodak_2383';
 const alternate = 'kodak_2393';
+const triX = 'kodak_tri_x_400';
+const monoPaper = 'ilford_multigrade_iv_rc';
 const catalog = new StockCatalog([
   ...[portra, 'film-2', 'film-3', 'film-4', vision].map(id => ({
     id, name: id, stage: 'filming', type: 'negative', use: 'still', hasPreviewLUT: false,
   })),
   { id: 'slide', name: 'Slide', stage: 'filming', type: 'positive', use: 'still', hasPreviewLUT: false },
-  ...[paper, alternate].map(id => ({ id, name: id, stage: 'printing', use: 'cine', hasPreviewLUT: false })),
+  { id: triX, name: 'Tri-X 400', stage: 'filming', type: 'negative', use: 'still', hasPreviewLUT: false,
+    monochrome: true, targetPrint: monoPaper },
+  { id: 'mono-slide', name: 'B&W slide', stage: 'filming', type: 'positive', use: 'still', hasPreviewLUT: false, monochrome: true },
+  { id: paper, name: 'Kodak 2383', stage: 'printing', use: 'cine', hasPreviewLUT: false },
+  { id: alternate, name: 'Kodak 2393', stage: 'printing', use: 'cine', hasPreviewLUT: false },
+  { id: 'warm', name: 'Warmtone', stage: 'printing', use: 'still', hasPreviewLUT: false, monochrome: true },
+  { id: monoPaper, name: 'Ilford Multigrade IV RC', stage: 'printing', use: 'still', hasPreviewLUT: false, monochrome: true },
 ]);
 
 let container: HTMLElement;
@@ -110,8 +118,79 @@ function checkPreview(index: 0 | 1, film: string, print: string, stops: number) 
   const figure = document.querySelectorAll('.trial-compare figure')[index]!;
   expect(figure.querySelector('canvas')?.dataset.recipe).toBe([film, print, stops].join('/'));
   const caption = figure.querySelector('figcaption')?.textContent;
-  expect(caption).toBe(`${index ? 'B' : 'A'} · ${film} · ${print} · +${stops} EV`);
+  expect(caption).toBe(`${index ? 'B' : 'A'} · ${catalog.stock(film)!.name} · ${catalog.stock(print)!.name} · +${stops} EV`);
 }
+
+function paperNotice() {
+  return document.querySelector('[data-testid="film-trials-paper-change"]')?.textContent;
+}
+
+it('explains the actual replacement paper for B and cancels without editing or saving', async () => {
+  const { sidecar, undo, redo } = sessionStore.getState();
+  const before = structuredClone({ sidecar, undo, redo });
+  await press(control('trigger'));
+  await tool(t('filmTrials.next'));
+  expect(paperNotice()).toBe('');
+  await press(control(`stock-${triX}`));
+  checkPreview(1, triX, monoPaper, 0.25);
+  expect(paperNotice()).toBe(t('filmTrials.paperChanged', { original: 'Kodak 2383', replacement: 'Ilford Multigrade IV RC' }));
+  await press(control(`stock-${vision}`));
+  checkPreview(1, vision, paper, 0.25);
+  expect(paperNotice()).toBe('');
+  await press(control(`stock-${triX}`));
+  await press(control('cancel'));
+  expect(await flushSave()).toBe(true);
+  const current = sessionStore.getState();
+  expect({ sidecar: current.sidecar, undo: current.undo, redo: current.redo }).toStrictEqual(before);
+  expect(platform().sidecarSave).not.toHaveBeenCalled();
+  expect(io.print).not.toHaveBeenCalled();
+});
+
+it('compares against the last chosen paper, never the pinned A or the opening document', async () => {
+  await press(control('trigger'));
+  await tool(t('filmTrials.comparePapersLockFilm'));
+  await press(control(`paper-${alternate}`));
+  await tool(t('filmTrials.compareFilms'));
+  expect(paperNotice()).toBe('');
+  await tool(t('filmTrials.next'));
+  await press(control(`stock-${triX}`));
+  expect(paperNotice()).toBe(t('filmTrials.paperChanged', { original: 'Kodak 2393', replacement: 'Ilford Multigrade IV RC' }));
+  await tool(t('filmTrials.comparePapersLockFilm'));
+  expect(paperNotice()).toBe('');
+  await press(control('paper-warm'));
+  await tool(t('filmTrials.compareFilms'));
+  checkPreview(0, portra, paper, 0.25);
+  checkPreview(1, triX, 'warm', 0.25);
+  expect(paperNotice()).toBe('');
+});
+
+it('does not describe a direct scan as a paper change even across colour and monochrome', async () => {
+  await press(control('trigger'));
+  await tool(t('filmTrials.next'));
+  await press(control('stock-mono-slide'));
+  expect(document.querySelectorAll('.trial-compare figcaption')[1]?.textContent).toContain(t('filmTrials.directScan'));
+  expect(paperNotice()).toBe('');
+});
+
+it('does not attribute leaving a curated look to an incompatible paper', async () => {
+  const sidecar = { ...sessionStore.getState().sidecar, curatedLookId: 'builtin:portra-minilab-soft' };
+  act(() => sessionStore.setState({ sidecar }));
+  await press(control('trigger'));
+  await tool(t('filmTrials.next'));
+  await press(control(`stock-${triX}`));
+  expect(document.querySelectorAll('.trial-compare figcaption')[1]?.textContent).toContain('Ilford Multigrade IV RC');
+  expect(paperNotice()).toBe('');
+});
+
+it('does not claim a replacement when no compatible paper is available', async () => {
+  const limited = new StockCatalog(catalog.stocks.filter(s => s.stage !== 'printing' || !s.monochrome));
+  act(() => sessionStore.setState({ catalog: limited }));
+  await press(control('trigger'));
+  await tool(t('filmTrials.next'));
+  await press(control(`stock-${triX}`));
+  expect(document.querySelectorAll('.trial-compare figcaption')[1]?.textContent).toContain('Tri-X 400 · Kodak 2383');
+  expect(paperNotice()).toBe('');
+});
 
 async function chooseCombination() {
   await press(control('trigger'));
