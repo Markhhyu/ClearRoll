@@ -1,6 +1,6 @@
 # ClearRoll 第五版 · 从数字底片到整组交付
 
-**2026-12-29 · 产品与架构总规划**　[摄影任务与验收](PHOTO-WORKFLOW-5.md) · [第五版研究计划](https://github.com/Markhhyu/ClearRoll/blob/5af279c0257d04a0a6fa8619cdb9753806da6a95/docs/imaging-next/REVISION-5.md) · [项目台账](../ledger/README.md) · [第四版原计划](ROADMAP-4.md) · [工程约束](../../AGENTS.md)
+**2026-12-29 · 产品与架构总规划**　[摄影任务与验收](PHOTO-WORKFLOW-5.md) · [第五版研究计划](https://github.com/Markhhyu/ClearRoll/blob/cb843d1f58aaf07ddc7a0b019239d55e8bb93b83/docs/imaging-next/REVISION-5.md) · [项目台账](../ledger/README.md) · [第四版原计划](ROADMAP-4.md) · [工程约束](../../AGENTS.md)
 
 > **评审范围**　本文提出产品顺序、重写范围和验收标准，合入后生效。实拍依据见 [#474](https://github.com/Markhhyu/ClearRoll/pull/474)和[精确冲印与首帧研究](https://github.com/Markhhyu/ClearRoll/blob/fd62bad322865588d1dca42601a8b9dc08ee21e4/docs/imaging-next/LINEAR-HOST.md)。两批对照分别判断胶片曝光计算、光谱积分、首次解包和导入后复看。独立窗口的耗时用于选择下一步要改的模块。
 
