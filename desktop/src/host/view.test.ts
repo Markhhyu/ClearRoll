@@ -13,6 +13,20 @@ const response = (generation: number) => ({ result: { generation, tier: 'live', 
 const state = async () => ({ phase: 'ready', hello: { view_formats: ['rgba8'] } });
 
 describe('Host.renderView', () => {
+  it('scopes material roots to the private open and leaves editor navigation alone', async () => {
+    const request = vi.fn().mockResolvedValue({ result: { session: 'test' } });
+    const host = new Host({ request, state } as unknown as Transport);
+    for (const profileRoots of [['film-root'], []]) {
+      await host.open('test', {}, null, 1, 'trial', { profileRoots });
+      const open = request.mock.calls.at(-1)![1];
+      expect(open).toMatchObject({ profile_roots: profileRoots, progress_id: 'trial' });
+      expect(open).not.toHaveProperty('retain_for_reverse');
+    }
+    await host.open('editor', {}, null, 1, 'switch');
+    expect(request.mock.calls.at(-1)![1]).toMatchObject({ retain_for_reverse: true, progress_id: 'switch' });
+    expect(request.mock.calls.at(-1)![1]).not.toHaveProperty('profile_roots');
+  });
+
   it('forwards explicit trial roots, including empty ones, without changing subsequent editor requests', async () => {
     const request = vi.fn().mockResolvedValue(response(12));
     const host = new Host({ request, state } as unknown as Transport);

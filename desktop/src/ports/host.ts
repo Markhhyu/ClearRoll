@@ -57,6 +57,13 @@ export interface RenderViewOptions {
   readonly color_space?: TargetColorSpace;
 }
 
+export type TrialPort = Pick<HostPort, 'open' | 'renderView' | 'close' | 'retouchSync' | 'cancel'>;
+export interface TrialWorker {
+  host: TrialPort;
+  hello: HelloResult;
+  release(): Promise<void>;
+}
+
 export interface RenderReply extends HostImage {
   readonly tier: Tier;
   /** The print was reused from the cache; the film was not redeveloped. */
@@ -84,6 +91,7 @@ export interface MaskPreviewOptions {
  * it stays the set the app actually uses.
  */
 export interface HostPort {
+  beginTrial?(signal: AbortSignal, failed: () => void): Promise<TrialWorker>;
   state(): Promise<HostState>;
   hello(): Promise<HelloResult>;
   restart(): Promise<void>;
@@ -96,7 +104,10 @@ export interface HostPort {
   configureAiRuntime?(patch: AiRuntimeConfigPatch): Promise<{ ai: AiRuntimeStatus; ai_runtime: AiRuntimeCapabilities }>;
   aiRuntimeStatus?(): Promise<AiRuntimeStatus>;
   aiUnload?(task?: string): Promise<AiUnloadResult>;
-  open(path: string, params: WireParams, decode?: object | null, processVersion?: number, progressId?: string): Promise<OpenResult>;
+  /** An isolated preview supplies its own roots, even for built-in materials,
+   * and must not populate the editor's reverse-navigation cache. */
+  open(path: string, params: WireParams, decode?: object | null, processVersion?: number, progressId?: string,
+       trial?: { profileRoots: readonly string[] }): Promise<OpenResult>;
   openPair(path: string, params: WireParams, pair: HalfFramePair, processVersion?: number): Promise<OpenResult>;
   close(session: string): Promise<void>;
   render(session: string, tier: Tier, opts?: RenderOptions): Promise<RenderReply>;

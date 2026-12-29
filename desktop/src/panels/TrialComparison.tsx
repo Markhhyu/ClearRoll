@@ -65,14 +65,15 @@ export interface TrialDetail {
 interface Panel {
   sample?: TrialSample;
   label: string;
-  painted: MarkPainted;
+  painted?: MarkPainted;
 }
 
-export function TrialComparison({ panels, pair, detail, change, children }: {
+export function TrialComparison({ panels, pair, detail, change, lastPoint, children }: {
   panels: [Panel, Panel];
   pair: TrialPair | null;
   detail: TrialDetail | null;
   change: (value: TrialDetail | null) => void;
+  lastPoint?: Point;
   children: ReactNode;
 }) {
   const stage = useRef<HTMLDivElement>(null);
@@ -116,8 +117,8 @@ export function TrialComparison({ panels, pair, detail, change, children }: {
         return;
       }
       node.addEventListener('contextlost', lost, true);
-      markA(a);
-      markB(b);
+      markA?.(a);
+      markB?.(b);
     }
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(layout);
     node.querySelectorAll('.trial-image').forEach(panel => observer?.observe(panel));
@@ -139,7 +140,7 @@ export function TrialComparison({ panels, pair, detail, change, children }: {
     if (!viewport) return;
     const rect = event?.currentTarget.querySelector('canvas')?.getBoundingClientRect();
     const point = event ? rect && trialPoint(rect, event.clientX, event.clientY)
-      : detail?.point ?? inspection ?? { x: .5, y: .5 };
+      : detail?.point ?? inspection ?? lastPoint ?? { x: .5, y: .5 };
     if (!point) return;
     inspect(null);
     change({ pair, point, viewport, region: trialRegion(pair.geometry, pair.source, viewport, point), result: 'pending' });
