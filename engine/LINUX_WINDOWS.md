@@ -39,7 +39,9 @@ Tools: CMake >= 3.20, Ninja, a C++20 compiler (gcc 13 tested),
 Lens dependencies additionally require Meson 1.12.1 and Ninja 1.13 (build tools,
 not runtime dependencies). Their archive and git pins live in
 `engine/cmake/lens-codecs-pins.json`; mutable Meson wraps cannot fetch during build.
-Ubuntu 24.04: `apt install build-essential cmake ninja-build glslang-tools
+The host uses system OpenSSL libcrypto on Linux and Windows CNG on Windows
+to compute SHA-256 for export receipts.
+Ubuntu 24.04: `apt install build-essential cmake ninja-build glslang-tools libssl-dev
 libvulkan1 mesa-vulkan-drivers` (the last two give the lavapipe CPU device).
 Cross-compiling adds `g++-mingw-w64-x86-64-posix` and, to test, `wine` and
 `xvfb`.

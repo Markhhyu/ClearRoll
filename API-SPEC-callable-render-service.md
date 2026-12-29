@@ -1226,6 +1226,10 @@ With the default RGB spectral reconstruction, E100 uses two relative layer expos
 For desktop file delivery, `export_frame` and `export_cineon` return
 `destination_exists` when `overwrite: false` encounters an occupied output path,
 including a path occupied while rendering. The existing file is preserved.
+Successful file replies include `bytes` and `content_sha256` (64 lowercase
+hex digits), measured together on the encoded temporary file before commit.
+This identifies the delivered content even when the path is later reused.
+Older replies without a digest cannot establish file identity.
 See `desktop/HOST-PROTOCOL.md` for the framed transport.
 
 ## 19. `no_film` — "Don't Apply Film Simulation" on the desktop host (2026-10-29, R4)

@@ -11,6 +11,7 @@
 // staging must fail rather than masquerade as verification.
 
 import { execFileSync, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -20,6 +21,7 @@ import { describe, expect, it } from 'vitest';
 import { FrameDecoder, encodeFrame } from '@shared/framing';
 import { ADJUSTMENTS_DEFAULT, PROPHOTO_MID_GREY } from '@shared/adjustments';
 import { GEOMETRY_DEFAULT, outputSize } from '@shared/geometry';
+import type { ExportFrameResult } from '@shared/protocol';
 import { filePixels } from './exporter';
 
 const dir = process.env.CLEARROLL_HOST_DIR ?? process.env.SPEKTRALAB_HOST_DIR;
@@ -172,6 +174,17 @@ describe.skipIf(!enabled)('the real host', () => {
       expect([res.width, res.height]).toEqual([out.width, out.height]);
       expect(img.width > img.height ? res.height > res.width : true).toBe(true);
       expect(readFileSync(target).subarray(0, 2).toString()).toBe('II');
+
+      if (kind === 'linear TIFF') {
+        const path = join(tmp, 'delivery.jpg');
+        const reply = await h.call('export_frame', { session: sid, path, format: 'jpeg', color_space: 'sRGB' });
+        expect(reply.header.ok, JSON.stringify(reply.header.error)).toBe(true);
+        expect(reply.payload.byteLength).toBe(0);
+        const receipt = reply.header.result as ExportFrameResult;
+        const bytes = readFileSync(path);
+        expect(receipt.bytes).toBe(bytes.length);
+        expect(receipt.content_sha256).toBe(createHash('sha256').update(bytes).digest('hex'));
+      }
     } finally {
       await h?.close();
       rmSync(tmp, { recursive: true, force: true });
