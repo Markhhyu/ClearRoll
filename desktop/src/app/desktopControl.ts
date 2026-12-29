@@ -325,9 +325,19 @@ export function startDesktopControl() {
   async function poll() {
     const request = await invoke<Request | null>('desktop_take');
     if (!request) return;
+    const previousPlan = plan;
     const response = await desktopAction(request.name, request.args, request.access)
       .then(result => ({ id: request.id, result }), e => ({ id: request.id, error: String(e) }));
-    await invoke('desktop_reply', { response });
+    const replyPlan = plan;
+    try {
+      await invoke('desktop_reply', { response });
+    } catch (error) {
+      // A timed-out client may have removed the active request, or its
+      // response may not be writable. Require a fresh preview in either case.
+      // Keep an earlier delivered plan and the undo receipt of an actual write.
+      if (replyPlan !== previousPlan && plan === replyPlan) plan = undefined;
+      throw error;
+    }
   }
   const tick = () => { void poll().catch(() => undefined).finally(() => window.setTimeout(tick, 250)); };
   tick();
