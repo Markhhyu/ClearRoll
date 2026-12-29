@@ -224,6 +224,14 @@ static void apply_product_defaults(Params& params, bool product_defaults) {
     params.enlarger.print_exposure_compensation = false;
 }
 
+// The grid is in visible-frame coordinates. The print bakes in the transform
+// from that frame to the tier's print plane, even if the grid bytes match.
+struct PrintMapGeometry {
+    uint32_t turns = 0, flips = 0;
+    std::array<float, 7> parameters{0.5f, 0.5f, 1.0f, 1.0f, 1.0f, 0.0f, 1.0f};
+    bool operator==(const PrintMapGeometry&) const = default;
+};
+
 struct spk_session {
     spk_engine* engine = nullptr;
     std::string session_id;
@@ -325,6 +333,7 @@ struct spk_session {
         // View edits reuse the finished print without redrawing film grain.
         Image view_print;
         view::ProcessVersion view_print_version = view::ProcessVersion::Encoded;
+        PrintMapGeometry view_print_geometry;
         // WP-3E: this tier's optical dodge/burn EV grid -- float32, one value
         // per visible-frame cell, owned per tier because a grid is rasterised
         // at the tier's print density. `map_hash` is the content hash of the
@@ -2348,41 +2357,22 @@ static bool pair_layers(spk_session* session, const Tier& tier, const Image& sou
     } catch(const std::exception& e){error=std::string("view: ")+e.what();return false;}
 }
 
-// WP-3E: attach this run's grid to the print pipeline. The grid is the visible
-// frame's; the print plane is `print_w x print_h`. `prepare_geometry` is the
-// very call `view::process` makes on that plane and that request, so the
-// inverse the node applies is the forward mapping the view resample will use
-// afterwards -- one definition of the geometry, not a second guess at it.
-// Without a map the pipeline's node is cleared, so a stale grid from an earlier
-// render cannot leak into this one.
-static bool attach_print_exposure_map(spk_session* session, const char* tier_name,
-                                      const Json& geometry, uint32_t print_w,
-                                      uint32_t print_h, std::string& error) {
-    spk_session::TierState& state = session->tiers[tier_name];
-    if (!state.print_exposure_map) {
-        session->pipeline->clear_print_exposure_map();
-        return true;
-    }
-    std::array<float, 7> parameters{0.5f, 0.5f, 1.0f, 1.0f, 1.0f, 0.0f, 1.0f};
-    uint32_t turns = 0, flips = 0;
+// Use the same transform as view::process for both lookup and dispatch.
+// Resizing the output alone leaves the normalised coordinates unchanged.
+static bool print_map_geometry(const Json& geometry, const Image& plane,
+                               PrintMapGeometry& mapping, std::string& error) {
     try {
         view::Request geometry_request;
         geometry_request.geometry = geometry;
-        const view::GeometryPlan plan = view::prepare_geometry(print_w, print_h, geometry_request);
-        // Only the crop/rotation/flip step changes normalised coordinates; a
-        // resolution step after it is a uniform scale of the same picture.
+        const auto plan = view::prepare_geometry(plane.w, plane.h, geometry_request);
         if (!plan.steps.empty()) {
-            turns = plan.steps.front().turns;
-            flips = plan.steps.front().flips;
-            parameters = plan.steps.front().parameters;
+            const auto& step = plan.steps.front();
+            mapping = {step.turns, step.flips, step.parameters};
         }
     } catch (const std::exception& e) {
         error = std::string("view: dodge/burn geometry: ") + e.what();
         return false;
     }
-    session->pipeline->set_print_exposure_map(state.print_exposure_map, state.map_gw,
-                                              state.map_gh, turns, flips, parameters.data(),
-                                              print_w, print_h);
     return true;
 }
 
@@ -2456,7 +2446,16 @@ bool spk::view::render(spk_session* session, const Request& request, Result& res
     else if (!session->pipeline->full_output_size(session->source.w, session->source.h, full_w, full_h, error)) return false;
     result.print_cached = !no_film && !request.cineon && state.view_print.valid() &&
                           state.view_print_version == request.process_version;
-    if (!no_film && !request.cineon && state.view_print_version != request.process_version)
+    const bool mapped = working_linear && state.print_exposure_map;
+    PrintMapGeometry mapping;
+    // The eyedropper reads the current print in source coordinates. It carries
+    // no geometry and must not replace that print with an identity view.
+    const bool check_mapping = result.print_cached && mapped && !request.sample_linear_print;
+    if (check_mapping) {
+        if (!print_map_geometry(request.geometry, state.view_print, mapping, error)) return false;
+        result.print_cached = mapping == state.view_print_geometry;
+    }
+    if (!no_film && !request.cineon && !result.print_cached)
         state.view_print = Image{};
     Image print;
     if (no_film && working_linear) {
@@ -2487,9 +2486,10 @@ bool spk::view::render(spk_session* session, const Request& request, Result& res
         // map (design §6.1); clearing it here makes that structural rather
         // than a promise from one caller, so a PV1 render cannot move a pixel
         // even if a map is still sitting in the session.
-        if (working_linear) {
-            if (!attach_print_exposure_map(session, tier->name, request.geometry,
-                                           negative.w, negative.h, error)) return false;
+        if (mapped) {
+            if (!check_mapping && !print_map_geometry(request.geometry, negative, mapping, error)) return false;
+            session->pipeline->set_print_exposure_map(state.print_exposure_map, state.map_gw,
+                state.map_gh, mapping.turns, mapping.flips, mapping.parameters.data(), negative.w, negative.h);
         } else {
             session->pipeline->clear_print_exposure_map();
         }
@@ -2527,6 +2527,7 @@ bool spk::view::render(spk_session* session, const Request& request, Result& res
         if (!request.cineon) {
             state.view_print = print;
             state.view_print_version = request.process_version;
+            state.view_print_geometry = mapping;
         }
         result.pack_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - pack_started).count();
         view_stamp("print_pack");
