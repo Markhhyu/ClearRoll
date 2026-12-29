@@ -1,0 +1,115 @@
+name: White desktop evidence
+on:
+  pull_request:
+    branches: [research/imaging-next]
+    paths:
+      - 'scripts/white-desktop/**'
+      - 'docs/imaging-next/*-ENTRY-R4.md'
+      - 'docs/imaging-next/M-WHITE-R4*'
+      - '.github/workflows/imaging-white-desktop.yml'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  controls:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - name: Repository guardrails
+        run: |
+          node scripts/check-versions.mjs
+          node scripts/check-hygiene.mjs
+          node --test scripts/guardrails.test.mjs
+      - name: Verify driver syntax
+        run: |
+          python3 -B -c 'import ast,pathlib; [ast.parse(p.read_text()) for p in pathlib.Path("scripts/white-desktop").glob("*.py")]'
+      - name: Check the retained receipt
+        run: python3 -B scripts/white-desktop/replay.py
+      - uses: actions/checkout@v7
+        with:
+          ref: 073a7ad7195c9939ae7f5f52f26ca4d997377149
+          path: build/white-reference
+          persist-credentials: false
+      - name: Render the three research notes and verify relative links and M line ranges
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends cmark-gfm
+          python3 -B - <<'PY'
+          import re, subprocess
+          from pathlib import Path
+          from urllib.parse import unquote
+          base = Path('docs/imaging-next')
+          ref = Path('build/white-reference')
+          sha = subprocess.check_output(['git', '-C', ref, 'rev-parse', 'HEAD'], text=True).strip()
+          prefix = f'https://github.com/Markhhyu/ClearRoll/blob/{sha}/'
+          for name in ('M-WHITE-R4', 'RAW01-ENTRY-R4', 'C1-ENTRY-R4'):
+              f = base / (name + '.md')
+              html = subprocess.check_output(['cmark-gfm', '-e', 'table', f], text=True)
+              assert html.count('<h1>') == 1 and '<h2>' in html and '<table>' in html, name
+              local = source = 0
+              for url in re.findall(r'<a href="([^"]+)"', html):
+                  path, _, fragment = unquote(url).partition('#')
+                  if path.startswith(prefix):
+                      p = ref / path.removeprefix(prefix)
+                      assert p.is_file(), url
+                      if fragment:
+                          match = re.fullmatch(r'L([0-9]+)(?:-L([0-9]+))?', fragment)
+                          assert match and 0 < int(match[1]) <= int(match[2] or match[1]) <= len(p.read_bytes().splitlines()), url
+                      source += 1
+                  elif path and not path.startswith('https://'):
+                      assert (base / path).exists(), url
+                      local += 1
+              assert local and source, name
+              print(name, 'rendered, relative links', local, 'M references', source)
+          PY
+
+      # One handoff only. Future PRs do not require expiring artifacts or run the desktop.
+      - name: Retrieve sealed stop and verify the complete manifest
+        if: github.repository == 'Markhhyu/ClearRoll' && github.event.number == 457 && github.event.action == 'synchronize' && github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.run_attempt == 1 && github.event.before == '77e03bda438b9fdfd6e4510861e8ed2fdacefc47'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18129535917/zip" > "$RUNNER_TEMP/stopped.zip"
+          echo "74d84a48ab25d7a0c08ba5fe869d1509089e64d7f163d24614f8cc4cbc0f8510  $RUNNER_TEMP/stopped.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/stopped.zip" -d "$RUNNER_TEMP/stop"
+          python3 -B scripts/white-desktop/replay.py 52481339145 "$RUNNER_TEMP/stop"
+      - name: Distinguish missing capacity from an admissible unit control offline
+        if: github.repository == 'Markhhyu/ClearRoll' && github.event.number == 457 && github.event.action == 'synchronize' && github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.run_attempt == 1 && github.event.before == '77e03bda438b9fdfd6e4510861e8ed2fdacefc47'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/$GITHUB_REPOSITORY/git/blobs/941795feaf42aedc73f0e5d151f386ad5824130b --jq .content | base64 -d > "$RUNNER_TEMP/poolBudget.mts"
+          test "$(git hash-object "$RUNNER_TEMP/poolBudget.mts")" = 941795feaf42aedc73f0e5d151f386ad5824130b
+          node scripts/white-desktop/admission.mjs "$RUNNER_TEMP/stop" "$RUNNER_TEMP/poolBudget.mts"
+      - name: Reject pooled misclassification and audit the first stop
+        if: github.repository == 'Markhhyu/ClearRoll' && github.event.number == 457 && github.event.action == 'synchronize' && github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.run_attempt == 1 && github.event.before == '77e03bda438b9fdfd6e4510861e8ed2fdacefc47'
+        run: python3 -B scripts/white-desktop/independent.py "$RUNNER_TEMP/stop" --stopped
+      - name: Read the sealed restart without launching the desktop
+        if: github.repository == 'Markhhyu/ClearRoll' && github.event.number == 457 && github.event.action == 'synchronize' && github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.run_attempt == 1 && github.event.before == '77e03bda438b9fdfd6e4510861e8ed2fdacefc47'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18130388191/zip" > "$RUNNER_TEMP/restart.zip"
+          echo "cc69cd787e2c052d2887fa9afd81bd92bee2cb91b7d3851a8529406246e4ab0a  $RUNNER_TEMP/restart.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/restart.zip" -d "$RUNNER_TEMP/restart"
+      - name: Recompute both recorded arms and reject an invented withdrawal
+        if: github.repository == 'Markhhyu/ClearRoll' && github.event.number == 457 && github.event.action == 'synchronize' && github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.run_attempt == 1 && github.event.before == '77e03bda438b9fdfd6e4510861e8ed2fdacefc47'
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends python3-opencv
+          root="$RUNNER_TEMP/restart"
+          out="$RUNNER_TEMP/M-WHITE-R4"
+          if python3 -B scripts/white-desktop/independent.py "$root" 2>"$RUNNER_TEMP/rejected"; then exit 1; fi
+          grep -F 'stopped evidence cannot pass' "$RUNNER_TEMP/rejected"
+          /usr/bin/python3 -B scripts/white-desktop/replay.py 52485310599 "$root"
+          python3 -B scripts/white-desktop/partial.py "$root" | tee "$out.audit.txt"
+          cmp "$out.audit.txt" docs/imaging-next/M-WHITE-R4.audit.txt
