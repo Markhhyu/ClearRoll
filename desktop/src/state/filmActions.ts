@@ -9,17 +9,20 @@
 import { sourceGeometryFor } from '@shared/filmEdge';
 import { cleanFilmRecipe, stockRecipe } from '@shared/filmLook';
 import type { BuiltinPreset } from '@shared/presets';
-import { jsonEqual, applyAEMethod, clamp, type AEMethod, type FeatureGate, type FilmParams } from '@shared/params';
+import { placementKneeIssue } from '@shared/latitude';
+import { jsonEqual, applyAEMethod, clamp, sceneLatitudeForWire, type AEMethod, type FeatureGate, type FilmParams } from '@shared/params';
 import { PAIR_SIDES, printTrim, type HalfFramePair } from '@shared/pair';
 import { packRefsFor } from '@shared/packRefs';
 import type { StockCatalog } from '@shared/stocks';
 import type { Sidecar } from '@shared/sidecar';
 import { cameraParams, enlargerParams, pairFocus, type FilmState } from './film';
+import type { LatitudeState } from './latitude';
 
 export interface FilmActionState extends FilmState {
   selection: string | null;
   batchExporting: boolean;
   gate: FeatureGate;
+  latitude: LatitudeState;
   catalog: StockCatalog;
   showingOriginal: boolean;
   comparing: boolean;
@@ -88,6 +91,14 @@ export function createFilmActions<S extends FilmActionState>(deps: FilmActionDep
       : params);
     if (jsonEqual(next, s.sidecar.params) &&
         (recipe === s.sidecar || jsonEqual({ ...recipe, params: next }, s.sidecar))) return;
+    // Direct parameter edits bypass the placement slider's fit. Reject the
+    // whole edit before touching history, edge settings or the save queue.
+    const { enabled, primary } = sceneLatitudeForWire(next, s.gate);
+    const refusal = enabled && placementKneeIssue(primary);
+    if (refusal) {
+      set({ latitude: { ...s.latitude, refusal } } as Partial<S>);
+      return;
+    }
     deps.pushUndo();
     const edge = deps.edgeTransition({ ...recipe, params: s.sidecar.params }, next);
     const derived = packRefsFor(edge.params, get().catalog);
