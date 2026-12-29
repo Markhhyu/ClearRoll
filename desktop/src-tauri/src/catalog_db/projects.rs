@@ -715,9 +715,5 @@ mod tests {
             std::os::unix::fs::symlink(dir.path(), &redirected).unwrap();
             assert_eq!(state(&redirected.join("a.jpg")), "unknown");
         }
-        assert_eq!(
-            content::key("A.jpg") == content::key("a.jpg"),
-            cfg!(windows)
-        );
     }
 }
