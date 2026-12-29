@@ -169,6 +169,18 @@ node scripts/agent-verify.mjs --mode edit --base origin/main --build-dir build/w
    ```
    窗口标题应为 `ClearRoll`。在隔离环境用授权样片的副本走通以下流程，记录验证结果。需要提供截图时应保护样片隐私。**图库导入 RAW（出现缩略图）→ 进编辑改片种/曝光（画面随滑块实时变化）→ 导出得到文件 → 回到图库仍能正常选中该照片**（真机也可配合 `live-verify.mjs --suite all --audit-commit` 收集真实主机渲染的 `acceptance-measurements.json`）。
 
+#### 浏览旧作不迁移编辑记录
+
+用独立资料库、获准 RAW 的副本和合成照片准备以下样本。只在临时目录操作。约两分钟可复查一次。
+
+1. 第一张为正常打开的 RAW。第二、三张分别带有 `b.png.spektra.json` 和 `c.spektra.json`。第四张先保存编辑记录，再关闭编辑器并在同一磁盘改名。第五张有当前格式的记录，第六张未编辑。给中间四张设不同的调直角度。记录这些文件的位置、字节和修改时间。
+2. 一次打开六张，停在第一张，等精细预览出现。核对缩略图和 `savedGeometry`。导出第二到第四张的 TIFF16，再预览拼图。旧记录仍在原处，不新增对应的新记录，第一张的编辑和撤销保持不变。图库索引、锁和缩略图缓存单独检查。
+3. 重新打开第二张编辑，旧记录此时才迁移，原调整保留。另取一份旧作副本，在预览后用相同内容的新文件替换记录。再次确认原预览应拒绝，不能先迁移再报错。首次粘贴和同步也须核对最初选中的图，即使当时还没有记录。
+
+[桌面读取入口](../desktop/src/platform/tauri.ts)把普通查询与编辑快照分开。[原生反例](../desktop/src-tauri/src/workspace/preview.rs)覆盖改名与两种旧记录的优先级、同内容替换、确认前后出现其他记录、应用和撤销。运行 `cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml --lib workspace::` 和 `npm --prefix desktop run test -- src/platform/tauri.test.ts src/state/syncPreview.test.ts src/state/clipboard.test.ts src/state/library-blocks.test.ts`。
+
+人像调整确认时，若旧记录尚未迁移，先写临时文件，再重新核对来源、记录和版本。仅当目标不存在时，用同目录硬链接建立正式文件。文件系统不支持时应报告失败并保留原记录，可在编辑器中正常打开后重新预览。回退时一并撤回桌面读取入口和对应原生命令，用副本复验。已存在的作品格式不变。
+
 #### 照片被同名文件替换后的保存和撤销
 
 使用独立资料库和获准样片的临时副本。只在测试目录中将副本移至备用位置，再用另一份副本占用原路径。分别核对编辑器、应用数据内的编辑记录和原图字节。
@@ -177,6 +189,7 @@ node scripts/agent-verify.mjs --mode edit --base origin/main --build-dir build/w
 - 在全新测试目录正常应用一次，确认退出重开后仍有原调整。另起一轮应用后先换图再用 `live_undo`，检查原记录逐字节不变。
 - 预览两张自动人像，确认前替换第一张，应只应用第二张。撤销前再替换第二张，原编辑记录必须保留。
 - 两张均无记录时，为其中一张保留 Agent 人像预览。在同一桌面用手动面板应用两张再撤销，确认记录数依次为 0、2、0。用原预览确认应跳过，重新预览后可应用和撤销。
+- 首次应用人像调整后，在测试照片旁新增一份旧格式记录。撤销应跳过冲突项，同时保留当前记录与后来出现的文件。桌面这次撤销到此结束。仅原生测试再移开新增文件，用原凭据复验拒绝时未消耗写入版本。
 
 原生编辑快照由 `sidecar_load` 的 `snapshot: true` 模式返回，包含 `raw` 和 `token`。新照片的 `raw` 仍为空，首次编辑也需核对原图版本。常规只读调用保留原返回格式。新建再撤销的空记录计数只在当前工作区实例内有效，跨进程复核另见 `workspace::receipts::competing_process_replaces_identical_contents`，该测试从已有记录开始。
 

@@ -181,6 +181,15 @@ fn expand_paths(paths: Vec<String>) -> Vec<files::Entry> {
 }
 
 #[tauri::command]
+async fn sidecar_preview(app: AppHandle, image: String, snapshot: Option<bool>) -> Result<Option<Value>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let _lease = state.workspace.enter()?;
+        state.workspace.preview(&state.sidecars, std::path::Path::new(&image), snapshot == Some(true))
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn sidecar_load(app: AppHandle, image: String, snapshot: Option<bool>) -> Result<Option<Value>,String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
@@ -783,6 +792,7 @@ pub fn run() {
             list_images,
             expand_paths,
             rename_image,
+            sidecar_preview,
             sidecar_load,
             sidecar_save,
             portrait_swap,

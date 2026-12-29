@@ -5,7 +5,7 @@ import { decodeSidecar } from '@shared/sidecar';
 import { deselectSyncTargets, previewLibrarySync } from './syncPreview';
 
 const fake = vi.hoisted(() => ({
-  load: vi.fn(), save: vi.fn(), choose: vi.fn(), owns: vi.fn(), draft: vi.fn(), materials: vi.fn(),
+  load: vi.fn(), snapshot: vi.fn(), save: vi.fn(), choose: vi.fn(), owns: vi.fn(), draft: vi.fn(), materials: vi.fn(),
   paths: [] as string[], entries: [] as { path: string }[], pinned: false,
 }));
 vi.mock('./library', () => ({
@@ -18,7 +18,8 @@ vi.mock('./recipeMaterials', () => ({ checkMaterials: fake.materials }));
 vi.mock('../ports/host', () => ({ hostPort: () => ({ state: async () => ({ phase: 'ready', hello: { process_versions: [1, 2] } }) }) }));
 vi.mock('../platform', () => ({
   baseName: (path: string) => path.split('/').at(-1),
-  platform: () => ({ sidecarLoad: fake.load, sidecarSave: fake.save }),
+  platform: () => ({ sidecarLoad: fake.load, sidecarSave: fake.save,
+    sidecarSnapshot: fake.snapshot.getMockImplementation() ? fake.snapshot : undefined }),
 }));
 
 const source = { adjustments: { exposure: -1 } };
@@ -131,6 +132,27 @@ it('uses the saved photo as source, not a differently edited named version', asy
   const report = await preview();
   expect(report).not.toHaveProperty('variant');
   expect(report?.rows[0]?.changes).toEqual([{ path: 'adjustments.exposure', active: false, before: '1', after: '-1' }]);
+});
+
+it('detects replacement of a never-edited photo between the two preview reads', async () => {
+  let generation = 0;
+  fake.snapshot.mockImplementation(async path => path === 'a'
+    ? { raw: source, token: { stamp: 'source' } }
+    : { raw: null, token: { stamp: String(++generation) } });
+  const result = await preview();
+  expect(result?.rows).toEqual([{ path: 'c', status: 'stale', changes: [] }]);
+  expect(fake.snapshot.mock.calls).toEqual(['a', 'c', 'c', 'a'].map(path => [path, 'preview']));
+  expect(fake.load).not.toHaveBeenCalled();
+  expect(fake.save).not.toHaveBeenCalled();
+});
+
+it('rejects a changed source stamp even with identical recipes and no target changes', async () => {
+  let generation = 0;
+  fake.snapshot.mockImplementation(async path => ({
+    raw: source, token: { stamp: path === 'a' ? String(++generation) : 'same' },
+  }));
+  expect(await preview()).toBeNull();
+  expect(fake.load).not.toHaveBeenCalled();
 });
 
 it('rechecks targets in order and discards stale rows including new records, ABA and failed reads', async () => {

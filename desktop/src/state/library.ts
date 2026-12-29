@@ -1,4 +1,5 @@
 import { inspectOutputs, verifyMedia } from './projectContent';
+import { readEditSnapshot, readPreviewSnapshot, withEditReceipt } from './editSnapshot';
 import { pathKey, sameReceipt, type ContentStatus, type OutputRef } from '@shared/outputIdentity';
 // library.ts — the persistent catalog behind the Library view.
 //
@@ -1158,7 +1159,8 @@ export async function syncDevelopSettings(paths: string[] = store().selection): 
   const saved = new Map<string, string | null>();
   const failed: string[] = [];
   try {
-    const rawSource = await platform().sidecarLoad(source);
+    const sourceSnapshot = structuredClone(await readPreviewSnapshot(source));
+    const rawSource = sourceSnapshot.raw;
     if (!rawSource) {
       set({ error: t('library.theAnchorPhotographHasNoSavedEdits') });
       return;
@@ -1187,7 +1189,7 @@ export async function syncDevelopSettings(paths: string[] = store().selection): 
           break;
         }
         if (editorOwns(path)) throw new Error(t('clipboard.saveFirst'));
-        const raw = await platform().sidecarLoad(path);
+        const { raw, token } = await readEditSnapshot(path);
         if (editorOwns(path)) throw new Error(t('clipboard.saveFirst'));
         if (raw !== null && (!raw || typeof raw !== 'object' || Array.isArray(raw))) throw new Error(t('clipboard.unavailable'));
         const target = raw === null ? newSidecar() : decodeSidecar(raw);
@@ -1196,13 +1198,13 @@ export async function syncDevelopSettings(paths: string[] = store().selection): 
           set({ busy: progress(index + 1) });
           continue;
         }
-        const anchor = await platform().sidecarLoad(source);
-        if (!valid() || !jsonEqual(anchor, rawSource)) {
+        const anchor = await readPreviewSnapshot(source);
+        if (!valid() || !jsonEqual(anchor, sourceSnapshot)) {
           set({ error: t('clipboard.reviewAgain') });
           break;
         }
         if (editorOwns(path)) throw new Error(t('clipboard.saveFirst'));
-        await saveOffline(path, () => platform().sidecarSave(path, sidecar));
+        await saveOffline(path, () => platform().sidecarSave(path, withEditReceipt(sidecar, token)));
         saved.set(path, recipeFilm(decodeSidecar(sidecar)));
       } catch (error) {
         failed.push(`${baseName(path)} (${String(error)})`);

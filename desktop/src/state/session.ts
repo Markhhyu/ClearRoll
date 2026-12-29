@@ -86,7 +86,7 @@ export { effectiveNoFilm };
 import { createHostLifecycle } from './hostLifecycle';
 import { FrameNavigation, elapsed } from './frameNavigation';
 import { createFrameOpenLifecycle, createReviewGuard, readFrameDraft } from './frameOpen';
-import { readEditSnapshot } from './editSnapshot';
+import { matchesPreviewRevision, readEditSnapshot, readPreviewSnapshot } from './editSnapshot';
 import { createAutoSolve } from './autoSolve';
 import { createLatitudeActions, LATITUDE_INITIAL, type LatitudeState } from './latitude';
 import type { BuiltinPreset } from '@shared/presets';
@@ -529,8 +529,9 @@ async function scheduleAdjacentPrefetch() {
   const gen = ++prefetchGeneration;
   const items: { path: string; decode?: object | null }[] = [];
   for (const p of uniquePaths) {
-    const raw = await platform().sidecarLoad(p).catch(() => null);
+    const raw = await platform().sidecarLoad(p).catch(() => undefined);
     if (gen !== prefetchGeneration || get().selection !== sel || get().batchExporting) return;
+    if (raw === undefined) continue; // Never decode a broken recipe with new-photo defaults.
     const sc = raw ? decodeSidecar(raw) : newSidecar();
     const decode = decodeWire(sc.decode, isRawPath(p));
     items.push(decode ? { path: p, decode } : { path: p });
@@ -2037,12 +2038,12 @@ export async function openCollection(folder: string, files: FileEntry[], focusPa
       sidecarPersistence.documentContent(target) !== null
     ) {
       if (!await flushSave()) return;
-      const disk = await readEditSnapshot(target).catch(() => null);
+      const disk = await readPreviewSnapshot(target).catch(() => null);
       preserveActive =
         disk !== null &&
         get().selection === target &&
         Boolean(get().engineSession) &&
-        jsonEqual(disk.token, get().sidecar.raw._spkRevision) &&
+        matchesPreviewRevision(disk.token, get().sidecar.raw._spkRevision) &&
         sidecarContent(disk.raw) === sidecarPersistence.documentContent(target);
     }
     await setLibrary(folder, files, {
@@ -2240,10 +2241,10 @@ export async function focusForReview(folder: string, files: FileEntry[], target:
   check();
   const active = get();
   if (active.selection === target && active.engineSession) {
-    const { raw, token } = await readEditSnapshot(target);
+    const { raw, token } = await readPreviewSnapshot(target);
     check();
     if (navigation.pending || sidecarContent(raw) !== sidecarPersistence.documentContent(target) ||
-        !jsonEqual(token, active.sidecar.raw._spkRevision)) {
+        !matchesPreviewRevision(token, active.sidecar.raw._spkRevision)) {
       throw new Error('Photo changed. Reload it before reviewing.');
     }
   }

@@ -151,6 +151,18 @@ describe('adjacent photo background prefetch', () => {
     expect(fake.renderView).toHaveBeenCalledWith('s1', 'live', expect.objectContaining({ progress_id: expect.any(String) }));
   });
 
+  it('skips an unreadable neighbour instead of warming a default recipe for it', async () => {
+    enableNavigation();
+    fake.load.mockImplementation(async path => {
+      if (path === '/roll/03.ARW') throw Error('broken recipe');
+      return null;
+    });
+    await session.select('/roll/02.ARW');
+    await vi.advanceTimersByTimeAsync(10);
+    expect(fake.load).toHaveBeenCalledWith('/roll/03.ARW');
+    expect(fake.prefetch).toHaveBeenCalledWith([expect.objectContaining({ path: '/roll/01.ARW' })]);
+  });
+
   it('targets only the superseded open and still releases a late session', async () => {
     enableNavigation();
     let finish!: () => void;

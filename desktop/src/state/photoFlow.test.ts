@@ -155,6 +155,16 @@ it('compares never-edited photos while still rejecting a replacement source or t
   expect(await compare('one', 'changed')).toEqual([{ path: b, result: 'unavailable' }]);
 });
 
+it('matches a comparison stamp to a full editor receipt without granting the comparison a write receipt', async () => {
+  const pinned = { ...source, recipe: decodeSidecar({ _spkRevision: { key: a, base: 'missing', stamp: 'a1' } }) };
+  const current = { ...live, path: b, recipe: decodeSidecar({ _spkRevision: { key: b, base: 'missing', stamp: 'b1' } }) };
+  const compare = (first: string, second: string) => inspectStyles(pinned, [b], [1, 2], current,
+    async path => ({ raw: null, token: { stamp: path === a ? first : second } }), () => true);
+  expect(await compare('a1', 'b1')).toEqual([{ path: b, result: 'same' }]);
+  expect(await compare('a2', 'b1')).toBeNull();
+  expect(await compare('a1', 'b2')).toEqual([{ path: b, result: 'unavailable' }]);
+});
+
 it('performs only bounded reads and compares curves independently of exposure', async () => {
   const raw = { adjustments: { exposure: 2, curves: { rgb: { points: [[0, 0], [0.5, 0.8], [1, 1]] } } } };
   const load = vi.fn(async (path: string) => ({

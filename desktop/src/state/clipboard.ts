@@ -7,6 +7,7 @@ import { encodeSidecar, decodeSidecar, type PackRef, type Sidecar } from '@share
 import { project, safeSource } from '@shared/recipeProjection';
 import type { StockCatalog } from '@shared/stocks';
 import { checkMaterials } from './recipeMaterials';
+import { readEditSnapshot, withEditReceipt } from './editSnapshot';
 import { isPairPath, type HalfFramePair } from '@shared/pair';
 import { editorOwns, saveOffline } from '../app/selection';
 import { t } from '../i18n';
@@ -107,7 +108,7 @@ export function createClipboardActions<S extends ClipboardActionState>(deps: Cli
 
   async function pasteOffline(clip: SettingsClip, path: string, valid: () => boolean): Promise<'written' | 'unchanged' | 'skipped'> {
     if (!offline(path, valid)) return 'skipped';
-    const raw = await platform().sidecarLoad(path);
+    const { raw, token } = await readEditSnapshot(path);
     // Opening a photo transfers ownership of its edits to the live session.
     if (!offline(path, valid)) return 'skipped';
     if (raw !== null && (typeof raw !== 'object' || Array.isArray(raw))) return 'skipped';
@@ -115,7 +116,7 @@ export function createClipboardActions<S extends ClipboardActionState>(deps: Cli
     const next = project(clip, target, deps.processVersions(), deps.filmStageSidecar, raw === null, isPairPath(path));
     if (!next) return 'unchanged';
     if (!offline(path, valid)) return 'skipped';
-    await saveOffline(path, () => platform().sidecarSave(path, next));
+    await saveOffline(path, () => platform().sidecarSave(path, withEditReceipt(next, token)));
     return 'written';
   }
 
