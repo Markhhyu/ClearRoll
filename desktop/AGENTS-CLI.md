@@ -104,7 +104,11 @@ Every candidate target, including suffix retries and Cineon DI, is checked
 against the photograph, pair document and both pair holes using canonical
 paths, case/slash normalization and file identity; conflicts or unsafe checks
 refuse `not_written` without registration, while authorized overwrite of other
-targets remains allowed. A written export is verified at the requested target
+targets remains allowed. With `overwrite`, only a target that already exists
+when the name is chosen can be replaced. If another writer takes a free name
+during export, `overwrite` stops with `not_written` and no registration,
+`skip` reports `skipped`, and only `addSuffix` tries a different name.
+A written export is verified at the requested target
 as a non-empty regular file before registration; a missing, empty or mismatched
 file or a lost host reply is `unknown` and retains the attempted `path` for
 inspection; on Windows the path is shown in normalized native separators and
