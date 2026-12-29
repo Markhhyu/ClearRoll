@@ -1,0 +1,164 @@
+name: Composition evidence
+on:
+  pull_request:
+    branches: [research/imaging-next]
+    paths:
+      - 'scripts/composition-study/**'
+      - 'docs/imaging-next/M-COMPOSITION-R4.*'
+      - '.github/workflows/imaging-composition.yml'
+
+permissions:
+  contents: read
+
+env:
+  TOOLCHAIN: engine/tools/imaging_next/toolchain
+  UV_PYTHON_DOWNLOADS: never
+  UV_PYTHON: '3.15.3'
+  PYTHONDONTWRITEBYTECODE: '1'
+  OPENBLAS_NUM_THREADS: '1'
+
+jobs:
+  controls:
+    name: Composition controls
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.15.3'
+      - name: Check repository and rejection cases
+        run: |
+          node scripts/check-versions.mjs
+          node scripts/check-hygiene.mjs
+          node --test scripts/guardrails.test.mjs
+          python -m pip install --only-binary=:all: --require-hashes -r "$TOOLCHAIN/uv-requirements.txt"
+          export UV_PROJECT_ENVIRONMENT="$RUNNER_TEMP/controls"
+          uv sync --locked --no-build --project "$TOOLCHAIN"
+          source "$UV_PROJECT_ENVIRONMENT/bin/activate"
+          python -B scripts/print-study/test_comp.py -v
+          python -B scripts/composition-study/test_controls.py -v
+
+  capture:
+    name: Serial PV2 composition on lavapipe
+    needs: controls
+    if: >-
+      github.event.action == 'opened' && github.run_attempt == 1 &&
+      github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository &&
+      github.head_ref == 'Markhhyu/cr-r4-r2-948f'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      BASE: ${{ github.event.pull_request.base.sha }}
+      M: c03f20d31079bd78f83a27a2c83254439b3860a7
+      GIT_LFS_SKIP_SMUDGE: '1'
+      OMP_NUM_THREADS: '1'
+      LP_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.HEAD_SHA }}
+          persist-credentials: false
+          path: research
+          fetch-depth: 512
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.M }}
+          persist-credentials: false
+          path: reference
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.15.3'
+      - name: Freeze inputs and isolate one software device
+        working-directory: research
+        shell: bash
+        run: |
+          test "$BASE" = f5794a09dd7d4dd31acd4df8963369ccbf7f163c
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          test "$(git -C ../reference rev-parse HEAD)" = "$M"
+          test "$(git -C ../reference rev-parse HEAD:engine)" = f837a48c14dcd3b9e12b621f81906722ea7b58b6
+          test "$(git rev-parse HEAD:engine/tests/imaging_next/baseline/composition.py)" = adb43d5af107f133fcc173b3ada92b93d2359e9b
+          root="$RUNNER_TEMP/r2"
+          mkdir -m 700 "$root" "$root/src" "$root/evidence" "$root/home" "$root/tmp" "$root/runtime"
+          git -C ../reference archive "$M" CMakeLists.txt engine assets | tar xf - -C "$root/src"
+          {
+            printf '%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$BASE" "$HEAD_SHA" "$GITHUB_SHA" "$M"
+            sha256sum scripts/composition-study/*.py
+            git -C ../reference ls-tree HEAD CMakeLists.txt engine assets
+          } | tee "$root/evidence/batch.txt"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build nasm \
+            glslang-tools libvulkan1 mesa-vulkan-drivers vulkan-tools python3 pkg-config
+          python -m pip install --only-binary=:all: --require-hashes -r "$TOOLCHAIN/uv-requirements.txt"
+          export UV_PROJECT_ENVIRONMENT="$root/python"
+          uv sync --locked --no-build --project "$TOOLCHAIN"
+          icd=(/usr/share/vulkan/icd.d/lvp_icd*.json)
+          [[ "${#icd[@]}" == 1 && -f "${icd[0]}" ]]
+          export VK_DRIVER_FILES="${icd[0]}" VK_ICD_FILENAMES="${icd[0]}" XDG_RUNTIME_DIR="$root/runtime"
+          {
+            echo "VK_DRIVER_FILES=$VK_DRIVER_FILES"
+            echo "VK_ICD_FILENAMES=$VK_ICD_FILENAMES"
+            echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR"
+          } >> "$GITHUB_ENV"
+          vulkaninfo --summary > "$root/evidence/device.txt"
+          {
+            dpkg-query -W mesa-vulkan-drivers libvulkan1 vulkan-tools
+            g++ --version
+            cmake --version
+            ninja --version
+            glslangValidator --version
+            sha256sum "$VK_DRIVER_FILES"
+            "$root/python/bin/python" -c 'import numpy,sys; print(sys.version,numpy.__version__)'
+          } > "$root/evidence/versions.txt"
+          "$root/python/bin/python" -B -c 'import sys; sys.path.insert(0, "scripts/composition-study"); from prepare import deltas,root; print(root(), list(deltas()))'
+      - name: Build frozen M and recompile the two single changes and reversal
+        working-directory: research
+        timeout-minutes: 44
+        shell: bash
+        run: |
+          root="$RUNNER_TEMP/r2"
+          export HOME="$root/home" TMPDIR="$root/tmp"
+          deps="$root/deps"
+          (
+            cd "$root/src"
+            engine/setup-deps.sh "$deps" >/dev/null
+            python3 engine/setup-input-codecs.py --sources "$deps/input-codecs" \
+              --build "$root/input" --install "$deps/input-codecs/install-linux" --generator Ninja
+            python3 engine/setup-lens-codecs.py --sources "$deps/lens-codecs" \
+              --build "$root/lens" --install "$deps/lens-codecs/install-linux"
+            cmake -S . -B "$root/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+              -DSPEKTRALAB_DEPS_DIR="$deps" -DSPEKTRALAB_ENABLE_LTO=OFF -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON \
+              -DSPEKTRALAB_BUILD_NATIVE_RAW=ON -DSPEKTRALAB_BUILD_HOST=ON -DBUILD_TESTING=ON \
+              -DSPEKTRALAB_REQUIRE_VULKAN=ON -DSPEKTRALAB_STATIC_RUNTIME=ON \
+              -DSPEKTRALAB_INPUT_CODEC_PREFIX="$deps/input-codecs/install-linux" \
+              -DSPEKTRALAB_LENS_PREFIX="$deps/lens-codecs/install-linux" \
+              -DSPEKTRALAB_HOST_VERSION="0.1.0+$M"
+          )
+          "$root/python/bin/python" -B -u scripts/composition-study/prepare.py
+      - name: Check the two registered failure signatures and rollback
+        working-directory: research
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          root="$RUNNER_TEMP/r2"
+          export HOME="$root/home" TMPDIR="$root/tmp"
+          timeout -k 5 520 "$root/python/bin/python" -B -u scripts/composition-study/capture.py
+      - name: Independently recompute raw frames and falsify controls
+        working-directory: research
+        shell: bash
+        run: |
+          root="$RUNNER_TEMP/r2"
+          "$root/python/bin/python" -B scripts/composition-study/independent.py "$root/evidence" | tee "$root/evidence/independent.txt"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: composition-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/r2/evidence/
+          if-no-files-found: error
+          retention-days: 30
