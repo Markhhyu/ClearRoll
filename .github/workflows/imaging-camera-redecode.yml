@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 env:
   TOOLCHAIN: engine/tools/imaging_next/toolchain
@@ -18,126 +19,57 @@ env:
   OPENBLAS_NUM_THREADS: '1'
 
 jobs:
-  capture:
-    name: C1-RAW-I1 serial F01 on lavapipe
-    if: >-
-      github.event.number == 459 && github.event.action == 'synchronize' && github.run_attempt == 1 &&
-      github.event.before == 'd8c41249fc0a4c4f66dcef9680f3d485d117c9ab' &&
-      github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository &&
-      github.head_ref == 'research/camera-raw-static-08dd'
+  review:
+    name: Check retained F01 evidence without a host
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
-    env:
-      M: 073a7ad7195c9939ae7f5f52f26ca4d997377149
-      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-      BASE: ${{ github.event.pull_request.base.sha }}
-      GIT_LFS_SKIP_SMUDGE: '1'
-      OMP_NUM_THREADS: '1'
-      LP_NUM_THREADS: '2'
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ env.HEAD_SHA }}
-          path: research
-          persist-credentials: false
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ env.M }}
-          path: reference
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
-          node-version-file: research/.node-version
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.15.3'
-      - name: Check repository and synthetic inputs
-        working-directory: research
-        shell: bash
+          node-version-file: .node-version
+      - name: Repository and retained receipt checks
         run: |
-          root="$RUNNER_TEMP/cam459"
-          mkdir -m 700 "$root" "$root/src" "$root/evidence" "$root/home" "$root/tmp" "$root/runtime"
-          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
-          test "$(git -C ../reference rev-parse HEAD)" = "$M"
-          test "$(git -C ../reference rev-parse HEAD:engine)" = f837a48c14dcd3b9e12b621f81906722ea7b58b6
-          test "$(git rev-parse HEAD:engine/tests/imaging_next/controls/camera_probe)" = e8dabb41e3af5b3b397a203cc773bd429672a1d0
-          test "$(git rev-parse HEAD:scripts/composition-study)" = c4d0ca66037d868b8ed4ed8e6d4edcabcf137e51
-          git -C ../reference archive "$M" CMakeLists.txt engine assets | tar xf - -C "$root/src"
-          echo "BUILD_EPOCH=$(git -C ../reference show -s --format=%ct HEAD)" >> "$GITHUB_ENV"
-          {
-            printf '%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$BASE" "$HEAD_SHA" "$GITHUB_SHA" "$M"
-            git -C ../reference ls-tree HEAD CMakeLists.txt engine assets
-            sha256sum scripts/camera-redecode/*
-          } | tee "$root/evidence/batch.txt"
           node scripts/check-versions.mjs
           node scripts/check-hygiene.mjs
           node --test scripts/guardrails.test.mjs
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build nasm \
-            glslang-tools libvulkan1 mesa-vulkan-drivers vulkan-tools python3 pkg-config
-          python -m pip install --only-binary=:all: --require-hashes -r "$TOOLCHAIN/uv-requirements.txt"
-          export UV_PROJECT_ENVIRONMENT="$root/python"
-          uv sync --locked --no-build --project "$TOOLCHAIN"
-          icd=(/usr/share/vulkan/icd.d/lvp_icd*.json)
-          [[ "${#icd[@]}" == 1 && -f "${icd[0]}" ]]
-          export VK_DRIVER_FILES="${icd[0]}" VK_ICD_FILENAMES="${icd[0]}" XDG_RUNTIME_DIR="$root/runtime"
-          {
-            echo "VK_DRIVER_FILES=$VK_DRIVER_FILES"
-            echo "VK_ICD_FILENAMES=$VK_ICD_FILENAMES"
-            echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR"
-          } >> "$GITHUB_ENV"
-          vulkaninfo --summary > "$root/evidence/device.txt"
-          {
-            dpkg-query -W mesa-vulkan-drivers libvulkan1 vulkan-tools
-            g++ --version
-            cmake --version
-            ninja --version
-            glslangValidator --version
-            sha256sum "$VK_DRIVER_FILES"
-            "$root/python/bin/python" -c 'import numpy,sys; print(sys.version,numpy.__version__)'
-          } > "$root/evidence/versions.txt"
-          "$root/python/bin/python" -B -c 'import sys; sys.path.insert(0,"scripts/camera-redecode"); import replay, collect; assert replay.__file__.endswith("/camera-redecode/replay.py"); print(collect.CASES)'
-      - name: Build the frozen host and its observation-only twin
-        working-directory: research
-        timeout-minutes: 36
-        shell: bash
-        run: |
-          root="$RUNNER_TEMP/cam459"
-          export HOME="$root/home" TMPDIR="$root/tmp"
-          deps="$root/deps"
-          (
-            cd "$root/src"
-            engine/setup-deps.sh "$deps" >/dev/null
-            python3 engine/setup-input-codecs.py --sources "$deps/input-codecs" \
-              --build "$root/input" --install "$deps/input-codecs/install-linux" --generator Ninja
-            python3 engine/setup-lens-codecs.py --sources "$deps/lens-codecs" \
-              --build "$root/lens" --install "$deps/lens-codecs/install-linux"
-            cmake -S . -B "$root/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
-              -DSPEKTRALAB_DEPS_DIR="$deps" -DSPEKTRALAB_ENABLE_LTO=OFF -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON \
-              -DSPEKTRALAB_BUILD_NATIVE_RAW=ON -DSPEKTRALAB_BUILD_HOST=ON -DBUILD_TESTING=ON \
-              -DSPEKTRALAB_REQUIRE_VULKAN=ON -DSPEKTRALAB_STATIC_RUNTIME=ON \
-              -DSPEKTRALAB_INPUT_CODEC_PREFIX="$deps/input-codecs/install-linux" \
-              -DSPEKTRALAB_LENS_PREFIX="$deps/lens-codecs/install-linux" \
-              -DSPEKTRALAB_HOST_VERSION="0.1.0+$M"
-          )
-          SOURCE_DATE_EPOCH="$BUILD_EPOCH" TZ=UTC "$root/python/bin/python" -B -u scripts/camera-redecode/prepare_raw.py
-      - name: Read F01 in 20 serial cold hosts
-        working-directory: research
-        timeout-minutes: 9
-        shell: bash
-        run: |
-          root="$RUNNER_TEMP/cam459"
-          timeout -k 5 480 "$root/python/bin/python" -B -u scripts/camera-redecode/collect.py
-      - name: Replay all route, matrix, source and frame comparisons
-        working-directory: research
-        shell: bash
-        run: |
-          root="$RUNNER_TEMP/cam459"
-          "$root/python/bin/python" -B scripts/camera-redecode/replay.py "$root/evidence" | tee "$root/evidence/result.json"
-      - uses: actions/upload-artifact@v7
-        if: always()
+          python3 -B scripts/camera-redecode/receipt.py
+
+      # Retrieve this batch once, before the artifact expires. Never launch another host.
+      - uses: actions/setup-python@v7
+        if: >-
+          github.event.number == 459 && github.event.action == 'synchronize' &&
+          github.event.before == '6cd330c604047b94123ce07feadbc80a04c7751f' &&
+          github.event.pull_request.head.repo.full_name == github.repository
         with:
-          name: camera-raw-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/cam459/evidence/
-          if-no-files-found: error
-          retention-days: 30
+          python-version: '3.15.3'
+      - uses: actions/download-artifact@v8
+        if: >-
+          github.event.number == 459 && github.event.action == 'synchronize' &&
+          github.event.before == '6cd330c604047b94123ce07feadbc80a04c7751f' &&
+          github.event.pull_request.head.repo.full_name == github.repository
+        with:
+          run-id: 52483512942
+          name: camera-raw-52483512942-1
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/original
+      - name: Independently read original observations and reject corrupted copies
+        if: >-
+          github.event.number == 459 && github.event.action == 'synchronize' &&
+          github.event.before == '6cd330c604047b94123ce07feadbc80a04c7751f' &&
+          github.event.pull_request.head.repo.full_name == github.repository
+        shell: bash
+        run: |
+          input="$RUNNER_TEMP/original"
+          python -B scripts/camera-redecode/independent.py "$input" | tee "$RUNNER_TEMP/audit.json"
+          python -m pip install --only-binary=:all: --require-hashes -r "$TOOLCHAIN/uv-requirements.txt"
+          export UV_PROJECT_ENVIRONMENT="$RUNNER_TEMP/controls"
+          uv sync --locked --no-build --project "$TOOLCHAIN"
+          source "$UV_PROJECT_ENVIRONMENT/bin/activate"
+          python -B scripts/camera-redecode/replay.py "$input" > "$RUNNER_TEMP/replayed.json"
+          cmp "$RUNNER_TEMP/replayed.json" "$input/result.json"
+          cmp "$RUNNER_TEMP/replayed.json" docs/imaging-next/CAMERA-RAW-R4.json
+          python -B scripts/camera-redecode/receipt.py "$RUNNER_TEMP/audit.json"
+          python -B scripts/camera-redecode/controls.py "$input"
