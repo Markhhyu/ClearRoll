@@ -95,6 +95,7 @@ export function CollageDialog({ frames, onClose }: { frames: readonly string[]; 
       const state = sessionStore.getState();
       const selectedFrame = state.selection && paths.includes(state.selection) ? {
         path: state.selection,
+        nativeSizePending: state.nativeSizePending,
         session: !state.developing && !state.redecoding ? state.engineSession ?? undefined : undefined,
         sidecar: structuredClone(state.sidecar),
         native: state.nativeSize ?? undefined, metadata: state.metadata, pair: state.pair, pairInfo: state.pairInfo,

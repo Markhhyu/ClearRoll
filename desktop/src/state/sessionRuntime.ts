@@ -28,6 +28,7 @@ type RenderTier = 'live' | 'full';
 
 interface SessionRuntimeDeps {
   get(): SessionState;
+  getForView(): SessionState;
   set(patch: Partial<SessionState>): void;
   sync: RenderSyncState;
   hostViews(): boolean;
@@ -67,7 +68,7 @@ export const profileRefs = (sidecar: Sidecar) => [sidecar.packs?.film, sidecar.p
 export const profileRefKey = (refs: PackRef[]) => refs.map(({ id, version }) => `${id}@${version}`).join('|');
 
 export function createSessionRuntime({
-  get, set, sync, hostViews, hostProcessVersions, viewLongEdge, viewFormatFor, previewEdge,
+  get, getForView, set, sync, hostViews, hostProcessVersions, viewLongEdge, viewFormatFor, previewEdge,
   cameraDescriptor, cachedDisplayDescriptor, cacheDisplay, wireParams, resolveProfileRoots, reportStaleProfiles,
   foregroundWork, resumePreviewsWhenIdle, flushSave, resolveCurrentFilmEdge, adoptPairMeterReadings, refreshOriginal,
   notePrintCommitted, notePairExposure, noteError, refreshExposureReading, resolvePendingPlacement, upgradeDecode,
@@ -88,7 +89,7 @@ export function createSessionRuntime({
 
   async function renderForView(sid: string, tier: 'live' | 'full', gen: number, scheduledAt: number, reprint = false,
                                longEdgeOverride?: number) {
-    const s = get();
+    const s = getForView();
     if (s.sidecar.noFilm && (s.pair || !s.gate.noFilm || !hostViews()))
       throw new Error(t('session.thisEngineOrHalfFramePairCannot'));
     if (!hostViews()) return hostPort().render(sid, tier, { reprint });
@@ -244,7 +245,7 @@ export function createSessionRuntime({
         }
         // A blocked profile must not cause unrelated render-time sidecar edits.
         resolveCurrentFilmEdge();
-        const s = get();
+        const s = getForView();
         const want = s.sidecar.params;
         if (s.pair && JSON.stringify(pairSnapshotFor(s.pair, want)) !== sync.sentPair) {
           const snapshot = pairSnapshotFor(s.pair, want);

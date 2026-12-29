@@ -2,11 +2,11 @@
 // and writes atomically; full-resolution pixels never enter the webview.
 
 import { type Adjustments, curveTables, isNeutral, layer2Pixel, layer2Uniforms, gradeRequest } from '@shared/adjustments';
-import { type Geometry, GEOMETRY_DEFAULT, isIdentity, outputSize, sourcePoint } from '@shared/geometry';
-import { canvasGeometryFor, resolveFilmEdgeParams, sourceGeometryFor } from '@shared/filmEdge';
+import { type Geometry, GEOMETRY_DEFAULT, frameFilmFormat, isIdentity, outputSize, sourcePoint } from '@shared/geometry';
+import { canvasGeometryFor, edgeEffective, gateFramed, resolveFilmEdgeParams, sourceGeometryFor } from '@shared/filmEdge';
 import type { FileMetadata, OutputFormat, PairInfo } from '@shared/protocol';
 import { decodePair, isPairPath, pairFitRegion, pairSnapshotFor, resolvePairParams, sourcePairLayout, type HalfFramePair } from '@shared/pair';
-import { type FilmParams, type FeatureGate, digitalIntermediateActive, filmFormatMM, normalizeStockPair } from '@shared/params';
+import { type FilmParams, type FeatureGate, digitalIntermediateActive, normalizeStockPair } from '@shared/params';
 import type { RetouchOp } from '@shared/retouch';
 import {
   type DecodeSettings, type PackRef, type PackRefs, type Sidecar, LINEAR_PROCESS_VERSION, ORIGINAL_VARIANT_ID,
@@ -92,6 +92,7 @@ export async function targetFor(r: ExportRecipe, f: Pick<FrameToExport, 'path' |
 export interface SelectedExportFrame {
   path: string;
   sidecar: Sidecar;
+  nativeSizePending?: boolean;
   session?: string;
   native?: { width: number; height: number };
   dateTaken?: string;
@@ -130,6 +131,13 @@ export async function captureExportFrames(
   output?: { format: ExportRecipe['format']; processVersions: readonly number[] },
 ): Promise<PreparedExportFrame[]> {
   const current = selected ? structuredClone(selected) : null;
+  // Keep unsaved edits, but never use the preview session as a full source.
+  if (current?.nativeSizePending && !current.pair) {
+    current.session = undefined;
+    current.native = undefined;
+    current.metadata = undefined;
+    current.dateTaken = undefined;
+  }
   const frozenGate = structuredClone(gate);
   const target = output && structuredClone(output);
   // Capture preferences before the first sidecar read: changing settings
@@ -214,16 +222,16 @@ export async function captureExportFrames(
       const native = active?.native ?? (info ? { width: info.width, height: info.height } : undefined);
       if (!native || native.width <= 0 || native.height <= 0) throw new Error(t('exporter.thePhotographHasNoUsableDimensions'));
       let params = { ...normalizeFrameStocks(sidecar, frameCatalog) };
-      const size = recalculateEffectsAfterCrop ? outputSize(sidecar.geometry, native) : native;
-      const aspect = Math.max(size.width, size.height) / Math.max(1, Math.min(size.width, size.height));
-      const crop = sidecar.geometry.crop;
-      const cropScale = recalculateEffectsAfterCrop ? 1 / Math.max(crop.width, crop.height, 1e-3) : 1;
-      params.filmFormatMM = filmFormatMM(params.filmSide, params.sideLengthMM, aspect, cropScale);
-      params = resolveFilmEdgeParams(params, sidecar.geometry, active?.metadata ?? info?.metadata ?? null, frameCatalog, native);
+      // The editor resolves its gate on full decode. A saved edit can leave
+      // the editor earlier, so complete that same step on the frozen copy.
+      const geometry = !active?.native && edgeEffective(params.filmEdge, frozenGate, sidecar.noFilm)
+        ? gateFramed(sidecar.geometry, params.filmEdge, native) : sidecar.geometry;
+      params.filmFormatMM = frameFilmFormat(params.filmSide, params.sideLengthMM, geometry, native, recalculateEffectsAfterCrop);
+      params = resolveFilmEdgeParams(params, geometry, active?.metadata ?? info?.metadata ?? null, frameCatalog, native);
       const captionMeta = active?.metadata ?? info?.metadata ?? null;
       result.push({ path, frame: structuredClone({
         path, variant, session: active?.session, params, processVersion, adjustments: sidecar.adjustments,
-        ...snapshotGeometry(sidecar, params, frozenGate), packs: sidecar.packs,
+        ...snapshotGeometry({ ...sidecar, geometry }, params, frozenGate), packs: sidecar.packs,
         decode: sidecar.decode, gate: frozenGate, native,
         dateTaken: active?.dateTaken ?? info?.metadata.datetime_original,
         ...instantFor(sidecar, captionMeta, params.filmStock),

@@ -14,6 +14,8 @@ import { t } from '../i18n';
 
 export interface UndoEntry {
   noFilm?: boolean;
+  /** Derived framing and film size still need the full RAW dimensions. */
+  nativeSizePending?: boolean;
   processVersion?: number;
   params: FilmParams;
   curatedLookId?: string;
