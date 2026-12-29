@@ -1,0 +1,44 @@
+        // Simulate a real external editor replacing one published file while the app is closed.
+        // Both inputs were just created by this run. Never touch any source or user project.
+        const a = first.path, b = batch.items[1].outcome.path;
+        const { lstatSync, realpathSync } = await import('node:fs');
+        const root = realpathSync(exportDir);
+        for (const dest of [a,b]) {
+          const stat = lstatSync(dest);
+          if (dirname(realpathSync(dest)) !== root || !stat.isFile() || stat.nlink !== 1 ||
+              !/\.jpe?g$/i.test(dest)) throw Error('unowned output');
+        }
+        const registered = outputs.find(o => o.path === a);
+        const original = readFileSync(a), replacement = readFileSync(b);
+        if (!registered || original.equals(replacement)) throw Error('control');
+        const inspect = async () => page.evaluate(a => {
+          const {project} = globalThis.__CLEARROLL_TEST__.getProjects()[0];
+          const item = project.outputs.find(o => o.path === a);
+          return { published: !!item?.publishedOn?.includes('rednote'),
+            draft: !!project.drafts?.rednote?.media.some(m=>m.path===a),
+            time:item?.exportedAt, grade:item?.grade?.id };
+        }, a);
+        const before = await inspect();
+        if (!before.draft || !before.published || before.grade !== grade) throw Error('not recorded');
+        await closeDesktop();
+        copyFileSync(b, a);
+        await launchDesktop();
+        await page.waitForFunction(() => globalThis.__CLEARROLL_TEST__.getProjects().length === 1);
+        const after = await inspect();
+        await page.evaluate(() => globalThis.__CLEARROLL_TEST__.showModule('library'));
+        await page.getByTestId('project-open').click();
+        await page.getByTestId('project-desk').getByRole('searchbox').fill(basename(a));
+        await page.getByTestId('project-publication-filter').selectOption('rednote');
+        await page.getByTestId('project-desk').waitFor();
+        const listed = await page.getByTestId('project-output').filter({hasText:basename(a)}).count();
+        const report = {distinct:true, replaced:readFileSync(a).equals(replacement),
+          beforePublished:before.published,beforeDraft:before.draft,afterPublished:after.published,
+          afterDraft:after.draft,oldGrade:after.grade===before.grade,oldTime:after.time===before.time,
+          listed, pageErrors: pageErrors.length};
+        if (!report.replaced || pageErrors.length) throw Error('unexpected replacement failure');
+        writeFileSync(join(outDir,'result.json'),JSON.stringify(report));
+        return report;
+      });
+      writeReports();
+      return;
+    }
