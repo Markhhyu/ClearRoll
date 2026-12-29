@@ -90,5 +90,6 @@ export function paintOutput(canvas: HTMLCanvasElement, img: PreviewPixels): bool
   }
   if (!ctx) return false;
   ctx.putImageData(pixels, 0, 0);
-  return true;
+  // Lost 2D contexts can silently ignore writes.
+  return !ctx.isContextLost?.();
 }

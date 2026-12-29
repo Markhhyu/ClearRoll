@@ -35,6 +35,8 @@ export interface RenderOptions {
 
 export interface RenderViewOptions {
   readonly viewport_roi?: ViewportROI;
+  /** Override the editor's material roots for this frame only. [] selects built-ins. */
+  readonly profile_roots?: readonly string[];
   readonly adjustments: Adjustments;
   readonly geometry: Geometry;
   readonly display: DisplaySpace;

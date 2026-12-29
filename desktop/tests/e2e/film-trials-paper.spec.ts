@@ -31,6 +31,42 @@ test('paper trials hold the film and apply only one undoable paper change', asyn
   await expect.poll(() => recipe(page)).toEqual(original);
 });
 
+test('a missing B surface blocks the edit even after a successful thumbnail and a previous pair', async ({ page }) => {
+  await page.goto('/?open=');
+  await expect(page.getByTestId('tier-badge')).toHaveText('full', { timeout: 30000 });
+  const original = await recipe(page);
+  const alternate = original.params.printStock === 'kodak_2383' ? 'kodak_endura_premier' : 'kodak_2383';
+  await page.getByTestId('film-trials-trigger').click();
+  const sheet = page.getByTestId('film-trials-dialog');
+  await sheet.getByRole('button', { name: 'Compare papers · lock film', exact: true }).click();
+  await sheet.getByRole('searchbox').fill(alternate);
+  const tile = sheet.getByTestId('film-trials-paper-' + alternate);
+  const apply = sheet.getByTestId('film-trials-apply');
+  await expect(tile.locator('canvas')).toBeVisible({ timeout: 30000 });
+  await expect(apply).toBeEnabled();
+  await page.evaluate(() => {
+    const proto = HTMLCanvasElement.prototype;
+    const original = proto.getContext;
+    proto.getContext = new Proxy(original, {
+      apply(target, canvas: HTMLCanvasElement, args) {
+        if (args[0] === '2d' && canvas.closest('.trial-compare figure:last-child')) {
+          proto.getContext = original;
+          return null;
+        }
+        return Reflect.apply(target, canvas, args);
+      },
+    });
+  });
+  await tile.click();
+  await expect(sheet.locator('.trial-compare figure:last-child .trial-error')).toBeVisible();
+  await expect(sheet.locator('.trial-compare canvas')).toHaveCount(1);
+  await expect(apply).toBeDisabled();
+  await apply.evaluate(element => (element as HTMLButtonElement).click());
+  expect(await recipe(page)).toEqual(original);
+  await sheet.getByTestId('film-trials-cancel').click();
+  expect(await recipe(page)).toEqual(original);
+});
+
 test('the exposure strip locks both materials and links the inspection zoom', async ({ page }) => {
   await page.goto('/?open=');
   await expect(page.getByTestId('tier-badge')).toHaveText('full', { timeout: 30000 });
