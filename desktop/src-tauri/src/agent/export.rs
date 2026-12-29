@@ -209,26 +209,28 @@ pub(super) fn run(
             render::view(development.clone(), session, 64),
         )?;
         request["session"] = json!(session);
-        write_export(task, request, method, &dir, &stem, ext, &pair_paths, recipe)
+        let sources = std::iter::once(task.path.to_path_buf())
+            .chain(pair_paths)
+            .collect::<Vec<_>>();
+        write_export(request, method, &dir, &stem, ext, &sources, recipe, |params| {
+            task.host.request_with_timeout(method, params, Duration::from_secs(1800))
+        })
     })
 }
 
 #[allow(clippy::too_many_arguments)]
 fn write_export(
-    task: &PhotoTask<'_>,
     mut request: Value,
     method: &str,
     dir: &Path,
     stem: &str,
     ext: &str,
-    pair_paths: &[PathBuf],
+    sources: &[PathBuf],
     recipe: &Value,
+    mut send: impl FnMut(Value) -> Result<(Value, crate::frame_transport::FramePayload), Failure>,
 ) -> Result<ToolOutput, Failure> {
     fs::create_dir_all(dir).map_err(|err| Failure::failed(err.to_string()))?;
     let first = dir.join(format!("{stem}.{ext}"));
-    let sources = std::iter::once(task.path.to_path_buf())
-        .chain(pair_paths.iter().cloned())
-        .collect::<Vec<_>>();
     let policy = recipe["existing"].as_str().unwrap_or("addSuffix");
     let mut conflicts = 0;
     let mut number = 1;
@@ -238,7 +240,10 @@ fn write_export(
         } else {
             dir.join(format!("{stem}-{number}.{ext}"))
         };
-        match files::target_conflicts_source(&path, &sources) {
+        // Decide on replacement before the source guard. A file that appears
+        // later must never turn a no-replace request into an overwrite.
+        let exists = path.exists();
+        match files::target_conflicts_source(&path, sources) {
             Ok(true) => {
                 return Err(Failure::refused("The source photograph cannot be overwritten.")
                     .with_details(export_not_written_error(
@@ -252,7 +257,6 @@ fn write_export(
             }
             Ok(false) => {}
         }
-        let exists = path.exists();
         if exists && policy == "skip" {
             break;
         }
@@ -263,10 +267,7 @@ fn write_export(
         let overwrite = exists && policy == "overwrite";
         request["path"] = json!(path);
         request["overwrite"] = json!(overwrite);
-        match task
-            .host
-            .request_with_timeout(method, request.clone(), Duration::from_secs(1800))
-        {
+        match send(request.clone()) {
             Ok((reply, payload)) => {
                 if !payload.is_empty() {
                     return Err(Failure::failed(
@@ -335,15 +336,10 @@ fn write_export(
                 })
                 .into());
             }
-            Err(err) if !overwrite && conflicts < 8 && destination_exists(&err) => {
-                if policy == "skip" {
-                    break;
-                }
+            Err(err) if policy == "skip" && destination_exists(&err) => break,
+            Err(err) if policy == "addSuffix" && conflicts < 8 && destination_exists(&err) => {
                 conflicts += 1;
-                if policy != "overwrite" {
-                    number += 1;
-                }
-                // For overwrite, retry this same name with the source guard.
+                number += 1;
             }
             Err(err) => {
                 return Err(classify_export_failure(err, &path));
@@ -517,6 +513,112 @@ fn target<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn existing_overwrite_is_allowed_but_a_lost_reply_is_never_retried() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let source = dir.join("frame.arw");
+        fs::write(&source, b"source").unwrap();
+        let first = dir.join("frame.tif");
+        fs::write(&first, b"previous export").unwrap();
+        for (policy, expected) in [("overwrite", first), ("addSuffix", dir.join("frame-2.tif"))] {
+            let mut attempts = 0;
+            let error = write_export(
+                json!({}), "export_cineon", dir, "frame", "tif", std::slice::from_ref(&source),
+                &json!({"existing": policy}), |params| {
+                    attempts += 1;
+                    assert_eq!(params["overwrite"], policy == "overwrite");
+                    Err(Failure {
+                        code: Some("timeout".into()),
+                        ..Failure::failed("lost reply")
+                    })
+                },
+            ).err().expect("lost receipt");
+            assert_eq!(attempts, 1);
+            let details = error.details.unwrap();
+            assert_eq!(details["write"]["state"], "unknown");
+            assert_eq!(details["export"]["path"], json!(expected));
+        }
+    }
+
+    #[test]
+    fn late_arrival_is_never_upgraded_to_overwrite() {
+        for code in ["destination_exists", "io_error"] {
+            for policy in ["overwrite", "skip", "addSuffix"] {
+                let tmp = tempfile::tempdir().unwrap();
+                let dir = tmp.path();
+                let source = dir.join("frame.arw");
+                fs::write(&source, b"source").unwrap();
+                let first = dir.join("frame.tif");
+                let second = dir.join("frame-2.tif");
+                let mut attempts = Vec::new();
+                let result = write_export(
+                    json!({}), "export_frame", dir, "frame", "tif", &[source],
+                    &json!({"existing": policy}), |params| {
+                        let path = PathBuf::from(params["path"].as_str().unwrap());
+                        attempts.push(path.clone());
+                        assert_eq!(params["overwrite"], false, "{policy} / {code}");
+                        if attempts.len() == 1 {
+                            fs::write(&first, b"other export").unwrap();
+                            return Err(Failure {
+                                code: Some(code.into()),
+                                ..Failure::failed("destination exists: frame.tif")
+                            });
+                        }
+                        assert_eq!(path, second);
+                        fs::write(&path, b"our export").unwrap();
+                        Ok((json!({"path": path, "width": 2, "height": 3}), Vec::new().into()))
+                    },
+                );
+                assert_eq!(fs::read(&first).unwrap(), b"other export");
+                if policy == "addSuffix" {
+                    assert_eq!(attempts, [first, second.clone()]);
+                    assert_eq!(result.unwrap().body["files"], json!([second]));
+                } else {
+                    assert_eq!(attempts, [first]);
+                    assert!(!second.exists());
+                    if policy == "skip" {
+                        let body = result.unwrap().body;
+                        assert_eq!(body["write"]["state"], "not_written");
+                        assert_eq!(body["export"]["state"], "skipped");
+                    } else {
+                        let error = result.err().expect("late destination must stop the export");
+                        let details = error.details.unwrap();
+                        assert_eq!(details["write"]["state"], "not_written");
+                        assert_eq!(details["export"]["state"], "not_written");
+                        assert_eq!(details["registration"]["state"], "not_applicable");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn suffix_retry_still_protects_the_other_half_of_a_pair() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let sources = [dir.join("frame.spektrapair"), dir.join("left.arw"), dir.join("frame-2.tif")];
+        for source in &sources {
+            fs::write(source, b"original").unwrap();
+        }
+        let mut attempts = 0;
+        let error = write_export(
+            json!({}), "export_frame", dir, "frame", "tif", &sources,
+            &json!({"existing": "addSuffix"}), |params| {
+                attempts += 1;
+                assert_eq!(params["path"], json!(dir.join("frame.tif")));
+                Err(Failure {
+                    code: Some("destination_exists".into()),
+                    ..Failure::failed("destination already taken")
+                })
+            },
+        ).err().expect("the next name belongs to a source");
+        assert_eq!(attempts, 1);
+        assert!(error.refused);
+        assert_eq!(error.details.unwrap()["write"]["state"], "not_written");
+        assert_eq!(fs::read(&sources[2]).unwrap(), b"original");
+    }
 
     #[test]
     fn pre_write_bad_request_is_refused_not_written_while_transport_is_unknown() {
