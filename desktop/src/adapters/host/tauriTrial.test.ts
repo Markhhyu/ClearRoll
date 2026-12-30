@@ -82,3 +82,13 @@ it('returns a reservation if subscribing to process status fails', async () => {
   await expect(beginTrial(new AbortController().signal, vi.fn())).rejects.toThrow('closed window');
   expect(fake.invoke.mock.calls).toEqual([['trial_begin'], ['trial_end', { id: 1 }]]);
 });
+
+it('identifies only an occupied slot on begin and preserves other errors', async () => {
+  const begin = () => beginTrial(new AbortController().signal, vi.fn());
+  fake.invoke.mockRejectedValueOnce('background host busy');
+  await expect(begin()).rejects.toMatchObject({ method: 'trial_begin', code: 'busy' });
+  fake.invoke.mockRejectedValueOnce('background host busy (unknown)');
+  await expect(begin()).rejects.toBe('background host busy (unknown)');
+  expect(fake.invoke.mock.calls.map(([name]) => name)).toEqual(['trial_begin', 'trial_begin']);
+  expect(fake.listen).not.toHaveBeenCalled();
+});
