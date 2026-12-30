@@ -1,6 +1,6 @@
 # Windows 桌面画布对照
 
-研究工具，独立于产品构建。只处理本工具生成的图，不传入用户库、用户设置或照片。先看 [三端登记](PLAN.md)、[传帧登记](BRIDGE.md) 和 [测量结果](../../docs/imaging-next/CANVAS-CROSSOVER.md)。测试时会创建 960×640 置顶窗口，保持显示模式。计时到 GPU 完成回执，检查帧仅保存测试程序自己渲染的合成图，不读取桌面。输出目录须空闲且事先不存在，每次从新的目录开始。
+研究工具，独立于产品构建。前四组仅用合成输入。后续实拍组只使用各节指定的获准离线副本，禁止直接传入用户图库与设置。先看 [三端登记](PLAN.md)、[传帧登记](BRIDGE.md) 和 [测量结果](../../docs/imaging-next/CANVAS-CROSSOVER.md)。测试时会创建 960×640 置顶窗口，保持显示模式。计时到 GPU 完成回执，检查帧仅保存测试程序自己渲染的合成图，不读取桌面。输出目录须空闲且事先不存在，每次从新的目录开始。
 
 ## 环境
 
@@ -112,7 +112,7 @@ git -C $native apply --check "$src/motion-live.patch"
 git -C $native apply "$src/motion-live.patch"
 Push-Location $native
 try {
-    & "$src/motion_build.ps1" -Output "$lab/native" -Dependencies $deps -CodecInstall $codecs
+    & "$src/motion_build.ps1" -Stage A610 -Output "$lab/native" -Dependencies $deps -CodecInstall $codecs
 } finally { Pop-Location }
 rustc --edition 2021 --crate-type cdylib -O "$src/motion_expand.rs" -o "$lab/expand.dll"
 python -B "$src/stream_source.py" "$lab/input"
@@ -159,7 +159,7 @@ node "$src/motion_check.cjs" "$product/desktop/node_modules" "$lab/report.html"
 [筛选条件](EXACT.md) · [实测](../../docs/imaging-next/EXACT-HOST.md)
 
 在独立目录按上节准备 A610 宿主，依然使用 `40974fa7`。先应用 motion-live.patch，
-在调用 motion_build.ps1 **之前**再顺序执行以下两条。原实验机还核验了反向应用、增量重编和链接。
+在调用 motion_build.ps1 **之前**再顺序执行以下两条，构建时将 `-Stage A610` 换为 `-Stage K916`。原实验机还核验了反向应用、增量重编和链接。
 所有开关只作用于隔离研究宿主。正式编辑器、设置及源文件不变。
 
 ```powershell
@@ -215,7 +215,7 @@ K 完成建表再开始手势，冷态未命中走正常渲染。此原型固定
 不要向代理、仓库或 CI 传输原片、路径、EXIF、指纹、画面或日志。不要把用户图库当作输出目录。
 配方与实现固定。各组复用同一版 D724 窗口和 K916 像素库。
 在新目录按 K916 步骤构建一次研究宿主，基线依然是产品 `40974fa7`。
-先应用 motion-live 和 exact-cold，再于 motion_build.ps1 之前顺序应用下面两份补丁。
+先应用 motion-live 和 exact-cold，再于 motion_build.ps1 之前顺序应用下面两份补丁，构建时指定 `-Stage P527`。
 
 ```powershell
 foreach ($file in 'p527-nav.patch','p527-print.patch') {
@@ -226,7 +226,9 @@ foreach ($file in 'p527-nav.patch','p527-print.patch') {
 }
 ```
 
-计时的二进制到最后必须一致。`p527-fence.patch` 仅由 instant_mask.py 在独立目录中使用，
+旧脚本在应用 p527-print 后反向检查 motion-live，因两者修改了 pipeline.hpp 的同一段而误拒。现从固定基线用临时 Git 索引重放指定组合，再核对补丁涉及的工作区源码。可在专用产品树根目录单独运行 `& "$src/motion_build.ps1" -Stage P527 -CheckOnly`。缺少 p527-print、错选 K916 或改写受检内容均应失败，原索引不变。此检查不执行编译或验收画质。
+
+计时的二进制到最后必须一致。P527 的 `p527-fence.patch` 仅由 instant_mask.py 在独立目录中使用，
 它把保护改动后的单一目标文件写入静态库副本，分别链接两个合成遮罩测试，禁止覆盖计时库。
 复用上节全部配置字段。给合成对照单独留一个 `syn.json`，source 指向由 stream_source.py
 生成的输入。在实验目录准备 `config.json`，source 指向三张已授权的横幅实拍临时副本目录。
@@ -301,7 +303,9 @@ foreach ($file in 'p527-fence.patch','j641-native.patch') {
 }
 ```
 
-这里的空白兼容用于基线 CMakeLists.txt 混合换行。按 A610 运行 motion_build.ps1，输出到
+这里的空白兼容用于基线 CMakeLists.txt 混合换行。先在专用产品树根目录运行
+`& "$src/motion_build.ps1" -Stage J641 -CheckOnly`，应通过。漏掉 j641-native、缺失新增的
+`spk_j641_spectral.glsl` 或误选 P527 时应失败。按 A610 的命令构建，将 `-Stage A610` 换为 `-Stage J641`，输出到
 `$lab/native`。LibRaw 固定为 0.22.3，MinGW C++20，使用安装版原有 Vulkan 资源的独立副本，
 另放入 12 个新 SPIR-V。安装版目录不变。实拍配置仍指向独立安装版，研究端由 host 位置定位资源。
 
