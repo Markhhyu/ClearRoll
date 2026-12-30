@@ -1,4 +1,7 @@
 # 下一代成像引擎 · 并行研发看板
+<a id="r05-offline"></a>
+
+**R-05 离线研究。** [A · 输出变换](R05-OUTPUT.md)给出降至 8 位后仍会保留的差异下界。[B · 换印片与首笔](R05-PRINT.md)区分材料、滤色、查表或光学印相与局部笔画。下一步见 [C · 复核和实验设计](R05-REVIEW.md)。P-44 仍缺同一修订的变换前数据和实际路径，保留现行默认与精细打样确认。
 
 **按[第五版顺序](REVISION-5.md#intake)交接。** 先查 R-05 在途批次，定位同帧画质差异后交 [P-44](https://github.com/Markhhyu/ClearRoll/blob/main/docs/ledger/PRODUCT.md#v5-progress)。先确定受影响的成像和印相方式，再决定 P-17、P-24 哪些结果可用于批量风格。产品并行修复错误、评审 P-26 至 P-28。证据和授权未齐时新增批量套用保持只读。[旧作品兼容暂缓](REVISION-5.md#scope)。历史清单的缺口保留，当前副本的保存、重开和技术撤回按[任务台账](WORK.md#route-signoff)核对。
 
