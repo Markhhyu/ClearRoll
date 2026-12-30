@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 export const product = '4f6d289ddb7475e8c2ad298069ee879ba3e2f8db';
 const repo = resolve(import.meta.dirname, '../..');
 const modules = [
-  'adjustments', 'clipboard', 'fileTypes', 'filmEdge', 'geometry', 'instantFrame',
+  'adjustments', 'batchUndoPreview', 'clipboard', 'fileTypes', 'filmEdge', 'geometry', 'instantFrame',
   'latitude', 'librarySync', 'localAdjust', 'packRefs', 'params', 'params.generated',
   'photoScope', 'printStyle', 'protocol', 'recipeProjection', 'retouch', 'sidecar',
   'stocks', 'syncFieldDetails', 'whiteBalance',
@@ -52,7 +52,7 @@ export async function loadProduct(directory) {
   try {
     const api = { catalogRows: stocks };
     for (const name of ['printStyle', 'recipeProjection', 'photoScope', 'sidecar', 'clipboard',
-      'stocks', 'params', 'filmEdge', 'whiteBalance', 'adjustments']) {
+      'stocks', 'params', 'filmEdge', 'whiteBalance', 'adjustments', 'batchUndoPreview']) {
       api[name] = await import(pathToFileURL(join(root, 'desktop/src/shared', name + '.ts')));
     }
     return api;
