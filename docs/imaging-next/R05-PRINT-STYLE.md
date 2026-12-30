@@ -2,6 +2,8 @@
 
 **本轮验证的是请求里的绝对放相亮度。** 同一处理版本内，A 从 +0.25 挡选到 +0.75 挡。C、D、E 从三个不同起点出发，产品只读预览都指向 +0.75 挡，分别保留各自的曝光和白平衡。仅用起点为 0 的 C，无法发现把 +0.75 误加到目标上的错误。
 
+[后续真机验证](R05-STYLE-PROOF.md#controls)沿用 +1.25 挡的起点，复核了一张实际 RAW 的打样与成片。误加到 +2 挡改变了小图全部像素。下文保留原合成对照。
+
 2026-12-30。按[三张试印用例](https://github.com/Markhhyu/ClearRoll/blob/4f6d289ddb7475e8c2ad298069ee879ba3e2f8db/docs/product/PHOTO-WORKFLOW-5.md#L148-L161)和[印相风格复核说明](https://github.com/Markhhyu/ClearRoll/blob/4f6d289ddb7475e8c2ad298069ee879ba3e2f8db/docs/PHOTO-FLOW.md#L21-L32)，用产品 `4f6d289d` 的真实 TypeScript 函数、[内置目录](https://github.com/Markhhyu/ClearRoll/blob/4f6d289ddb7475e8c2ad298069ee879ba3e2f8db/assets/FilmStocks/StockCatalog.json)和合成编辑记录核对。研究基线 `72e90897`。本项上限 90 分钟含复核，零实拍、零宿主、零 GPU。未改产品、未保存作品。
 
 ## 起点怎样影响判断

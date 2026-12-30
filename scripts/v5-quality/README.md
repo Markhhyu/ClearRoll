@@ -113,6 +113,23 @@ python -B -m unittest discover -s scripts/v5-quality -p 'test_*_study.py' -v
 
 [A](../../docs/imaging-next/R05-OUTPUT.md) 穷举整数降位，用两个虚构像素检验交叉对照。[B](../../docs/imaging-next/R05-PRINT.md) 读取固定版本的材料目录，用合成状态检查换片和首笔的比较条件。两者都不接收现场采集数据。实拍要另核帧归属、实际分派、误差与撤回，见 [C](../../docs/imaging-next/R05-REVIEW.md)。
 
+<a id="style-proof"></a>
+
+### 单张复用后的打样与成片
+
+[采集条件、判据与失败记录](../../docs/imaging-next/R05-STYLE-PROOF.md#run)。从研究根目录在测试锁内执行。实测 Python 3.15、NumPy 2.5.5、tifffile 2026.12.12、Pillow 13.0.0 和 libjpeg-turbo 3.2.0。第一条只用合成数据，覆盖 65,536 个降位输入、带符号差、错配回执与 JPEG 标记。后两条仅供持有同批私有证据的主控离线复验，无需应用或 GPU。
+
+~~~powershell
+python -B scripts/v5-quality/test_style_files.py -v
+node scripts/v5-quality/test_style_saved.mjs $Run $Scratch
+python -B scripts/v5-quality/style_files.py $Run $Icc
+~~~
+
+- `$Run` 为完整批独立目录，含本地 `report.json`、每项的 `编号.rgba` 和对应编号的单文件子目录。仅处理可信本地记录。不要将文件、输入身份、编辑快照或原日志发给 CI 和复核者。`$Scratch` 是仓库外另建的本地绝对目录，沿用[离线投影](#print-ab)的 Node 和 Git 对象要求，在其中建立独立源码副本。`$Icc` 指向本次宿主资源 `io/sRGB.icc`。
+- [配方检查](test_style_saved.mjs)调用[产品投影核对](style_proof.mjs)，绑定本次采集次序的 45 个状态，另验最终请求字段、导出前后与保存重开。预期 5 个正确结果、3 个反例、5 项篡改拒绝。此脚本只回放本批。原始身份与其余两次画布读回的一致性由现场断言负责。
+- [文件重读](style_files.py)输出各自打样与文件差异，以及四个对照与首个 TIFF16 的差异。预期 `lossless_8`、七个 TIFF 自身差异、恢复后原码差异均为 0，三个错配对照均非零。JPEG 需 Q95 重编码匹配而 Q94 不匹配。精确数值见[结果表](../../docs/imaging-next/R05-STYLE-PROOF.md#files)。
+- 另获预算的真机复现按报告从隔离副本重新采集。来源为 1200 × 800 PNG，左上角零起点整数坐标，RGB 依次取 `x*245//1200+5`、`y*245//800+5`、`((x//60+2*y//40)%23)*10+10`。保存两张的初始编辑，读回再投影。用测试桥逐张应用，先核重开，再按 T16、T8、J95、H16、U16、W16、K16、R16 顺序在导出页逐个完成，每项单独空目录。原采集驱动与原生回执只在本地留存，仓库脚本不会重新采集数据。
+
 <a id="print-ab"></a>
 
 ### 换印片与跨照片复用
