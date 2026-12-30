@@ -10,7 +10,9 @@ const out=join(app,'agents');mkdirSync(out,{recursive:true});
 await build({entryPoints:[join(desktop,'agent/main.ts')],outfile:join(out,'agent.mjs'),bundle:true,platform:'node',format:'esm',target:'node24',
   tsconfig:join(desktop,'tsconfig.base.json'),plugins:[{name:'headless-adapters',setup(b){
     b.onResolve({filter:/^(\.\.\/platform|\.\.\/ports\/exportHost)$/},args=>{
-      if(!args.importer.replaceAll('\\','/').includes('/src/export/'))return;
+      // Shared export snapshots must not drag the webview's OS adapter into Node.
+      const source=args.importer.replaceAll('\\','/');
+      if(!source.includes('/src/export/')&&!source.endsWith('/src/state/editSnapshot.ts'))return;
       return{path:join(desktop,'agent',args.path.endsWith('exportHost')?'host.ts':'platform.ts')};
     });
   }}]});

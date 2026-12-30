@@ -9,17 +9,20 @@
 import { sourceGeometryFor } from '@shared/filmEdge';
 import { cleanFilmRecipe, stockRecipe } from '@shared/filmLook';
 import type { BuiltinPreset } from '@shared/presets';
-import { jsonEqual, applyAEMethod, clamp, type AEMethod, type FeatureGate, type FilmParams } from '@shared/params';
+import { placementKneeIssue } from '@shared/latitude';
+import { jsonEqual, applyAEMethod, clamp, sceneLatitudeForWire, type AEMethod, type FeatureGate, type FilmParams } from '@shared/params';
 import { PAIR_SIDES, printTrim, type HalfFramePair } from '@shared/pair';
 import { packRefsFor } from '@shared/packRefs';
 import type { StockCatalog } from '@shared/stocks';
 import type { Sidecar } from '@shared/sidecar';
 import { cameraParams, enlargerParams, pairFocus, type FilmState } from './film';
+import type { LatitudeState } from './latitude';
+import type { HistoryState } from './history';
 
-export interface FilmActionState extends FilmState {
-  selection: string | null;
-  batchExporting: boolean;
+export interface FilmActionState extends FilmState, HistoryState {
+  engineSession: string | null;
   gate: FeatureGate;
+  latitude: LatitudeState;
   catalog: StockCatalog;
   showingOriginal: boolean;
   comparing: boolean;
@@ -47,8 +50,9 @@ export interface FilmActionDeps<S extends FilmActionState> {
 }
 
 export interface FilmActions {
-  setParams(fn: (p: FilmParams) => FilmParams, source?: 'preset'): void;
-  selectFilmLook(preset: BuiltinPreset): void;
+  /** True when accepted locally, including a valid edit with identical values. */
+  setParams(fn: (p: FilmParams) => FilmParams, source?: 'preset'): boolean;
+  selectFilmLook(preset: BuiltinPreset): boolean;
   selectFilmStock(filmStock: string, keepPaper?: boolean): void;
   toggleNoFilm(): void;
   selectPrintStock(printStock: string): void;
@@ -57,7 +61,8 @@ export interface FilmActions {
   setCamera(fn: (p: FilmParams) => FilmParams, exposureOnly?: boolean): void;
   setCameraMetering(method: AEMethod): void;
   setCameraExposureTotal(total: number): void;
-  resetCameraExposure(): void;
+  beginCameraExposureGesture(): (total: number) => void;
+  resetCameraExposure(scope?: 'exposure' | 'section'): void;
   setEnlarger(fn: (p: FilmParams) => FilmParams): void;
   resetEnlarger(): void;
 }
@@ -69,16 +74,26 @@ function randomSeed(max = 2147483647) {
 export function createFilmActions<S extends FilmActionState>(deps: FilmActionDeps<S>): FilmActions {
   const { get, set } = deps;
 
-  function setParams(fn: (p: FilmParams) => FilmParams, source?: 'preset') {
+  function setParams(fn: (p: FilmParams) => FilmParams, source?: 'preset', coalesce = false) {
     const { sidecar, batchExporting } = get();
-    if (batchExporting) return;
+    if (batchExporting) return false;
     const recipe = source === 'preset' && sidecar.curatedLookId ? { ...sidecar, curatedLookId: undefined } : sidecar;
-    commit(recipe, fn(sidecar.params));
+    return commit(recipe, fn(sidecar.params), coalesce);
+  }
+
+  // Direct edits bypass the placement slider's fit. Reject the complete
+  // change before touching history, paired exposures or the save queue.
+  function acceptsPlacement(s: S, next: FilmParams) {
+    const { enabled, primary } = sceneLatitudeForWire(next, s.gate);
+    const refusal = enabled && placementKneeIssue(primary);
+    if (!refusal) return true;
+    set({ latitude: { ...s.latitude, refusal } } as Partial<S>);
+    return false;
   }
 
   // A look replaces both layers in one undo/save/render. Edge transitions
   // still compare against the old gate, even when the new recipe is a preset.
-  function commit(recipe: Sidecar, params = recipe.params) {
+  function commit(recipe: Sidecar, params = recipe.params, coalesce = false) {
     const s = get();
     const resetGrade = recipe.adjustments !== s.sidecar.adjustments;
     // Stock format is an effect setting. Derive the reset size from the
@@ -86,9 +101,10 @@ export function createFilmActions<S extends FilmActionState>(deps: FilmActionDep
     const next = deps.filmStageParams(resetGrade && !s.pair
       ? { ...params, filmFormatMM: deps.derivedFilmFormat(params.filmSide, params.sideLengthMM) }
       : params);
+    if (!acceptsPlacement(s, next)) return false;
     if (jsonEqual(next, s.sidecar.params) &&
-        (recipe === s.sidecar || jsonEqual({ ...recipe, params: next }, s.sidecar))) return;
-    deps.pushUndo();
+        (recipe === s.sidecar || jsonEqual({ ...recipe, params: next }, s.sidecar))) return true;
+    if (!coalesce) deps.pushUndo();
     const edge = deps.edgeTransition({ ...recipe, params: s.sidecar.params }, next);
     const derived = packRefsFor(edge.params, get().catalog);
     const packs = { ...edge.packs };
@@ -108,20 +124,37 @@ export function createFilmActions<S extends FilmActionState>(deps: FilmActionDep
       set({ showingOriginal: false, comparing: false } as Partial<S>);
     deps.scheduleSave();
     deps.requestPrint();
+    return true;
   }
 
-  function setCamera(fn: (p: FilmParams) => FilmParams, exposureOnly = false) {
+  function setCamera(fn: (p: FilmParams) => FilmParams, exposureOnly = false, coalesce = false) {
     const s = get(), side = pairFocus(s);
-    if (!s.pair || !side) { setParams(fn); return; }
+    if (!s.pair || !side) { setParams(fn, undefined, coalesce); return; }
     const before = cameraParams(s), next = fn(before), hole = s.pair[side]!;
     let params = s.sidecar.params; let pair = s.pair;
+    // The camera profile belongs to the pair. A section reset must change
+    // it and the focused exposure in a single undo, save and render.
+    if (next.cameraSsfProfile !== before.cameraSsfProfile) {
+      params = { ...params, cameraSsfProfile: next.cameraSsfProfile };
+      if (!acceptsPlacement(s, params)) return;
+    }
     if (!exposureOnly && next.exposureCompensationEV !== hole.exposureEV && hole.exposureScope === 'film') {
       const print = printTrim(params);
       for (const other of PAIR_SIDES) if (pair[other] && !pair[other]!.print) pair = { ...pair, [other]: { ...pair[other]!, print } };
       params = { ...params, printBrightnessStops: clamp(params.printBrightnessStops + next.exposureCompensationEV - hole.exposureEV, -3, 3) };
     }
     pair = { ...pair, [side]: { ...pair[side]!, exposureEV: clamp(next.exposureCompensationEV, -5, 5), exposureBaselineEV: next.exposureBaselineEV, autoExposure: next.autoExposure, meterMethod: next.autoExposureMethod } };
-    deps.updatePair(() => pair, { params, defer: true });
+    deps.updatePair(() => pair, { params, defer: true, coalesce });
+  }
+
+  function setCameraExposureTotal(total: number, coalesce = false) {
+    const baseline = deps.cameraExposureBaseline();
+    if (baseline === null || !Number.isFinite(total)) return;
+    // The slider owns pre-scene exposure, just like the automatic meter.
+    // Moving the legacy post-scene compensation instead would also change
+    // print normalization. Preserve that legacy term when opening old recipes.
+    setCamera((q) => ({ ...q, autoExposure: false,
+      exposureBaselineEV: clamp(total - q.exposureCompensationEV, -64, 64) }), true, coalesce);
   }
 
   function setEnlarger(fn: (p: FilmParams) => FilmParams) {
@@ -154,9 +187,9 @@ export function createFilmActions<S extends FilmActionState>(deps: FilmActionDep
     setParams,
     selectFilmLook(preset) {
       const s = get();
-      if (s.batchExporting || !s.selection) return;
+      if (s.batchExporting || !s.selection) return false;
       deps.resetUndoCoalescing();
-      commit(cleanFilmRecipe(s.sidecar, preset));
+      return commit(cleanFilmRecipe(s.sidecar, preset));
     },
     selectFilmStock(filmStock, keepPaper = false) {
       const s = get();
@@ -190,24 +223,53 @@ export function createFilmActions<S extends FilmActionState>(deps: FilmActionDep
       const p = cameraParams(get());
       if (method === 'custom') {
         const baseline = deps.cameraExposureBaseline();
-        if (baseline === null) return;
+        if (baseline === null || !p.autoExposure) return;
+        deps.resetUndoCoalescing();
         setCamera((q) => ({ ...q, autoExposure: false, exposureBaselineEV: baseline }), true);
       } else {
         if (p.autoExposure && (p.autoExposureMethod ?? 'legacy') === method) return;
+        deps.resetUndoCoalescing();
         setCamera((q) => ({ ...applyAEMethod(q, method), exposureBaselineEV: 0, exposureCompensationEV: 0 }), true);
       }
     },
-    setCameraExposureTotal(total) {
-      const baseline = deps.cameraExposureBaseline();
-      if (baseline === null || !Number.isFinite(total)) return;
-      // The slider owns pre-scene exposure, just like the automatic meter.
-      // Moving the legacy post-scene compensation instead would also change
-      // print normalization. Preserve that legacy term when opening old recipes.
-      setCamera((q) => ({ ...q, autoExposure: false,
-        exposureBaselineEV: clamp(total - q.exposureCompensationEV, -64, 64) }), true);
+    setCameraExposureTotal,
+    /** Only the first accepted change owns a snapshot. A queued move must never
+     * follow a switch, an undo or another gesture into a different edit. */
+    beginCameraExposureGesture() {
+      const initial = get();
+      const { selection, undo: startUndo } = initial;
+      const side = pairFocus(initial), variant = initial.sidecar.document?.activeVariantId;
+      let { engineSession, undo, redo } = initial;
+      let cancelled = false;
+      return (total: number) => {
+        const s = get();
+        if (cancelled || !selection || s.batchExporting || s.selection !== selection ||
+            (engineSession !== null && s.engineSession !== engineSession) || pairFocus(s) !== side ||
+            s.sidecar.document?.activeVariantId !== variant || s.undo !== undo || s.redo !== redo) {
+          cancelled = true;
+          return;
+        }
+        // A saved manual exposure can be dragged before open() first replies.
+        engineSession ??= s.engineSession;
+        const p = cameraParams(s);
+        if (!Number.isFinite(total) || (!p.autoExposure && p.exposureBaselineEV + p.exposureCompensationEV === total)) return;
+        // A full stack remains at 60 entries. Use its identity, not its length.
+        const continuing = undo !== startUndo;
+        if (!continuing) deps.resetUndoCoalescing();
+        setCameraExposureTotal(total, continuing);
+        ({ undo, redo } = get());
+      };
     },
-    resetCameraExposure() {
-      setCamera((q) => ({ ...q, autoExposure: false, exposureBaselineEV: 0, exposureCompensationEV: 0 }), true);
+    resetCameraExposure(scope = 'exposure') {
+      const s = get(), p = cameraParams(s);
+      const exposure = p.autoExposure || p.exposureBaselineEV !== 0 || p.exposureCompensationEV !== 0;
+      const profile = scope === 'section' && p.cameraSsfProfile !== 'off';
+      if (s.batchExporting || (!exposure && !profile)) return;
+      deps.resetUndoCoalescing();
+      // Do not materialise an inherited metering method on an untouched hole.
+      if (!exposure) { setParams(q => ({ ...q, cameraSsfProfile: 'off' })); return; }
+      setCamera(q => ({ ...q, autoExposure: false, exposureBaselineEV: 0, exposureCompensationEV: 0,
+        cameraSsfProfile: profile ? 'off' : q.cameraSsfProfile }), true);
     },
     setEnlarger,
     resetEnlarger() {

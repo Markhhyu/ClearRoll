@@ -352,7 +352,8 @@ export function TopBar() {
           </span>
         )}
         {(profileReplacements.length > 0 || borderReplacement) && (
-          <button className="pill-menu" data-testid="relink-pack" title={t('topBar.thePinnedPackVersionIsUnavailableRe')} onClick={() => void relinkPacks()}>
+          <button className="pill-menu" data-testid="relink-pack" disabled={tool === 'crop' && profileReplacements.length > 0}
+            title={t('topBar.thePinnedPackVersionIsUnavailableRe')} onClick={() => void relinkPacks()}>
             {t('topBar.reLinkPack')}: {packLabel(borderReplacement ? [...profileReplacements, borderReplacement] : profileReplacements)}
           </button>
         )}

@@ -1,9 +1,7 @@
 import type { DisplayImage } from '@shared/displayImage';
 import type { CatalogEntry } from '@shared/catalog';
 import { captureTime, measure, type Candidate } from '@shared/liveReview';
-import { catalogPort } from '../ports/catalog';
 import { hostPort } from '../ports/host';
-import { libraryStore } from '../state/library';
 
 function canvas(w: number, h: number) {
   const node = document.createElement('canvas');
@@ -24,26 +22,14 @@ export function source(image: DisplayImage) {
 
 const cache = new Map<string, Candidate['probe']>();
 
-async function analyze(entry: CatalogEntry) {
-  const { path, mtimeMs, size } = entry;
-  const key = JSON.stringify([path, mtimeMs, size]);
+async function analyze(path: string, revision: string) {
+  const key = JSON.stringify([path, revision]);
   const hit = cache.get(key);
   if (hit) return hit;
-  let url = libraryStore.getState().thumbs[path];
-  if (!url && entry.thumb) {
-    const raw = await catalogPort().thumbRead(path);
-    if (raw) url = 'data:image/jpeg;base64,' + raw;
-  }
+  // The grid and catalog thumbnails are keyed by path, so they can still
+  // show a previous file. Only reuse probes from this exact source revision.
   const ctx = canvas(160, 160);
-  let image: HTMLImageElement | HTMLCanvasElement;
-  if (url) {
-    const img = new Image();
-    img.src = url;
-    await img.decode();
-    image = img;
-  } else {
-    image = source(await hostPort().thumbnail(path, 320));
-  }
+  const image = source(await hostPort().thumbnail(path, 320));
   ctx.drawImage(image, 0, 0, 160, 160);
   const probe = measure(ctx.getImageData(0, 0, 160, 160).data, image.width / image.height);
   if (cache.size >= 2000) cache.delete(cache.keys().next().value!);
@@ -51,7 +37,7 @@ async function analyze(entry: CatalogEntry) {
   return probe;
 }
 
-export async function inspect(entries: CatalogEntry[]) {
+export async function inspect(entries: CatalogEntry[], sources: ReadonlyMap<string, string | null>) {
   const items: Candidate[] = [];
   const skipped: string[] = [];
   let next = 0;
@@ -59,12 +45,13 @@ export async function inspect(entries: CatalogEntry[]) {
     while (next < entries.length) {
       const entry = entries[next++]!;
       if (entry.flag === 'reject') continue;
-      if (!Number.isFinite(captureTime(entry))) {
+      const revision = sources.get(entry.path);
+      if (!revision || !Number.isFinite(captureTime(entry))) {
         skipped.push(entry.path);
         continue;
       }
       try {
-        items.push({ entry, probe: await analyze(entry) });
+        items.push({ entry, probe: await analyze(entry.path, revision) });
       } catch { skipped.push(entry.path); }
     }
   }

@@ -68,7 +68,7 @@ fn route(workspace: &mut Workspace<'_>, request: Value) -> Option<Value> {
                 .get("arguments")
                 .filter(|v| !v.is_null())
                 .unwrap_or(&default);
-            match workspace.call(name, args).and_then(content) {
+            match workspace.call(name, args, content) {
                 Ok(content) => json!({"content": content, "isError": false}),
                 Err(error) => {
                     if let Some(details) = error.details {
@@ -221,6 +221,31 @@ pub(super) fn serve(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_second_image_keeps_implicit_edits_blocked_until_retry() {
+        use super::super::{PendingPreview, PendingStatus, render::Preview};
+        let mut pending = PendingPreview {
+            token: String::new(),
+            status: PendingStatus::Blocked,
+        };
+        let candidate = Preview::target(&Value::Null).unwrap();
+        let baseline = Preview::target(&Value::Null).unwrap();
+        std::fs::write(&candidate.path, b"candidate").unwrap();
+        let first = candidate.path.clone();
+        let output = ToolOutput {
+            body: json!({"token": "not delivered"}),
+            preview: Some(candidate),
+            extra_previews: vec![("baseline".into(), baseline)],
+        };
+        assert!(pending.deliver(output, content).is_err());
+        assert!(!first.exists());
+        assert!(pending.status == PendingStatus::Blocked && pending.token.is_empty());
+
+        let retry = json!({"token": "retry"}).into();
+        assert!(pending.deliver(retry, content).is_ok());
+        assert!(pending.status == PendingStatus::Active && pending.token == "retry");
+    }
 
     #[test]
     fn recovers_after_oversized_and_malformed_requests() {

@@ -969,6 +969,16 @@ export function digitalIntermediateActive(p: FilmParams, filmIsPositive: boolean
   return p.digitalIntermediate && !p.scanFilm && !filmIsPositive;
 }
 
+/** The focused hole can be on the right, but the primary wire fields always
+ * belong to the left. A disabled placement stays in the recipe. */
+export function sceneLatitudeForWire(p: FilmParams, gate: FeatureGate) {
+  return {
+    enabled: gate.sceneLatitude && !(gate.digitalIntermediate && p.digitalIntermediate && !p.scanFilm),
+    primary: p.placementIsRight ? p.sceneLatitudeOther : p.sceneLatitude,
+    secondary: p.placementIsRight ? p.sceneLatitude : p.sceneLatitudeOther,
+  };
+}
+
 /**
  * Every wire field, in a stable order (the Swift `wire`). Features the host
  * cannot do are sent in their off state, so an unported feature in a sidecar
@@ -976,8 +986,6 @@ export function digitalIntermediateActive(p: FilmParams, filmIsPositive: boolean
  * stays in the sidecar.
  */
 export function wire(p: FilmParams, gate: FeatureGate = ALL_FEATURES, catalog?: StockCatalog): WireField[] {
-  const di = gate.digitalIntermediate && p.digitalIntermediate;
-  const placement = p.placementIsRight ? p.sceneLatitudeOther : p.sceneLatitude;
   const f: WireField[] = [
     { name: PARAMETERS.filmStock.wire, value: p.filmStock, layer: PARAMETERS.filmStock.layer },
     { name: PARAMETERS.printStock.wire, value: p.printStock, layer: PARAMETERS.printStock.layer },
@@ -1067,8 +1075,9 @@ export function wire(p: FilmParams, gate: FeatureGate = ALL_FEATURES, catalog?: 
     );
   }
   if (gate.sceneLatitude) {
+    const { enabled, primary: placement, secondary: second } = sceneLatitudeForWire(p, gate);
     f.push(
-      { name: 'scene_latitude_active', value: placement.active && !(di && !p.scanFilm), layer: 'shoot' },
+      { name: 'scene_latitude_active', value: placement.active && enabled, layer: 'shoot' },
       { name: 'scene_latitude_norm', value: placement.norm, layer: 'shoot' },
       { name: 'scene_latitude_highlight_knee', value: placement.highlightKnee, layer: 'shoot' },
       { name: 'scene_latitude_highlight_room', value: placement.highlightRoom, layer: 'shoot' },
@@ -1079,9 +1088,8 @@ export function wire(p: FilmParams, gate: FeatureGate = ALL_FEATURES, catalog?: 
       { name: 'scene_latitude_split', value: p.filmEdge.pair ? clamp(p.pairSplit, 0, 1) : 0, layer: 'shoot' },
     );
     if (p.filmEdge.pair) {
-      const second = p.placementIsRight ? p.sceneLatitude : p.sceneLatitudeOther;
       f.push(
-        { name: 'scene_latitude_b_active', value: second.active && !(di && !p.scanFilm), layer: 'shoot' },
+        { name: 'scene_latitude_b_active', value: second.active && enabled, layer: 'shoot' },
         { name: 'scene_latitude_b_highlight_knee', value: second.highlightKnee, layer: 'shoot' },
         { name: 'scene_latitude_b_highlight_room', value: second.highlightRoom, layer: 'shoot' },
         { name: 'scene_latitude_b_shadow_knee', value: second.shadowKnee, layer: 'shoot' },

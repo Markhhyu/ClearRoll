@@ -442,18 +442,25 @@ pub(super) fn compare(
         edge,
         use_write_image,
     )?;
-    body["preview"] = json!(candidate_preview.path);
-    body["baselinePreview"] = json!(baseline_preview.path);
     body["previews"] = json!({
         "baseline": {
-            "side": "baseline", "path": baseline_preview.path, "long_edge": edge,
+            "side": "baseline", "long_edge": edge,
             "width": after_width(&before), "height": after_height(&before),
         },
         "candidate": {
-            "side": "candidate", "path": candidate_preview.path, "long_edge": edge,
+            "side": "candidate", "long_edge": edge,
             "width": after_width(&after), "height": after_height(&after),
         },
     });
+    // Keep temporary paths private to the transport. Preview::drop removes them.
+    if candidate_preview.temporary.is_none() {
+        body["preview"] = json!(candidate_preview.path);
+        body["previews"]["candidate"]["path"] = json!(candidate_preview.path);
+    }
+    if baseline_preview.temporary.is_none() {
+        body["baselinePreview"] = json!(baseline_preview.path);
+        body["previews"]["baseline"]["path"] = json!(baseline_preview.path);
+    }
     body["previewOrder"] = json!(["candidate", "baseline"]);
     Ok(super::ToolOutput {
         body,

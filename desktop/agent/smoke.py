@@ -176,6 +176,11 @@ def check_projects(root, cli, good, tool):
     assert good('get_edit', {'path': path})['adjustments']['exposure'] == .3
     exported = good('export_image', {'path': path, 'folder': str(root/'project export')})
     assert 'projectWarning' not in exported, exported
+    assert exported['registration']['state'] == 'recorded'
+    assert exported['readBack']['export'] == exported['export']['readBack']
+    assert exported['readBack']['export']['contentStatus'] == 'matched'
+    assert exported['readBack']['registration']['contentStatus'] == 'matched'
+    assert 'contentSha256' not in exported['outcome']
     listing = good('project_media', {**project, 'kind': 'outputs'})
     output = listing['items'][0]
     assert output['path'] == exported['files'][0] and output['grade']['id'] == copy['activeVariantId'], output
@@ -214,6 +219,46 @@ def check_projects(root, cli, good, tool):
     assert cli('project', '--json', json.dumps(project))['drafts'] == result['drafts']
     assert len(result['drafts']) == 5 and result['drafts']['douyin']['media'] == refs
     assert result['drafts']['douyin']['music'] == 'BGM 106 bpm'
+    # A project revision is unchanged by an external file replacement. Both
+    # a fresh CLI process and the open MCP session must still reject the file.
+    registered = refs[0]['path']  # Preserve the original separator spelling for exact API references.
+    artifact = Path(registered)
+    assert artifact.resolve().parent == (root/'project export').resolve()
+    assert not artifact.is_symlink() and artifact.stat().st_nlink == 1
+    original = artifact.read_bytes()
+    assert len(original) > 16
+    before = good('get_project', project)
+    assert 'contentSha256' not in json.dumps(before)
+    unchanged = token(before)
+    stamp = artifact.stat()
+    swapped = original[:-1] + bytes([original[-1] ^ 1])
+    try:
+        artifact.write_bytes(swapped)
+        os.utime(artifact, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        assert artifact.stat().st_mtime_ns == stamp.st_mtime_ns and artifact.stat().st_size == stamp.st_size
+        for state in ['changed', 'unknown']:
+            row = next(o for o in good('project_media', {**project, 'kind': 'outputs'})['items']
+                       if o['path'] == registered)
+            assert row['contentStatus'] == state and row['publishedOn'] == []
+            assert row['historicalPublishedOn'] == ['douyin'] and 'contentSha256' not in row
+            for _ in range(2):
+                summary = cli('project', '--json', json.dumps(project))
+                assert summary['revision'] == unchanged['revision']
+                assert summary['drafts']['rednote']['media'] == refs[1:]
+                assert summary['drafts']['rednote']['historicalMedia'] == [dict(refs[0], contentStatus=state)]
+            assert tool('set_publication_status', {**mark, **unchanged})['isError']
+            assert tool('save_post_draft', {**unchanged, 'draft': draft, 'channel': 'wechat'})['isError']
+            assert tool('preview_project', {**unchanged, 'kind': 'outputs', 'paths': [registered]})['isError']
+            if state == 'changed':
+                assert artifact.read_bytes() == swapped
+                artifact.unlink()
+            else:
+                assert not artifact.exists()
+    finally:
+        artifact.write_bytes(original)
+    assert good('get_project', project) == before
+    assert statuses() == {refs[0]['path']: {'douyin'}, second: set()}
+    print('Output identity: same length and time, missing, CLI restart, MCP preview, draft, marks, restore PASS')
     assert hashlib.sha256(source.read_bytes()).digest() == digest
     print('Creative project: CLI/MCP, versions, two real exports, previews and five local channels PASS')
 
@@ -348,6 +393,11 @@ def run(app,host,resources,agents=None,exe=None,extra_inputs=(),native=False,lau
                 preview=root/'预览.jpg';good('preview_image',{'path':str(image),'output':str(preview),'long_edge':128});assert preview.read_bytes()[:2]==b'\xff\xd8'
                 before=preview.read_bytes();assert tool('preview_image',{'path':str(image),'output':str(preview)})['isError'];assert preview.read_bytes()==before
                 export=good('export_image',{'path':str(image),'folder':str(root/'导出')});assert len(export['files'])==1 and Path(export['files'][0]).is_file()
+                assert export['registration']['state'] == 'not_applicable'
+                assert export['readBack']['export'] == export['export']['readBack']
+                assert export['readBack']['export']['state'] == 'verified'
+                assert 'contentStatus' not in export['readBack']['export']
+                assert 'contentSha256' not in export['outcome']
                 pair=root/'半格.spektrapair'
                 recipe={'schemaVersion':1,'folder':str(root),'left':{'path':str(image)},'right':None,'spacingMM':1,'onStrip':False,'turned':False}
                 pair.write_text(json.dumps(recipe),encoding='utf-8')

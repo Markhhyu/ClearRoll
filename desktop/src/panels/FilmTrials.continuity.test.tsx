@@ -25,6 +25,7 @@ vi.mock('../image/colorSpace', () => ({
   paintOutput: (canvas: HTMLCanvasElement, sample: Exporter.FrameToExport) => {
     const { filmStock, printStock, printBrightnessStops } = sample.params;
     canvas.dataset.recipe = [filmStock, printStock, printBrightnessStops].join('/');
+    return true;
   },
 }));
 vi.mock('../state/sessionRuntime', async importOriginal => {

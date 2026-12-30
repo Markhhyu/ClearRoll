@@ -409,7 +409,7 @@ describe('User CLI/MCP shared tools', () => {
   it('reports tool failures as MCP isError, without invoking operations for bad arguments', async () => {
     const call = vi.fn().mockRejectedValue(new Refused('Access is off'));
     const image = vi.fn();
-    const rpc = (method: string, params: unknown = {}) => mcp({ jsonrpc: '2.0', id: 1, method, params }, call, image);
+    const rpc = (method: string, params: unknown = {}) => mcp({ jsonrpc: '2.0', id: 1, method, params }, call, image, vi.fn());
     const refused = await rpc('tools/call', { name: 'get_edit', arguments: { path: 'a' } });
     expect(refused).toMatchObject({ result: { isError: true, content: [{ type: 'text', text: 'Refused: Access is off' }] } });
     expect(await rpc('tools/call', { name: 'preview_image', arguments: { path: 'a', long_edge: 999999 } })).toMatchObject({
@@ -423,7 +423,7 @@ describe('User CLI/MCP shared tools', () => {
         serverInfo: { name: 'clearroll', title: 'ClearRoll', version: pkg.version },
       },
     });
-    expect(await mcp({ jsonrpc: '2.0', method: 'notifications/initialized' }, call, image)).toBeNull();
+    expect(await mcp({ jsonrpc: '2.0', method: 'notifications/initialized' }, call, image, vi.fn())).toBeNull();
     expect(await rpc('bad')).toMatchObject({ error: { code: -32601 } });
     expect(await rpc('prompts/get', { name: 'edit_photo', arguments: { path: 'a' } })).toHaveProperty('result.messages');
   });
@@ -448,7 +448,7 @@ describe('User CLI/MCP shared tools', () => {
     const refusal = Object.assign(new Refused('Invalid patch'), { outcome: { write: { state: 'not_written' } } });
     const call = vi.fn().mockRejectedValue(refusal);
     const image = vi.fn();
-    const reply = await mcp({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'edit_image', arguments: { path: 'a', patch: {} } } }, call, image);
+    const reply = await mcp({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'edit_image', arguments: { path: 'a', patch: {} } } }, call, image, vi.fn());
     const text = (reply as { result: { content: Array<{ text: string }> } }).result.content[0]!.text;
     expect(JSON.parse(text)).toMatchObject({ ok: false, refused: true, error: 'Invalid patch', write: { state: 'not_written' } });
   });

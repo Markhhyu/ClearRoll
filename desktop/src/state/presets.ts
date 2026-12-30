@@ -106,15 +106,16 @@ export async function saveCurrentPreset(name: string): Promise<string | null> {
   return preset.id;
 }
 
-function applyPatch(patch: PresetPatch, sourceVersion?: number): void {
+function applyPatch(patch: PresetPatch, sourceVersion?: number): boolean {
   const { sidecar, pair, pairLayer } = sessionStore.getState();
   // Older presets have no version. Keep their original full-grade behaviour
   // on PV2. Other processes and individual half-frame layers cannot use LUTs.
   const includeLook = sidecar.processVersion === LINEAR_PROCESS_VERSION &&
     (!pair || pairLayer === 'film') &&
     (sourceVersion === undefined || sourceVersion === LINEAR_PROCESS_VERSION);
-  setParams(() => patch.params, 'preset');
+  if (!setParams(() => patch.params, 'preset')) return false;
   setAdjustments((current) => includeLook ? patch.adjustments : { ...patch.adjustments, lookLut: current.lookLut });
+  return true;
 }
 
 /** Apply a preset to the open photograph (undoable, saved in its sidecar). */
@@ -126,7 +127,7 @@ export function applyPreset(id: string): boolean {
     set({ error: 'Open a photograph before applying a preset.' });
     return false;
   }
-  applyPatch(patchFromPreset(preset), preset.processVersion);
+  if (!applyPatch(patchFromPreset(preset), preset.processVersion)) return false;
   if (preset.pack) setPresetPackRef(preset.pack);
   return true;
 }
@@ -140,8 +141,7 @@ export function applyBuiltinPreset(id: string): boolean {
     set({ error: 'Open a photograph before applying a preset.' });
     return false;
   }
-  selectFilmLook(preset);
-  return true;
+  return selectFilmLook(preset);
 }
 
 export async function deletePreset(id: string): Promise<void> {

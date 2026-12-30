@@ -932,7 +932,7 @@ must not crop the result a second time. `generation` is echoed for stale-result
 rejection. Fit previews can use a full-source print with a bounded output size;
 100% views request native output, subject to the canvas texture-size limit.
 
-`export_frame` returns `{path,width,height,bytes,color_space,print_cached,
+`export_frame` returns `{path,width,height,bytes,content_sha256,color_space,print_cached,
 exif_copied,timings_ms}` and **zero binary payload bytes**. `timings_ms` contains
 `print`, `post`, `readback`, `encode_write`, and whole-call `total`; private opens
 also include `source:{decode,open,raw?}`. Open/redecode's optional `raw` diagnostics
@@ -940,6 +940,15 @@ contain `open`, `unpack`, `process`, `convert`, `total` (milliseconds),
 `openmp_enabled`, `workers`, and (for a supported compatible16 source)
 `fused_pack: true` when the fused packing path ran. Engine upload is included in `open`, separate
 from decode. UI logs separately measure request and first-display latency.
+
+For `export_frame`, `export_cineon` and the legacy `export_image` adapter,
+`bytes` and `content_sha256` describe the complete encoded image file,
+including embedded metadata and any preview page. Separate Cineon LUT files
+are excluded. The host reads the completed temporary stream before atomic
+commit and returns the receipt only on success. A digest failure aborts the
+image write before commit. The digest is 64 lowercase hexadecimal characters.
+Treat a missing (older host) or malformed digest as unknown identity. A
+receipt alone cannot establish that the current path still holds these bytes.
 
 Batch clients freeze snapshots before starting and submit them in order; they
 do not select each frame in the editor. `cancel` can use an empty `session` plus

@@ -209,26 +209,28 @@ pub(super) fn run(
             render::view(development.clone(), session, 64),
         )?;
         request["session"] = json!(session);
-        write_export(task, request, method, &dir, &stem, ext, &pair_paths, recipe)
+        let sources = std::iter::once(task.path.to_path_buf())
+            .chain(pair_paths)
+            .collect::<Vec<_>>();
+        write_export(request, method, &dir, &stem, ext, &sources, recipe, |params| {
+            task.host.request_with_timeout(method, params, Duration::from_secs(1800))
+        })
     })
 }
 
 #[allow(clippy::too_many_arguments)]
 fn write_export(
-    task: &PhotoTask<'_>,
     mut request: Value,
     method: &str,
     dir: &Path,
     stem: &str,
     ext: &str,
-    pair_paths: &[PathBuf],
+    sources: &[PathBuf],
     recipe: &Value,
+    mut send: impl FnMut(Value) -> Result<(Value, crate::frame_transport::FramePayload), Failure>,
 ) -> Result<ToolOutput, Failure> {
     fs::create_dir_all(dir).map_err(|err| Failure::failed(err.to_string()))?;
     let first = dir.join(format!("{stem}.{ext}"));
-    let sources = std::iter::once(task.path.to_path_buf())
-        .chain(pair_paths.iter().cloned())
-        .collect::<Vec<_>>();
     let policy = recipe["existing"].as_str().unwrap_or("addSuffix");
     let mut conflicts = 0;
     let mut number = 1;
@@ -238,7 +240,10 @@ fn write_export(
         } else {
             dir.join(format!("{stem}-{number}.{ext}"))
         };
-        match files::target_conflicts_source(&path, &sources) {
+        // Decide on replacement before the source guard. A file that appears
+        // later must never turn a no-replace request into an overwrite.
+        let exists = path.exists();
+        match files::target_conflicts_source(&path, sources) {
             Ok(true) => {
                 return Err(Failure::refused("The source photograph cannot be overwritten.")
                     .with_details(export_not_written_error(
@@ -252,7 +257,6 @@ fn write_export(
             }
             Ok(false) => {}
         }
-        let exists = path.exists();
         if exists && policy == "skip" {
             break;
         }
@@ -263,10 +267,7 @@ fn write_export(
         let overwrite = exists && policy == "overwrite";
         request["path"] = json!(path);
         request["overwrite"] = json!(overwrite);
-        match task
-            .host
-            .request_with_timeout(method, request.clone(), Duration::from_secs(1800))
-        {
+        match send(request.clone()) {
             Ok((reply, payload)) => {
                 let read_back = read_export_receipt(&reply, payload.len(), &path)?;
                 return Ok(json!({
@@ -274,6 +275,7 @@ fn write_export(
                     "write": {"state": "saved"},
                     "outcome": {
                         "kind": "written", "path": reply["path"], "width": reply["width"],
+                        "contentSha256": reply["content_sha256"],
                         "height": reply["height"], "carriesEdits": method != "export_cineon",
                     },
                     "export": {
@@ -290,15 +292,10 @@ fn write_export(
                 })
                 .into());
             }
-            Err(err) if !overwrite && conflicts < 8 && destination_exists(&err) => {
-                if policy == "skip" {
-                    break;
-                }
+            Err(err) if policy == "skip" && destination_exists(&err) => break,
+            Err(err) if policy == "addSuffix" && conflicts < 8 && destination_exists(&err) => {
                 conflicts += 1;
-                if policy != "overwrite" {
-                    number += 1;
-                }
-                // For overwrite, retry this same name with the source guard.
+                number += 1;
             }
             Err(err) => {
                 return Err(classify_export_failure(err, &path));
@@ -319,8 +316,8 @@ fn write_export(
 }
 
 // The native host contract includes the file size after the atomic write.
-// Missing or malformed metadata is an unknown delivery, not an invitation to
-// retry or register the file. Never inspect a different path from a receipt.
+// Missing or inconsistent metadata leaves delivery unknown. Never retry or
+// register the file, or inspect a different path from a receipt.
 fn read_export_receipt(reply: &Value, payload_len: usize, path: &Path) -> Result<Value, Failure> {
     let unknown = |message: &str| {
         Failure::failed(message).with_details(export_unknown(message, Some(path)))
@@ -337,11 +334,10 @@ fn read_export_receipt(reply: &Value, payload_len: usize, path: &Path) -> Result
     }
     // A safe integral byte count matches the Node/desktop receipt contract,
     // including a JSON number spelled as an integral floating-point value.
-    if !reply["bytes"].as_f64().is_some_and(|bytes| {
-        bytes > 0.0 && bytes <= 9_007_199_254_740_991.0 && bytes.fract() == 0.0
-    }) {
-        return Err(unknown("The engine returned an invalid export file size."));
-    }
+    let bytes = reply["bytes"]
+        .as_f64()
+        .filter(|&n| n > 0.0 && n <= 9_007_199_254_740_991.0 && n.fract() == 0.0)
+        .ok_or_else(|| unknown("The engine returned an invalid export file size."))? as u64;
     let written_path = reply["path"].as_str().unwrap_or_default();
     let requested = files::standardized(path);
     let returned = files::standardized(Path::new(written_path));
@@ -356,11 +352,14 @@ fn read_export_receipt(reply: &Value, payload_len: usize, path: &Path) -> Result
         ));
     }
     match fs::metadata(path) {
-        Ok(meta) if meta.is_file() && meta.len() > 0 => Ok(json!({
+        Ok(meta) if meta.is_file() && meta.len() == bytes => Ok(json!({
             "state": "verified",
             "exists": true,
             "size": meta.len(),
         })),
+        Ok(meta) if meta.is_file() && meta.len() > 0 => Err(unknown(
+            "Exported file size does not match the engine receipt.",
+        )),
         _ => Err(unknown("Exported file is missing or empty")),
     }
 }
@@ -519,6 +518,11 @@ fn target<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sha2::{Digest, Sha256};
+
+    fn fixture_digest(bytes: &[u8]) -> String {
+        Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+    }
 
     #[test]
     fn receipt_requires_positive_integral_file_size_and_reports_requested_path() {
@@ -567,6 +571,158 @@ mod tests {
         valid["path"] = json!(target);
         fs::write(&target, b"").unwrap();
         assert!(read_export_receipt(&valid, 0, &target).is_err());
+    }
+
+    #[test]
+    fn uncertain_size_does_not_confirm_register_or_retry_either_export_method() {
+        for method in ["export_frame", "export_cineon"] {
+            for bytes in [None, Some(4), Some(6)] {
+                let tmp = tempfile::tempdir().unwrap();
+                let dir = tmp.path();
+                let target = dir.join("frame.tif");
+                let mut attempts = 0;
+                let result = write_export(
+                    json!({}), method, dir, "frame", "tif", &[],
+                    &json!({"existing": "addSuffix"}), |params| {
+                        attempts += 1;
+                        assert_eq!(params["path"], json!(target));
+                        let contents = b"photo";
+                        fs::write(&target, contents).unwrap();
+                        let mut reply = json!({
+                            "path": target, "width": 3, "height": 2,
+                            "content_sha256": fixture_digest(contents),
+                        });
+                        if let Some(n) = bytes {
+                            reply["bytes"] = json!(n);
+                        }
+                        Ok((reply, Vec::new().into()))
+                    },
+                );
+                let Err(failure) = result else {
+                    panic!("{method} accepted {bytes:?} bytes for a five-byte file");
+                };
+                let details = failure.details.unwrap();
+                assert_eq!(details["write"]["state"], "unknown");
+                assert_eq!(details["export"]["path"], json!(target));
+                assert_eq!(details["readBack"]["export"]["state"], "unknown");
+                assert_eq!(details["registration"]["state"], "not_applicable");
+                assert_eq!(attempts, 1);
+                assert_eq!(fs::read(&target).unwrap(), b"photo");
+            }
+        }
+    }
+
+    #[test]
+    fn existing_overwrite_is_allowed_but_a_lost_reply_is_never_retried() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let source = dir.join("frame.arw");
+        fs::write(&source, b"source").unwrap();
+        let first = dir.join("frame.tif");
+        fs::write(&first, b"previous export").unwrap();
+        for (policy, expected) in [("overwrite", first), ("addSuffix", dir.join("frame-2.tif"))] {
+            let mut attempts = 0;
+            let error = write_export(
+                json!({}), "export_cineon", dir, "frame", "tif", std::slice::from_ref(&source),
+                &json!({"existing": policy}), |params| {
+                    attempts += 1;
+                    assert_eq!(params["overwrite"], policy == "overwrite");
+                    Err(Failure {
+                        code: Some("timeout".into()),
+                        ..Failure::failed("lost reply")
+                    })
+                },
+            ).err().expect("lost receipt");
+            assert_eq!(attempts, 1);
+            let details = error.details.unwrap();
+            assert_eq!(details["write"]["state"], "unknown");
+            assert_eq!(details["export"]["path"], json!(expected));
+        }
+    }
+
+    #[test]
+    fn late_arrival_is_never_upgraded_to_overwrite() {
+        for code in ["destination_exists", "io_error"] {
+            for policy in ["overwrite", "skip", "addSuffix"] {
+                let tmp = tempfile::tempdir().unwrap();
+                let dir = tmp.path();
+                let source = dir.join("frame.arw");
+                fs::write(&source, b"source").unwrap();
+                let first = dir.join("frame.tif");
+                let second = dir.join("frame-2.tif");
+                let mut attempts = Vec::new();
+                let result = write_export(
+                    json!({}), "export_frame", dir, "frame", "tif", &[source],
+                    &json!({"existing": policy}), |params| {
+                        let path = PathBuf::from(params["path"].as_str().unwrap());
+                        attempts.push(path.clone());
+                        assert_eq!(params["overwrite"], false, "{policy} / {code}");
+                        if attempts.len() == 1 {
+                            fs::write(&first, b"other export").unwrap();
+                            return Err(Failure {
+                                code: Some(code.into()),
+                                ..Failure::failed("destination exists: frame.tif")
+                            });
+                        }
+                        assert_eq!(path, second);
+                        let contents = b"our export";
+                        fs::write(&path, contents).unwrap();
+                        Ok((json!({
+                            "path": path, "width": 2, "height": 3, "bytes": contents.len(),
+                            "content_sha256": fixture_digest(contents),
+                        }), Vec::new().into()))
+                    },
+                );
+                assert_eq!(fs::read(&first).unwrap(), b"other export");
+                if policy == "addSuffix" {
+                    assert_eq!(attempts, [first, second.clone()]);
+                    let body = result.unwrap().body;
+                    assert_eq!(body["files"], json!([second]));
+                    assert_eq!(body["outcome"]["contentSha256"], fixture_digest(b"our export"));
+                    assert_eq!(body["readBack"]["export"]["size"], b"our export".len());
+                } else {
+                    assert_eq!(attempts, [first]);
+                    assert!(!second.exists());
+                    if policy == "skip" {
+                        let body = result.unwrap().body;
+                        assert_eq!(body["write"]["state"], "not_written");
+                        assert_eq!(body["export"]["state"], "skipped");
+                    } else {
+                        let error = result.err().expect("late destination must stop the export");
+                        let details = error.details.unwrap();
+                        assert_eq!(details["write"]["state"], "not_written");
+                        assert_eq!(details["export"]["state"], "not_written");
+                        assert_eq!(details["registration"]["state"], "not_applicable");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn suffix_retry_still_protects_the_other_half_of_a_pair() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let sources = [dir.join("frame.spektrapair"), dir.join("left.arw"), dir.join("frame-2.tif")];
+        for source in &sources {
+            fs::write(source, b"original").unwrap();
+        }
+        let mut attempts = 0;
+        let error = write_export(
+            json!({}), "export_frame", dir, "frame", "tif", &sources,
+            &json!({"existing": "addSuffix"}), |params| {
+                attempts += 1;
+                assert_eq!(params["path"], json!(dir.join("frame.tif")));
+                Err(Failure {
+                    code: Some("destination_exists".into()),
+                    ..Failure::failed("destination already taken")
+                })
+            },
+        ).err().expect("the next name belongs to a source");
+        assert_eq!(attempts, 1);
+        assert!(error.refused);
+        assert_eq!(error.details.unwrap()["write"]["state"], "not_written");
+        assert_eq!(fs::read(&sources[2]).unwrap(), b"original");
     }
 
     #[test]

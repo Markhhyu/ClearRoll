@@ -47,9 +47,10 @@ export interface Platform {
   expandPaths(paths: string[]): Promise<FileEntry[]>;
   /** Rename a photograph on disk. The caller migrates the catalog and thumbs. */
   renameImage(from: string, to: string): Promise<void>;
+  /** Plain reads never migrate records or grant write receipts. */
   sidecarLoad(image: string): Promise<unknown | null>;
-  /** Read the document and its write receipt together, including a first edit. */
-  sidecarSnapshot?(image: string): Promise<{ raw: unknown; token: { stamp: string } }>;
+  /** A preview has only a comparison stamp. Editing also needs a write receipt. */
+  sidecarSnapshot?(image: string, intent: 'preview' | 'edit'): Promise<{ raw: unknown; token: { stamp: string } }>;
   sidecarSave(image: string, sidecar: unknown): Promise<string | { path: string; token: unknown }>;
   portraitSwap?(image: string, expected: string, next: unknown, access?: string): Promise<string>;
   sidecarPath(image: string): Promise<string>;
