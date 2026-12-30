@@ -4,6 +4,8 @@
 
 **只比打样和文件，还抓不到套错风格。** 故意漏掉放相亮度或把来源值当增量，错误的设置也各自打样和导出一致，却几乎改掉正确成片的每个像素。因此要先核对目标将得到的绝对值和要保留的调整，再验这张照片的交付结果。
 
+**后续进展。** [片边和 EDR 实测](R05-STYLE-EDGE.md)已核两组启用片边的单张目标及换负片的四种联动拒绝。本文保留首轮无片边结果和当时的证据范围。
+
 2026-12-30 · [第五版](REVISION-5.md#quality) · [台账](WORK.md#r05-offline) · [离线复核命令](../../scripts/v5-quality/README.md#style-proof)。在研究 [#517](https://github.com/Markhhyu/ClearRoll/pull/517) 合入 `27fdada2` 后，接续 [B 的非零起点反例](R05-PRINT-AB.md#projection)，沿用产品 [P-44](https://github.com/Markhhyu/ClearRoll/blob/4f6d289ddb7475e8c2ad298069ee879ba3e2f8db/docs/product/P44-PROOF.md) 的同修订对照。研究只读产品 `4f6d289d`，未包含其他工作树的导出页改动。
 
 <a id="run"></a>

@@ -113,6 +113,24 @@ python -B -m unittest discover -s scripts/v5-quality -p 'test_*_study.py' -v
 
 [A](../../docs/imaging-next/R05-OUTPUT.md) 穷举整数降位，用两个虚构像素检验交叉对照。[B](../../docs/imaging-next/R05-PRINT.md) 读取固定版本的材料目录，用合成状态检查换片和首笔的比较条件。两者都不接收现场采集数据。实拍要另核帧归属、实际分派、误差与撤回，见 [C](../../docs/imaging-next/R05-REVIEW.md)。
 
+<a id="style-edge"></a>
+
+### 片边和扩展动态范围
+
+[这一轮的试验条件](../../docs/imaging-next/R05-STYLE-EDGE.md#setup)沿用[单张复用](#style-proof)的固定产品提交、离线工具环境及参数约定。在研究根目录、测试锁内运行。第一条只用合成数据。其余只由持有完整批次的主控在本地运行，不打开原图或启动桌面。
+
+~~~powershell
+python -B scripts/v5-quality/test_edge_files.py -v
+node scripts/v5-quality/test_edge_saved.mjs $Run $Scratch
+python -B scripts/v5-quality/edge_files.py $Run $Icc
+node scripts/v5-quality/test_edge_saved.mjs $ParityRun $Scratch --parity
+python -B scripts/v5-quality/edge_files.py $ParityRun $Icc --parity
+~~~
+
+- `$Run` 包含一批的 `report.json`、各编号的独立单文件目录，以及每个编号的 `.rgba`、`.second`、`.after` 三份 sRGB 画布读回。`$Scratch` 是已建的仓库外本地绝对目录，`$Icc` 指向同批宿主资源 `io/sRGB.icc`。脚本面向可信的本地证据，原始记录和断言日志不外传。只交脱敏统计。
+- [配方核对](test_edge_saved.mjs)逐项复算产品比较结果、取景和渲染请求，核两次单张应用、四次拒绝、两次裁剪恢复、冷开及每次导出前后状态。[文件核对](edge_files.py)检查 12 次导出、相同设置的三次读回、位深、ICC、JPEG 重编码和各自的原码对照。预计结果见[成片表](../../docs/imaging-next/R05-STYLE-EDGE.md#files)。复用 [#518 的解码与量化](style_files.py)。主批 N16 必须保留 `NOT OBSERVED`，成功重放表示复现了原反例。`$ParityRun` 指向独立的 12 → 13 → 12 三次交付目录，使用相同结构和独立保存的输入，`--parity` 核片号、外圈响应及恢复。两个目录不能互换。本次按带片边的实际尺寸核对，不能按 RAW 的长宽比推断短边。
+- 另获预算重采时从隔离新副本按报告顺序重新开始，任何门槛或身份校验失败均保留该批并停下，不拼接。仓库只提供离线检查，原采集驱动、三帧读回及原生记录仅本机留存。
+
 <a id="style-proof"></a>
 
 ### 单张复用后的打样与成片
