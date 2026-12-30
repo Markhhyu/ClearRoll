@@ -113,7 +113,8 @@ function paths(clip: SettingsClip) {
 
 type Observe = (path: string, before: unknown, after: unknown, details: ReturnType<typeof syncFieldDetails>) => void;
 
-function layer(clip: SettingsClip, s: Sidecar, stage: Stage, keys: Set<string>, fresh: boolean, observe?: Observe): Row | null {
+function layer(clip: SettingsClip, s: Sidecar, stage: Stage, keys: Set<string>, fresh: boolean,
+               observe?: Observe, previewOnly = false): Row | null {
   validate(clip, s, keys);
   const before = encodeSidecar({ ...s, document: undefined, raw: structuredClone(s.raw) });
   const local = applyClip(clip, s);
@@ -149,7 +150,7 @@ function layer(clip: SettingsClip, s: Sidecar, stage: Stage, keys: Set<string>, 
     preserveUnknown(s.raw.crop, read(known, 'geometry.crop'), undefined);
     delete out.crop;
   }
-  if (s.state === 'processed') out.state = { stale: {} };
+  if (!previewOnly && s.state === 'processed') out.state = { stale: {} };
   return out;
 }
 
@@ -199,6 +200,14 @@ export function previewStyle(source: Sidecar, target: Sidecar, versions: readonl
     new Set(fields.map(field => 'adjustments.' + field)));
 }
 
+// Project only the chosen values, including the absence of a pack pin.
+// This comparison cannot invalidate a delivered photo or extend a paste.
+export function previewPrintRecipe(source: Sidecar, target: Sidecar, versions: readonly number[]) {
+  const clip: SettingsClip = { settings: source, groups: ['filmAndPaper', 'exposure'], sourceName: '' };
+  const keys = new Set(['params.filmStock', 'params.printStock', 'params.printBrightnessStops', 'packs.film', 'packs.print']);
+  return projectFields(clip, target, versions, s => s, false, false, keys, { previewOnly: true });
+}
+
 // Use the same validations and projections as Library sync. Keep only small
 // display values. Neither the projected recipe nor a save credential escapes.
 export function previewSyncFields(clip: SettingsClip, target: Sidecar, versions: readonly number[], fresh: boolean, pair: boolean) {
@@ -215,18 +224,19 @@ export function previewSyncFields(clip: SettingsClip, target: Sidecar, versions:
   const collect = (active: boolean): Observe => (path, before, after, details) => {
     changes.push({ path, active, before: scalar(before), after: scalar(after), details });
   };
-  projectFields(clip, target, versions, s => s, fresh, pair, paths(clip), collect(false), collect(true));
+  projectFields(clip, target, versions, s => s, fresh, pair, paths(clip), { top: collect(false), active: collect(true) });
   return changes;
 }
 
 function projectFields(clip: SettingsClip, target: Sidecar, versions: readonly number[], stage: Stage,
-  fresh: boolean, pair: boolean, keys: Set<string>, topChange?: Observe, activeChange?: Observe): Row | null {
+  fresh: boolean, pair: boolean, keys: Set<string>,
+  options: { top?: Observe; active?: Observe; previewOnly?: boolean } = {}): Row | null {
   requireSafe(safeSource(target, versions, pair));
   requireSafe(safeSource(clip.settings, versions));
   requireSafe(!fresh || (!target.document && Object.keys(target.raw).length === 0));
   validate(clip, clip.settings, keys);
   const doc = target.document;
-  const top = layer(clip, target, stage, keys, fresh, topChange);
+  const top = layer(clip, target, stage, keys, fresh, options.top, options.previewOnly);
   if (!doc) return top;
   const rows = target.raw.variants;
   requireSafe(!fresh && Array.isArray(rows));
@@ -242,10 +252,10 @@ function projectFields(clip: SettingsClip, target: Sidecar, versions: readonly n
     requireSafe((target.processVersion === LINEAR_PROCESS_VERSION) ===
                 (active.processVersion === LINEAR_PROCESS_VERSION));
   }
-  const inner = layer(clip, active, stage, keys, false, activeChange);
+  const inner = layer(clip, active, stage, keys, false, options.active, options.previewOnly);
   if (!top && !inner) return null;
   const out = top ?? { ...target.raw };
-  out.activeVariantId = id;
+  if (!options.previewOnly) out.activeVariantId = id;
   if (inner) {
     const variants = rows.slice();
     variants[at] = { ...record, recipe: inner };
