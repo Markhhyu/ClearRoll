@@ -85,6 +85,53 @@ describe('half-frame pair editing lifecycle', () => {
     expect(session.cameraExposureTotal()).toBe(0);
     expect(state().pair!.left!.exposureBaselineEV).toBe(0);
   });
+  it('resets only the selected exposure and the shared camera profile, preserving inherited metering on a no-op', async () => {
+    await session.select(path); await settle(); session.setPairLayer('left');
+    const { pair, sidecar } = state();
+    session.sessionStore.setState({
+      pair: { ...pair!, left: { ...pair!.left!, autoExposure: false, exposureBaselineEV: 0, exposureEV: 0, exposureScope: 'film', meterMethod: undefined } },
+      sidecar: { ...sidecar, params: { ...sidecar.params, cameraSsfProfile: 'sony_a7m4', autoExposureMethod: 'balanced' } },
+    });
+    const before = state();
+    session.resetCameraExposure();
+    expect(state().pair).toBe(before.pair);
+    expect(state().undo).toBe(before.undo);
+    session.resetCameraSection();
+    expect(state().pair).toBe(before.pair);
+    expect(state().sidecar.params.cameraSsfProfile).toBe('off');
+    session.undo();
+    const { redo } = state();
+    session.resetCameraExposure();
+    expect(state().redo).toBe(redo);
+    session.beginCameraExposureGesture()(1);
+    const edited = state();
+    clock += 100;
+    session.resetCameraSection();
+    expect(state().undo).toHaveLength(edited.undo.length + 1);
+    expect(state().pair!.left).toEqual({ ...edited.pair!.left, exposureBaselineEV: 0 });
+    expect(state().pair!.right).toEqual(before.pair!.right);
+    expect(state().sidecar.params).toEqual({ ...edited.sidecar.params, cameraSsfProfile: 'off' });
+    session.undo();
+    expect(state().pair).toEqual(edited.pair);
+    expect(state().sidecar.params).toEqual(edited.sidecar.params);
+  });
+  it('coalesces only one exposure drag on one hole, without touching its neighbour or print', async () => {
+    fake.open.mockResolvedValue({ ...opened(), pair_info: { ...info, left: { ...info.left!, metered_ev: 1.25, metered_for: 'owned' } } });
+    await session.select(path); await settle(); session.setPairLayer('left');
+    const before = structuredClone(state());
+    const drag = session.beginCameraExposureGesture();
+    drag(1); clock += 700; drag(2);
+    expect(state().undo).toHaveLength(before.undo.length + 1);
+    expect(state().pair!.left!.exposureBaselineEV).toBe(2);
+    expect(state().pair!.right).toEqual(before.pair!.right);
+    expect(state().sidecar.params).toEqual(before.sidecar.params);
+    session.setPairLayer('right'); drag(3);
+    expect(state().pair!.right).toEqual(before.pair!.right);
+    session.setPairLayer('left'); drag(4);
+    expect(state().pair!.left!.exposureBaselineEV).toBe(2);
+    session.undo();
+    expect(state().pair).toEqual(before.pair);
+  });
   it('undoes a slow canvas placement gesture in one step and keeps the next gesture separate', async () => {
     await session.select(path); await settle();
     const before = state().pair!.right!.placement;

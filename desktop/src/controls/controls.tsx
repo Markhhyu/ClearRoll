@@ -160,6 +160,11 @@ export function ScrubSlider(p: ScrubSliderProps) {
   const onPointerDown = (e: React.PointerEvent) => {
     if (disabled || e.button !== 0) return;
     const el = track.current!;
+    // Native blur follows pointerdown. Commit any pending number first so it
+    // cannot replace the drag or close its undo boundary between moves.
+    const field = el.ownerDocument.activeElement;
+    if (field instanceof HTMLInputElement && field.matches('.value-field, .unit-field')) field.blur();
+    if (!el.isConnected) return;
     el.setPointerCapture(e.pointerId);
     const r = el.getBoundingClientRect();
     if (rafId.current != null) {

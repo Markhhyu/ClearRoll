@@ -1710,8 +1710,14 @@ export function setCameraMetering(method: AEMethod) {
 export function setCameraExposureTotal(total: number) {
   filmActions().setCameraExposureTotal(total);
 }
+export function beginCameraExposureGesture() {
+  return filmActions().beginCameraExposureGesture();
+}
 export function resetCameraExposure() {
   filmActions().resetCameraExposure();
+}
+export function resetCameraSection() {
+  filmActions().resetCameraExposure('section');
 }
 export function enlargerParams(s: SessionState): FilmParams {
   return filmEnlargerParams(s);
