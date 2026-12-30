@@ -56,8 +56,34 @@ class CPU(unittest.TestCase):
         self.assertFalse(stats["old_gate_hit"])
         r[1]["cpu_load_pct"] = 40
         self.assertTrue(review.arm_data(1, baseline, admission, r, m)["old_gate_hit"])
+        r[0]["cpu_load_pct"] = 50
+        early = review.arm_data(1, baseline, admission, r, m)
+        self.assertFalse(early["old_gate_hit"])
+        self.assertEqual(early["first_crossing"], 1)
         with self.assertRaises(Stop):
             review.arm_data(1, dict(baseline, arm="C"), admission, r, m)
+
+    def test_inconclusive_is_not_equivalent(self):
+        trials = [dict(arm=a, admission=50 if a == "B" else 20, view_peak=60 if a == "C" else 15,
+                       old_gate_hit=True, pulse=dict(hit=True)) for a in "ABCCBA"]
+        self.assertTrue(all(review.coverage(trials).values()))
+        trials[1]["old_gate_hit"] = False
+        self.assertFalse(review.coverage(trials)["entry_contrast"])
+        trials[2]["pulse"]["hit"] = False
+        self.assertFalse(review.coverage(trials)["request_contrast"])
+        trials[1]["old_gate_hit"] = True
+        trials[2]["pulse"]["hit"] = True
+        self.assertTrue(all(review.coverage(trials).values()))
+        trials[0]["admission"] = 40
+        self.assertFalse(any(review.coverage(trials).values()))
+
+    def test_reject_spliced_time(self):
+        gate = [dict(started="2026-12-30T06:12:00+00:00"), dict(time="2026-12-30T06:12:01+00:00")]
+        with self.assertRaisesRegex(Stop, "release_time"):
+            review.lock_duration(gate, 61)
+        meter = [(i, 9*i, 10*i) for i in range(65)]
+        with self.assertRaisesRegex(Stop, "idle_coverage"):
+            review.idle_stats([{"sensor_start": 33}, {"sensor_end": 64}], meter)
 
     def test_guarded_quality_only(self):
         data = rows(5)

@@ -1,5 +1,6 @@
 """Offline review of a whole synthetic CPU campaign. No host, gate acquisition or RAW read."""
 import argparse
+from bisect import bisect_left
 from datetime import datetime
 import json
 import math
@@ -88,11 +89,52 @@ def arm_data(index, r, adm, rows, manifest):
             stats["pulse"] = pulse
         stats[name + "_peak"] = max((100*b/t for a, z, b, t in samples if target[0] <= a
                                      and z <= target[1]), default=None)
+    crossing = next((row for row in rows[:5] if row["cpu_load_pct"] >= 40), None)
+    stats["first_crossing"] = crossing["seq"] if crossing else None
     if arm == "B":
         first, last = min(x[0] for x in adm["work"]), max(x[1] for x in adm["work"])
-        stats["old_gate_hit"] = any(row["cpu_load_pct"] >= 40 and first < row["sensor_end"]
-                                    and last > row["sensor_start"] for row in rows[:5])
+        stats["old_gate_hit"] = (crossing is not None and first < crossing["sensor_end"]
+                                 and last > crossing["sensor_start"])
     return stats
+
+
+def coverage(trials):
+    """Endpoint equality alone cannot certify that the exposure contrast worked."""
+    check("".join(t["arm"] for t in trials) == ORDER, "sequence")
+    controls = [t for t in trials if t["arm"] == "A"]
+    entry_clean = all(t["admission"] < 40 for t in controls)
+    view_clean = all(t["view_peak"] is not None and t["view_peak"] < 40 for t in controls)
+    admission = entry_clean and all(t["old_gate_hit"] and t["pulse"]["hit"]
+                                    for t in trials if t["arm"] == "B")
+    request = entry_clean and view_clean and all(t["admission"] < 40 and t["pulse"]["hit"]
+                                                for t in trials if t["arm"] == "C")
+    return {"entry_contrast": admission, "request_contrast": request}
+
+
+def idle_stats(rows, meter):
+    # Supplementary post-run analysis. Only use intervals inside this window.
+    start, end = rows[0]["sensor_start"], rows[-1]["sensor_end"]
+    check(0 <= start - meter[0][0] <= 1 and -.02 <= meter[-1][0] - end <= 1, "idle_coverage")
+    list(intervals(meter))
+    points = [(t, idle, total) for t, idle, total in meter if start <= t <= end]
+    times = [r[0] for r in points]
+    rolling = []
+    for a, idle, ticks in points:
+        j = bisect_left(times, a + 1)
+        if j < len(points):
+            _, other, total = points[j]
+            rolling.append(100 * (1 - (other-idle)/(total-ticks)))
+    result = idle_summary(rows, points)
+    result.update(rolling_count=len(rolling), rolling_peak=max(rolling),
+                  first_crossing=next((r["seq"] for r in rows if r["cpu_load_pct"] >= 40), None))
+    return result
+
+
+def lock_duration(gate, elapsed):
+    locked = (datetime.fromisoformat(gate[1]["time"]) -
+              datetime.fromisoformat(gate[0]["started"])).total_seconds()
+    check(0 < locked < 600 and 0 < elapsed <= locked + .05, "release_time")
+    return locked
 
 
 def verify_frames(folder, i, frames, anchors, profile):
@@ -117,15 +159,13 @@ def review(lab):
           "batch")
     path = lab / "resources/io/sRGB.icc"
     check(digest(path) == m["files"]["assets/io/sRGB.icc"], "reference_profile")
-    previous = m["start"]
+    previous = m["start"] + 3
     anchors, summary, all_rows = {}, {"idle": [], "trials": []}, []
     for tag in ("idle1", "idle2"):
         rows = readings(out / (tag + ".jsonl"))
         previous = trace(rows, tag, m["capacity"], previous, True)
         meter = load(out / (tag + ".json"))
-        check(meter[0][0] <= rows[0]["sensor_start"]
-              and meter[-1][0] >= rows[-1]["sensor_end"] - .02, "idle_coverage")
-        summary["idle"].append(idle_summary(rows, meter))
+        summary["idle"].append(idle_stats(rows, meter))
         all_rows.extend(rows)
     for i in range(len(ORDER)):
         folder = out / str(i)
@@ -144,9 +184,8 @@ def review(lab):
     check(len(gate) == 2 and gate[0]["event"] == "acquired" and gate[0]["kind"] == "measure"
           and gate[-1]["event"] == "released" and gate[-1]["exit"] == 0
           and gate[0]["run"] == gate[-1]["run"] == m["run"], "gate")
-    locked = (datetime.fromisoformat(gate[1]["time"]) -
-              datetime.fromisoformat(gate[0]["started"])).total_seconds()
-    check(0 < locked < 600, "release_time")
+    locked = lock_duration(gate, end["end"] - m["start"])
+    summary.update(coverage(summary["trials"]))
     summary.update(locked=locked, points=len(all_rows), peak_temp=max(r["temp_c"] for r in all_rows),
                    peak_vram=max(r["vram_used_mib"] for r in all_rows),
                    max_gap=max(r["gap_s"] for r in all_rows),
@@ -158,7 +197,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("lab", type=Path)
     try:
-        print(json.dumps(review(parser.parse_args().lab), indent=2))
+        report = review(parser.parse_args().lab)
+        print(json.dumps(report, indent=2))
+        if not (report["entry_contrast"] and report["request_contrast"]):
+            sys.exit(3)
     except Exception as exc:
         print("rejected", str(exc) if isinstance(exc, Stop) else type(exc).__name__)
         sys.exit(2)
