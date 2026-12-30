@@ -6,6 +6,7 @@ import math
 import os
 from pathlib import Path
 import secrets
+import shutil
 import subprocess
 import sys
 import threading
@@ -13,15 +14,15 @@ import time
 
 from cell import Stop, check, digest
 from cross_cell import PLAN, PRODUCT, describe, load, save, signature
-from cross_review import monitor, pair, readings, verify_process, window
-from guarded import (BUDGET_MIB, HERE, TOOLS, Monitor, attach_private_job,
-                     clear_of_known_jobs, owns_gate)
+from cross_review import QUALITY, monitor, pair, readings, verify_process, window
+from guarded import (BUDGET_MIB, HERE, TOOLS, QualityWatch, alone, attach_private_job,
+                     owns_gate, with_memory)
 from print_study import SHA
 from resource_watch import Stop as GuardStop
 
 
-class Guard(Monitor):
-    """Keep the previous limits and impose the conservative rounding on every idle point."""
+class Guard(with_memory(QualityWatch)):
+    """Observe CPU for image comparisons only. Retain every resource and timing guard."""
 
     def __init__(self, path, tag, active, capacity):
         super().__init__(path, "host")
@@ -46,7 +47,7 @@ class Guard(Monitor):
 
 def observe(args, tag, previous, capacity):
     path = args.out / (tag + ".jsonl")
-    check(clear_of_known_jobs() and owns_gate(args.active), "occupancy")
+    check(alone(args.job, args.active), "occupancy")
     with Guard(path, tag, args.active, capacity) as watch:
         first = watch.tick("idle", budget_mib=BUDGET_MIB)["ts_mono_s"]
         while True:
@@ -55,7 +56,7 @@ def observe(args, tag, previous, capacity):
             watch.tick("idle", budget_mib=BUDGET_MIB, complete=last)
             if last:
                 break
-    return window(readings(path), previous, capacity, tag)
+    return window(readings(path), previous, capacity, tag, observe_cpu=True)
 
 
 def identity(args):
@@ -91,10 +92,10 @@ def launch(args, desc, capacity, previous, frozen):
         cmd.extend(("--" + key, str(getattr(args, key))))
 
     def empty():
-        return owns_gate(args.active) and clear_of_known_jobs()
+        return alone(args.job, args.active)
 
     time.sleep(3)
-    clear = clear_of_known_jobs()
+    clear = empty()
     with Guard(here / "samples.jsonl", desc["tag"], args.active, capacity) as watch, \
             (here / "worker.log").open("xb") as log:
         rows = watch.admit(BUDGET_MIB, exclusive=owns_gate(args.active), clear=clear)
@@ -109,8 +110,10 @@ def launch(args, desc, capacity, previous, frozen):
                 proc.kill()
                 proc.wait(timeout=2)
         watch.drain(empty)
+        # Separate the last two process scans with a fresh sample at the final ceiling.
+        check(watch.tick("drain")["vram_used_mib"] <= watch.idle_peak + 128, "residual")
         watch.finish(empty)
-    return monitor(here, previous, capacity, desc)
+    return monitor(here, previous, capacity, desc, observe_cpu=True)
 
 
 def device():
@@ -124,6 +127,7 @@ def device():
 def campaign(args, start):
     owner = load(args.active)
     manifest = dict(batch=secrets.token_hex(12), run=owner["run"], start=start, product=PRODUCT,
+                    admission=QUALITY, acquired_utc=owner["started"], gate_pid=owner["pid"],
                     files=identity(args), device=device())
     save(args.out / "manifest.json", manifest)
     previous, capacity = start, None
@@ -145,7 +149,7 @@ def campaign(args, start):
             print(step, pairs[-1], flush=True)
             if i == 1 and pairs[0]["changed"] == 0:
                 break
-    check(owns_gate(args.active) and clear_of_known_jobs(), "end")
+    check(alone(args.job, args.active), "end")
     save(args.out / "complete.json", dict(end=time.monotonic(), manifest=signature(manifest),
                                          pairs=pairs, processes=len(pids)))
 
@@ -167,7 +171,8 @@ def main():
           (HERE.parents[1], args.product, args.resources, args.source.parent, args.plain.parent,
            args.probe.parent, args.cache.parent)), "paths")
     args.out.mkdir()
-    attach_private_job()
+    args.job = attach_private_job()
+    check(shutil.disk_usage(args.out).free > 8 * 1024**3, "disk")
     # The shared gate owns the outer job. Leave at least 15 s for job teardown and lock release.
     timer = threading.Timer(1785 - elapsed, lambda: os._exit(72))
     timer.start()

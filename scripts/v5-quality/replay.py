@@ -29,7 +29,7 @@ def near(x, expected):
     return abs(number(x) - expected) < 1e-6
 
 
-def samples(rows, previous, capacity):
+def samples(rows, previous, capacity, *, observe_cpu=False):
     peak = 0
     exited = None
     for i, r in enumerate(rows):
@@ -49,7 +49,8 @@ def samples(rows, previous, capacity):
                 and (r["stage"] == "idle") == idle and r["admitted"] is (not idle)
                 and r["complete"] is last, "phase")
         require(r["limit_pct"] == 78 and r["temp_limit_c"] == 85
-                and r["idle_cpu_limit_pct"] == r["idle_load_limit_pct"] == 40
+                and r["idle_cpu_limit_pct"] == (None if observe_cpu else 40)
+                and r["idle_load_limit_pct"] == 40
                 and r["campaign_kind"] == "quality_only" and r["timing_claims_allowed"] is False
                 and r["sampled_peak_is_lower_bound"] is True, "limits")
         total, used = number(r["vram_total_mib"]), number(r["vram_used_mib"])
@@ -62,7 +63,8 @@ def samples(rows, previous, capacity):
                 "resources")
         for k in ("cpu_load_pct", "gpu_load_pct"):
             v = number(r[k])
-            require(0 <= v <= 100 and (not idle or v < 40), "load")
+            exempt = observe_cpu and k == "cpu_load_pct"
+            require(0 <= v <= 100 and (not idle or exempt or v < 40), "load")
         code = r["exit_code"]
         if idle:
             peak = max(peak, used)

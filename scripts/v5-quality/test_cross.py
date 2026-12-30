@@ -16,6 +16,8 @@ import tifffile
 import cell
 import cross_cell as c
 import cross_review as review
+import cross_run as run
+from guarded import Monitor
 from test_replay import rows
 
 ICC = b" " * 36 + b"acsp" + b" " * 88
@@ -117,11 +119,18 @@ class Cold(unittest.TestCase):
         (self.root / "io").mkdir()
         (self.root / "io/sRGB.icc").write_bytes(ICC)
 
-    def simulate(self, batch, fault=None, index=3):
+    def simulate(self, batch, fault=None, index=3, *, quality=False):
         out = self.root / batch
         out.mkdir()
         cfg = SimpleNamespace(out=out, resources=self.root, host="fake", source="synthetic")
         manifest = dict(batch=batch, start=1, product=c.PRODUCT, device="card, 1, uuid")
+        if quality:
+            manifest.update(admission="quality_only_cpu_observed_v1", run="test", gate_pid=123,
+                            acquired_utc="2026-12-30T06:00:00+00:00")
+            events = [dict(event="acquired", run="test", kind="measure", pid=123,
+                           started=manifest["acquired_utc"]),
+                      dict(event="released", run="test", exit=0, time="2026-12-30T06:03:00+00:00")]
+            (out.parent / "measure.log").write_text("".join(json.dumps(r) + "\n" for r in events))
         c.save(out / "manifest.json", manifest)
         now = 1
         for n in (1, 2):
@@ -130,6 +139,8 @@ class Cold(unittest.TestCase):
                 for j in range(61):
                     row = dict(rows()[0], tag=tag, seq=j + 1, ts_mono_s=now + 1.5 + j / 2,
                                gap_s=.5, elapsed_s=.5 + j / 2, complete=j == 60)
+                    if quality:
+                        row.update(idle_cpu_limit_pct=None, cpu_load_pct=50 if j == 5 else 10)
                     print(json.dumps(row), file=log)
             now += 31.5
         state, pids, pairs = {}, set(), []
@@ -139,7 +150,13 @@ class Cold(unittest.TestCase):
             here.mkdir()
             c.save(here / "expected.json", state)
             with (here / "samples.jsonl").open("w") as log:
-                for r in rows(now + 4):
+                trace = rows(now + 4)
+                if quality:
+                    trace.insert(-1, dict(trace[-2]))
+                    for j, r in enumerate(trace, 1):
+                        r.update(seq=j, idle_cpu_limit_pct=None, cpu_load_pct=40 if j == 2 else 10,
+                                 ts_mono_s=now + 4 + j / 4, elapsed_s=j / 4)
+                for r in trace:
                     print(json.dumps(dict(r, tag=desc["tag"])), file=log)
             now += 7.25
             with TemporaryDirectory(dir=here) as tmp:
@@ -160,6 +177,61 @@ class Cold(unittest.TestCase):
         for name in ("normal", "recompute"):
             results = review.review(self.simulate(name, name))
             self.assertEqual([r["peak"] for r in results], [514, 514, 0, 0, 514, 514])
+
+    def test_observed_cpu_full_batch_and_policy_binding(self):
+        out = self.simulate("fresh", quality=True)
+        self.assertEqual([r["peak"] for r in review.review(out)], [514, 514, 0, 0, 514, 514])
+        acquire, release = c.readings(out.parent / "measure.log")
+        for change in (dict(exit=False), dict(run="other"), dict(time="2026-12-30T06:00:01+00:00"),
+                       dict(time="2026-12-30T06:30:01+00:00")):
+            with self.subTest(change=change), self.assertRaises(cell.Stop):
+                review.verify_lock([acquire, {**release, **change}], c.load(out / "manifest.json"), 150)
+        log = out / "fresh_00/samples.jsonl"
+        original = review.readings(log)
+        for index, field, value in ((0, "idle_cpu_limit_pct", 40), (1, "cpu_load_pct", True),
+                                    (5, "cpu_load_pct", -1), (1, "gpu_load_pct", 40),
+                                    (2, "timing_claims_allowed", True), (3, "gap_s", 1.01),
+                                    (-4, "vram_used_mib", 2629)):
+            changed = [r.copy() for r in original]
+            changed[index][field] = value
+            if field == "vram_used_mib":
+                changed[index]["vram_pct"] = value * 100 / 8188
+            log.write_text("".join(json.dumps(r) + "\n" for r in changed))
+            with self.subTest(field=field), self.assertRaises((ValueError, cell.Stop)):
+                review.review(out)
+        path = out / "manifest.json"
+        manifest = c.load(path)
+        for unknown in (None, "timing"):
+            path.write_text(json.dumps(dict(manifest, admission=unknown)))
+            with self.assertRaisesRegex(cell.Stop, "admission"):
+                review.review(out)
+        del manifest["admission"]
+        path.write_text(json.dumps(manifest))
+        with self.assertRaisesRegex(cell.Stop, "idle_policy"):
+            review.review(out)
+
+    def test_cpu_is_observed_only_for_quality(self):
+        self.assertIsNone(run.Guard.idle_cpu_limit)
+        self.assertEqual(Monitor.idle_cpu_limit, 40)
+        idle = [dict(rows()[0], tag="x", seq=j, ts_mono_s=2+j/2, gap_s=.5,
+                     elapsed_s=j/2, complete=j == 61, idle_cpu_limit_pct=None)
+                for j in range(1, 62)]
+
+        def first(**fields):
+            return review.window([dict(idle[0], **fields), *idle[1:]], 1, None, "x", observe_cpu=True)
+
+        for cpu in (40, 50, 100):
+            self.assertEqual(first(cpu_load_pct=cpu)[1], 8188)
+        for key, value in (("cpu_load_pct", False), ("cpu_load_pct", None),
+                           ("cpu_load_pct", 101), ("cpu_load_pct", float("nan")),
+                           ("gpu_load_pct", 40), ("temp_c", 85), ("vram_used_mib", 2876),
+                           ("commit_mib", 16384), ("idle_cpu_limit_pct", 40),
+                           ("on_ac", False), ("timing_claims_allowed", True)):
+            with self.subTest(key=key, value=value), self.assertRaises((cell.Stop, ValueError)):
+                first(**{key: value})
+        del idle[0]["cpu_load_pct"]
+        with self.assertRaises(KeyError):
+            first()
 
     def test_stop(self):
         for i, fault in enumerate(("exit", "generation", "cold", "redecode", "one_code",

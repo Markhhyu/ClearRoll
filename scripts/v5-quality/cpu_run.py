@@ -1,6 +1,5 @@
 """Windows quality-only CPU study. One direct measure-gate child, no retries."""
 import argparse
-import ctypes
 from datetime import datetime, timezone
 import math
 import os
@@ -17,22 +16,13 @@ from cpu_trial import fixture
 from cross_cell import PRODUCT, load, readings, save, signature
 from cross_run import device
 from guarded import (BUDGET_MIB, HERE, TOOLS, QualityWatch, attach_private_job,
-                     clear_of_known_jobs, owns_gate, with_memory)
+                     alone, owns_gate, with_memory)
 from print_study import SHA
 from resource_watch import Stop as GuardStop, sample_gpu
 
 
-def alone(job, active):
-    if not owns_gate(active) or not clear_of_known_jobs():
-        return False
-    accounting = ctypes.create_string_buffer(48)
-    if not ctypes.windll.kernel32.QueryInformationJobObject(job, 1, accounting, 48, None):
-        raise OSError("private_job")
-    return ctypes.c_uint32.from_buffer(accounting, 40).value == 1
-
-
 class Quality(with_memory(QualityWatch)):
-    """Only this study uses RAW-02B's CPU observational setting."""
+    """RAW-02B's CPU observational setting, with controlled pulses for this study."""
     def __init__(self, path, active, total, tag, pulse=None):
         super().__init__(path, "host", read=self.sensor)
         self.total = total

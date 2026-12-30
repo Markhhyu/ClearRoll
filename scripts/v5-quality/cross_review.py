@@ -1,5 +1,6 @@
 """Recheck one local batch including private RGB anchors. No device or RAW access."""
 import argparse
+from datetime import datetime
 import json
 import math
 from pathlib import Path
@@ -12,12 +13,14 @@ from cross_cell import (PLAN, PRODUCT, check_reference, describe, frame_path, lo
                         probe_rows, readings, signature, verify_probe)
 from replay import number, samples
 
+QUALITY = "quality_only_cpu_observed_v1"
+
 
 def aligned(item, desc):
     return all(type(item[k]) is type(v) and item[k] == v for k, v in desc.items())
 
 
-def window(rows, previous, capacity, tag):
+def window(rows, previous, capacity, tag, *, observe_cpu=False):
     for index, r in enumerate(rows):
         now = number(r["ts_mono_s"])
         if not index:
@@ -30,16 +33,23 @@ def window(rows, previous, capacity, tag):
               and r["stage"] == "idle"
               and 0 < now - previous <= 1 and abs(now - previous - r["gap_s"]) < 1e-6
               and abs(now - start - r["elapsed_s"]) < 1e-6, "idle_sequence")
-        if (r["breach_flags"] == ["cpu_load_breach"] and index == len(rows) - 1
+        if (not observe_cpu and r["breach_flags"] == ["cpu_load_breach"] and index == len(rows) - 1
                 and r["complete"] is False and r["idle_cpu_limit_pct"] == 40
                 and 40 <= number(r["cpu_load_pct"]) <= 100):
             # Identify the terminating point, without echoing the private batch tag.
             n = 1 if tag.endswith("_idle1") else 2
             raise Stop(f"idle_{n}_sample_{index + 1}_cpu_load_breach")
         check(r["breach_flags"] == [] and r["complete"] is (index == len(rows) - 1), "idle_sequence")
+        check(r["campaign_kind"] == "quality_only" and r["timing_claims_allowed"] is False
+              and r["idle_cpu_limit_pct"] == (None if observe_cpu else 40)
+              and r["idle_load_limit_pct"] == 40 and r["temp_limit_c"] == 85
+              and r["limit_pct"] == 78 and r["admitted"] is False
+              and r["ceiling_mib"] is None and r["exit_code"] is None, "idle_policy")
+        cpu = number(r["cpu_load_pct"])
         check(r["on_ac"] is True and 0 <= number(r["temp_c"]) < 85 and r["budget_mib"] == 3100
               and min(number(r["physical_mib"]), number(r["commit_mib"])) > 16384
-              and all(0 <= number(r[key]) < 40 for key in ("gpu_load_pct", "cpu_load_pct"))
+              and 0 <= cpu <= 100 and (observe_cpu or cpu < 40)
+              and 0 <= number(r["gpu_load_pct"]) < 40
               and total == capacity and number(r["vram_used_mib"]) > 0
               and r["vram_used_mib"] + 3100 + math.ceil(total * .05) < math.floor(total * .78),
               "idle_budget")
@@ -69,7 +79,8 @@ def verify_process(out, manifest, i, frozen, pids):
         check(type(cached) is bool and (not cached or seq == 2), "cold_cache")
         verify_probe(p, d, seq, cached, frozen)
         file = frame_path(out, manifest, i, seq)
-        check(digest(file) == frame["pixels"], "pixel_identity")
+        check(file.stat().st_size == SIZE[0] * SIZE[1] * 6
+              and digest(file) == frame["pixels"], "pixel_identity")
         rgb = np.fromfile(file, "<u2").reshape(SIZE[1], SIZE[0], 3)
         check(np.ptp(rgb) > 0, "constant")
         check_reference(out, manifest, i, seq, rgb, frozen)
@@ -89,9 +100,12 @@ def pair(out, manifest, i):
     return compare(read(i - 1), read(i))
 
 
-def monitor(folder, previous, capacity, desc):
+def monitor(folder, previous, capacity, desc, *, observe_cpu=False):
     rows = readings(folder / "samples.jsonl")
-    now, total = samples(rows, previous, capacity)
+    now, total = samples(rows, previous, capacity, observe_cpu=observe_cpu)
+    if observe_cpu:
+        check(all(r["vram_used_mib"] <= rows[-1]["ceiling_mib"] for r in rows[-4:])
+              and rows[-4]["exit_code"] is None, "drain_confirmation")
     exit_point = next(r for r in rows if r["exit_code"] is not None)
     host = load(folder / "result.json")
     check(rows[4]["ts_mono_s"] <= number(host["started"])
@@ -103,20 +117,38 @@ def monitor(folder, previous, capacity, desc):
     return now, total
 
 
+def verify_lock(events, manifest, end):
+    check(len(events) == 2, "lock_count")
+    first, last = events
+    check(first["event"] == "acquired" and first["kind"] == "measure"
+          and first["run"] == last["run"] == manifest["run"]
+          and first["started"] == manifest["acquired_utc"]
+          and type(first["pid"]) is int and first["pid"] == manifest["gate_pid"]
+          and last["event"] == "released" and type(last["exit"]) is int and last["exit"] == 0,
+          "lock_identity")
+    held = (datetime.fromisoformat(last["time"]) -
+            datetime.fromisoformat(first["started"])).total_seconds()
+    check(0 < end - manifest["start"] <= held + .05 and 0 < held <= 1800, "lock_duration")
+
+
 def review(out):
     manifest = load(out / "manifest.json")
     check(manifest["product"] == PRODUCT, "product")
+    # The original campaign had no policy key. Never infer policy from CPU values.
+    observe_cpu = "admission" in manifest
+    check(not observe_cpu or manifest["admission"] == QUALITY, "admission")
     start = previous = manifest["start"]
     capacity = None
     for n in (1, 2):
         tag = f"{manifest['batch']}_idle{n}"
-        previous, capacity = window(readings(out / (tag + ".jsonl")), previous, capacity, tag)
+        previous, capacity = window(readings(out / (tag + ".jsonl")), previous, capacity, tag,
+                                    observe_cpu=observe_cpu)
     frozen, pids, pairs = {}, set(), []
     for i in range(len(PLAN)):
         d = describe(manifest, i)
         folder = out / d["tag"]
         check(load(folder / "expected.json") == frozen, "prior")
-        previous, capacity = monitor(folder, previous, capacity, d)
+        previous, capacity = monitor(folder, previous, capacity, d, observe_cpu=observe_cpu)
         verify_process(out, manifest, i, frozen, pids)
         if i % 2:
             pairs.append(pair(out, manifest, i))
@@ -128,6 +160,8 @@ def review(out):
     final = load(out / "complete.json")
     check(previous < final["end"] < start + 1800 and final["manifest"] == signature(manifest)
           and final["pairs"] == pairs and final["processes"] == 2 * len(pairs), "final")
+    if observe_cpu:
+        verify_lock(readings(out.parent / "measure.log"), manifest, final["end"])
     return pairs
 
 
