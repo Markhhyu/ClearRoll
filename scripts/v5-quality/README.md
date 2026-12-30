@@ -2,6 +2,27 @@
 
 [研究规划](../../docs/imaging-next/REVISION-5.md#quality) · [原生全幅限制](../../docs/imaging-next/STAGE1-INPUT.md#31-预算严格余量与归属) · [配方基准](../../engine/tests/imaging_next/raw01d_probe/recipe.py)
 
+<a id="cpu"></a>
+
+## CPU 短峰与画质专用准入
+
+[本轮结果、冻结条件与适用范围](../../docs/imaging-next/R05-CPU.md)。只做 CPU 干预，不选取变换探针、不重开相机样片。下方的旧交叉入口依然有独立的 40% 门槛。使用 Python 3.11 以上、NumPy 和 tifffile，以下命令在研究树根目录执行。项目动态命令按原约定经共用排他锁及项目双锁串行执行。
+
+~~~powershell
+python -B -m unittest discover -s scripts/v5-quality -p 'test_cpu.py'
+python -B scripts/v5-quality/cpu_review.py $lab
+~~~
+
+[复核脚本](cpu_review.py)需要同一个本地实验目录下的 `baseline.json`、`measure.log`、`resources/io/sRGB.icc` 和完整 `batch/`。它只读原记录、三端像素及 ICC。退出 0 要求 `entry_contrast` 和 `request_contrast` 都成立。退出 2 表示证据缺失、保护条件或同端等价验证失败，退出 3 表示像素核完但至少一项负载对照没有命中或控制被污染。脚本不会掩盖原守护先于干预越线的情况。独立核对实际构建身份、私有 Job、测量锁释放与设备所有权。
+
+### 复现约定
+
+本批已结束，无须重采。未来获准做不同负载研究时，先冻结新输入、判据、设备和时间上限。历史实验按以下约定准备。
+
+1. 在工作树外的全新目录放置原版 `bin/clearroll-host.exe`、同产品提交的 `driver/host_smoke.py`、`CMakeCache.txt` 和完整 `resources/`。沿用 [#507 构建](../../docs/imaging-next/R05-CROSS.md#冻结与复核)。本批 `runtime.json` 从该次构建清单选取上述三份文件及全部资源的 SHA-256，键为前述相对路径，资源统一用 `assets/` 代替 `resources/`。只保留本机，不在命令或仓库内传入相机素材。
+2. 在测试锁内运行 `python -B scripts/v5-quality/cpu_run.py $lab --prepare`。从 [WP3I](../../engine/tests/wp3i_fixtures.py) 生成一张合成 DNG，并冻结采集、监测、输入和构建清单。 [守护脚本](cpu_run.py)只允许 Windows 测量锁直接启动 `python -B scripts/v5-quality/cpu_run.py $lab --active $active`，要求批次目录尚不存在。把测量锁外层的标准输出原样保存为本地 `measure.log`，不能在失败后拼接或覆盖。
+3. [每个宿主](cpu_trial.py)使用独立的设置和缓存，按预览、打样、导出做两轮。脉冲按[计数和干预脚本](cpu_pulse.py)同步释放，B 只在入场，C 只在首次预览请求。以各线程真实工作区间、CPU 时间、连续计数及原监控读数核对时窗。计数器缺失不得填零。质量专用入口不允许提取性能结论。
+
 <a id="cross"></a>
 
 ## 50D + 2383 分端冷开
