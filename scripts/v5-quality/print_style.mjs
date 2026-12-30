@@ -1,0 +1,62 @@
+// Load the pinned desktop recipe code only. No network, install, UI or host.
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+export const product = '4f6d289ddb7475e8c2ad298069ee879ba3e2f8db';
+const repo = resolve(import.meta.dirname, '../..');
+const modules = [
+  'adjustments', 'clipboard', 'fileTypes', 'filmEdge', 'geometry', 'instantFrame',
+  'latitude', 'librarySync', 'localAdjust', 'packRefs', 'params', 'params.generated',
+  'photoScope', 'printStyle', 'protocol', 'recipeProjection', 'retouch', 'sidecar',
+  'stocks', 'syncFieldDetails', 'whiteBalance',
+];
+
+export async function loadProduct(directory) {
+  if (!directory || !isAbsolute(directory)) throw Error('Supply a separate absolute scratch directory');
+  const scratch = realpathSync(directory);
+  if (scratch === repo || scratch.startsWith(repo + sep)) throw Error('Use a directory outside the repository');
+  const root = mkdtempSync(join(scratch, 'print-style-'));
+  for (const key of ['APPDATA', 'LOCALAPPDATA', 'WEBVIEW2_USER_DATA_FOLDER', 'CLEARROLL_TEST_DATA_DIR']) {
+    process.env[key] = join(root, key);
+  }
+  function extract(file) {
+    const bytes = execFileSync('git', ['show', product + ':' + file], {
+      cwd: repo, timeout: 10000, maxBuffer: 8 * 1024 * 1024, windowsHide: true,
+      env: { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_OPTIONAL_LOCKS: '0', GIT_NO_REPLACE_OBJECTS: '1' },
+    });
+    const path = join(root, file);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, bytes, { flag: 'wx' });
+    return bytes;
+  }
+  const stocks = JSON.parse(extract('assets/FilmStocks/StockCatalog.json')).stocks;
+  for (const name of modules) extract('desktop/src/shared/' + name + '.ts');
+  for (const lang of ['en', 'zh-Hans']) extract('assets/i18n/' + lang + '.json');
+  writeFileSync(join(root, 'package.json'), '{"type":"module"}', { flag: 'wx' });
+
+  // The browser bundler resolves these imports. Fail if a translated UI
+  // string is actually requested. The two JSON modules are unchanged.
+  const hook = registerHooks({
+    resolve(specifier, context, next) {
+      if (specifier === '../i18n') return {
+        shortCircuit: true, url: 'data:text/javascript,export function t(){throw Error("unexpected UI")}',
+      };
+      const result = next(specifier, context);
+      if (specifier.endsWith('.json')) return { ...result, importAttributes: { type: 'json' } };
+      return result;
+    },
+  });
+  try {
+    const api = { catalogRows: stocks };
+    for (const name of ['printStyle', 'recipeProjection', 'photoScope', 'sidecar', 'clipboard',
+      'stocks', 'params', 'filmEdge', 'whiteBalance', 'adjustments']) {
+      api[name] = await import(pathToFileURL(join(root, 'desktop/src/shared', name + '.ts')));
+    }
+    return api;
+  } finally {
+    hook.deregister();
+  }
+}
