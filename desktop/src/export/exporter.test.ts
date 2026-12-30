@@ -121,7 +121,7 @@ describe('frozen PV2 output', () => {
         f.pair = { ...newPair('pair'), left: newHole('left.NEF'), right: newHole('right.NEF') };
       }
       const before = structuredClone({ f, r });
-      const worker = { request: vi.fn().mockResolvedValue({ result: { path: 'out.jpg', width: 300, height: 200 }, payload: new Uint8Array() }) };
+      const worker = { request: vi.fn().mockResolvedValue({ result: { path: 'out.jpg', width: 300, height: 200, bytes: 123 }, payload: new Uint8Array() }) };
       const reason = kind.startsWith('pair') ? /half.frame/i : /digital intermediate/i;
       const outcome = await exportFrame(r, f, stocks, methods, { ...control, transport: worker });
       expect(outcome).toMatchObject({ kind: 'failed', message: expect.stringMatching(reason) });
@@ -303,7 +303,7 @@ describe('delivery protection', () => {
   });
 
   it('does not trust a different receipt path or use it for file access', async () => {
-    fake.request.mockResolvedValueOnce({ result: { path: 'D:/wrong.jpg', width: 5, height: 3 }, payload: new Uint8Array() });
+    fake.request.mockResolvedValueOnce({ result: { path: 'D:/wrong.jpg', width: 5, height: 3, bytes: 123 }, payload: new Uint8Array() });
     fake.pathExists.mockResolvedValueOnce(false).mockRejectedValueOnce(new Error('stat failed'));
     expect(await send()).toMatchObject({ kind: 'unconfirmed', path: 'D:/out/a.jpg', observation: 'unavailable' });
     expect(fake.pathExists.mock.calls).toEqual([['D:/out/a.jpg'], ['D:/out/a.jpg']]);
@@ -317,6 +317,27 @@ describe('delivery protection', () => {
     expect(targets.has('d:/../OUT/a.jpg')).toBe(true);
     expect(targets.has('\\\\?\\D:\\out\\A.jpg')).toBe(true);
     expect(targets.has('\\\\?\\UNC\\server\\share\\..\\out\\B.jpg')).toBe(true);
+  });
+
+  it('keeps the content digest on a complete receipt', async () => {
+    const digest = 'a'.repeat(64);
+    fake.request.mockResolvedValueOnce({
+      result: { path: 'D:/out/a.jpg', width: 8, height: 6, bytes: 123, content_sha256: digest },
+      payload: new Uint8Array(),
+    });
+    expect(await send()).toMatchObject({ kind: 'written', contentSha256: digest });
+  });
+
+  it('treats a file receipt missing its required byte count as uncertain without retrying', async () => {
+    const targets = new ExportTargets();
+    fake.request.mockResolvedValueOnce({
+      result: { path: 'D:/out/a.jpg', width: 8, height: 6, content_sha256: 'a'.repeat(64) },
+      payload: new Uint8Array(),
+    });
+    expect(await send(targets)).toMatchObject({ kind: 'unconfirmed', path: 'D:/out/a.jpg' });
+    expect(await exportFrame({ ...output(), existing: 'skip' }, frame(), catalog, ['export_frame'], { targets }))
+      .toMatchObject({ kind: 'skipped', reserved: true });
+    expect(fake.request).toHaveBeenCalledOnce();
   });
 
   it('treats a zero-byte receipt as uncertain and skips another attempt at that name', async () => {
@@ -338,7 +359,7 @@ describe('delivery protection', () => {
 
   it('holds an uncertain suffix even when a late write is not visible yet', async () => {
     const targets = new ExportTargets();
-    fake.request.mockResolvedValueOnce({ result: { path: 'D:/out/a.jpg', width: NaN, height: 3 }, payload: new Uint8Array() });
+    fake.request.mockResolvedValueOnce({ result: { path: 'D:/out/a.jpg', width: NaN, height: 3, bytes: 123 }, payload: new Uint8Array() });
     const write = () => exportFrame({ ...output(), existing: 'addSuffix' }, frame(), catalog, ['export_frame'], { targets });
     expect(await write()).toMatchObject({ kind: 'unconfirmed', observation: 'unseen' });
     expect(await write()).toMatchObject({ kind: 'written', path: 'D:/out/a-2.jpg' });
@@ -351,7 +372,7 @@ it('retries with a suffix when a destination appears after name resolution', asy
     naming: { ...recipe().naming, tokens: ['originalName' as const] } };
   fake.request.mockRejectedValueOnce(Object.assign(new Error('destination exists: D:/out/a.jpg'), { code: 'destination_exists' }));
   fake.request.mockImplementation(async (_method, request: { path: string }) => ({
-    result: { path: request.path, width: 3000, height: 2000 }, payload: new Uint8Array(),
+    result: { path: request.path, width: 3000, height: 2000, bytes: 123 }, payload: new Uint8Array(),
   }));
   expect(await exportFrame(r, frame(), catalog, ['export_frame'])).toMatchObject({ kind: 'written', path: 'D:/out/a-2.jpg' });
   expect(fake.request.mock.calls.map(([, request]) => request.path)).toEqual(['D:/out/a.jpg', 'D:/out/a-2.jpg']);
@@ -365,7 +386,7 @@ it('reserves different names for lanes while an earlier write is still pending',
     naming: { ...recipe().naming, tokens: ['originalName' as const] } };
   fake.request.mockImplementation(async (_method, request: { path: string }) => {
     await gate.promise;
-    return { result: { path: request.path, width: 3000, height: 2000 }, payload: new Uint8Array() };
+    return { result: { path: request.path, width: 3000, height: 2000, bytes: 123 }, payload: new Uint8Array() };
   });
   const batch = Promise.all([
     exportFrame(r, frame(), catalog, ['export_frame'], { targets }),
@@ -686,7 +707,7 @@ describe('host frame export', () => {
     const otherFrame = { ...frame(), path: 'D:/photos/b.NEF', session: undefined };
     const laneRequest = vi.fn<typeof fake.request>().mockImplementation(async (_method, args) => {
       if (args.session !== undefined) throw new Error(`no session '${args.session}'`);
-      return { result: { path: args.path, width: 3000, height: 2000 }, payload: new Uint8Array() };
+      return { result: { path: args.path, width: 3000, height: 2000, bytes: 123 }, payload: new Uint8Array() };
     });
     const active = vi.fn();
     const outcomes = await Promise.all([editorFrame, otherFrame].map((item) =>
@@ -725,7 +746,7 @@ describe('host frame export', () => {
     expect(fake.request.mock.calls[0]![1].decode).toBeUndefined();
   });
   it('checks the requested path when a file receipt unexpectedly carries pixels', async () => {
-    fake.request.mockResolvedValue({ result: { path: 'x', width: 1, height: 1 }, payload: new Uint8Array(8) });
+    fake.request.mockResolvedValue({ result: { path: 'x', width: 1, height: 1, bytes: 123 }, payload: new Uint8Array(8) });
     expect(await exportFrame(recipe(), frame(), catalog, ['export_frame'])).toMatchObject({ kind: 'unconfirmed', observation: 'unseen' });
   });
   it('sends a frozen Cineon export to the dedicated host path and reports disk failure', async () => {

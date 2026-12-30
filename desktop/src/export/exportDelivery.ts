@@ -110,7 +110,7 @@ export async function verifyExport(target: Target, send: () => ReturnType<Export
   }
   const { path, width, height, bytes, timings_ms } = reply?.result ?? {};
   if (reply?.payload?.byteLength !== 0 || path !== target.path ||
-      (bytes !== undefined && (typeof bytes !== 'number' || !Number.isSafeInteger(bytes) || bytes <= 0)) ||
+      typeof bytes !== 'number' || !Number.isSafeInteger(bytes) || bytes <= 0 ||
       typeof width !== 'number' || !Number.isSafeInteger(width) || width <= 0 ||
       typeof height !== 'number' || !Number.isSafeInteger(height) || height <= 0)
     return checkTarget(target);
