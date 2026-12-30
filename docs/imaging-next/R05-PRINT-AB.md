@@ -2,6 +2,8 @@
 
 **印相风格可以按配方逐张比较。** 以 50D 从 2383 换到 2393 为例，默认滤色也会换。把同一风格给另一张照片时，可以确认它得到了同样的材料选择和绝对放相亮度，还要看这张照片保留的曝光、滤色偏移和局部调整。两张成片是否达到预期仍须同条件打样。
 
+**后续实测。** [非零目标单张交付](R05-STYLE-PROOF.md)已核 +1.25 挡改为 +0.75 挡、保留目标曝光与白平衡、保存重开与八次导出。下文保留本轮 A、B 结束时的证据范围。未核组写入，C 的启动条件不变。
+
 2026-12-30 · [第五版](REVISION-5.md#intake) · [台账](WORK.md#r05-offline) · [复现步骤](../../scripts/v5-quality/README.md#print-ab)。在 [#515](https://github.com/Markhhyu/ClearRoll/pull/515) 合入产品 `4f6d289d`、[#516](https://github.com/Markhhyu/ClearRoll/pull/516) 合入研究 `72e90897` 后并行执行。沿用[原换片判据](R05-PRINT.md#最小可推翻对照)和[产品三张试印用例](https://github.com/Markhhyu/ClearRoll/blob/4f6d289ddb7475e8c2ad298069ee879ba3e2f8db/docs/product/PHOTO-WORKFLOW-5.md#L148-L161)。本页 A、B 是这一次的研究项，表内字母是各项自己的实验条件。
 
 <a id="path"></a>
