@@ -378,6 +378,7 @@
  "exportPage.encoding": "encoding",
  "exportPage.existingFile": "Existing File",
  "exportPage.exportCurrentPhoto": "Export current photo",
+ "exportPage.checkCurrentPreview": "No file was created. Check the updated preview, then click Export current photo again.",
  "exportPage.exportFinished": "Export finished",
  "exportPage.exportFormula": "Export Formula",
  "exportPage.exportOptions": "Export options",

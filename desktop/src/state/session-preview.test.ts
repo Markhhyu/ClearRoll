@@ -46,6 +46,20 @@ beforeEach(async () => {
 });
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
+async function openForReview(methods = ['render_view'], path = '/owned/review.ARW') {
+  const sidecar = newSidecar();
+  sidecar.params.filmEdge.seeded = true;
+  const hello = { methods } as HelloResult;
+  fake.sidecarLoad.mockResolvedValueOnce(sidecar);
+  fake.open.mockResolvedValueOnce({ session: 'review', width: 1, height: 1, kind: path.endsWith('.ARW') ? 'raw' : 'raster',
+    metadata: {}, params: {}, full_resolution: true });
+  session.sessionStore.setState({ hello, hostState: { phase: 'ready', hello } });
+  await session.select(path);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(session.sessionStore.getState().engineSession).toBe('review');
+  fake.renderView.mockClear();
+}
+
 describe('frame navigation', () => {
   const frames = Array.from({ length: 20 }, (_, i) => ({ path: `/owned/${i}.ARW`, name: `${i}.ARW`, size: 1, mtime_ms: 0 }));
   const path = (i: number) => frames[i]!.path;
@@ -198,6 +212,21 @@ describe('frame navigation', () => {
     expect(state().engineSession).toBe('s2');
     expect(state().picked).toEqual([path(1)]);
   });
+  it('blocks the pending photo, then allows the same drawn print after an early reversal', async () => {
+    await openForReview();
+    start();
+    await session.requestPrint();
+    await vi.advanceTimersByTimeAsync(1000);
+    session.notePreviewDrawn();
+    expect(session.canQuickExportCurrent()).toBe(true);
+    const release = holdDraft();
+    session.selectRelative(1); await tick();
+    expect(session.canQuickExportCurrent()).toBe(false);
+    session.selectRelative(-1); release();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(state().selection).toBe(path(0));
+    expect(session.canQuickExportCurrent()).toBe(true);
+  });
   it('requires a full source and a native draw even after a zoom command', async () => {
     start(0, ['render_view', 'redecode']);
     let upgraded!: () => void;
@@ -292,6 +321,215 @@ describe('processed preview scheduling', () => {
     expect(JSON.parse(line.slice(line.indexOf('{')))).toMatchObject({
       engine_ms: 8110, transport_ms: 90, stages_ms: { local_mask: 7900, local_grade: 12 },
     });
+  });
+
+  it('requires the latest print on canvas, including after undo and late submissions', async () => {
+    await openForReview();
+    fake.renderView.mockImplementation(async () => frame(100));
+    await session.requestPrint();
+    await vi.advanceTimersByTimeAsync(1000);
+    const first = fake.frames.print;
+    expect(session.sessionStore.getState().badge).toBe('full');
+    expect(session.canQuickExportCurrent()).toBe(false);
+    session.notePreviewDrawn();
+    expect(session.canQuickExportCurrent()).toBe(true);
+    session.setAdjustments(a => ({ ...a, exposure: 1 }));
+    expect(session.canQuickExportCurrent()).toBe(false);
+    await vi.advanceTimersByTimeAsync(1000);
+    const edited = fake.frames.print;
+    session.notePreviewDrawn();
+    expect(session.canQuickExportCurrent()).toBe(true);
+
+    session.undo();
+    expect(session.canQuickExportCurrent()).toBe(false);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(session.canQuickExportCurrent()).toBe(false);
+    session.notePreviewDrawn(true, false, first);
+    expect(session.canQuickExportCurrent()).toBe(false);
+    session.notePreviewDrawn();
+    expect(session.canQuickExportCurrent()).toBe(true);
+    session.notePreviewDrawn(true, false, edited);
+    expect(session.canQuickExportCurrent()).toBe(false);
+    session.notePreviewDrawn();
+    expect(session.canQuickExportCurrent()).toBe(true);
+  });
+
+  it('does not use an original, split, substitute or an earlier session as confirmation', async () => {
+    await openForReview();
+    await session.requestPrint();
+    await vi.advanceTimersByTimeAsync(1000);
+    session.notePreviewDrawn();
+    expect(session.canQuickExportCurrent()).toBe(true);
+    session.notePreviewDrawn(false);
+    expect(session.canQuickExportCurrent()).toBe(false);
+    session.sessionStore.setState({ comparing: true });
+    session.notePreviewDrawn();
+    session.sessionStore.setState({ comparing: false });
+    expect(session.canQuickExportCurrent()).toBe(false);
+    session.notePreviewDrawn(true, false, frame(55));
+    expect(session.canQuickExportCurrent()).toBe(false);
+    session.notePreviewDrawn();
+    expect(session.canQuickExportCurrent()).toBe(true);
+    session.sessionStore.setState({ nativeSizePending: true });
+    expect(session.canQuickExportCurrent()).toBe(false);
+    session.sessionStore.setState({ nativeSizePending: false, engineSession: 'new' });
+    session.notePreviewDrawn();
+    expect(session.canQuickExportCurrent()).toBe(false);
+  });
+
+  it('cannot use another exposure to confirm a rejected white balance, and recovers on a matching decode', async () => {
+    await openForReview(['render_view', 'redecode']);
+    session.notePreviewDrawn();
+    expect(session.canQuickExportCurrent()).toBe(true);
+    fake.redecode.mockRejectedValueOnce(new Error('decode refused'));
+    session.setDecode(d => ({ ...d, whiteBalance: 'Custom', temperature: 4200, tint: 5 }));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(session.sessionStore.getState().lastError).toContain('decode refused');
+    session.setParams(p => ({ ...p, exposureBaselineEV: 1.25 }));
+    await vi.advanceTimersByTimeAsync(1000);
+    session.notePreviewDrawn();
+    expect(session.canQuickExportCurrent()).toBe(false);
+    session.setDecode(d => ({ ...d, temperature: 5100 }));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(fake.redecode.mock.calls.at(-1)?.[1]).toMatchObject({ white_balance: { mode: 'custom', temperature_k: 5100 } });
+    expect(session.canQuickExportCurrent()).toBe(false);
+    session.notePreviewDrawn();
+    expect(session.canQuickExportCurrent()).toBe(true);
+  });
+
+  it.each([true, false])('checks actual settings on an older host with camera defaults (custom %s)', async (custom) => {
+    const { HostCallError } = await import('../ports/host');
+    const unsupported = Object.assign(new HostCallError('open', 'unsupported', 'unsupported'), { code: 'unsupported' });
+    fake.open.mockRejectedValueOnce(unsupported);
+    const sc = newSidecar();
+    if (custom) sc.decode = { ...sc.decode, whiteBalance: 'Custom', temperature: 4200, tint: 5 };
+    sc.params.filmEdge.seeded = true;
+    fake.sidecarLoad.mockResolvedValueOnce(sc);
+    const hello = { methods: ['render_view'] } as HelloResult;
+    fake.open.mockResolvedValueOnce({ session: 'legacy', width: 1, height: 1, kind: 'raw', metadata: {}, params: {} });
+    session.sessionStore.setState({ hello, hostState: { phase: 'ready', hello } });
+    await session.select('/owned/legacy.ARW');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(fake.open).toHaveBeenCalledTimes(2);
+    expect(fake.open.mock.calls.at(-1)?.[2]).toBeUndefined();
+    session.notePreviewDrawn();
+    expect(session.canQuickExportCurrent()).toBe(!custom);
+  });
+
+  it('accepts a raster opened without any decode override', async () => {
+    await openForReview(['render_view', 'redecode'], '/owned/photo.png');
+    session.notePreviewDrawn();
+    expect(session.canQuickExportCurrent()).toBe(true);
+  });
+
+  it('does not upgrade rejected film parameters into a current full frame', async () => {
+    await openForReview();
+    session.sessionStore.setState({ nativeSize: { width: 7028, height: 4688 } });
+    fake.renderView.mockImplementation(async () => frame(98));
+    await session.requestPrint();
+    await vi.advanceTimersByTimeAsync(1000);
+    session.notePreviewDrawn();
+    expect(session.canQuickExportCurrent()).toBe(true);
+    const draws = fake.renderView.mock.calls.length;
+    fake.setParams.mockRejectedValueOnce(new Error('exposure rejected'));
+    session.setParams(p => ({ ...p, autoExposure: false, exposureBaselineEV: 1.25 }));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(session.sessionStore.getState().lastError).toContain('exposure rejected');
+    session.notePreviewDrawn();
+    expect(session.canQuickExportCurrent()).toBe(false);
+    expect(fake.renderView).toHaveBeenCalledTimes(draws);
+    session.setParams(p => ({ ...p, exposureBaselineEV: .5 }));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(session.canQuickExportCurrent()).toBe(false);
+    session.notePreviewDrawn();
+    expect(session.canQuickExportCurrent()).toBe(true);
+  });
+
+  it('requires the saved film mode, not the temporary retouch bypass', async () => {
+    await openForReview();
+    const s = session.sessionStore.getState();
+    session.sessionStore.setState({ gate: { ...s.gate, noFilm: true }, retouchActive: true });
+    await session.requestPrint();
+    await vi.advanceTimersByTimeAsync(1000);
+    session.notePreviewDrawn();
+    expect(fake.renderView.mock.calls[0]?.[2]).toMatchObject({ no_film: true });
+    expect(session.canQuickExportCurrent()).toBe(false);
+    session.setRetouchActive(false);
+    expect(session.canQuickExportCurrent()).toBe(false);
+    await vi.advanceTimersByTimeAsync(1000);
+    session.notePreviewDrawn();
+    expect(session.canQuickExportCurrent()).toBe(true);
+    session.sessionStore.setState({ retouchActive: true, sidecar: { ...s.sidecar, noFilm: true } });
+    await session.requestPrint();
+    await vi.advanceTimersByTimeAsync(1000);
+    session.notePreviewDrawn();
+    expect(session.canQuickExportCurrent()).toBe(true);
+  });
+
+  it('recovers the actually visible region after zoom and a reversed pan while a tile was in flight', async () => {
+    await openForReview();
+    const { detailFor } = await import('./viewportDetail');
+    fake.renderView.mockImplementation(async () => frame(101));
+    session.sessionStore.setState({
+      nativeSize: { width: 7028, height: 4688 }, canvasPx: { width: 800, height: 500 },
+      hello: { methods: ['render_view'], view_options: ['viewport_roi'] } as HelloResult,
+    });
+    await session.requestPrint();
+    await vi.advanceTimersByTimeAsync(1000);
+    const base = fake.frames.print;
+    session.notePreviewDrawn();
+    expect(session.canQuickExportCurrent()).toBe(true);
+    session.setView({ fit: false, zoom: 1, cx: .5, cy: .5 }, { deferDetail: true });
+    expect(session.canQuickExportCurrent()).toBe(false);
+    await vi.advanceTimersByTimeAsync(1000);
+    const first = detailFor(base)!.image;
+    session.notePreviewDrawn(true, true, first);
+    expect(session.canQuickExportCurrent()).toBe(true);
+    let finish!: () => void;
+    fake.renderView.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(frame(12)); }));
+    session.setView({ cx: .1 });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(finish).toBeTypeOf('function');
+    session.setView({ cx: .5 });
+    finish();
+    await vi.advanceTimersByTimeAsync(1000);
+    const last = detailFor(base)!.image;
+    session.notePreviewDrawn(true, true, first);
+    expect(session.canQuickExportCurrent()).toBe(false);
+    session.notePreviewDrawn(true, true, last);
+    expect(session.canQuickExportCurrent()).toBe(true);
+    expect(last.data[0]).toBe(101);
+  });
+
+  it('requires the visible tile, also accepting the full-frame retry when a tile fails', async () => {
+    await openForReview();
+    const { detailFor } = await import('./viewportDetail');
+    fake.renderView.mockImplementation(async () => frame(120));
+    const state = session.sessionStore.getState;
+    session.sessionStore.setState({
+      nativeSize: { width: 7028, height: 4688 }, canvasPx: { width: 800, height: 500 },
+      hello: { methods: ['render_view'], view_options: ['viewport_roi'] } as HelloResult,
+    });
+    await session.requestPrint();
+    session.notePreviewDrawn();
+    expect(session.canQuickExportCurrent()).toBe(false);
+    await vi.advanceTimersByTimeAsync(1000);
+    const base = fake.frames.print;
+    session.sessionStore.setState({ view: { ...state().view, fit: false, zoom: 1, cx: .5, cy: .5 } });
+    await session.requestPrint();
+    const tile = detailFor(base)!.image;
+    session.notePreviewDrawn(true, false, base);
+    expect(session.canQuickExportCurrent()).toBe(false);
+    session.notePreviewDrawn(true, true, tile);
+    expect(session.canQuickExportCurrent()).toBe(true);
+    session.sessionStore.setState({ view: { ...state().view, cx: .1 } });
+    expect(session.canQuickExportCurrent()).toBe(false);
+    fake.renderView.mockRejectedValueOnce(new Error('tile unavailable'));
+    await session.requestPrint();
+    expect(detailFor(fake.frames.print)).toBeUndefined();
+    expect(session.canQuickExportCurrent()).toBe(false);
+    session.notePreviewDrawn();
+    expect(session.canQuickExportCurrent()).toBe(true);
   });
 
   it('correlates host timing with the first canvas submission of that frame', async () => {
@@ -696,6 +934,16 @@ describe('processed preview scheduling', () => {
     await session.select('/owned/missing.ARW');
     expect(session.sessionStore.getState()).toMatchObject({ engineSession: 'unsupported', retouchError: 'model unavailable' });
     expect(fake.renderView).not.toHaveBeenCalled();
+    session.setParams(p => ({ ...p, exposureBaselineEV: 1.25 }));
+    await vi.advanceTimersByTimeAsync(1000);
+    session.notePreviewDrawn();
+    expect(session.canQuickExportCurrent()).toBe(false);
+    fake.retouchSync.mockResolvedValueOnce({});
+    await session.toggleRetouchOp('unavailable');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(session.sessionStore.getState().sidecar.retouch?.[0]?.enabled).toBe(false);
+    session.notePreviewDrawn();
+    expect(session.canQuickExportCurrent()).toBe(true);
   });
 
   it('cancels an in-flight retouch_sync when switching to another photograph', async () => {

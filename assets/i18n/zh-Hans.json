@@ -378,6 +378,7 @@
  "exportPage.encoding": "编码中",
  "exportPage.existingFile": "已有文件",
  "exportPage.exportCurrentPhoto": "导出当前照片",
+ "exportPage.checkCurrentPreview": "尚未导出。请查看更新后的成片预览，再点一次“导出当前照片”。",
  "exportPage.exportFinished": "导出完成",
  "exportPage.exportFormula": "导出配方",
  "exportPage.exportOptions": "导出选项",

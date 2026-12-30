@@ -89,6 +89,7 @@ import {
   resetCropToOriginal,
 } from '../state/session';
 import { toolGeometry } from '../state/geometry';
+import { notePrintDrawn } from '../state/printReview';
 import { PillMenu } from '../controls/controls';
 import { histogramOf, type Histogram } from './histogram';
 import { hasOutputSubscribers, publishHistogram, publishOutput } from './output';
@@ -277,6 +278,7 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
 
     const clearUploaded = () => {
       uploaded.current = { print: null, original: null };
+      notePrintDrawn(null);
     };
 
     const initRenderer = () => {
@@ -345,6 +347,7 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
     queueMicrotask(() => { if (!cancelled) initRenderer(); });
     return () => {
       cancelled = true;
+      notePrintDrawn(null);
       if (retryTimer !== null) clearTimeout(retryTimer);
       noteHdrOutput('unknown');
       noteHdrPreview(false);
@@ -511,7 +514,10 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
   useEffect(() => {
     const r = rendererRef.current;
     const c = canvas.current;
-    if (!r || !c || size.width === 0) return;
+    if (!r || !c || !size.width || !size.height) {
+      notePrintDrawn(null);
+      return;
+    }
     const vw = Math.round(size.width * size.dpr);
     const vh = Math.round(size.height * size.dpr);
     if (c.width !== vw || c.height !== vh) {
@@ -522,6 +528,7 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
     ensureUploaded(r, drawnPrint.current);
     if (!layout) {
       drawState.current = null;
+      notePrintDrawn(null);
       r.clear(vw, vh, surround);
       noteHdrPreview(false);
       return;
@@ -554,7 +561,10 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
       recordCanvasDraw();
       return;
     }
-    r.draw(state);
+    if (!r.draw(state)) {
+      notePrintDrawn(null);
+      return;
+    }
     noteHdrPreview(false);
     recordDisplayDraw(displayProfile);
     recordCanvasDraw();

@@ -37,7 +37,7 @@ import { canvasGeometryFor, edgeEffective, gateFramed, resolveFilmEdgeParams, so
 import { type HalfFramePair, type PairLayer, type PairPlacement, type PairSide, PAIR_SIDES,
   decodePair, encodePair, isPairPath, pairFilmFormat, pairRects, pairSnapshotFor, pairWithMeterReadings, resolvePairParams } from '@shared/pair';
 import {
-  type DecodeSettings, type InstantOverrides, type PackRef, type Sidecar, LINEAR_PROCESS_VERSION,
+  type DecodeSettings, type InstantOverrides, type PackRef, type Sidecar, DECODE_DEFAULT, LINEAR_PROCESS_VERSION,
   activatePhotoVariant, canSaveSidecar, capturePhotoSnapshot, copyPhotoVariant, decodeSidecar, encodeSidecar, hasUnsupportedProcessVersion, isFutureSchemaSidecar, isKnownProcessVersion,
   legacyProcessVersions, newSidecar, renderProcessVersion, restorePhotoSnapshot, sidecarProcessVersion,
 } from '@shared/sidecar';
@@ -58,6 +58,7 @@ import { type FileEntry, baseName, dirName, platform } from '../platform';
 import { forgetRecentFolder, instantAppearanceFor, rememberFolder, settingsStore, useSettings } from './settings';
 import { newPhotoSidecar } from '@shared/newPhotoDefaults';
 import { frameImages } from './frames';
+import { canConfirmPrint, commitPrint, isCurrentPrint, notePrintDrawn } from './printReview';
 import { makeThumbFromPrint, THUMB_EDGE } from '../image/thumbnail';
 import { thumbs } from './thumbs';
 import { frameOrder } from './frameOrder';
@@ -333,7 +334,10 @@ const {
   clearMaskEditing,
   selectTool: () => setTool('select'),
   ensureFullEraseSource,
-  onRetouchApplied: () => sessionRuntime.clearSubjectCache(),
+  onRetouchApplied: () => {
+    appliedRetouch = get().sidecar.retouch;
+    sessionRuntime.clearSubjectCache();
+  },
   translateMessage: hostMessage,
 });
 export {
@@ -589,9 +593,10 @@ let neutralPreviousOriginal: boolean | null = null;
 /** Record only the texture actually used by this draw, never the badge. */
 export function notePreviewDrawn(showingPrint = true, nativePrint = false, drawn = frameImages.print) {
   const image = showingPrint ? drawn : frameImages.original;
+  const s = get();
+  notePrintDrawn(showingPrint && !originalVisible(s) ? drawn : null);
   if (!image) return;
   if (showingPrint) finishRender(image, 'presented');
-  const s = get();
   if (navigation.active?.path !== s.selection) return;
   navigation.draw(image, nativePrint && showingPrint && !s.view.fit && s.view.zoom === 1
     && navigation.active.session === s.engineSession && !s.redecoding && (detailFor(frameImages.print)?.image === image || viewLongEdge(s) === 0));
@@ -614,6 +619,8 @@ function originalVisible(s: Pick<SessionState, 'showingOriginal' | 'comparing' |
 }
 
 let activeRetouchSync: { session: string; progressId: string } | null = null;
+// Undefined is an unpatched source. Null means replay is pending or failed.
+let appliedRetouch: Sidecar['retouch'] | null;
 function cancelActiveRetouchSync(): void {
   const prev = activeRetouchSync;
   if (!prev) return;
@@ -621,13 +628,16 @@ function cancelActiveRetouchSync(): void {
   void Promise.resolve(hostPort().cancel?.(prev.session, prev.progressId)).catch(() => {});
 }
 
-async function syncRetouchWithCancel(session: string, ops: Record<string, unknown>[]) {
+async function syncRetouchWithCancel(session: string, ops: Sidecar['retouch']) {
   cancelActiveRetouchSync();
   const progressId = `retouch-sync-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
   const token = { session, progressId };
   activeRetouchSync = token;
+  appliedRetouch = null;
   try {
-    return await hostPort().retouchSync?.(session, ops, progressId);
+    const result = await hostPort().retouchSync?.(session, wireRetouchOps(ops), progressId);
+    if (activeRetouchSync === token && result) appliedRetouch = ops;
+    return result;
   } finally {
     if (activeRetouchSync === token) activeRetouchSync = null;
   }
@@ -749,15 +759,18 @@ const sessionRuntime = createSessionRuntime({
   },
   notePrintCommitted(sid, image) {
     navigation.engine(sid, image, image.ms, get().displaySpace, !get().nativeSizePending);
-    committedPrints.set(image, { sid, generation: renderScheduler.current });
+    commitPrint(image, sid, get().selection);
   },
   notePairExposure, noteError, refreshExposureReading, resolvePendingPlacement,
   upgradeDecode: () => { void redecodeNow('full-resolution'); },
   refreshThumb, scheduleLatitudeRefresh,
 });
 
-// A cached camera preview or an old render in flight must not become a reference.
-const committedPrints = new WeakMap<object, { sid: string; generation: number }>();
+export function canQuickExportCurrent(): boolean {
+  const s = get();
+  return !navigation.pending && !linearGradeActive() && !s.retouchBusy &&
+    effectiveNoFilm(s) === (!s.pair && s.sidecar.noFilm) && canConfirmPrint(s, sentDecode, appliedRetouch);
+}
 
 export function currentStyleBaseline() {
   const s = get();
@@ -767,9 +780,8 @@ export function currentStyleBaseline() {
 
 export function pinCurrentPhoto(source: boolean): boolean {
   const s = get(), frame = frameImages.print;
-  const owner = frame && committedPrints.get(frame);
   if (!s.selection || !canEditPhotoVariants(s) || s.tool !== 'select' || navigation.pending ||
-      !frame || !owner || owner.sid !== s.engineSession || owner.generation !== renderScheduler.current ||
+      !frame || !isCurrentPrint(frame, s) ||
       s.badge !== 'full' || renderScheduler.decodePending() || s.nativeSizePending ||
       s.exportOpen || s.softProof.enabled || s.stalePacks.length || s.lastError) return false;
   const baseline = currentStyleBaseline();
@@ -1570,7 +1582,7 @@ function restore(e: UndoEntry) {
   if (decodeMoved && !get().pair) scheduleRedecode();
   else if (retouchMoved && !get().pair && get().engineSession && hostPort().retouchSync) {
     renderScheduler.invalidate();
-    void syncRetouchWithCancel(get().engineSession!, wireRetouchOps(e.retouch))
+    void syncRetouchWithCancel(get().engineSession!, e.retouch)
       .then(() => requestPrint())
       .catch((err) => noteError(t('session.retouchSync'), err));
   } else void requestPrint();
@@ -2114,6 +2126,7 @@ async function closeEngineSession() {
   renderScheduler.bumpNeutral();
   neutralPreviousOriginal = null;
   sentDecode = null;
+  appliedRetouch = undefined;
   renderScheduler.invalidate();
   renderScheduler.clearFull();
   renderScheduler.clearZoomDetail();
@@ -2687,6 +2700,7 @@ async function develop(path: string, gen: number) {
     const params = get().sidecar.params;
     const openingPair = get().pair ? pairSnapshotFor(get().pair!, params) : null;
     const decode = decodeWire(get().sidecar.decode, isRawPath(path));
+    let openedDecode = decode;
     // A half-size AI erase would be replayed on the full RAW and can
     // invalidate a subject prediction. Keep staged opening for other edits.
     const replay = !openingPair && get().hello?.methods?.includes('retouch_sync') && sidecar.retouch?.some(op => op.enabled);
@@ -2715,6 +2729,7 @@ async function develop(path: string, gen: number) {
         // A host without R2 refuses the decode key: open with the camera's own.
         if (!(decode && e instanceof HostCallError && e.code === 'unsupported')) throw e;
         r = await openSource(undefined);
+        openedDecode = decodeWire(DECODE_DEFAULT, isRawPath(path));
       }
     }
     if (!currentFrame(path, gen)) {
@@ -2731,7 +2746,7 @@ async function develop(path: string, gen: number) {
     if (replay) {
       const syncStarted = performance.now();
       try {
-        retouch = await syncRetouchWithCancel(r.session, wireRetouchOps(sidecar.retouch));
+        retouch = await syncRetouchWithCancel(r.session, sidecar.retouch);
       } catch (err) {
         replayError = err instanceof Error ? err : new Error(String(err));
       }
@@ -2746,7 +2761,7 @@ async function develop(path: string, gen: number) {
     if (openingPair) adoptPairMeterReadings(openingPair, r.pair_info, params.autoExposureMethod);
     if (staged && (r.full_resolution || r.timings_ms?.prefetch_hit)) staged = false;
     renderSync.pendingFullDecode = staged ? r.session : null;
-    sentDecode = staged ? null : JSON.stringify(decode);
+    sentDecode = staged ? null : JSON.stringify(openedDecode);
     set({
       engineSession: r.session,
       nativeSize: { width: r.width, height: r.height },
