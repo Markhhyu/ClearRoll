@@ -54,7 +54,7 @@
 | 编号 | 目标 | 状态 | 证据 | 下一步与通过条件 |
 | --- | --- | --- | --- | --- |
 | Q-09 | 降低多人修改热点的成本 | 建议随变更治理 | [会话](../../desktop/src/state/session.ts) · [桌面入口](../../desktop/src-tauri/src/lib.rs) · [Node 工作区](../../desktop/agent/workspace.ts) | 同一写入路径指定一个集成人。改动时拆单一职责，先固定保存、取消、回退反例。引擎低频大文件暂不整体重写。 |
-| Q-10 | 规则执行与例外追溯 | 自动检查部分覆盖 | [CI](../../.github/workflows/desktop.yml) · [开发规则](../../AGENTS.md) | 逐项列出适用检查、实际执行、未执行原因、独立复核和回退。检查通过不自动授予合并权限。仓库保护配置单独核实，变更另议。 |
+| Q-10 | 规则执行与例外追溯 | 规划同步提醒试行 | [CI](../../.github/workflows/desktop.yml) · [本地与 CI 提醒](../VERIFY-CHECKLIST.md#plan-sync) · [开发规则](../../AGENTS.md) | 逐项列出适用检查、实际执行、未执行原因、独立复核和回退。首轮回放漏掉 [#488](https://github.com/Markhhyu/ClearRoll/pull/488) 的验收工具改动，已补规则和[用例](../../scripts/check-plan-sync.test.mjs)。按 PR 复核提醒、漏报和返工，暂不拦截。检查通过不自动授予合并权限。仓库保护配置单独核实，变更另议。 |
 | Q-11 | 旧接口需求与当前契约一致 | 文档标记滞后 | [R4 仍标 open](../../desktop/PROTOCOL-REQUESTS.md#L76) · [no_film 契约](../../desktop/HOST-PROTOCOL.md#L566) | R1、R3 已落地，R2 部分拒绝。R4 先查 hello、打样、导出及不支持时回退，再决定是否关闭旧条目，避免重做。 |
 
 ## 验收复核方式
