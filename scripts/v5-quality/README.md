@@ -1,8 +1,47 @@
-# R-05 半幅同帧对照
+# R-05 同帧对照与离线判读
 
 [研究规划](../../docs/imaging-next/REVISION-5.md#quality) · [原生全幅限制](../../docs/imaging-next/STAGE1-INPUT.md#31-预算严格余量与归属) · [配方基准](../../engine/tests/imaging_next/raw01d_probe/recipe.py)
 
-**本工具只测离线产品宿主的半幅 RAW 会话。** 一次只开一个进程、一张获准的 Sony A7 IV 横图隔离副本、一版处理和一种配方。选择这一机型是为了覆盖常用高像素 Bayer 路径，沿用同一公开实拍有利于复核原反例。半幅为 3514 × 2344，处理档位 full 表示保留该会话的全部像素。它无法检验 7028 × 4688 原生解码、Malvar 与 RCD、桌面升档、屏幕显示、色准或胶片观感，不能解除原生全幅停批。
+## 只做离线研究
+
+在研究树根目录执行。以下命令沿用 Python 3.11 及以上环境，只依赖标准库与仓库文件，无需安装产品或提供样片。
+
+~~~powershell
+python -B scripts/v5-quality/output_study.py
+python -B scripts/v5-quality/print_study.py
+python -B -m unittest discover -s scripts/v5-quality -p 'test_*_study.py' -v
+~~~
+
+[A](../../docs/imaging-next/R05-OUTPUT.md) 穷举整数降位，用两个虚构像素检验交叉对照。[B](../../docs/imaging-next/R05-PRINT.md) 读取固定版本的材料目录，用合成状态检查换片和首笔的比较条件。两者都不接收现场采集数据。实拍要另核帧归属、实际分派、误差与撤回，见 [C](../../docs/imaging-next/R05-REVIEW.md)。
+
+### 历史探针能否找到本次源码位置
+
+本地须已有研究和产品两个提交的 Git 对象。以下 PowerShell 命令仅在内存里检查 [RAW01C](../../engine/tests/imaging_next/raw01c_probe/instrument.py) 和 [RAW01D](../../engine/tests/imaging_next/raw01d_probe/film_probe.py) 的文本替换条件。先用原文，再故意改变变换调用点。两种探针在两个截点应各输出一次 `matched, drift rejected`。只支持复用定位方法，未编译或执行生成代码。
+
+~~~powershell
+@'
+import subprocess, sys
+sys.path[:0] = ["engine/tests/imaging_next/raw01c_probe", "engine/tests/imaging_next/raw01d_probe"]
+import instrument, film_probe
+for rev in ("5d2a3da0", "1340567b"):
+    def source(name):
+        return subprocess.check_output(["git","show",rev+":engine/src/"+name]).decode().replace("\r\n","\n")
+    e, v, g = map(source, ("pipeline/engine.cpp", "pipeline/view_process.cpp", "shaders/vulkan/spk_cam16ucs_body.glsl"))
+    for tag, fn, extra in (("C", instrument.instrument, ()), ("D", film_probe.instrument, (g,))):
+        a, b = fn(e, v, *extra)
+        assert a.count("RAW01"+tag+"_ARM") == b.count("RAW01"+tag+"_RECEIPT") == 1
+        try:
+            fn(e, v.replace("convert(transform,req.export_intent||working_linear,working_linear)", "unknown"), *extra)
+        except ValueError:
+            print(rev, tag, "matched, drift rejected")
+        else:
+            raise AssertionError("drift missed")
+'@ | python -B -
+~~~
+
+## 半幅采集范围
+
+**原两批均已停止，以下保留复核入口。** 半幅采集只测离线产品宿主的 RAW 会话。一次只开一个进程、一张获准的 Sony A7 IV 横图隔离副本、一版处理和一种配方。选择这一机型是为了覆盖常用高像素 Bayer 路径，沿用同一公开实拍有利于复核原反例。半幅为 3514 × 2344，处理档位 full 表示保留该会话的全部像素。它无法检验 7028 × 4688 原生解码、Malvar 与 RCD、桌面升档、屏幕显示、色准或胶片观感，不能解除原生全幅停批。
 
 ## 运行前
 
