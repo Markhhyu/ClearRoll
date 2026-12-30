@@ -6,6 +6,8 @@
 
 ## 第五版交付与缺口
 
+**P-22 · 修图界面。** 第五版从第一阶段开始[重构界面](../product/ROADMAP-5.md#workspace)。[离线原型](../photo-preview/README.md#p22)已有合成样片和浏览器回归。尚缺产品接入、跨平台桌面、真实摄影师的[操作与视觉对照](../product/PHOTO-WORKFLOW-5.md#workspace)。此项不改变成像与组写的前置条件。下文保留各次对账的原截点。
+
 **本次排期核对。** 产品 [be9c7f3f](https://github.com/Markhhyu/ClearRoll/tree/be9c7f3f61e81fdb416e0f3682f41ec1413297ec) 已含 [#495](https://github.com/Markhhyu/ClearRoll/pull/495) 试印状态、[#496](https://github.com/Markhhyu/ClearRoll/pull/496) 拖动撤销、[#497](https://github.com/Markhhyu/ClearRoll/pull/497) 快速导出、[#498](https://github.com/Markhhyu/ClearRoll/pull/498) 首次点击和 [#499](https://github.com/Markhhyu/ClearRoll/pull/499) 规划提醒。研究 [dbbffab7](https://github.com/Markhhyu/ClearRoll/tree/dbbffab77f03d2a9c2371f632c6015c742af8af5) 已含 [#500](https://github.com/Markhhyu/ClearRoll/pull/500) 规划提醒。下列统计保留原截点，合入范围不等于完整验收或发布。
 
 按[调整后的顺序](../product/ROADMAP-5.md#sequence)，下一项对账先查 [R-05 → P-44](RESEARCH.md#v5-order) 和 [P-26 至 P-28](../product/PHOTO-WORKFLOW-5.md#recovery)。接手前核对在途的 RAW、打样、队列和批量确认工作，不重复派发。旧作兼容暂缓，历史记录保留。此处没有新增实测或签收。

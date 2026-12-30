@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>ClearRoll · 海风来信 · P-22</title>
+  <link rel="stylesheet" href="darkroom.css">
+  <script defer src="darkroom.js"></script>
+</head>
+<body>
+  <header>
+    <div class="brand"><svg viewBox="0 0 30 30" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M2 8a5 5 0 0 1 5-5h16a5 5 0 0 1 5 5v14a5 5 0 0 1-5 5H7a5 5 0 0 1-5-5zM5 8h20v14H5zM6 5v2h3V5zm5 0v2h3V5zm5 0v2h3V5zm5 0v2h3V5zM6 23v2h3v-2zm5 0v2h3v-2zm5 0v2h3v-2zm5 0v2h3v-2z"/><circle cx="15" cy="15" r="5" fill="currentColor"/></svg>ClearRoll</div>
+    <small data-en="Prototype">界面原型</small>
+    <nav>
+      <button id="library" data-icon="grid" data-en="Cull">选片</button>
+      <button id="edit" data-icon="sliders" data-en="Edit">修图</button>
+    </nav>
+    <div class="end">
+      <button id="undo" data-icon="undo" data-tip="撤销 / Undo · Ctrl Z"></button>
+      <button id="redo" data-icon="redo" data-tip="重做 / Redo · Ctrl Shift Z"></button>
+      <i></i>
+      <button id="settings" data-icon="settings" data-tip="显示与快捷键 / View &amp; shortcuts"></button>
+      <button id="deliver" class="primary" data-icon="export" data-en="Delivery">交付预览</button>
+    </div>
+  </header>
+  <main>
+    <div class="toolbar">
+      <span id="name"></span>
+      <button id="pick" data-icon="flag" data-tip="入选或取消 / Toggle pick · P / U"></button>
+      <i></i>
+      <button id="before" data-icon="split" data-en="Before / after">前后对比</button>
+      <button id="compare" data-icon="pair" data-en="Reference">参考对照</button>
+      <button id="hold" data-en="Hold to peek">按住看参考</button>
+      <div class="end">
+        <button id="zoom" data-icon="zoom" data-en="Detail">放大</button>
+        <button id="focus" data-icon="expand" data-tip="专注看图 / Focus · Ctrl B"></button>
+      </div>
+    </div>
+    <section id="stage" aria-label="照片 / Photos"></section>
+    <div id="strip">
+      <label><b data-en="Sea breeze">海风来信</b><select id="filter" aria-label="筛选 / Filter"></select></label>
+      <div id="frames"></div>
+      <button id="previous" data-icon="left" data-tip="上一张 / Previous · ←"></button>
+      <button id="next" data-icon="right" data-tip="下一张 / Next · →"></button>
+    </div>
+  </main>
+  <aside>
+    <div id="roles">
+      <label><span data-icon="pin" data-en="Style">定调</span><select id="source"></select></label>
+      <label><span data-icon="pair" data-en="Reference">参考</span><select id="ref"></select></label>
+    </div>
+    <div id="tools">
+      <div id="pair">
+        <div class="stock"><strong>50<span>D</span></strong><div>Kodak VISION3 50D<small id="print"></small></div></div>
+        <button id="try" data-icon="film" data-en="Proofs">试印</button>
+      </div>
+      <div id="tabs">
+        <button data-group="basic" data-en="Basic">常用</button>
+        <button data-group="tone" data-en="Tone">影调</button>
+        <button data-group="color" data-en="Color">色彩</button>
+      </div>
+      <div id="controls"></div>
+    </div>
+    <div id="info"></div>
+    <div id="note" data-en="Sample images · Changes stay in this tab">合成样片 · 调整仅在本页生效</div>
+  </aside>
+  <dialog id="prefs">
+    <form method="dialog"><b data-en="Display &amp; shortcuts">显示与快捷键</b><button data-icon="close" data-tip="关闭 / Close"></button></form>
+    <label>语言 / Language<select id="language"><option value="zh-CN">简体中文</option><option value="en">English</option></select></label>
+    <label><span data-en="Controls">界面缩放</span><select id="scale"><option>100%</option><option selected>115%</option><option>130%</option></select></label>
+    <label><span data-en="Light controls">浅色工具栏</span><input type="checkbox" id="light"></label>
+    <p data-en="← / →  Move between photos　 P / U  Pick / unpick">← / →　切换照片　　 P / U　入选 / 取消</p>
+    <p data-en="Y  Before / after　 Ctrl B  Focus　 Esc  Return">Y　前后对比　　 Ctrl B　专注看图　　 Esc　返回</p>
+    <p data-en="Click a photo for detail. Click a slider label to reset it.">点击照片放大查看。点击参数名恢复默认值。</p>
+    <small data-en="A layout study with simulated edits. Reload to reset.">本页仅演示布局和操作，刷新后还原。调色效果为示意。</small>
+  </dialog>
+</body>
+</html>
