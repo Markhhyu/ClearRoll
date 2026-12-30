@@ -1,10 +1,12 @@
 # ClearRoll 第五版 · 从数字底片到整组交付
 
-**产品与架构决策 · 2026-12-29**　[首项复现和验收](PHOTO-WORKFLOW-5.md#rejected-edit) · [摄影任务](PHOTO-WORKFLOW-5.md) · [研究规划 #476](https://github.com/Markhhyu/ClearRoll/pull/476) · [项目台账](../ledger/README.md) · [工程约束](../../AGENTS.md)
+**产品与架构决策 · 2026-12-30 同步**　[交付与缺口](../ledger/DELIVERY.md#v5) · [摄影任务](PHOTO-WORKFLOW-5.md) · [研究规划](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/REVISION-5.md) · [项目台账](../ledger/README.md) · [工程约束](../../AGENTS.md)
 
 **先让摄影师信得过每一张成片。** 打开 RAW 能判断细节、高光和颜色，试片能看清负片、印片和直扫的差别，整组同步保留逐张精修，最后交出的文件对应自己审过的版本。
 
-**先修什么。** 先修复编辑被拒后污染下一笔的问题。局部笔画随构图错位、同名替换后交付记录认错文件分别处理。首个可见功能是三张人像、两种印相的只读试片，可并行开发。新整组写入要在恢复验收后单独决定是否开放。
+**现在从哪里接手。** [首批三项](#first)已有主线修复和分项回归。保留原反例，复查时只补当前版本缺失的证据。[三张试印](../FILM-TRIAL-MATRIX.md)和[印相风格预览](../PHOTO-FLOW.md#只比较印相风格)已能只读比较，单张采用仍单独确认。尚未验收整组写入、跨进程恢复或新版安装包。
+
+下一步优先核对[试印中断与宿主退出](../ledger/QUALITY.md#host-exits)，区分未启动、在途失败和释放。并行准备[单张画质](PHOTO-WORKFLOW-5.md#single)的同帧对照。三张只读流程还需不同光线下的真人照片、肤色与细节判断、误选和纠错证据。保留单张入口，恢复条件未通过前不开新整组写入。
 
 ## 现在确定什么
 
@@ -15,7 +17,7 @@
 | 胶片模拟保留有出处的物理参考。审片、精修和导出使用同一修订的精确配方 | 算法、硬件、调度和显示技术。改变成像语义须独立分版，旧作可回放 |
 | 项目由 AI 持续开发。换模型或会话后仍能独立定位、验证和回退 | 分工和工具随风险选择，常规工程取舍由 AI 在授权内完成，维护者判断产品体验、成片偏好和重大取舍 |
 
-合入产品主线后，本版取代[第四版](ROADMAP-4.md)的近期排序、资源比例和 F2 选型限制。保留[正式组写前置条件](ROADMAP-4.md#正式组写的前置条件)、原有反例、独立复核、设备预算和回退要求。F2 是现有生产对照。任何功能、模块乃至整套技术栈均可重做。规划不授权访问素材、扩大写入、开实验、合并或发布，重大变更按项目指南 §7 确认。
+本版已取代[第四版](ROADMAP-4.md)的近期排序、资源比例和 F2 选型限制。保留[正式组写前置条件](ROADMAP-4.md#正式组写的前置条件)、原有反例、独立复核、设备预算和回退要求。F2 是现有生产对照。任何功能、模块乃至整套技术栈均可重做。规划不授权访问素材、扩大写入、开实验、合并或发布，重大变更按项目指南 §7 确认。
 
 ## 产品开发顺序
 
@@ -27,19 +29,19 @@
 | 4 · 改一组、能恢复 | 明确跟随风格，保护逐张手调，重开后可核对并撤销 | [三张、七张和中断恢复](PHOTO-WORKFLOW-5.md#recovery)在获准隔离副本验证。不能证明归属就保留原状，禁止自动重试未知写入 |
 | 5 · 交准一组 | 100 选 24，完成定调、精修、审阅、交付和重开 | [整组验收](PHOTO-WORKFLOW-5.md#delivery)逐张对账，保护未选的 76 张。对照手工和自动化任务，验收后另评默认范围 |
 
-按依赖推进，受阻只暂停依赖该证据的工作。每两周用[已有交付](../ledger/DELIVERY.md)对账实际提交、未覆盖场景、累计投入和下一决定。持续改进画质和响应，研究只处理能改变产品取舍的问题。静态设计和独立复核可并行，重构建、GPU 和实拍在同一设备串行。
+按依赖推进，受阻只暂停依赖该证据的工作。每项工作随交付更新受影响的台账和验收结论。每两周用[交付记录](../ledger/DELIVERY.md#v5)复查实际提交、未覆盖场景、累计投入和下一决定。持续改进画质和响应，研究只处理能改变产品取舍的问题。静态设计和独立复核可并行，重构建、GPU 和实拍在同一设备串行。
 
 <a id="first"></a>
 
 ## 首批任务和退出条件
 
-[六项验证 #480](https://github.com/Markhhyu/ClearRoll/blob/0c6a503970112ce47ad566fb434d2c257ecc9fd5/docs/imaging-next/DECISION-STUDY.md)在 Windows 安装版 4.1.0、独立实验宿主、浏览器和合成输入上分别取证。下列缺陷已有反例，修复版仍待验收。接手时先核最新产品提交和在途 PR，只补受影响的差异。
+[六项验证 #480](https://github.com/Markhhyu/ClearRoll/blob/0c6a503970112ce47ad566fb434d2c257ecc9fd5/docs/imaging-next/DECISION-STUDY.md)保留 Windows 安装版 4.1.0、实验宿主及合成反例。下表中间列是修复前的现象。右列为后续主线交付，范围以各 PR 的实际输入和构建为准。
 
-| 产品任务 | 已观察到的反例 | 责任边界与验收 |
+| 产品任务 | 原版反例 | 已合入的修复与保留条件 |
 | --- | --- | --- |
-| **首项 · 编辑拒绝后恢复** | 宿主拒绝交叉转折点后六个字段改变，下一次合法 +1 EV 又被拒绝 | 引擎先验证候选参数和管线，成功后一起生效。宿主复核编辑与帧快照两个入口。按[双会话用例](PHOTO-WORKFLOW-5.md#rejected-edit)证明状态、下一笔及图像与干净对照一致 |
-| 构图与笔画 · P-39 | 固定种子，同一最终构图，翻转和平移各有 955,528 和 481,924 个 TIFF16 像素不同 | 成像引擎核对几何、网格与印相缓存依赖。[新进程与连续编辑](PHOTO-WORKFLOW-5.md#geometry)的两种构图 × 两种输出各自零差异。超扫冷开网格和清零同步 P-38 分案 |
-| 交付归属 · P-11 至 P-13 | 外部替换 JPEG 后，旧草稿和本地发布标记仍关联该路径 | 应用服务区分作品修订、文件内容和位置。按[交付核对](PHOTO-WORKFLOW-5.md#artifact)验证替换、中断和重新登记，缺证不认领。单独核对桌面 [#463](https://github.com/Markhhyu/ClearRoll/pull/463) 与 CLI/MCP [#467](https://github.com/Markhhyu/ClearRoll/pull/467) 的回执语义 |
+| 编辑拒绝后恢复 | 宿主拒绝交叉转折点后六个字段改变，下一次合法 +1 EV 又被拒绝 | [#483](https://github.com/Markhhyu/ClearRoll/pull/483) 覆盖参数、帧快照与预设。保留[双会话](PHOTO-WORKFLOW-5.md#rejected-edit)和手动曝光对照，确认拒绝后参数、图像及下一笔编辑均与干净组一致 |
+| 构图与笔画 · P-39 | 固定种子，同一最终构图，翻转和平移各有 955,528 和 481,924 个 TIFF16 像素不同 | [#484](https://github.com/Markhhyu/ClearRoll/pull/484) 四组[新进程与连续编辑](PHOTO-WORKFLOW-5.md#geometry)同目标对照归零。[#486](https://github.com/Markhhyu/ClearRoll/pull/486) 补超扫冷开与切档，[#487](https://github.com/Markhhyu/ClearRoll/pull/487)、[#489](https://github.com/Markhhyu/ClearRoll/pull/489) 保护取景和裁剪草稿。实体屏幕与 P-38 清零同步单独判断 |
+| 交付归属 · P-11 至 P-13 | 外部替换 JPEG 后，旧草稿和本地发布标记仍关联该路径 | [#485](https://github.com/Markhhyu/ClearRoll/pull/485) 以实际内容[核对成片](PHOTO-WORKFLOW-5.md#artifact)，同名替换不继承标记。跨进程未登记仍需核对。缺字节回执 [#463](https://github.com/Markhhyu/ClearRoll/pull/463)、[#467](https://github.com/Markhhyu/ClearRoll/pull/467) 单列，不能据此签收 P-11、P-12 |
 
 其他风险沿用[产品台账](../ledger/PRODUCT.md)与[质量清单](../ledger/QUALITY.md)。确认范围、锁释放和撤销先核 [#464](https://github.com/Markhhyu/ClearRoll/pull/464)、[#466](https://github.com/Markhhyu/ClearRoll/pull/466)。材料换版 [#457](https://github.com/Markhhyu/ClearRoll/pull/457) 缺撤回复验，机型提示 [#459](https://github.com/Markhhyu/ClearRoll/pull/459) 仅限已测路径。均不得按已交付处理。
 
@@ -99,6 +101,8 @@
 
 **决策记录 01 · 暂不整体迁移桌面。** 三端共用宿主，已证实的错误涉及成像状态和交付归属，窗口回执不足以证明整套迁移的收益。先把画布、调度与业务规则分离。若专业显示、多屏、输入或真实功能开发持续受阻，可将完整替代方案直接带入同一任务。主张某一层提速时，分开测计算、调度、传帧、画布和界面。
 
+**决策记录 02 · 三张试印借用独立后台宿主。** [#493](https://github.com/Markhhyu/ClearRoll/pull/493) 曾用前台另开会话，打开第二张时出现退出，原因未定。现版与批量任务互斥，忙时不借前台，退出等后台释放。脚本序列点击从 26 次降至 13 次，代价包括占用后台、工作集增加和部分放大变慢。保留单张回退。混合输入仍有中断记录，若反复影响试片、前台编辑或资源回收，再按[稳定性证据](../ledger/QUALITY.md#host-exits)复评边界。此决定仅适用于只读试印。
+
 | 对照 | 候选 | 何时值得替换 |
 | --- | --- | --- |
 | 交互与桌面 | Tauri + React + WebGPU 改传帧、现有面板加原生画布、Qt Quick + Vulkan、Qt Widgets、Rust + wgpu | 有明确差距才选候选。分开比较同宿主画布、GPU 常驻及完整控件。只改善传帧就优先替换传帧。整套迁移要展示完整编辑流程、中文输入、快捷键、多屏色彩、无障碍、设备丢失及跨平台维护收益 |
@@ -113,4 +117,4 @@
 
 ## 版本与证据
 
-本版核对至[产品 ed3e14bc](https://github.com/Markhhyu/ClearRoll/tree/ed3e14bcce9aa24de81acac01e263abfb3505d5e)和[研究 0c6a5039](https://github.com/Markhhyu/ClearRoll/blob/0c6a503970112ce47ad566fb434d2c257ecc9fd5/docs/imaging-next/DECISION-STUDY.md)。两条线分别合入后生效。早期[三端研究复盘](../ledger/ASSESSMENT.md)保留原提交与失败条件。标签包、主线和独立原型分列，研究只按单项回迁。后续沿用[产品](../ledger/PRODUCT.md)、[研究](../ledger/RESEARCH.md)、[架构](../ledger/LEGACY.md)和[质量](../ledger/QUALITY.md)编号，记录下一责任与退出依据。
+初稿对照[产品 ed3e14bc](https://github.com/Markhhyu/ClearRoll/tree/ed3e14bcce9aa24de81acac01e263abfb3505d5e)和[研究 0c6a5039](https://github.com/Markhhyu/ClearRoll/blob/0c6a503970112ce47ad566fb434d2c257ecc9fd5/docs/imaging-next/DECISION-STUDY.md)。第五版分别由 [#475](https://github.com/Markhhyu/ClearRoll/pull/475)、[#476](https://github.com/Markhhyu/ClearRoll/pull/476) 合入。当前交付截止点与缺口见[交付表](../ledger/DELIVERY.md#v5)。早期[三端研究复盘](../ledger/ASSESSMENT.md)保留原提交与失败条件。标签包、主线和独立原型分列，研究只按单项回迁。后续沿用[产品](../ledger/PRODUCT.md)、[研究](../ledger/RESEARCH.md)、[架构](../ledger/LEGACY.md)和[质量](../ledger/QUALITY.md)编号，记录下一责任与退出依据。
