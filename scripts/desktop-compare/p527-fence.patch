@@ -1,0 +1,9 @@
+diff --git a/engine/src/pipeline/pipeline.cpp b/engine/src/pipeline/pipeline.cpp
+--- a/engine/src/pipeline/pipeline.cpp
++++ b/engine/src/pipeline/pipeline.cpp
+@@ -2708,4 +2708,5 @@
+ bool Pipeline::refresh_print_constants(std::string& error) {
++    print_reuse_ = {};  // Only print_prefix can revalidate a completed refresh.
+     // Every value here changes when a filter shift does, and the filter shifts
+     // are live-mutable -- the caller writes them straight onto this pipeline
+     // between renders. So they are re-derived per print run, exactly as the
