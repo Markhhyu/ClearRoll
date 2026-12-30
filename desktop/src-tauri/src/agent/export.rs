@@ -269,52 +269,7 @@ fn write_export(
         request["overwrite"] = json!(overwrite);
         match send(request.clone()) {
             Ok((reply, payload)) => {
-                if !payload.is_empty() {
-                    return Err(Failure::failed(
-                        "export_frame unexpectedly returned image data.",
-                    ).with_details(export_unknown("export_frame unexpectedly returned image data.", Some(&path))));
-                }
-                if !reply["path"].is_string()
-                    || ["width", "height"]
-                        .iter()
-                        .any(|key| reply[key].as_u64().unwrap_or(0) == 0)
-                {
-                    return Err(Failure::failed(
-                        "The engine returned invalid export dimensions.",
-                    ).with_details(export_unknown("The engine returned invalid export dimensions.", Some(&path))));
-                }
-                let written_path = reply["path"].as_str().unwrap_or_default();
-                let requested = files::standardized(&path);
-                let returned = files::standardized(Path::new(written_path));
-                let same_target = requested == returned
-                    || (cfg!(windows)
-                        && requested
-                            .to_string_lossy()
-                            .eq_ignore_ascii_case(&returned.to_string_lossy()));
-                let read_back = if !same_target {
-                    return Err(Failure::failed(
-                        "Exported file path does not match the requested target",
-                    )
-                    .with_details(export_unknown(
-                        "Exported file path does not match the requested target",
-                        Some(Path::new(written_path)),
-                    )));
-                } else {
-                    match fs::metadata(written_path) {
-                    Ok(meta) if meta.is_file() && meta.len() > 0 => json!({
-                        "state": "verified",
-                        "exists": true,
-                        "size": meta.len(),
-                    }),
-                    _ => {
-                        return Err(Failure::failed("Exported file is missing or empty")
-                            .with_details(export_unknown(
-                                "Exported file is missing or empty",
-                                Some(Path::new(written_path)),
-                            )));
-                    }
-                    }
-                };
+                let read_back = read_export_receipt(&reply, payload.len(), &path)?;
                 return Ok(json!({
                     "files": [reply["path"]],
                     "write": {"state": "saved"},
@@ -358,6 +313,55 @@ fn write_export(
         },
     })
     .into())
+}
+
+// The native host contract includes the file size after the atomic write.
+// Missing or inconsistent metadata leaves delivery unknown. Never retry or
+// register the file, or inspect a different path from a receipt.
+fn read_export_receipt(reply: &Value, payload_len: usize, path: &Path) -> Result<Value, Failure> {
+    let unknown = |message: &str| {
+        Failure::failed(message).with_details(export_unknown(message, Some(path)))
+    };
+    if payload_len != 0 {
+        return Err(unknown("export_frame unexpectedly returned image data."));
+    }
+    if !reply["path"].is_string()
+        || ["width", "height"]
+            .iter()
+            .any(|key| reply[key].as_u64().unwrap_or(0) == 0)
+    {
+        return Err(unknown("The engine returned invalid export dimensions."));
+    }
+    // A safe integral byte count matches the Node/desktop receipt contract,
+    // including a JSON number spelled as an integral floating-point value.
+    let bytes = reply["bytes"]
+        .as_f64()
+        .filter(|&n| n > 0.0 && n <= 9_007_199_254_740_991.0 && n.fract() == 0.0)
+        .ok_or_else(|| unknown("The engine returned an invalid export file size."))? as u64;
+    let written_path = reply["path"].as_str().unwrap_or_default();
+    let requested = files::standardized(path);
+    let returned = files::standardized(Path::new(written_path));
+    let same_target = requested == returned
+        || (cfg!(windows)
+            && requested
+                .to_string_lossy()
+                .eq_ignore_ascii_case(&returned.to_string_lossy()));
+    if !same_target {
+        return Err(unknown(
+            "Exported file path does not match the requested target",
+        ));
+    }
+    match fs::metadata(path) {
+        Ok(meta) if meta.is_file() && meta.len() == bytes => Ok(json!({
+            "state": "verified",
+            "exists": true,
+            "size": meta.len(),
+        })),
+        Ok(meta) if meta.is_file() && meta.len() > 0 => Err(unknown(
+            "Exported file size does not match the engine receipt.",
+        )),
+        _ => Err(unknown("Exported file is missing or empty")),
+    }
 }
 
 fn export_unknown(error: &str, path: Option<&Path>) -> Value {
@@ -514,6 +518,99 @@ fn target<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sha2::{Digest, Sha256};
+
+    fn fixture_digest(bytes: &[u8]) -> String {
+        Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    #[test]
+    fn receipt_requires_positive_integral_file_size_and_reports_requested_path() {
+        let temp = tempfile::tempdir().unwrap();
+        let target = temp.path().join("export.jpg");
+        fs::write(&target, b"photo").unwrap();
+        let base = json!({"path": target, "width": 3, "height": 2});
+        // An existing, nonempty target may belong to a prior export.
+        for invalid in [
+            None,
+            Some(Value::Null),
+            Some(json!(0)),
+            Some(json!(-1)),
+            Some(json!(1.5)),
+            Some(json!("5")),
+            Some(json!(9_007_199_254_740_992_u64)),
+        ] {
+            let mut reply = base.clone();
+            if let Some(value) = invalid {
+                reply["bytes"] = value;
+            }
+            let error = read_export_receipt(&reply, 0, &target).unwrap_err();
+            let details = error.details.as_deref().unwrap();
+            assert_eq!(details["write"]["state"], "unknown");
+            assert_eq!(details["export"]["path"], json!(target));
+            assert_eq!(details["registration"]["state"], "not_applicable");
+        }
+        let mut valid = base;
+        valid["bytes"] = json!(5);
+        assert_eq!(
+            read_export_receipt(&valid, 0, &target).unwrap()["size"],
+            5
+        );
+        valid["bytes"] = json!(5.0);
+        assert_eq!(
+            read_export_receipt(&valid, 0, &target).unwrap()["state"],
+            "verified"
+        );
+        assert!(read_export_receipt(&valid, 4, &target).is_err());
+        valid["path"] = json!(temp.path().join("wrong.jpg"));
+        let error = read_export_receipt(&valid, 0, &target).unwrap_err();
+        assert_eq!(
+            error.details.as_deref().unwrap()["export"]["path"],
+            json!(target)
+        );
+        valid["path"] = json!(target);
+        fs::write(&target, b"").unwrap();
+        assert!(read_export_receipt(&valid, 0, &target).is_err());
+    }
+
+    #[test]
+    fn uncertain_size_does_not_confirm_register_or_retry_either_export_method() {
+        for method in ["export_frame", "export_cineon"] {
+            for bytes in [None, Some(4), Some(6)] {
+                let tmp = tempfile::tempdir().unwrap();
+                let dir = tmp.path();
+                let target = dir.join("frame.tif");
+                let mut attempts = 0;
+                let result = write_export(
+                    json!({}), method, dir, "frame", "tif", &[],
+                    &json!({"existing": "addSuffix"}), |params| {
+                        attempts += 1;
+                        assert_eq!(params["path"], json!(target));
+                        let contents = b"photo";
+                        fs::write(&target, contents).unwrap();
+                        let mut reply = json!({
+                            "path": target, "width": 3, "height": 2,
+                            "content_sha256": fixture_digest(contents),
+                        });
+                        if let Some(n) = bytes {
+                            reply["bytes"] = json!(n);
+                        }
+                        Ok((reply, Vec::new().into()))
+                    },
+                );
+                let Err(failure) = result else {
+                    panic!("{method} accepted {bytes:?} bytes for a five-byte file");
+                };
+                let details = failure.details.unwrap();
+                assert_eq!(details["write"]["state"], "unknown");
+                assert_eq!(details["export"]["path"], json!(target));
+                assert_eq!(details["readBack"]["export"]["state"], "unknown");
+                assert_eq!(details["registration"]["state"], "not_applicable");
+                assert_eq!(attempts, 1);
+                assert_eq!(fs::read(&target).unwrap(), b"photo");
+            }
+        }
+    }
 
     #[test]
     fn existing_overwrite_is_allowed_but_a_lost_reply_is_never_retried() {
@@ -568,14 +665,21 @@ mod tests {
                             });
                         }
                         assert_eq!(path, second);
-                        fs::write(&path, b"our export").unwrap();
-                        Ok((json!({"path": path, "width": 2, "height": 3}), Vec::new().into()))
+                        let contents = b"our export";
+                        fs::write(&path, contents).unwrap();
+                        Ok((json!({
+                            "path": path, "width": 2, "height": 3, "bytes": contents.len(),
+                            "content_sha256": fixture_digest(contents),
+                        }), Vec::new().into()))
                     },
                 );
                 assert_eq!(fs::read(&first).unwrap(), b"other export");
                 if policy == "addSuffix" {
                     assert_eq!(attempts, [first, second.clone()]);
-                    assert_eq!(result.unwrap().body["files"], json!([second]));
+                    let body = result.unwrap().body;
+                    assert_eq!(body["files"], json!([second]));
+                    assert_eq!(body["outcome"]["contentSha256"], fixture_digest(b"our export"));
+                    assert_eq!(body["readBack"]["export"]["size"], b"our export".len());
                 } else {
                     assert_eq!(attempts, [first]);
                     assert!(!second.exists());
