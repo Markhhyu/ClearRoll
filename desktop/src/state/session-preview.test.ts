@@ -76,6 +76,27 @@ describe('frame navigation', () => {
     expect(state().picked).toEqual([path(index)]);
     expect(fake.close).not.toHaveBeenCalled();
   });
+  it('keeps exactly the exposure gesture on A when B is abandoned during sidecar load', async () => {
+    start();
+    const sidecar = newSidecar();
+    sidecar.params.filmEdge.framing = '0.000000,0.000000,1.000000,1.000000,0.0000,0,0,0';
+    Object.assign(sidecar.params, { autoExposure: false, exposureBaselineEV: .25, exposureCompensationEV: -.5, printBrightnessStops: .75 });
+    session.sessionStore.setState({ sidecar });
+    const drag = session.beginCameraExposureGesture();
+    drag(0); drag(1);
+    const release = holdDraft();
+    session.click(path(1)); await tick();
+    expect(session.getNavigationTrace().pending).not.toBeNull();
+    session.click(path(0)); release(); await vi.advanceTimersByTimeAsync(700);
+    expect(session.getNavigationTrace().pending).toBeNull();
+    expect(fake.close).not.toHaveBeenCalled();
+    expect(state().selection).toBe(path(0));
+    expect(state().engineSession).toBe('s1');
+    expect(state().sidecar.params).toMatchObject({ exposureBaselineEV: 1.5, exposureCompensationEV: -.5, printBrightnessStops: .75 });
+    expect(state().undo).toHaveLength(1);
+    session.undo();
+    expect(state().sidecar.params).toEqual(sidecar.params);
+  });
   it('clicking the active editor cancels the pending draft', async () => {
     start();
     const release = holdDraft();

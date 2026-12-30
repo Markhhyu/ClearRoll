@@ -11,6 +11,7 @@ import { LATITUDE_INITIAL } from './latitude';
 function harness(over: Partial<FilmActionState> = {}) {
   let state: FilmActionState = {
     ...LATITUDE_INITIAL,
+    engineSession: 's1', undo: [], redo: [],
     sidecar: newSidecar(), pair: null, pairLayer: 'film', selection: '/a.ARW',
     batchExporting: false, gate: ALL_FEATURES, showingOriginal: false, comparing: false,
     catalog: { isPositive: () => false, canPrint: () => true } as unknown as StockCatalog,
@@ -112,6 +113,22 @@ describe('film actions', () => {
     h.actions.selectPrintStock('kodak_portra_endura');
     expect(h.state().sidecar.params.printStock).toBe(newSidecar().params.printStock);
     expect(h.calls.undo).toBe(0);
+  });
+
+  it.each([false, true])('never partially resets a blocked camera section (paired %s)', paired => {
+    const sidecar = newSidecar();
+    Object.assign(sidecar.params, { cameraSsfProfile: 'sony_a7m4', exposureBaselineEV: 1, sceneLatitudeOther: crossed, placementIsRight: true });
+    const hole = { path: '/a.NEF', exposureEV: 0, exposureBaselineEV: 1, autoExposure: false };
+    const pair = paired ? { left: hole, right: null } as unknown as HalfFramePair : null;
+    for (const batchExporting of [false, true]) {
+      const h = harness({ sidecar, pair, pairLayer: 'left', batchExporting });
+      h.actions.resetCameraExposure('section');
+      expect(h.state().sidecar).toBe(sidecar);
+      expect(h.state().pair).toBe(pair);
+      expect(h.updates).toHaveLength(0);
+      expect(h.calls).toMatchObject({ undo: 0, save: 0, print: 0 });
+      if (!batchExporting) expect(h.state().latitude.refusal?.code).toBe('knees_cross');
+    }
   });
 
   it('writes the focused hole exposure through the pair update', () => {

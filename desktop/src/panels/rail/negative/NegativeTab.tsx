@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { Checkbox, NumberField, PillMenu, ScrubSlider, Section, ToggleRow, signed } from '../../../controls/controls';
 import { isChinese, t } from '../../../i18n';
@@ -7,8 +7,9 @@ import {
   cameraExposureBaseline,
   cameraExposureTotal,
   setCameraMetering,
-  setCameraExposureTotal,
+  beginCameraExposureGesture,
   resetCameraExposure,
+  resetCameraSection,
   pairFocus,
   shownDecode as selectedDecode,
   updatePair,
@@ -85,6 +86,7 @@ export function NegativeTab() {
 }
 
 function CameraSection() {
+  const exposureGesture = useRef<((total: number) => void) | null>(null);
   const tool = useSession((s) => s.tool);
   const pickerReady = useSession(() => canPickNeutral());
   const slice = useSession(useShallow((s) => ({
@@ -126,7 +128,7 @@ function CameraSection() {
       id="camera"
       title={t('sectionCamera')}
       help={t('negativeTab.solveSuggestsAMeteringExposureEvAnd')}
-      onReset={() => { resetCameraExposure(); setParams((q) => ({ ...q, cameraSsfProfile: 'off' })); }}
+      onReset={resetCameraSection}
       resetHelp={t('helpResetFilmExposure')}
       menu={[
         { label: t('helpResetFilmExposure'), onSelect: resetCameraExposure },
@@ -157,7 +159,9 @@ function CameraSection() {
         reason={t('negativeTab.waitingForThisPhotographSExposureReading')}
         snap={1 / 3}
         format={signed(1)}
-        onChange={setCameraExposureTotal}
+        onBeginGesture={() => { exposureGesture.current = beginCameraExposureGesture(); }}
+        onChange={v => exposureGesture.current?.(v)}
+        onCommit={() => { exposureGesture.current = null; }}
         testId="film-exposure"
       />
       {p.autoExposure && <div className="caption num" data-testid="automatic-exposure">
