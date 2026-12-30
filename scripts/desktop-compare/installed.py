@@ -10,19 +10,25 @@ from fixture import isolated, pattern
 if __name__ == "__main__":
     folder, product, install = [Path(p).resolve() for p in sys.argv[1:4]]
     folder.mkdir(parents=True)
-    source = folder / "scene.png"
-    pattern().save(source)
+    pointer = sys.argv[4:] == ["--pointer-check"]
+    if pointer:
+        from stream_source import create
+        create(folder / "input")
+        source = folder / "input/A.dng"
+    else:
+        source = folder / "scene.png"
+        pattern().save(source)
     env = isolated(folder / "profile")
     exe = install / "clearroll.exe"
     # No selected directory or user photographs. Only the generated chart is opened.
     driver = product / "desktop/scripts/live-verify.mjs"
-    if sys.argv[4:] == ["--film-check"]:
+    if pointer or sys.argv[4:] == ["--film-check"]:
         # Extend a local copy only. Avoid mixing its trace with the unchanged perf suite.
         src = driver.read_text(encoding="utf8")
         anchor = "    if (opts.suites.has('film')) {"
         if src.count(anchor) != 1 or src.count("import.meta.url") != 1:
             raise RuntimeError("verification driver changed")
-        fragment = Path(__file__).with_name("film-check.mjs").read_text(encoding="utf8")
+        fragment = Path(__file__).with_name("stream-pointer.mjs" if pointer else "film-check.mjs").read_text(encoding="utf8")
         imports = {"@playwright/test": product / "desktop/node_modules/@playwright/test/index.mjs",
                    "./render-timing.mjs": driver.with_name("render-timing.mjs")}
         src = src.replace("import.meta.url", json.dumps(driver.as_uri())).replace(anchor, fragment+"\n"+anchor)

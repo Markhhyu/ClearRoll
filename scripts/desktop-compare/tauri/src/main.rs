@@ -5,6 +5,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+mod stream;
 use tauri::{Manager, PhysicalPosition, PhysicalSize};
 #[allow(dead_code)]
 #[path = "../../../../desktop/src-tauri/src/frame_transport.rs"]
@@ -34,7 +35,9 @@ fn sample(req: tauri::ipc::Request<'_>, dir: tauri::State<PathBuf>) -> Result<()
         .ok_or("missing step")?;
     match req.body() {
         tauri::ipc::InvokeBody::Raw(b)
-            if b.len() == 960 * 640 * 4 && [0, 1, 4, 52].contains(&n) =>
+            if b.len() == 960 * 640 * 4
+                && ([0, 1, 4, 52].contains(&n)
+                    || (std::env::var_os("CR_STREAM_MAP").is_some() && (1..=240).contains(&n))) =>
         {
             let tmp = dir.join("pixels.part");
             fs::write(&tmp, b).map_err(|e| e.to_string())?;
@@ -74,7 +77,12 @@ fn main() {
     let dir = PathBuf::from(std::env::args_os().nth(1).unwrap())
         .canonicalize()
         .unwrap();
-    let bytes = fs::read(dir.join("input.rgba")).unwrap();
+    let streaming = std::env::var_os("CR_STREAM_MAP").is_some();
+    let bytes = if streaming {
+        vec![0; 1920 * 1280 * 4]
+    } else {
+        fs::read(dir.join("input.rgba")).unwrap()
+    };
     assert_eq!(bytes.len(), 1920 * 1280 * 4);
     let fenced = dir.join("fence.flag").exists();
     let transport = dir.join("transport.flag").exists();
@@ -101,6 +109,10 @@ fn main() {
             w.set_size(PhysicalSize::new(960_u32,640_u32))?;
             w.set_position(PhysicalPosition::new(80_i32,100_i32))?;
             w.show()?;
+            if streaming {
+                stream::run(app.handle().clone(), w, dir);
+                return Ok(());
+            }
             let id = w.state::<FrameTransport>().insert_with_policy(bytes.clone(), false);
             let handle = app.handle().clone();
             thread::spawn(move || {

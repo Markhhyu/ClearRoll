@@ -26,12 +26,15 @@ pub struct Canvas {
     queue: wgpu::Queue,
     pipeline: wgpu::RenderPipeline,
     step: wgpu::Buffer,
+    source: wgpu::Texture,
     bindings: wgpu::BindGroup,
     pub uploads: u32,
 }
 
 impl Canvas {
-    pub async fn new(window: Window, pixels: &[u8]) -> Result<Self> {
+    // Stream mode starts without pixels. It keeps a single texture and binding
+    // for the entire run, and never uses the synthetic step uniform.
+    pub async fn new(window: Window, pixels: Option<&[u8]>) -> Result<Self> {
         let window = Arc::new(window);
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends: wgpu::Backends::VULKAN,
@@ -99,7 +102,11 @@ impl Canvas {
             multisample: Default::default(),
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
-                entry_point: Some("fragment"),
+                entry_point: Some(if pixels.is_none() {
+                    "stream"
+                } else {
+                    "fragment"
+                }),
                 compilation_options: Default::default(),
                 targets: &[Some(format.into())],
             }),
@@ -113,7 +120,8 @@ impl Canvas {
             mapped_at_creation: false,
         });
         let mut uploads = 0;
-        let bindings = upload(&device, &queue, &pipeline, &step, pixels, &mut uploads);
+        let (source, bindings) =
+            create_source(&device, &queue, &pipeline, &step, pixels, &mut uploads);
         Ok(Self {
             surface,
             format,
@@ -122,6 +130,7 @@ impl Canvas {
             queue,
             pipeline,
             step,
+            source,
             bindings,
             uploads,
         })
@@ -133,21 +142,38 @@ impl Canvas {
         replacement: Option<&[u8]>,
         fence_run: Option<&Path>,
     ) -> Result<()> {
-        if self.window.inner_size() != SIZE {
-            return Err("client area changed during comparison".into());
-        }
         if let Some(pixels) = replacement {
-            self.bindings = upload(
+            (self.source, self.bindings) = create_source(
                 &self.device,
                 &self.queue,
                 &self.pipeline,
                 &self.step,
-                pixels,
+                Some(pixels),
                 &mut self.uploads,
             );
         }
         self.queue
             .write_buffer(&self.step, 0, &u32::from(n).to_le_bytes());
+        let index = self.submit(false)?;
+        if let Some(run) = fence_run {
+            self.complete(index, run, n, matches!(n, 0 | 1 | 4 | 52))?;
+        }
+        Ok(())
+    }
+
+    pub fn upload_stream(&mut self, pixels: &[u8]) {
+        write_source(&self.queue, &self.source, pixels, &mut self.uploads);
+    }
+
+    pub fn present_stream(&self, run: &Path, seq: u8, check: bool) -> Result<()> {
+        let index = self.submit(seq == 0)?;
+        self.complete(index, run, seq, check)
+    }
+
+    fn submit(&self, clear_only: bool) -> Result<wgpu::SubmissionIndex> {
+        if self.window.inner_size() != SIZE {
+            return Err("client area changed during comparison".into());
+        }
         let frame = match self.surface.get_current_texture() {
             CurrentSurfaceTexture::Success(frame) | CurrentSurfaceTexture::Suboptimal(frame) => {
                 frame
@@ -155,28 +181,30 @@ impl Canvas {
             status => return Err(format!("surface acquire failed: {status:?}").into()),
         };
         let mut encoder = self.device.create_command_encoder(&Default::default());
-        self.draw(&mut encoder, &frame.texture);
+        self.draw(&mut encoder, &frame.texture, clear_only);
         let index = self
             .queue
             .submit([encoder.finish()])
             .ok_or("GPU submission failed")?;
         self.window.pre_present_notify();
         self.queue.present(frame);
-        if let Some(run) = fence_run {
-            // This records GPU completion only. It cannot attest to DWM scanout.
-            self.wait(index)?;
-            let mut done = fs::File::create(run.join("done.txt"))?;
-            write!(done, "{n}")?;
-            done.flush()?;
-            drop(done);
-            if matches!(n, 0 | 1 | 4 | 52) {
-                self.readback(run, n)?;
-            }
+        Ok(index)
+    }
+
+    fn complete(&self, index: wgpu::SubmissionIndex, run: &Path, n: u8, check: bool) -> Result<()> {
+        // This records GPU completion only. It cannot attest to DWM scanout.
+        self.wait(index)?;
+        let mut done = fs::File::create(run.join("done.txt"))?;
+        write!(done, "{n}")?;
+        done.flush()?;
+        drop(done);
+        if check {
+            self.readback(run, n)?;
         }
         Ok(())
     }
 
-    fn draw(&self, encoder: &mut wgpu::CommandEncoder, target: &wgpu::Texture) {
+    fn draw(&self, encoder: &mut wgpu::CommandEncoder, target: &wgpu::Texture, clear_only: bool) {
         let view = target.create_view(&Default::default());
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -190,9 +218,11 @@ impl Canvas {
             })],
             ..Default::default()
         });
-        pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &self.bindings, &[]);
-        pass.draw(0..3, 0..1);
+        if !clear_only {
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &self.bindings, &[]);
+            pass.draw(0..3, 0..1);
+        }
     }
 
     fn wait(&self, index: wgpu::SubmissionIndex) -> Result<()> {
@@ -231,7 +261,7 @@ impl Canvas {
             mapped_at_creation: false,
         });
         let mut encoder = self.device.create_command_encoder(&Default::default());
-        self.draw(&mut encoder, &target);
+        self.draw(&mut encoder, &target, false);
         encoder.copy_texture_to_buffer(
             target.as_image_copy(),
             wgpu::TexelCopyBufferInfo {
@@ -258,7 +288,7 @@ impl Canvas {
         let mut rgba = slice.get_mapped_range()?.to_vec();
         staging.unmap();
         if self.format == TextureFormat::Bgra8Unorm {
-            for pixel in rgba.chunks_exact_mut(4) {
+            for pixel in rgba.as_chunks_mut::<4>().0 {
                 pixel.swap(0, 2);
             }
         }
@@ -269,15 +299,14 @@ impl Canvas {
     }
 }
 
-// The bind group keeps the texture view and source alive between presents.
-fn upload(
+fn create_source(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     pipeline: &wgpu::RenderPipeline,
     step: &wgpu::Buffer,
-    pixels: &[u8],
+    pixels: Option<&[u8]>,
     uploads: &mut u32,
-) -> wgpu::BindGroup {
+) -> (wgpu::Texture, wgpu::BindGroup) {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: None,
         size: SOURCE,
@@ -289,6 +318,34 @@ fn upload(
         view_formats: &[],
         texture_binding_view_dimension: None,
     });
+    if let Some(initial) = pixels {
+        write_source(queue, &texture, initial, uploads);
+    }
+    let view = texture.create_view(&Default::default());
+    let entries = [
+        wgpu::BindGroupEntry {
+            binding: 0,
+            resource: wgpu::BindingResource::TextureView(&view),
+        },
+        wgpu::BindGroupEntry {
+            binding: 1,
+            resource: step.as_entire_binding(),
+        },
+    ];
+    // The stream entry point only references group 0 binding 0.
+    let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout: &pipeline.get_bind_group_layout(0),
+        entries: if pixels.is_none() {
+            &entries[..1]
+        } else {
+            &entries
+        },
+    });
+    (texture, bindings)
+}
+
+fn write_source(queue: &wgpu::Queue, texture: &wgpu::Texture, pixels: &[u8], uploads: &mut u32) {
     queue.write_texture(
         texture.as_image_copy(),
         pixels,
@@ -300,28 +357,12 @@ fn upload(
         SOURCE,
     );
     *uploads += 1;
-    device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: None,
-        layout: &pipeline.get_bind_group_layout(0),
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(
-                    &texture.create_view(&Default::default()),
-                ),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: step.as_entire_binding(),
-            },
-        ],
-    })
 }
 
 #[cfg(test)]
 mod tests {
     #[test]
-    fn both_shader_stages_validate_and_translate_to_spirv() {
+    fn all_shader_entries_validate_and_translate_to_spirv() {
         use naga::ShaderStage;
         use naga::back::spv;
         use naga::valid::{Capabilities, ValidationFlags, Validator};
@@ -332,7 +373,27 @@ mod tests {
         for (shader_stage, name) in [
             (ShaderStage::Vertex, "vertex"),
             (ShaderStage::Fragment, "fragment"),
+            (ShaderStage::Fragment, "stream"),
         ] {
+            let entry = module
+                .entry_points
+                .iter()
+                .position(|e| e.name == name)
+                .unwrap();
+            let usage = info.get_entry_point(entry);
+            let mut bindings = module
+                .global_variables
+                .iter()
+                .filter(|(handle, _)| !usage[*handle].is_empty())
+                .filter_map(|(_, var)| var.binding.as_ref().map(|b| (b.group, b.binding)))
+                .collect::<Vec<_>>();
+            bindings.sort_unstable();
+            let expected: &[(u32, u32)] = match name {
+                "stream" => &[(0, 0)],
+                "fragment" => &[(0, 0), (0, 1)],
+                _ => &[],
+            };
+            assert_eq!(bindings, expected, "unexpected bindings for {name}");
             let stage = spv::PipelineOptions {
                 shader_stage,
                 entry_point: name.into(),

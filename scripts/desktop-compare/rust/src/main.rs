@@ -1,4 +1,5 @@
 mod canvas;
+mod stream;
 
 use canvas::Canvas;
 use std::{
@@ -6,6 +7,7 @@ use std::{
     path::PathBuf,
     time::{Duration, Instant},
 };
+use stream::Stream;
 #[cfg(windows)]
 use winit::platform::windows::{CornerPreference, WindowAttributesExtWindows};
 use winit::{
@@ -19,8 +21,10 @@ use winit::{
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 struct App {
+    run: PathBuf,
+    stream: Option<Stream>,
     step_file: PathBuf,
-    fence_run: Option<PathBuf>,
+    fence: bool,
     pixels: Vec<u8>,
     reupload: bool,
     canvas: Option<Canvas>,
@@ -55,9 +59,14 @@ impl App {
             .with_corner_preference(CornerPreference::DoNotRound)
             .with_border_color(None);
         let window = event_loop.create_window(attrs)?;
-        let mut canvas = pollster::block_on(Canvas::new(window, &self.pixels))?;
-        canvas.present(0, None, self.fence_run.as_deref())?;
-        self.frames = 1;
+        let pixels = self.stream.is_none().then_some(self.pixels.as_slice());
+        let mut canvas = pollster::block_on(Canvas::new(window, pixels))?;
+        if self.stream.is_some() {
+            canvas.present_stream(&self.run, 0, false)?;
+        } else {
+            canvas.present(0, None, self.fence.then_some(self.run.as_path()))?;
+            self.frames = 1;
+        }
         self.canvas = Some(canvas);
         Ok(())
     }
@@ -84,7 +93,7 @@ impl ApplicationHandler for App {
             return;
         }
         if Instant::now() >= self.deadline {
-            self.result = Err("controller timeout after 45 s".into());
+            self.result = Err("controller timeout".into());
             event_loop.exit();
             return;
         }
@@ -93,14 +102,32 @@ impl ApplicationHandler for App {
             return;
         };
         // The controller may be replacing step.txt during this poll.
-        let Ok(text) = fs::read_to_string(&self.step_file) else {
-            return;
+        let text = match fs::read_to_string(&self.step_file) {
+            Ok(text) => text,
+            Err(err) if self.stream.is_some() && err.kind() != std::io::ErrorKind::NotFound => {
+                self.result = Err(err.into());
+                event_loop.exit();
+                return;
+            }
+            Err(_) => return,
         };
+        if let Some(stream) = &mut self.stream {
+            match stream.advance(canvas, &self.run, &text) {
+                Ok(true) => {}
+                Ok(false) => event_loop.exit(),
+                Err(err) => {
+                    self.result = Err(err);
+                    event_loop.exit();
+                }
+            }
+            return;
+        }
         match parse_step(&text) {
             Some(255) => event_loop.exit(),
             Some(n) if n != self.current => {
                 let replacement = self.reupload.then_some(self.pixels.as_slice());
-                self.result = canvas.present(n, replacement, self.fence_run.as_deref());
+                self.result =
+                    canvas.present(n, replacement, self.fence.then_some(self.run.as_path()));
                 if self.result.is_err() {
                     event_loop.exit();
                     return;
@@ -114,21 +141,50 @@ impl ApplicationHandler for App {
 }
 
 fn main() -> Result<()> {
-    let deadline = Instant::now() + Duration::from_secs(45);
+    let start = Instant::now();
     let mut args = env::args_os().skip(1);
     let (Some(run), None) = (args.next(), args.next()) else {
         return Err("usage: crbench-rust RUN_DIRECTORY".into());
     };
     let run = PathBuf::from(run);
-    let pixels = fs::read(run.join("input.rgba"))?;
-    if pixels.len() != canvas::BYTES {
-        return Err("expected 1920 x 1280 RGBA8 input".into());
-    }
-    let reupload = run.join("upload.flag").try_exists()?;
+    let map = env::var_os("CR_STREAM_MAP").filter(|s| !s.is_empty());
+    let (stream, pixels, reupload, fence, deadline) = if let Some(name) = map {
+        if !run.is_absolute() {
+            return Err("expected an absolute stream run directory".into());
+        }
+        let deadline = start + Duration::from_secs(240);
+        // The event-loop deadline alone cannot bound a blocked window or driver.
+        std::thread::spawn(move || {
+            std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+            eprintln!("stream process timeout after 240 s");
+            std::process::exit(1);
+        });
+        (
+            Some(Stream::open(&name)?),
+            Vec::new(),
+            false,
+            false,
+            deadline,
+        )
+    } else {
+        let pixels = fs::read(run.join("input.rgba"))?;
+        if pixels.len() != canvas::BYTES {
+            return Err("expected 1920 x 1280 RGBA8 input".into());
+        }
+        (
+            None,
+            pixels,
+            run.join("upload.flag").try_exists()?,
+            run.join("fence.flag").try_exists()?,
+            start + Duration::from_secs(45),
+        )
+    };
     let mode = if reupload { "upload" } else { "resident" };
     let mut app = App {
         step_file: run.join("step.txt"),
-        fence_run: run.join("fence.flag").try_exists()?.then_some(run),
+        run,
+        stream,
+        fence,
         pixels,
         reupload,
         canvas: None,
@@ -139,7 +195,11 @@ fn main() -> Result<()> {
     };
     EventLoop::new()?.run_app(&mut app)?;
     let uploads = app.canvas.as_ref().map_or(0, |canvas| canvas.uploads);
-    println!("mode={mode} frames={} uploads={uploads}", app.frames);
+    if let Some(stream) = &app.stream {
+        println!("STREAM frames={} uploads={uploads}", stream.frames());
+    } else {
+        println!("mode={mode} frames={} uploads={uploads}", app.frames);
+    }
     app.result
 }
 

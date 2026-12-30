@@ -10,6 +10,9 @@ pollster = "0.4"
 wgpu = { version = "31", default-features = false, features = ["std", "vulkan", "wgsl"] }
 winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11"] }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_System_Memory"] }
+
 [dev-dependencies]
 naga = { version = "31", features = ["wgsl-in", "spv-out"] }
 
