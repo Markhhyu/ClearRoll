@@ -43,7 +43,7 @@ function readDeclaration(note) {
       if (fence) continue;
     }
     if (comment || line.includes('<!--')) {
-      for (const marker of line.matchAll(/<!--|-->/g)) comment = marker[0] === '<!--';
+      for (const marker of line.matchAll(/<!--|--!?>/g)) comment = marker[0] === '<!--';
       continue;
     }
     const field = line.match(/^规划同步[：:](.+)$/);
