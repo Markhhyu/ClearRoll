@@ -113,6 +113,22 @@ python -B -m unittest discover -s scripts/v5-quality -p 'test_*_study.py' -v
 
 [A](../../docs/imaging-next/R05-OUTPUT.md) 穷举整数降位，用两个虚构像素检验交叉对照。[B](../../docs/imaging-next/R05-PRINT.md) 读取固定版本的材料目录，用合成状态检查换片和首笔的比较条件。两者都不接收现场采集数据。实拍要另核帧归属、实际分派、误差与撤回，见 [C](../../docs/imaging-next/R05-REVIEW.md)。
 
+<a id="style-writers"></a>
+
+### 编辑器、自动保存与组写竞争
+
+见[结果和范围](../../docs/imaging-next/R05-STYLE-WRITERS.md)。在研究根目录、互斥测试环境下分别运行。传入仓库外已建、本机可信、可写的绝对目录 `$Scratch`，每次建立新子目录。需本地 Git 对象 `4f6d289d`、原生 TypeScript 和 `node:sqlite`。实测 Windows、Node 26.15.0。第三条还需 Python 3.11+、Pillow、Rust 2024、Clippy 和本地缓存的锁定依赖。
+
+~~~powershell
+node scripts/v5-quality/test_writers.mjs $Scratch
+node scripts/v5-quality/test_writer_queue.mjs $Scratch
+python -B scripts/v5-quality/writer_native.py $Scratch
+~~~
+
+- [三进程](writer_race.mjs)使用独立 SQLite 连接。第一条跑 30 组和 8 项控制。六种确定顺序下整份写回、只核代次和登记手调分别保住最新值 2、2、6 次。同时放行的前两项胜者不固定，登记手调必须 4/4，且不同目标可以写入。
+- 第二条用[原版保存队列与受控会话](writer_queue.mjs)，模拟文件传输，跑 5 个时点。第三条通过[隔离构建](writer_native.py)复用[现有提取逻辑](../workspace-study/replay.py)，锁文件只允许原版依赖的子集。用[原生文件进程](writer_native.rs)替换文件传输，再跑 5 个时点及[5 组旁车竞争](writer_native.mjs)。只生成新合成图，不能传入用户图库。构建、工作区和回执留在独立目录中。原生文件进程由测试脚本管理，不单独运行。
+- 按[队列结果](../../docs/imaging-next/R05-STYLE-WRITERS.md#queue)检查 `before / during / missing / after / race`。B 应分别提交 0、2、1、2、1 代。联合组只有编辑器提交 B，批量操作另提交 C，旧保存映射成冲突。正常和租约组应发布，其余三组待核。以上命令不启动 GUI，不接收实拍。实拍另用同一批次的三份隔离复制和原始配方在本机验证，文件位置、原图、私有记录和原始断言日志不入库。
+
 <a id="style-batch"></a>
 
 ### 三张风格套用和中断恢复
