@@ -78,6 +78,14 @@ def catalog():
         for key in ("wavelengths", "log_exposure", "log_sensitivity",
                     "density_curves", "channel_density", "base_density")
     }
+    # Optical print development evaluates the fit, even with morphing off.
+    # Count source coefficients separately from the raw density samples.
+    left, right = first["density_curves_model"], second["density_curves_model"]
+    report["unequal_fit_coefficients"] = {
+        key: sum(x != y for a, b in zip(left[key], right[key], strict=True)
+                 for x, y in zip(a, b, strict=True))
+        for key in ("centers", "amplitudes", "sigmas")
+    }
     return report
 
 

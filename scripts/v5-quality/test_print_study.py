@@ -39,6 +39,7 @@ class PrintStudy(unittest.TestCase):
             "kodak_2393": dict(slots=[], neutral_cc=CC2, edr_calibration="kodak_portra_400"),
             "unequal_rows": dict(wavelengths=0, log_exposure=0, log_sensitivity=81,
                                  density_curves=256, channel_density=75, base_density=81),
+            "unequal_fit_coefficients": dict(centers=9, amplitudes=9, sigmas=9),
         })
 
     def test_source_drift_even_without_a_table(self):
@@ -75,7 +76,7 @@ class PrintStudy(unittest.TestCase):
         self.expect(E, replace(H, hue=None), "unknown_dispatch")
         self.expect(F, replace(D, route="optical?"), "unknown_dispatch")
         self.expect(D, replace(F, fourth_layer=True), "other_nodes")
-        for effect in ("mask", "blur", "edr", "random", "global_fusion"):
+        for effect in ("mask", "blur", "edr", "random", "global_fusion", "bw_correction", "curve_morph"):
             self.expect(F, replace(D, other_effects=(effect,)), "other_nodes")
 
     def test_only_comparable_cold_arms(self):
