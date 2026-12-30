@@ -51,14 +51,26 @@ struct BufferRef {
 };
 struct Arg {
     const void* buffer;
+    const void* bytes=nullptr;
+    size_t size=0;
     static Arg buf(BufferRef b) {return {b.get()};}
-    static Arg inline_bytes(const void*, size_t) {return {nullptr};}
+    template<class T> static Arg inline_bytes(const T* ptr, size_t count) {
+        return {nullptr, ptr, count*sizeof(T)};
+    }
 };
 struct Recorder {
+    unsigned call=0;
     BufferRef upload(const void*, size_t, std::string&) {return {};}
     bool is_sampled_lut(const void*) {return fault!="ssbo";}
     bool node_barrier(std::string&) {return fault!="barrier";}
     bool dispatch(std::string_view kernel, std::vector<Arg> args, size_t, std::string&) {
+        // Replace a single argument by a distinct non-null binding. Preserve
+        // argument count, kernel, variant and even the inline array size.
+        const auto prefix="swap-"+std::to_string(call++)+"-";
+        for (size_t i=0; i<args.size(); ++i) if (fault==prefix+std::to_string(i)) {
+            if (args[i].buffer) args[i].buffer=&pool[255];
+            else args[i].bytes=&pool[255];
+        }
         if (fault=="lut" && kernel=="spk_minilab_image") args[9].buffer=nullptr;
         if (fault=="ixs" && kernel=="spk_print_expose_develop") args[3].buffer=nullptr;
         if (fault=="curve" && kernel=="spk_curves") args[3].buffer=nullptr;
@@ -270,7 +282,14 @@ def replay(root, *, setup=None):
     run("A", "reference", 2, SPK_V2_REFERENCE_OPTICAL="0")
     run("F", "fusion", 2, SPEKTRAFILM_DISABLE_FUSION="1")
     run("H", "force", 2, SPK_NEGATIVE_HUE="force")
-    print("CPU recorder only: 8 valid pairs, 25 rejected cases")
+    # Frozen Vulkan KernelSpec counts. Deliberately independent of the probe's
+    # slot declarations. Both spectral calls in S must be exercised.
+    widths = dict(A=(13, 7), F=(10, 7), S=(7, 4, 6, 7), D=(10, 7), E=(10, 7), H=(10, 7, 8))
+    for arm, nodes in widths.items():
+        for call, count in enumerate(nodes):
+            for slot in range(count):
+                run(arm, f"swap-{call}-{slot}", 2)
+    print("CPU recorder only: 8 valid pairs, 25 control faults and 120 slot swaps rejected")
 
 
 if __name__ == "__main__":

@@ -26,6 +26,7 @@ EXTRA = "pipeline/r05_print_path.hpp"
 INCLUDE = '#include "../pipeline/r05_print_path.hpp"\n'
 
 HEADER = r'''#pragma once
+#include <array>
 #include <atomic>
 #include <bit>
 #include <cmath>
@@ -33,6 +34,7 @@ HEADER = r'''#pragma once
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <initializer_list>
 #include <string>
 #include <string_view>
 
@@ -71,6 +73,20 @@ struct Print {
     bool negative_cached = false, hue_ready = false, hue = false;
     std::string route, kernels, variants, native_cc, cc, light, ixs, gain, offset, exposure, table;
 };
+// An expected buffer or borrowed inline array. Never keep these references
+// in Print: the temporaries are valid only through this dispatch.
+struct Slot {
+    const void *buffer, *bytes = nullptr;
+    size_t size = 0;
+    Slot(const void* value = nullptr) : buffer(value) {}
+};
+template<class T, size_t N>
+Slot data(const T (&value)[N]) {
+    Slot slot;
+    slot.bytes = value;
+    slot.size = sizeof value;
+    return slot;
+}
 struct Probe;
 inline thread_local Probe* active = nullptr;
 inline std::atomic<unsigned> sequence{0};
@@ -84,6 +100,8 @@ struct Probe {
     const void *lut = nullptr, *optical = nullptr, *scan = nullptr, *curve = nullptr;
     const void *layers = nullptr, *gamut = nullptr, *map = nullptr;
     uint64_t payload = 0;
+    std::array<Slot,13> expected;
+    size_t pending = 0;
     ~Probe() { if (active == this) active = nullptr; }
     bool paper2383() const { return arm == 'A' || arm == 'F' || arm == 'S'; }
     bool begin(unsigned& session_seq, std::string_view paper) {
@@ -129,9 +147,23 @@ struct Probe {
         p.ixs = hex(fnv(uploaded, sizeof uploaded));
         return true;
     }
+    void expect(std::initializer_list<Slot> slots) {
+        if (pending || slots.size()>expected.size()) { invalid = true; return; }
+        for (auto slot : slots) expected[pending++] = slot;
+    }
     template<class Args>
     void dispatch(std::string_view kernel, std::string_view variant, const Args& a) {
         if (!measuring || invalid) return;
+        if (pending!=a.size() || !pending) { invalid = true; return; }
+        for (size_t i=0; i<pending; ++i) {
+            const auto& slot = expected[i];
+            if ((!slot.buffer && !slot.bytes) || slot.buffer!=a[i].buffer ||
+                slot.bytes!=a[i].bytes || slot.size!=a[i].size) {
+                invalid = true;
+                return;
+            }
+        }
+        pending = 0;
         // All watched kernels have output last. Hue consumes the original
         // negative in slot 0 and the previous scan in slot 1.
         const bool hue = kernel == "spk_negative_hue";
@@ -145,21 +177,15 @@ struct Probe {
         const bool first = p.kernels.empty();
         if (first && (kernel=="spk_minilab" || kernel=="spk_minilab_image")) {
             p.route = "table";
-            invalid = a.size()!=13 || !lut || a[9].buffer!=lut || payload!=0x18961f7e6acb3522ULL;
+            invalid = payload!=0x18961f7e6acb3522ULL;
             p.table = hex(payload);
         } else if (first && kernel=="spk_print_expose_develop") {
             p.route = "fused";
-            invalid = a.size()!=10 || a[3].buffer!=optical || a[7].buffer!=curve;
         } else if (kernel=="spk_spectral_epilogue") {
             if (first) p.route = "split";
-            invalid = a.size()!=7 || a[3].buffer!=(first ? optical : scan);
-        } else if (kernel=="spk_curves") {
-            invalid = a.size()!=6 || a[3].buffer!=curve;
         } else if (hue) {
             p.hue = true;
-            invalid = a.size()!=8 || a[0].buffer!=negative || !layers || !gamut || !map ||
-                      a[2].buffer!=layers || a[4].buffer!=gamut || a[5].buffer!=map;
-        } else if (kernel!="spk_print_exposure") invalid = true;
+        } else if (kernel!="spk_print_exposure" && kernel!="spk_curves") invalid = true;
         if (!first) { p.kernels += ','; p.variants += ','; }
         p.kernels += kernel;
         p.variants += variant;
@@ -167,7 +193,7 @@ struct Probe {
     }
     bool finish(const void* output) {
         measuring = false;
-        if (invalid || !negative || last!=output || !optical || !scan || !curve ||
+        if (invalid || pending || !negative || last!=output || !optical || !scan || !curve ||
             p.cc.empty() || p.gain.empty() || p.offset.empty() || p.exposure.empty() ||
             p.light.empty() || p.ixs.empty() || p.hue!=(arm=='H') || (p.hue && !p.hue_ready)) return false;
         if (arm=='A') return p.kernels=="spk_minilab,spk_spectral_epilogue" ||
@@ -256,7 +282,39 @@ def printing(source):
 ''' + call)
 
 
+def bindings(source):
+    # Use the owning pipeline's handles, not the dispatch argument vector.
+    # In particular, spectral() and curve_interp() take generic buffer refs.
+    # Their role here is fixed by the print stage and its position in the chain.
+    slots = {
+        'return gpu_->dispatch(kernel,\n                          {gpu::Arg::buf(in.buf), gpu::Arg::buf(baked_.di_chd),':
+            """rp->negative, baked_.di_chd.get(), baked_.di_zero_base.get(), baked_.di_ixs.get(),
+            r05path::data(ep), r05path::data(meta), baked_.di_curve_x.get(), baked_.di_curve_inv.get(),
+            baked_.di_curve_y.get(), rp->lut, r05path::data(minilab_lo_), r05path::data(minilab_inv_), out.buf.get()""",
+        'if (!gpu_->dispatch("spk_print_expose_develop",':
+            """rp->negative, print_chd_.get(), print_base_.get(), rp->optical, ep_buf.get(),
+            baked_.print_curve_x.get(), baked_.print_curve_inv.get(), rp->curve, r05path::data(meta), out.buf.get()""",
+        'return gpu_->dispatch("spk_spectral_epilogue",':
+            """rp->last, rp->p.kernels.empty() ? print_chd_.get() : baked_.scan_chd.get(),
+            rp->p.kernels.empty() ? print_base_.get() : baked_.scan_base.get(),
+            rp->p.kernels.empty() ? rp->optical : rp->scan, ep_buf.get(), r05path::data(meta), out.buf.get()""",
+        'return gpu_->dispatch("spk_print_exposure",':
+            "rp->last, k_buf.get(), r05path::data(n), out.buf.get()",
+        'return gpu_->dispatch("spk_curves",':
+            """rp->last, baked_.print_curve_x.get(), baked_.print_curve_inv.get(), rp->curve,
+            r05path::data(meta), out.buf.get()""",
+        'return gpu_->dispatch("spk_negative_hue",':
+            """rp->negative, rp->last, rp->layers, p_buf.get(), rp->gamut, rp->map,
+            r05path::data(meta), out.buf.get()""",
+    }
+    for call, inputs in slots.items():
+        hook = "if (auto* rp = r05path::active; rp && rp->measuring)\n        rp->expect({" + inputs + "});"
+        source = once(source, "    " + call, "    " + hook + "\n    " + call)
+    return source
+
+
 def pipeline(source):
+    source = bindings(source)
     source = after(source, "            if (!minilab_table_) return false;", r'''
             path_lut_ = minilab_table_.get();
             path_payload_ = table.side==65 && table.values.size()==65*65*65*3
