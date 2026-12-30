@@ -20,6 +20,7 @@ from replay import number, unique
 
 PRODUCT = "1340567bb2bf1bd35ad4178f71be42344105ffc3"
 TRACKED = "quality_only_process_vram_v2"
+QUIET = "quality_only_startup_span_v3"
 # One process per column, two consecutive generations within the column.
 ROWS = (("plain", None, None), ("observe", None, None), ("display", "off", "off"),
         ("delivery", "on", "on"), ("reverse", "on", "off"), ("restore", None, None))
@@ -250,7 +251,7 @@ def main():
     from host_smoke import Host
     from vram_meter import identify
 
-    check(manifest["admission"] == TRACKED, "worker_protocol")
+    check(manifest["admission"] == QUIET, "worker_protocol")
 
     class Traced(Host):
         def __init__(self, *argv, **kwargs):

@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 import tifffile
@@ -119,7 +119,9 @@ class Cold(unittest.TestCase):
         (self.root / "io").mkdir()
         (self.root / "io/sRGB.icc").write_bytes(ICC)
 
-    def simulate(self, batch, fault=None, index=3, *, quality=False, tracked=False, late=False):
+    def simulate(self, batch, fault=None, index=3, *, quality=False, tracked=False, late=False,
+                 quiet=False, stop=None):
+        tracked = tracked or quiet
         quality = quality or tracked
         out = self.root / batch
         out.mkdir()
@@ -131,11 +133,15 @@ class Cold(unittest.TestCase):
             events = [dict(event="acquired", run="test", kind="measure", pid=123,
                            started=manifest["acquired_utc"]),
                       dict(event="released", run="test", exit=0, time="2026-12-30T06:03:00+00:00")]
-            if late:
+            if late or stop:
                 events[-1]["exit"] = 2
             (out.parent / "measure.log").write_text("".join(json.dumps(r) + "\n" for r in events))
         if tracked:
             manifest.update(admission="quality_only_process_vram_v2", luid=71)
+        if quiet:
+            manifest.update(admission=c.QUIET, files={"source": "synthetic"})
+            c.save(out.parent / "preflight.json", dict(files=manifest["files"], luid=71,
+                                                       device=manifest["device"]))
         c.save(out / "manifest.json", manifest)
         now = 1
         for n in (1, 2):
@@ -146,8 +152,14 @@ class Cold(unittest.TestCase):
                                gap_s=.5, elapsed_s=.5 + j / 2, complete=j == 60)
                     if quality:
                         row.update(idle_cpu_limit_pct=None, cpu_load_pct=50 if j == 5 else 10)
+                    if quiet and n == 1:
+                        used = 2371 if stop == "idle" else 2372
+                        row.update(vram_used_mib=used, vram_pct=used*100/8188,
+                                   remaining_mib=8188*.73-used-3100)
                     print(json.dumps(row), file=log)
             now += 31.5
+        if stop == "idle":
+            return out
         state, pids, pairs = {}, set(), []
         for i in range(12):
             desc = c.describe(manifest, i)
@@ -156,6 +168,9 @@ class Cold(unittest.TestCase):
             c.save(here / "expected.json", state)
             with (here / "samples.jsonl").open("w") as log:
                 trace = rows(now + 4)
+                if stop == "entry":
+                    trace[4].update(vram_used_mib=2501, vram_pct=2501*100/8188,
+                                    remaining_mib=8188*.73-2501-3100)
                 if quality:
                     trace.insert(-1, dict(trace[-2]))
                     for j, r in enumerate(trace, 1):
@@ -164,6 +179,22 @@ class Cold(unittest.TestCase):
                 if not tracked:
                     for r in trace:
                         print(json.dumps(dict(r, tag=desc["tag"])), file=log)
+            if stop == "entry":
+                with (here / "samples.jsonl").open("w") as log:
+                    for row in trace[:5]:
+                        t = row["ts_mono_s"]
+                        role = dict(known=False, before=False, after=False, dedicated=None, shared=None)
+                        a = dict(start=t-.12, pdh=t-.04, end=t-.03, adapter=2456, worker=role,
+                                 target=role, other={})
+                        print(json.dumps(dict(row, tag=desc["tag"], accounts=a,
+                                              binding=c.signature([desc, 71, None, None]))), file=log)
+                    print(json.dumps(dict(tag=desc["tag"], seq=6, stage="idle", complete=False,
+                                          gap_s=.01, ts_mono_s=t+.01,
+                                          breach_flags=["startup_span"])), file=log)
+                (here / "stage").write_text("startup")
+                (here / "worker.log").touch()
+                c.save(here / "scans.json", [[now+3.9, True]])
+                return out
             now += 7.25
             with TemporaryDirectory(dir=here) as tmp:
                 def host(cmd, env):
@@ -214,6 +245,48 @@ class Cold(unittest.TestCase):
                 keys = [worker, target] if i >= 5 else [None, None]
                 print(json.dumps(dict(r, tag=desc["tag"], accounts=a,
                                       binding=c.signature([desc, 71, *keys]))), file=log)
+
+    def test_quiet_both_windows_and_first_five_at_boundary(self):
+        out = self.simulate("quiet", quiet=True)
+        self.assertEqual(len(review.review(out)), 6)
+        path = out.parent / "preflight.json"
+        path.write_text(json.dumps(dict(c.load(path), luid=72)))
+        with self.assertRaisesRegex(cell.Stop, "preflight"):
+            review.review(out)
+
+    def test_quiet_cross_window_jump_must_stop_before_entry(self):
+        out = self.simulate("jump", quiet=True, stop="idle")
+        with self.assertRaisesRegex(cell.Stop, "idle_span points=122 .*span_mib=129"):
+            review.review(out)
+        (out / "jump_00").mkdir()
+        with self.assertRaisesRegex(cell.Stop, "after_stop"):
+            review.review(out)
+
+    def test_startup_screen_precedes_popen(self):
+        here = self.root / "precheck"
+        here.mkdir()
+        args = SimpleNamespace(job=1, active="test", accounts=None)
+        watch = MagicMock()
+        watch.admit.return_value = rows()[:5]
+        watch._record.side_effect = run.GuardStop("startup_span")
+        with patch.object(run, "alone", return_value=True), patch.object(run.time, "sleep"), \
+                patch.object(run, "owns_gate", return_value=True), \
+                patch.object(run.subprocess, "Popen") as spawn:
+            factory = MagicMock()
+            factory.return_value.__enter__.return_value = watch
+            with self.assertRaisesRegex(run.GuardStop, "startup_span"):
+                run.guarded_process(args, here, dict(tag="a"), 8188, [], here / "stage", factory,
+                                    idle=[dict(vram_used_mib=2371)])
+            watch._record.assert_called_once_with("idle", ["startup_span"])
+            spawn.assert_not_called()
+
+    def test_quiet_last_admission_point_must_stop_before_worker(self):
+        out = self.simulate("rise", quiet=True, stop="entry")
+        with self.assertRaisesRegex(cell.Stop, "entry_span points=127 .*span_mib=129"):
+            review.review(out)
+        c.save(out / "rise_00/worker.json", {})
+        with self.assertRaisesRegex(cell.Stop, "startup_worker"):
+            review.review(out)
 
     def test_tracked_crossover(self):
         out = self.simulate("tracked", tracked=True)
