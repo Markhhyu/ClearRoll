@@ -62,6 +62,13 @@ test('only an explicit reason can dismiss the heuristic, not comments or example
   assert.match(check([], '规划同步：台账'), /声明/);
 });
 
+test('a declaration must occupy a real line, even with adjacent or unfinished comments', () => {
+  assert.match(check([code], '规划<!-- 示例 -->同步：无影响，内部改名'), /未见/);
+  assert.match(check([code], '<!--\n规划同步：无影响，示例'), /未见/);
+  assert.match(check([code], '~~~text\n规划同步：无影响，示例\n~~~'), /未见/);
+  assert.equal(check([code], '<!-- 示例 -->\r\n规划同步：无影响，内部改名'), '');
+});
+
 test('a declared product task must identify an updated row, not just a reference', () => {
   const note = '规划同步：台账 P-07 Q-10';
   const rows = { [product]: ['| P-07 | 另见 Q-10 |'] };
