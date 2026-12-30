@@ -1739,9 +1739,15 @@ input {
   line-height: 1.48;
   font-size: calc(8.8px * var(--ui-scale));
 }
-.latitude-suggest {
+.btn.latitude-suggest {
+  min-height: 26px;
+  height: auto;
+  padding-block: 4px;
   margin-top: 6px;
   font-size: var(--fs-small);
+}
+.latitude-suggest .num {
+  white-space: nowrap;
 }
 
 /* dialogs */

@@ -18,8 +18,8 @@ async function open(page: Page) {
   await page.getByRole('button', { name: 'Film exposure (EV)', exact: true }).click();
   const slider = page.getByTestId('film-exposure').getByRole('slider');
   await expect(slider).toHaveAttribute('aria-valuenow', '-0.25');
-  // The latitude readout above Camera expands separately from the image.
-  // Start the gesture only once its measurements occupy their final space.
+  // Exercise a measured scene here. exposure-arrival covers the first
+  // gesture while the measurement is pending.
   await expect(page.getByTestId('latitude-color-note')).toBeAttached({ timeout: 25000 });
   return async (ev: number) => {
     if (ev === 0) return slider.hover();
