@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { candidate } from './recovery_patch.mjs';
 
 export const product = '4f6d289ddb7475e8c2ad298069ee879ba3e2f8db';
 const repo = resolve(import.meta.dirname, '../..');
@@ -14,7 +15,7 @@ const modules = [
   'stocks', 'syncFieldDetails', 'whiteBalance',
 ];
 
-export async function loadProduct(directory, { persistence = false } = {}) {
+export async function loadProduct(directory, { persistence = false, queueCandidate = false } = {}) {
   if (!directory || !isAbsolute(directory)) throw Error('Supply a separate absolute scratch directory');
   const scratch = realpathSync(directory);
   if (scratch === repo || scratch.startsWith(repo + sep)) throw Error('Use a directory outside the repository');
@@ -29,7 +30,8 @@ export async function loadProduct(directory, { persistence = false } = {}) {
     });
     const path = join(root, file);
     mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, bytes, { flag: 'wx' });
+    const patch = queueCandidate && file === 'desktop/src/state/sidecarPersistence.ts';
+    writeFileSync(path, patch ? candidate(bytes.toString()) : bytes, { flag: 'wx' });
     return bytes;
   }
   const stocks = JSON.parse(extract('assets/FilmStocks/StockCatalog.json')).stocks;
@@ -41,7 +43,7 @@ export async function loadProduct(directory, { persistence = false } = {}) {
     writeFileSync(join(root, 'adapter.mjs'), `
       export const transport = {};
       export const platform = () => transport;
-      export const notifyLibraryRecipeSaved = () => {};
+      export const notifyLibraryRecipeSaved = (...args) => transport.notify?.(...args);
       export const t = key => key;
     `, { flag: 'wx' });
   }

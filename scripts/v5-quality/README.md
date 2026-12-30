@@ -113,6 +113,19 @@ python -B -m unittest discover -s scripts/v5-quality -p 'test_*_study.py' -v
 
 [A](../../docs/imaging-next/R05-OUTPUT.md) 穷举整数降位，用两个虚构像素检验交叉对照。[B](../../docs/imaging-next/R05-PRINT.md) 读取固定版本的材料目录，用合成状态检查换片和首笔的比较条件。两者都不接收现场采集数据。实拍要另核帧归属、实际分派、误差与撤回，见 [C](../../docs/imaging-next/R05-REVIEW.md)。
 
+<a id="style-queue"></a>
+
+### 保存回执和草稿重开
+
+见[结果与返修](../../docs/imaging-next/R05-STYLE-QUEUE.md#evidence)。沿用下方[原生验证环境](#style-writers)及仓库外新建的空目录 `$Scratch`，在研究根目录运行。只生成隔离合成副本，不传图库或照片。
+
+~~~powershell
+python -B scripts/v5-quality/writer_native.py $Scratch --recovery
+~~~
+
+- [入口](recovery_native.mjs)按阶段启动新进程。预期末行 `TOTAL live 19 restart 14`，非零退出即停批。两条原队列负对照都应保留冲突。候选的 `own`、`reply`、`late`、`normal`、`single` 应成功并各能再保存一次。其余必须保护队列或丢弃失效回包。见[队列断言](recovery_live.mjs)与[临时补丁](recovery_patch.mjs)。
+- [重开断言](recovery_restart.mjs)核 14 个目录。13 份库有预览和终检输出，另 1 份分离库必须始终缺失且不允许重建。混合组分两步到第 2 代，4 次确认写入均要求竞争进程收到忙。仅[原始回执和完整请求](recovery_record.mjs)可用于核验，不能用同值代签。未做产品打包或真实 UI 验收。
+
 <a id="style-writers"></a>
 
 ### 编辑器、自动保存与组写竞争
