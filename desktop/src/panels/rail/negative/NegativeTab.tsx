@@ -75,9 +75,10 @@ import { CHANNEL_LABEL } from '../curveChannels';
 export function NegativeTab() {
   return (
     <>
-      <LatitudeSection />
+      {/* Measurements and optional advice arrive after the first preview.
+          Keep them below Camera so a pending click stays on its control. */}
       <CameraSection />
-      <ScenePlacementSection />
+      <LatitudeControls />
       <DecodeCurveSection />
       <LensSection />
       <RetouchSection />
@@ -288,9 +289,12 @@ function useWhiteBalance() {
   return { mode: modeOf(decode), shown: shownDecode(decode, asShot), boxes: boxesOf(decode, asShot), asShot, reason };
 }
 
-function ScenePlacementSection() {
+function LatitudeControls() {
   const s = useSession(useShallow((st) => ({
     params: st.sidecar.params,
+    decode: st.sidecar.decode,
+    geometry: st.sidecar.geometry,
+    pair: st.pair,
     noFilm: st.sidecar.noFilm,
     latitude: st.latitude,
     gateSceneLatitude: st.gate.sceneLatitude,
@@ -317,10 +321,13 @@ function ScenePlacementSection() {
     </div>;
   };
   return (
-    <Section id="scenePlacement" title={t('sectionScenePlacement')} unsupported={unsupported} onReset={resetScenePlacement} resetHelp={t('helpResetPlacement')} resetEnabled={s.gateSceneLatitude && (sl.active || sl.highlightPullBack > 0 || sl.shadowPullBack > 0)}>
-      {reason && !unsupported && <p className="caption">{reason}</p>}
-      {row('highlight')}{row('shadow')}
-    </Section>
+    <>
+      <LatitudeSection unavailable={reason} />
+      <Section id="scenePlacement" title={t('sectionScenePlacement')} unsupported={unsupported} onReset={resetScenePlacement} resetHelp={t('helpResetPlacement')} resetEnabled={s.gateSceneLatitude && (sl.active || sl.highlightPullBack > 0 || sl.shadowPullBack > 0)}>
+        {reason && !unsupported && <p className="caption">{reason}</p>}
+        {row('highlight')}{row('shadow')}
+      </Section>
+    </>
   );
 }
 
