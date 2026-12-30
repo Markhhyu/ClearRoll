@@ -1,0 +1,43 @@
+name: Planning reminders
+
+on:
+  pull_request:
+    branches: [main, 'research/**']
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+  push:
+    branches: [main, research/imaging-next]
+
+permissions:
+  contents: read
+
+jobs:
+  plan-sync:
+    name: Planning and ledger (advisory)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          # A PR merge has two parents. Push may contain several commits.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.node-version
+            /scripts/check-plan-sync*.mjs
+            /docs/ledger/
+            /docs/product/*-5.md
+            /docs/imaging-next/WORK.md
+            /docs/imaging-next/BOARD.md
+            /docs/imaging-next/REVISION-5.md
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - name: Review proposed changes
+        run: node scripts/check-plan-sync.mjs --ci
+      - name: Check reminder rules
+        run: node --test scripts/check-plan-sync.test.mjs
+      - name: Report incomplete advisory run
+        if: failure()
+        run: echo "::warning title=规划与台账::提醒工具或自测未完成，请人工复核。本项不阻断合并。"

@@ -42,6 +42,28 @@
 3. **Windows build**：仅改动 `engine/**`、`CMakeLists.txt` 或该工作流时跑（MSYS2 MinGW 干净编译，`-SkipTests`，无 Vulkan 设备）。
 4. **C++ Sanitizers (ASan + UBSan)** 在目标为 main 且改动 `engine/**`、根 CMake 文件或该工作流的 PR 上执行。
 5. **Engine parity (public Python reference)**：在目标分支为 `main`（以及遗留的 `Windows_Linux`）且改动 `engine/**` 的 PR 上跑（Linux lavapipe，`--size 256`），另有每日 UTC 03:17 的 schedule 整图回归。
+6. **Planning reminders** 在目标为 `main` 或 `research/**` 的 PR 及两条主线推送时运行。查看 [工作流](../.github/workflows/plan-sync.yml) 摘要和警告。提醒不阻断提交或合并，不改变原有检查。
+
+<a id="plan-sync"></a>
+
+### 提交前核对规划和台账
+
+在仓库根目录运行。首次启用只需安装一次，同一克隆的工作树共用该钩子。未引入检查脚本的分支会跳过。安装器不更改 Git 配置，不覆盖现有 `pre-commit` 或自定义钩子目录。已有钩子时可单独运行第二条命令。停用前先确认本地钩子仍是安装器写入的原文，仅移除这一份。
+
+```powershell
+node scripts/check-plan-sync.mjs --install-hook
+node scripts/check-plan-sync.mjs
+node --test scripts/check-plan-sync.test.mjs
+```
+
+- **本地**只查暂存区，包括删除和改名。未暂存的修改不能抵消提醒。要核对同一分支的多笔提交，刷新目标后用 `node scripts/check-plan-sync.mjs --base origin/main`。研究线改用 `origin/research/imaging-next`，串联 PR 用实际目标。范围从共同祖先到当前暂存区。
+- **CI** 用 PR 目标提交与 GitHub 预合并结果对照。修改 PR 正文也会重查。主线推送比较推送前后的完整范围。只读运行，不发评论。看到“未完成检查”时手动核对基线和文件清单，不能按零提醒签收。
+- **产品**核对桌面、引擎、胶片资源和验收工具与 `PRODUCT.md`、`QUALITY.md`、`RESEARCH.md` 或 `LEGACY.md`。单改交付统计、专项文档或摄影用例仍可能提醒。**研究**核对研究工具、实验和报告与 `WORK.md` 或 `BOARD.md`。部分宿主、协议和架构入口会提示复核总规划，决定没变就无需改动。
+- **范围**只检查指定记录新增行中的相对路径和显式声明的产品台账编号。外链、锚点、结论是否正确、另一条线是否已交付仍由集成人核实。纯测试、翻译和一般文档通常不触发台账提醒。研究实验和报告须按任务性质判断。
+
+PR 正文可独立写一行，例如 `规划同步：台账 P-07，摄影验收`、`规划同步：总规划` 或 `规划同步：无影响，内部改名且行为和验收不变`。无影响说明只免除路径推断，不能消除断链提醒。跨线工作可用 `规划同步：跨线待同步，等待产品复验，产品集成人回填结果`，附另一端链接。跨线提醒保留给集成人复核。无须另填表或为消除提示而改文档。
+
+试行两周或累计 30 个有效 PR 后，在原台账复盘有用提醒、误报、漏报、额外提交和等待。重复运行按 PR 去重。历史回放只验证触发规则，升级为必需检查须另行决定。
 
 ---
 
