@@ -1,0 +1,75 @@
+name: RAW camera identity
+on:
+  pull_request:
+    branches: [research/imaging-next]
+    paths:
+      - 'scripts/camera-redecode/**'
+      - '.github/workflows/imaging-camera-redecode.yml'
+      - 'docs/imaging-next/CAMERA-RAW-R4.*'
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  TOOLCHAIN: engine/tools/imaging_next/toolchain
+  UV_PYTHON_DOWNLOADS: never
+  UV_PYTHON: '3.15.3'
+  PYTHONDONTWRITEBYTECODE: '1'
+  OPENBLAS_NUM_THREADS: '1'
+
+jobs:
+  review:
+    name: Check retained F01 evidence without a host
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - name: Repository and retained receipt checks
+        run: |
+          node scripts/check-versions.mjs
+          node scripts/check-hygiene.mjs
+          node --test scripts/guardrails.test.mjs
+          python3 -B scripts/camera-redecode/receipt.py
+
+      # Retrieve this batch once, before the artifact expires. Never launch another host.
+      - uses: actions/setup-python@v7
+        if: >-
+          github.event.number == 459 && github.event.action == 'synchronize' &&
+          github.event.before == '6cd330c604047b94123ce07feadbc80a04c7751f' &&
+          github.event.pull_request.head.repo.full_name == github.repository
+        with:
+          python-version: '3.15.3'
+      - uses: actions/download-artifact@v8
+        if: >-
+          github.event.number == 459 && github.event.action == 'synchronize' &&
+          github.event.before == '6cd330c604047b94123ce07feadbc80a04c7751f' &&
+          github.event.pull_request.head.repo.full_name == github.repository
+        with:
+          run-id: 52483512942
+          name: camera-raw-52483512942-1
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/original
+      - name: Independently read original observations and reject corrupted copies
+        if: >-
+          github.event.number == 459 && github.event.action == 'synchronize' &&
+          github.event.before == '6cd330c604047b94123ce07feadbc80a04c7751f' &&
+          github.event.pull_request.head.repo.full_name == github.repository
+        shell: bash
+        run: |
+          input="$RUNNER_TEMP/original"
+          python -B scripts/camera-redecode/independent.py "$input" | tee "$RUNNER_TEMP/audit.json"
+          python -m pip install --only-binary=:all: --require-hashes -r "$TOOLCHAIN/uv-requirements.txt"
+          export UV_PROJECT_ENVIRONMENT="$RUNNER_TEMP/controls"
+          uv sync --locked --no-build --project "$TOOLCHAIN"
+          source "$UV_PROJECT_ENVIRONMENT/bin/activate"
+          python -B scripts/camera-redecode/replay.py "$input" > "$RUNNER_TEMP/replayed.json"
+          cmp "$RUNNER_TEMP/replayed.json" "$input/result.json"
+          cmp "$RUNNER_TEMP/replayed.json" docs/imaging-next/CAMERA-RAW-R4.json
+          python -B scripts/camera-redecode/receipt.py "$RUNNER_TEMP/audit.json"
+          python -B scripts/camera-redecode/controls.py "$input"
