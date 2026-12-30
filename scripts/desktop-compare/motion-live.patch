@@ -1,0 +1,46 @@
+diff --git a/engine/src/pipeline/engine.cpp b/engine/src/pipeline/engine.cpp
+index 66d48239..58213271 100644
+--- a/engine/src/pipeline/engine.cpp
++++ b/engine/src/pipeline/engine.cpp
+@@ -3272,3 +3272,9 @@ spk_status spk_set_params(spk_session* session, const char* params_delta_json, c
+         delta.at("trix_d76_minutes").as_int() != session->params.film_render.development.trix_d76_minutes;
+-    const bool rebuild = stock_change || process_change || delta_needs_rebuild(delta);
++    // A610: only a solitary manual pre-scene EV edit can reuse the baked pipeline.
++    // Keep the normal SHOOT invalidation and all other deltas on their original path.
++    const char* ev_flag = std::getenv("CLEARROLL_A610_LIVE_EV");
++    const bool live_ev = ev_flag && std::strcmp(ev_flag, "1") == 0 &&
++                         delta.fields().size() == 1 && delta.has("exposure_baseline_ev") &&
++                         !session->params.camera.auto_exposure && session->pipeline;
++    const bool rebuild = !live_ev && (stock_change || process_change || delta_needs_rebuild(delta));
+     // The live tier is the one piece of cached state a print-layer field can
+@@ -3347,2 +3353,5 @@ spk_status spk_set_params(spk_session* session, const char* params_delta_json, c
+         session->pipeline = std::move(pipeline);
++    } else if (live_ev) {
++        session->pipeline->apply_manual_ev_delta(delta);
++        std::fputs("A610 live EV\n", stderr);
+     } else {
+diff --git a/engine/src/pipeline/pipeline.hpp b/engine/src/pipeline/pipeline.hpp
+index 136402bf..b72c8654 100644
+--- a/engine/src/pipeline/pipeline.hpp
++++ b/engine/src/pipeline/pipeline.hpp
+@@ -605,2 +605,14 @@ public:
+
++    // A610: manual exposure is read at execution time. Keep the same progress
++    // count as build() when the exposure node enters or leaves the chain.
++    void apply_manual_ev_delta(const Json& delta) {
++        const bool before = params_.camera.exposure_baseline_ev != 0;
++        apply_live_delta(delta);
++        const bool after = params_.camera.exposure_baseline_ev != 0;
++        node_count_ += int(after) - int(before);
++        // Rebuilding starts a fresh grain/glare sequence. Match that boundary
++        // without changing pinned seeds or subsequent draws within this edit.
++        rng_state_ = kInitialRngState;
++    }
++
+     int node_count() const { return node_count_; }
+@@ -1024,3 +1036,4 @@ private:
+
+-    uint64_t rng_state_ = 0x243F6A8885A308D3ull;
++    static constexpr uint64_t kInitialRngState = 0x243F6A8885A308D3ull;
++    uint64_t rng_state_ = kInitialRngState;
+ };
