@@ -70,3 +70,37 @@ it('only undoes successfully changed rows and skips later conflicts', async () =
   expect(restored.restored).toBe(0);
   expect(restored.skipped).toEqual([{ path: 'a', reason: 'new edit' }]);
 });
+
+it('keeps the confirmed row and its undo after a workspace release reply fails', async () => {
+  const item = { path: 'a', revision: 'missing', previous: null, next: newSidecar() } as PortraitRow;
+  f.swap.mockResolvedValueOnce('written-a').mockResolvedValueOnce('restored-a');
+  f.end.mockRejectedValueOnce(new Error('release reply lost')).mockRejectedValueOnce(new Error('undo release reply lost'));
+  const action = await applyPortraits([item]);
+  expect(action.changed).toBe(1);
+  expect(action.skipped).toEqual([]);
+  expect(action.warnings.join(' ')).toContain('release reply lost');
+  expect(f.set).toHaveBeenLastCalledWith({ batchExporting: false });
+  const restored = await action.undo();
+  expect(restored.restored).toBe(1);
+  expect(restored.warnings.join(' ')).toContain('undo release reply lost');
+  expect(f.swap).toHaveBeenLastCalledWith('a', 'written-a', null, undefined);
+  expect(f.swap).toHaveBeenCalledTimes(2);
+  expect(f.end).toHaveBeenCalledTimes(2);
+});
+
+it('preserves the original error if the operation and workspace release both fail', async () => {
+  const original = new Error('could not verify draft');
+  f.pending.mockReturnValueOnce(false).mockImplementationOnce(() => { throw original; });
+  f.end.mockRejectedValueOnce(new Error('release reply lost'));
+  await expect(applyPortraits([])).rejects.toBe(original);
+  expect(f.end).toHaveBeenCalledWith(61);
+  expect(f.swap).not.toHaveBeenCalled();
+  expect(f.set).toHaveBeenLastCalledWith({ batchExporting: false });
+});
+
+it('does not return an applicable scan result after an unconfirmed release', async () => {
+  f.end.mockRejectedValueOnce(new Error('scan release reply lost'));
+  await expect(scanPortraits([], {})).rejects.toThrow('scan release reply lost');
+  expect(f.swap).not.toHaveBeenCalled();
+  expect(f.set).toHaveBeenLastCalledWith({ batchExporting: false });
+});

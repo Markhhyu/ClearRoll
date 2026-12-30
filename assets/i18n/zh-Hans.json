@@ -731,6 +731,7 @@
  "portrait.after": "看配光",
  "portrait.busy": "正在测光…",
  "portrait.changed": "照片或参数已变，请重新选脸。",
+ "portrait.releaseUnconfirmed": "无法确认工作区锁已释放，请检查工作区后再重试：{{error}}",
  "portrait.disabled": "请先启用显影后调整。",
  "portrait.region": "请在画面内重新选脸或放大选区。",
  "portrait.full": "可用的局部蒙版数量不足。",

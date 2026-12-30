@@ -731,6 +731,7 @@
  "portrait.after": "Show after",
  "portrait.busy": "Metering…",
  "portrait.changed": "Photo or edits changed. Choose the face again.",
+ "portrait.releaseUnconfirmed": "Workspace release could not be confirmed. Check the workspace before retrying: {{error}}",
  "portrait.disabled": "Enable post-development adjustments first.",
  "portrait.region": "Choose a larger face region inside the photo.",
  "portrait.full": "Not enough local mask slots.",

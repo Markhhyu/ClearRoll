@@ -28,22 +28,38 @@ type Restore = Pick<PortraitRow, 'path' | 'revision' | 'previous'>;
 const state = () => sessionStore.getState();
 const reason = (e: unknown) => e instanceof Error ? e.message : String(e);
 
-async function locked<T>(run: () => Promise<T>) {
+async function locked<T>(run: () => Promise<T>, onReleaseError?: (result: T, error: unknown) => void) {
   const s = state();
   if (hasPendingEdits() || s.batchExporting || s.developing || s.redecoding || s.externalEditConflict || s.retouchBusy ||
       s.cropSnapshot || s.exportOpen || s.pair || s.comparing || s.showingOriginal) throw new Error(t('portrait.changed'));
   sessionStore.setState({ batchExporting: true });
   let lease: number | undefined;
   try {
-    lease = await platform().workspaceBegin();
-    // A scan or an unrelated batch must never force the current draft to disk.
-    const current = state();
-    if (hasPendingEdits() || current.selection !== s.selection || current.sidecar !== s.sidecar ||
-        current.engineSession !== s.engineSession) throw new Error(t('portrait.changed'));
-    return await run();
+    let outcome: { ok: true; result: T } | { ok: false; error: unknown };
+    try {
+      lease = await platform().workspaceBegin();
+      // A scan or an unrelated batch must never force the current draft to disk.
+      const current = state();
+      if (hasPendingEdits() || current.selection !== s.selection || current.sidecar !== s.sidecar ||
+          current.engineSession !== s.engineSession) throw new Error(t('portrait.changed'));
+      outcome = { ok: true, result: await run() };
+    } catch (error) {
+      outcome = { ok: false, error };
+    }
+    try {
+      if (lease !== undefined) await platform().workspaceEnd(lease);
+    } catch (error) {
+      // A release failure does not invalidate confirmed row revisions.
+      // Scans still fail closed: they have no write receipt to preserve.
+      if (outcome.ok) {
+        if (!onReleaseError) throw error;
+        onReleaseError(outcome.result, error);
+      }
+    }
+    if (!outcome.ok) throw outcome.error;
+    return outcome.result;
   } finally {
-    try { if (lease !== undefined) await platform().workspaceEnd(lease); }
-    finally { sessionStore.setState({ batchExporting: false }); }
+    sessionStore.setState({ batchExporting: false });
   }
 }
 
@@ -146,6 +162,8 @@ function writeRows(rows: Restore[], applying: boolean, access?: string) {
       try { await indexPortraitEdits(saved); } catch (e) { warnings.push(reason(e)); }
     }
     return { changed, skipped, warnings };
+  }, (result, error) => {
+    result.warnings.push(t('portrait.releaseUnconfirmed', { error: reason(error) }));
   });
 }
 
