@@ -15,7 +15,7 @@ const modules = [
   'stocks', 'syncFieldDetails', 'whiteBalance',
 ];
 
-export async function loadProduct(directory, { persistence = false, queueCandidate = false } = {}) {
+export async function loadProduct(directory, { persistence = false, queueCandidate = false, closing = false } = {}) {
   if (!directory || !isAbsolute(directory)) throw Error('Supply a separate absolute scratch directory');
   const scratch = realpathSync(directory);
   if (scratch === repo || scratch.startsWith(repo + sep)) throw Error('Use a directory outside the repository');
@@ -37,6 +37,30 @@ export async function loadProduct(directory, { persistence = false, queueCandida
   const stocks = JSON.parse(extract('assets/FilmStocks/StockCatalog.json')).stocks;
   for (const name of modules) extract('desktop/src/shared/' + name + '.ts');
   if (persistence) {
+    if (closing) {
+      const session = extract('desktop/src/state/session.ts').toString();
+      const main = extract('desktop/src/main.tsx').toString();
+      function block(s, first, end) {
+        const i = s.indexOf(first), j = s.indexOf(end, i + first.length);
+        if (i < 0 || j <= i || s.lastIndexOf(first) !== i) throw Error('close source drift');
+        return s.slice(i, j);
+      }
+      const flush = block(session, 'export function flushSave()', 'const journalPath =');
+      const prepare = block(session, 'export async function prepareWindowClose()', 'export async function boot()');
+      let handler = block(main, 'let checkingClose = false;', '\n  }\n  await boot();');
+      if (closing === 'guard') {
+        const old = 'if (!await prepareWindowClose())';
+        if (!handler.includes(old)) throw Error('close guard drift');
+        handler = handler.replace(old, 'if (!await prepareWindowClose() || sidecarPersistence.hasPendingWrites)');
+      }
+      writeFileSync(join(root, 'close.ts'), `
+        export async function attach(deps) {
+          const { get, sidecarPersistence, cancelSolve, applyCrop, platform, t, getCurrentWindow } = deps;
+          ${flush.replace('export ', '')}
+          ${prepare.replace('export ', '')}
+          ${handler}
+        }`, { flag: 'wx' });
+    }
     extract('desktop/src/shared/pair.ts');
     for (const name of ['editorDocument', 'sidecarPersistence']) extract('desktop/src/state/' + name + '.ts');
     // The study supplies one controlled transport. No window, localization or library index.
@@ -79,6 +103,7 @@ export async function loadProduct(directory, { persistence = false, queueCandida
         api[key] = await import(pathToFileURL(join(root, 'desktop/src/state', key + '.ts')));
       }
       api.transport = (await import(pathToFileURL(join(root, 'adapter.mjs')))).transport;
+      if (closing) api.close = await import(pathToFileURL(join(root, 'close.ts')));
     }
     return api;
   } finally {

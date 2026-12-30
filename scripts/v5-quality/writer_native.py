@@ -90,6 +90,11 @@ def run(scratch, recovery=False):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2 and not (len(sys.argv) == 3 and sys.argv[2] == "--recovery"):
-        raise SystemExit("Supply a local scratch directory and optionally --recovery")
-    run(Path(sys.argv[1]), len(sys.argv) == 3)
+    if len(sys.argv) == 3 and sys.argv[2] == "--exit":
+        root, environment = build(Path(sys.argv[1]))
+        subprocess.run(["node", str(HERE / "exit_native.mjs"), str(root)], cwd=REPO,
+                       env=environment, check=True, timeout=240)
+    elif len(sys.argv) == 2 or (len(sys.argv) == 3 and sys.argv[2] == "--recovery"):
+        run(Path(sys.argv[1]), len(sys.argv) == 3)
+    else:
+        raise SystemExit("Supply a local scratch directory and optionally --recovery or --exit")

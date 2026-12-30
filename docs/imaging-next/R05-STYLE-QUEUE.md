@@ -4,6 +4,8 @@
 
 2026-12-30 · [第五版](REVISION-5.md#quality) · [台账](WORK.md#r05-offline) · [复验](../../scripts/v5-quality/README.md#style-queue)。接续 [#522](https://github.com/Markhhyu/ClearRoll/pull/522) 合入研究线 `8a763c00` 的[多入口争写](R05-STYLE-WRITERS.md#queue)。原版取自产品 `4f6d289d` 的[保存队列](https://github.com/Markhhyu/ClearRoll/blob/4f6d289ddb7475e8c2ad298069ee879ba3e2f8db/desktop/src/state/sidecarPersistence.ts#L44-L157)。候选只改[提取到临时目录的副本](../../scripts/v5-quality/recovery_patch.mjs)。没有修改产品或迁移旧作。
 
+**后续。** [#523](https://github.com/Markhhyu/ClearRoll/pull/523) 已合入 `ed1bd578`。[持锁继续调参和立即退出](R05-STYLE-EXIT.md)已验真实关窗与受控 SQLite 草稿恢复。原版在保存完成回调中仍可漏掉新编辑。下文保留上一轮结论。
+
 <a id="queue"></a>
 
 ## 收到旧回包时
