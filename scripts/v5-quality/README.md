@@ -113,6 +113,21 @@ python -B -m unittest discover -s scripts/v5-quality -p 'test_*_study.py' -v
 
 [A](../../docs/imaging-next/R05-OUTPUT.md) 穷举整数降位，用两个虚构像素检验交叉对照。[B](../../docs/imaging-next/R05-PRINT.md) 读取固定版本的材料目录，用合成状态检查换片和首笔的比较条件。两者都不接收现场采集数据。实拍要另核帧归属、实际分派、误差与撤回，见 [C](../../docs/imaging-next/R05-REVIEW.md)。
 
+<a id="style-batch"></a>
+
+### 三张风格套用和中断恢复
+
+[真实桌面实验与结果](../../docs/imaging-next/R05-STYLE-BATCH.md#matrix)固定产品 `4f6d289d`。在研究仓库根目录、测试锁内复验。已核 Node 26.15.0，需本地可读该提交、内置 TypeScript 和 `node:sqlite`。不联网、不打开原图、不启动桌面。
+
+~~~powershell
+node scripts/v5-quality/test_batch.mjs $Scratch
+python -B scripts/v5-quality/batch_audit.py $Study
+~~~
+
+- 第一条只用合成文档。`$Scratch` 为仓库外已建的本地绝对目录。每次建立新目录，提取固定源码并写入独立候选历史。使用[真实候选存储](batch_store.mjs)、[提交判断](batch_journal.mjs)和[场景](batch_trial.mjs)。传输用内存对象，中断用异常。预计 22 组、46 阶段、11 次预期异常及两套拒绝检查。不能当作桌面中断验收。
+- 第二条仅由主控对原始可信本机证据运行。`$Study` 为原位置的绝对目录，含初值 `seed.json`、主批 `batch1` 和独立补批 `extra1`。每组含阶段开始和正常结束快照、结果、中断点或竞争记录、应用数据内三份旁车和相应候选历史。用独立预期逐字段核对，SQLite 只读。预期主批 81 份快照、66 份最终旁车、11 次中断，补批 24、18、4。保留原位置以核编辑路径，不能拼接。原始记录、文件标识、断言日志和桌面采集驱动仅本地留存。
+- 再采需新隔离目录和设备预算。按[时点和顺序](../../docs/imaging-next/R05-STYLE-BATCH.md#recovery)核查。主批旧驱动撤销前用初值比对持久副本，现行入口直接取通过校验的副本，补批已独立验过。两个候选均限受控单写者，不向真实图库或历史目录传入这些适配器。
+
 <a id="style-edge"></a>
 
 ### 片边和扩展动态范围

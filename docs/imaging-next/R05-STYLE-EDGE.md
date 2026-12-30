@@ -6,6 +6,8 @@
 
 2026-12-30 · [研究规划](REVISION-5.md#quality) · [台账](WORK.md#r05-offline) · [离线复核](../../scripts/v5-quality/README.md#style-edge)。接续 [#518](https://github.com/Markhhyu/ClearRoll/pull/518) 合入研究线 `121ac432` 后的[非零目标实测](R05-STYLE-PROOF.md)，将[只读联动反例](R05-PRINT-STYLE.md)推进到真实保存记录和同修订交付。固定产品 `4f6d289d`，与另一个工作树正在开发的导出页确认保护分开。
 
+**后续。** [#519](https://github.com/Markhhyu/ClearRoll/pull/519) 已合入 `1245a536`。[三张中断实验](R05-STYLE-BATCH.md)另测多目标写入、手改与条件撤销，未复用本轮片边目标做组写。下文保留单张验收时的边界。
+
 <a id="setup"></a>
 
 ## 怎么复现
