@@ -1,7 +1,9 @@
-"""No driver, host or gate needed. Scripted readings reach the production research guard."""
+"""No driver, host or gate needed. Scripted readings reach the research guard."""
+import ctypes
 from itertools import count
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -63,8 +65,20 @@ class Shadow(unittest.TestCase):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root, self.ids = Path(tmp.name), count()
+        self.physical = self.commit = 20000
+
+        # Guard bound available_mib at import. Replace only its Win32 dependency.
+        def read(status):
+            ctypes.c_uint64.from_buffer(status, 16).value = self.physical << 20
+            ctypes.c_uint64.from_buffer(status, 32).value = self.commit << 20
+            return 1
+
+        kernel = SimpleNamespace(GlobalMemoryStatusEx=read)
+        api = SimpleNamespace(create_string_buffer=ctypes.create_string_buffer,
+                              c_uint32=ctypes.c_uint32, c_uint64=ctypes.c_uint64,
+                              windll=SimpleNamespace(kernel32=kernel))
         for mock in (patch("time.sleep"), patch("cross_run.owns_gate", return_value=True),
-                     patch("memory_guard.available_mib", return_value=(20000, 20000))):
+                     patch("memory_guard.ctypes", api)):
             mock.start()
             self.addCleanup(mock.stop)
 
@@ -81,6 +95,16 @@ class Shadow(unittest.TestCase):
             watch.tick("drain")
             watch.finish(lambda: empty)
 
+    def test_memory_is_scripted_and_both_floors_still_apply(self):
+        self.physical = 16384
+        with self.assertRaisesRegex(WatchStop, "sys_mem_breach"):
+            self.cycle([2518]*5, 2518)
+        self.physical, self.commit = 20000, 16384
+        with self.assertRaisesRegex(WatchStop, "commit_breach"):
+            self.cycle([2518]*5, 2518)
+        self.physical = self.commit = 16385
+        self.cycle([2518]*5, 2518)
+
     def test_same_total_different_owners(self):
         # Hidden truth is intentionally unavailable to the card sensor. Both plateaus
         # have the same exit and next entry. A permissive rule masks the second cause.
@@ -93,8 +117,9 @@ class Shadow(unittest.TestCase):
             self.cycle([2518]*5, 2518, empty=False)
 
     def test_fresh_admission_still_rejects(self):
-        for points, gpu in (([2518, 2518, 2876, 2518, 2518], 0), ([2518]*5, 40)):
-            with self.assertRaises(WatchStop):
+        for points, gpu, flag in (([2518, 2518, 2876, 2518, 2518], 0, "headroom"),
+                                  ([2518]*5, 40, "gpu_load_breach")):
+            with self.assertRaisesRegex(WatchStop, flag):
                 self.cycle(points, 2518, gpu=gpu)
 
     def test_rising_floor_with_and_without_warnings(self):
