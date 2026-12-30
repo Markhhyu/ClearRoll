@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory,ParameterSetName='Build')][string]$Output,
     [Parameter(Mandatory,ParameterSetName='Build')][string]$Dependencies,
     [Parameter(Mandatory,ParameterSetName='Build')][string]$CodecInstall,
-    [ValidateSet('A610','K916','P527')][string]$Stage = 'A610',
+    [ValidateSet('A610','K916','P527','J641')][string]$Stage = 'A610',
     [Parameter(Mandatory,ParameterSetName='Check')][switch]$CheckOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -15,7 +15,8 @@ if (git rev-parse --show-prefix) { throw 'Run from the root of the dedicated pro
 # files in a private index and compare them to the sources the compiler reads.
 $patches = @('motion-live')
 if ($Stage -ne 'A610') { $patches += 'exact-cold' }
-if ($Stage -eq 'P527') { $patches += @('p527-nav','p527-print') }
+if ($Stage -in 'P527','J641') { $patches += @('p527-nav','p527-print') }
+if ($Stage -eq 'J641') { $patches += @('p527-fence','j641-native') }
 $previousIndex = $env:GIT_INDEX_FILE
 $index = Join-Path ([IO.Path]::GetTempPath()) ("crbench-" + [guid]::NewGuid() + ".idx")
 try {
@@ -23,7 +24,10 @@ try {
     git read-tree HEAD
     if ($LASTEXITCODE) { throw 'Cannot read the fixed product tree' }
     foreach ($patch in $patches) {
-        git apply --cached (Join-Path $PSScriptRoot "$patch.patch")
+        # Match the documented mixed line endings in the J641 base.
+        $options = @()
+        if ($patch -in 'p527-fence','j641-native') { $options += '--ignore-space-change' }
+        git apply --cached @options (Join-Path $PSScriptRoot "$patch.patch")
         if ($LASTEXITCODE) { throw "Cannot replay $patch for $Stage" }
     }
     $paths = @(git diff --cached --name-only HEAD)
