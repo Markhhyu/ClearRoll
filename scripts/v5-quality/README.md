@@ -2,6 +2,21 @@
 
 [研究规划](../../docs/imaging-next/REVISION-5.md#quality) · [原生全幅限制](../../docs/imaging-next/STAGE1-INPUT.md#31-预算严格余量与归属) · [配方基准](../../engine/tests/imaging_next/raw01d_probe/recipe.py)
 
+<a id="split"></a>
+
+## 整卡余量与宿主回收分项复算
+
+[判读边界与结果](../../docs/imaging-next/R05-VRAM.md#split)。仅研究离线诊断。[合成反例](test_recovery_study.py)使用临时目录和模拟读数。第二条由持有原始证据的研究主控在本机运行，沿用 Python 3.11 以上、NumPy、tifffile。四个参数按顺序指向首批、第二批、第三批交叉以及显存专项的本地实验根目录，每个目录下包含 `batch/` 和相应的锁回执。
+
+~~~powershell
+python -B -m unittest discover -s scripts/v5-quality -p 'test_recovery_study.py'
+python -B scripts/v5-quality/recovery_study.py --x1 $first --x2 $second --x3 $third --control $vram
+~~~
+
+- [复算脚本](recovery_study.py)先验证版本、设备、源样本身份和各批原回放结论。首批 `gate.log` 同时记录守护进度与锁事件，其余批次使用 `measure.log`。原回放会读取本地首端 RGB 和对照像素，不开启宿主或 RAW，不写回批次。仅输出汇总，原始记录留本机。
+- 成功退出 0 仅表示四份记录复核和汇总完成。三批交叉仍须拒收，`history` 三个 `next_entry` 均为空。第二、三批 `fresh` 应为 8、9，`hypothetical_slack_range` 分别为 384–411、303–362 MiB。`relative_slack_range` 为回落上限减整卡值，负数表示超线。第三批 `tail_instances` 包含迟到点，`job_scans` 排除入场扫描，余量只取窗内新点。
+- `controls.C_while_held` 单列空白退出至缓冲释放之间的完整采样。只有通过原批全程复核、确有后一组五点的 C、A1、B1、B2 才给出 `next_entry`。缺证或原结果不符退出 2。该工具不接入在线采集，不能签发下一批许可。
+
 <a id="vram"></a>
 
 ## 显存回收与进程归属
