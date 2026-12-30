@@ -2,6 +2,8 @@
 
 **换 2383 / 2393 可能同时换了材料、滤色校准、印相算法和扫描后的色相处理。** 在 2383 原本查表时，第一笔有效的局部曝光还可能使整张改走光学印相。2393 在本次目录没有这张表，仍要排查融合、网格与笔画本身。只看最终两张图分不开这些因素。
 
+**后续证据。** [换印片与复用](R05-PRINT-AB.md)已对固定版本做 CPU 中灰交叉、路径记录器和产品只读配方验证。原文保留当时的目录证据与真机判据。尚未取得跨印片同负片的成片对照。
+
 2026-12-30。按[事前反例](https://github.com/Markhhyu/ClearRoll/blob/a800d3b6d6f1c7c270c6e4116703bc7ba60446bb/docs/imaging-next/R05-REVIEW.md)核对[产品 1340567b](https://github.com/Markhhyu/ClearRoll/tree/1340567bb2bf1bd35ad4178f71be42344105ffc3)和[研究 5d2a3da0](https://github.com/Markhhyu/ClearRoll/tree/5d2a3da0a048a48d1ad7d9df69cc3ad7588008b8)。本轮只核源码与资源，另用自造数值检验对照设计。B 预算上限 90 分钟含复验，未开图、未构建、未占用 GPU。[第五版交接](REVISION-5.md#intake)维持 P-17、P-24 可只读试片，暂不据此确定 P-29 跟随字段、自动配光或修改默认胶片数据。
 
 ## 从材料到实际印相
