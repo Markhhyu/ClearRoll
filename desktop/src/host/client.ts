@@ -130,8 +130,13 @@ export class Host {
       { path, long_edge: longEdge, ...(progressId ? { progress_id: progressId } : {}), ...(embeddedOnly ? { embedded_only: true } : {}) }, 60_000);
     return displayImage(r.result.image, r.payload);
   }
-  async open(path: string, params: WireParams, decode?: object | null, processVersion?: number, progressId?: string): Promise<OpenResult> {
-    return (await this.call<OpenResult>('open', { path, params, decode: decode ?? undefined, process_version: processVersion, ...(progressId ? { progress_id: progressId, retain_for_reverse: true } : {}) }, 300_000)).result;
+  async open(path: string, params: WireParams, decode?: object | null, processVersion?: number, progressId?: string,
+             trial?: { profileRoots: readonly string[] }): Promise<OpenResult> {
+    return (await this.call<OpenResult>('open', {
+      path, params, decode: decode ?? undefined, process_version: processVersion,
+      ...(progressId ? { progress_id: progressId } : {}),
+      ...(trial ? { profile_roots: trial.profileRoots } : progressId ? { retain_for_reverse: true } : {}),
+    }, 300_000)).result;
   }
   async openPair(path: string, params: WireParams, pair: HalfFramePair, processVersion?: number): Promise<OpenResult> {
     return (await this.call<OpenResult>('open_pair', { path, params, pair: structuredClone(pair), process_version: processVersion }, 600_000)).result;

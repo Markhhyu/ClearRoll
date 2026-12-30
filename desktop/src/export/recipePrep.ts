@@ -43,6 +43,8 @@ export interface PrepareRecipeOptions {
   progressId?: string;
   /** When false, compute wire fields only without mutating a live session. */
   syncSession?: boolean;
+  /** Check ownership after any asynchronous lookup, before changing a live session. */
+  assertCurrent?: () => void;
   /** When true and profileRoots is non-empty, call host.setProfileRoots(roots). */
   applyProfileRoots?: boolean;
 }
@@ -141,6 +143,7 @@ export async function prepareSessionForRecipe(
       const rootsKey = profileRoots.join('\0');
       const rootsMap = sessionMap(appliedRootsByHost, host);
       if ((rootsMap.get(session) ?? '') !== rootsKey) {
+        opts.assertCurrent?.();
         await host.setProfileRoots(profileRoots);
         rootsMap.set(session, rootsKey);
       }
@@ -150,6 +153,7 @@ export async function prepareSessionForRecipe(
       const retouchMap = sessionMap(syncedRetouchByHost, host);
       const previous = retouchMap.get(session) ?? '';
       if (previous !== retouchDigest) {
+        opts.assertCurrent?.();
         await host.retouchSync(session, retouch, opts.progressId);
         retouchMap.set(session, retouchDigest);
         retouchSynced = true;

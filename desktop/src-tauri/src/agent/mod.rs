@@ -167,6 +167,23 @@ struct PendingPreview {
     status: PendingStatus,
 }
 
+impl PendingPreview {
+    fn deliver<T>(
+        &mut self,
+        output: ToolOutput,
+        deliver: impl FnOnce(ToolOutput) -> Result<T, Failure>,
+    ) -> Result<T, Failure> {
+        let token = output.body["token"]
+            .as_str()
+            .ok_or_else(|| Failure::failed("Missing compare token"))?
+            .to_owned();
+        let response = deliver(output)?;
+        self.token = token;
+        self.status = PendingStatus::Active;
+        Ok(response)
+    }
+}
+
 struct ToolOutput {
     body: Value,
     preview: Option<render::Preview>,
@@ -255,7 +272,32 @@ impl<'a> Workspace<'a> {
         }
     }
 
-    fn call(&mut self, name: &str, args: &Value) -> Result<ToolOutput, Failure> {
+    fn call<T>(
+        &mut self,
+        name: &str,
+        args: &Value,
+        deliver: impl FnOnce(ToolOutput) -> Result<T, Failure>,
+    ) -> Result<T, Failure> {
+        // Invalidate the previous implicit binding even if validation or lease acquisition fails.
+        let compare_key = if name == "compare_preview" {
+            args["path"]
+                .as_str()
+                .map(photo::absolute)
+                .transpose()?
+                .as_deref()
+                .map(preview_key)
+        } else {
+            None
+        };
+        if let Some(key) = &compare_key {
+            self.pending_previews.insert(
+                key.clone(),
+                PendingPreview {
+                    token: String::new(),
+                    status: PendingStatus::Blocked,
+                },
+            );
+        }
         let result = self.call_inner(name, args);
         let write_tool = matches!(
             name,
@@ -275,7 +317,14 @@ impl<'a> Workspace<'a> {
                 }));
                 Err(error)
             }
-            other => other,
+            Err(error) => Err(error),
+            Ok(output) => match compare_key {
+                Some(key) => self.pending_previews
+                    .get_mut(&key)
+                    .ok_or_else(|| Failure::failed("Missing pending comparison"))?
+                    .deliver(output, deliver),
+                None => deliver(output),
+            },
         }
     }
 
@@ -307,13 +356,6 @@ impl<'a> Workspace<'a> {
             let raw = photo::load_sidecar(self.root, &path)?;
             let edit = recipe::editable(&raw, &mut self.next_local_id);
             let compare_base = if name == "compare_preview" {
-                self.pending_previews.insert(
-                    preview_key(&path),
-                    PendingPreview {
-                        token: String::new(),
-                        status: PendingStatus::Blocked,
-                    },
-                );
                 Some(
                     binding::compute_base(self.root, &path, &raw, &edit, &preferences)
                         .map_err(Failure::refused)?,
@@ -401,6 +443,22 @@ impl<'a> Workspace<'a> {
                                         registration.get("readBack").cloned().unwrap_or_else(
                                             || json!({"state": registration["state"].clone()}),
                                         );
+                                    if let Some(fields) = result.body["outcome"].as_object_mut() {
+                                        fields.remove("contentSha256");
+                                    }
+                                    // Unlinked exports retain their file metadata check only.
+                                    if registration["state"] != "not_applicable" {
+                                        let content = registration["readBack"]["contentStatus"]
+                                            .as_str()
+                                            .unwrap_or("unknown");
+                                        let mut check = result.body["export"]["readBack"].clone();
+                                        check["contentStatus"] = json!(content);
+                                        if content != "matched" {
+                                            check["state"] = json!("unknown");
+                                        }
+                                        result.body["export"]["readBack"] = check.clone();
+                                        result.body["readBack"]["export"] = check;
+                                    }
                                     if matches!(
                                         registration["state"].as_str(),
                                         Some("failed" | "unknown")
@@ -444,7 +502,6 @@ impl<'a> Workspace<'a> {
                 "preview_image" | "analyze_image" | "compare_preview" => {
                     let host = self.photo.as_ref().unwrap();
                     let hello = host.hello();
-                    let mut pending_token: Option<String> = None;
                     let prepare = |raw: &Value, edit: &Value| {
                         render::request(self.root, &path, raw, edit, &info, &hello, &preferences)
                     };
@@ -503,7 +560,7 @@ impl<'a> Workspace<'a> {
                         let verify_candidate = candidate_norm.clone();
                         let verify_path = path.clone();
                         let root = self.root;
-                        let output = render::compare(
+                        render::compare(
                             host,
                             baseline,
                             candidate_request,
@@ -523,21 +580,10 @@ impl<'a> Workspace<'a> {
                                 .map(|_| ())
                                 .map_err(Failure::refused)
                             },
-                        )?;
-                        pending_token = Some(token);
-                        Ok(output)
+                        )
                     })();
                     if host.stopped() {
                         self.photo = None;
-                    }
-                    if let Some(token) = pending_token {
-                        self.pending_previews.insert(
-                            preview_key(&path),
-                            PendingPreview {
-                                token,
-                                status: PendingStatus::Active,
-                            },
-                        );
                     }
                     result
                 }
@@ -724,10 +770,15 @@ pub fn run(args: Vec<String>) -> i32 {
                 arguments["preview"] = json!(false);
             }
             let mut output =
-                Workspace::new(&root).call(tool["name"].as_str().unwrap(), &arguments)?;
+                Workspace::new(&root).call(tool["name"].as_str().unwrap(), &arguments, Ok)?;
             if let (Some(destination), Some(preview)) = (preview_out, output.preview.as_ref()) {
                 match preview.copy_to(&destination) {
-                    Ok(()) => output.body["preview"] = json!(destination),
+                    Ok(()) => {
+                        output.body["preview"] = json!(destination);
+                        if command == "compare" && arguments["output"].is_null() {
+                            output.body["previews"]["candidate"]["path"] = json!(destination);
+                        }
+                    }
                     Err(error) if output.body.get("write").is_some() => {
                         output.body["write"]["preview"] = json!({
                             "state": "failed",

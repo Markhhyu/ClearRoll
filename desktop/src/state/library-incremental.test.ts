@@ -15,6 +15,8 @@ const fake = vi.hoisted(() => ({
 
 vi.mock('../ports/catalog', () => ({
   catalogPort: () => ({
+    pendingOutputStatus: async () => ['matched'],
+    outputStatus: async () => ['matched'],
     supportsNativeQuery: () => fake.native,
     load: fake.load,
     agentRevision: fake.agentRevision,
@@ -70,7 +72,7 @@ beforeEach(async () => {
 
 describe('incremental library persistence', () => {
   it('reports each export registration separately without retrying or poisoning the save queue', async () => {
-    const output = { source: entryPath('a').toLowerCase(), path: '/out/a.jpg', exportedAt: 1, width: 60, height: 40,
+    const output = { contentSha256: 'a'.repeat(64), source: entryPath('a').toLowerCase(), path: '/out/a.jpg', exportedAt: 1, width: 60, height: 40,
       grade: { id: 'original', name: '', film: null, paper: null } };
     const unchanged = await saveProjectOutputs([output]);
     expect(fake.save).not.toHaveBeenCalled();
@@ -84,10 +86,10 @@ describe('incremental library persistence', () => {
     expect(fake.save).toHaveBeenCalledOnce();
     fake.save.mockRejectedValueOnce(new Error('response lost'));
     const first = saveProjectOutputs([output]);
-    const second = saveProjectOutputs([{ ...output, exportedAt: 2 }]);
+    const second = saveProjectOutputs([{ ...output, contentSha256: 'b'.repeat(64), exportedAt: 2 }]);
     expect(await Promise.all([first, second])).toEqual(['unconfirmed', 'saved']);
     expect(fake.save).toHaveBeenCalledTimes(3);
-    expect(libraryStore.getState().persistedCatalog?.collections[0]!.project!.outputs).toEqual([{ ...output, exportedAt: 2 }]);
+    expect(libraryStore.getState().persistedCatalog?.collections[0]!.project!.outputs).toEqual([{ ...output, contentSha256: 'b'.repeat(64), exportedAt: 2 }]);
   });
 
   it('recovers from a stale full save without claiming that the plan was saved', async () => {

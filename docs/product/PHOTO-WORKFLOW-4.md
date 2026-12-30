@@ -1,6 +1,6 @@
 # 从选片到交付 · 摄影工作流与 MCP 验收
 
-**第四版 · 2026-12-28 · 待验证。** [产品计划](ROADMAP-4.md) · [第三版完整流程](PHOTO-WORKFLOW.md) · [CLI / MCP 用法](../../desktop/AGENTS-CLI.md)
+**第四版 · 2026-12-28 · 分项验证中。** [产品计划](ROADMAP-4.md) · [第三版完整流程](PHOTO-WORKFLOW.md) · [CLI / MCP 用法](../../desktop/AGENTS-CLI.md)
 
 先回答两个问题。摄影师确认的是哪张照片的哪个版本？用现有工具完成相同交付，能否稳定省下一次人工操作？本页列的是待验证案例，不代表已授权写入、实拍或启用自动处理。
 
@@ -25,13 +25,23 @@
 
 | 待证边界 | 最小反例与对照 | 放行要求 |
 | --- | --- | --- |
-| 比较绑定早于图片交付 | 在同一 MCP 会话令第二张图片读取失败，再用相同补丁尝试隐式编辑。另测比较失败、渲染恢复失败、释放锁失败及双图成功 | 核实是否沿用未交付的绑定。依赖人工看图的流程遇缺图、错图或失败须停止，重比并确认后才能写。尚无实测误写结论 |
+| 比较绑定早于图片交付 | 在同一 MCP 会话令第二张图片读取失败，再用相同补丁尝试隐式编辑。另测比较失败、渲染恢复失败、释放锁失败及双图成功 | 核实是否沿用未交付的绑定。依赖人工看图的流程遇缺图、错图或失败须停止，重比并确认后才能写。实测见下文 |
 | 无图比较与输出权限 | 分别对照 `preview:false` 无输出、仅 `output`、仅 `baseline_output`、双侧输出。另测显式令牌、换进程及新会话直接编辑 | 无图时仍可取得合法绑定。指定输出时仍可能生成并回传图像。分别检查落盘与回传许可，保留合法的直接编辑，不把绑定当作已看图 |
 | CLI 临时文件 | 只指定候选或基准路径，再试 `--preview` 复制候选。命令退出后逐项读取顶层与嵌套返回路径 | 承诺保留的文件必须可读，不将已清理的临时路径交作成品。另测源图、路径别名、硬链接、半格两孔和已存在输出，原件不得改变 |
 | 巡片和预览触发保存 | 有、无待存编辑各试一次。对照查询、`live_focus` 切换编辑目标及自动人像批量预览 | 切换和预览都可能调用 `flushSave()`。只读任务避开可能写入的路径，不能凭 `ready` 推断没有草稿。分清原草稿保存与新候选写入 |
 | 保存与登记中断 | 在比较后换片、切版本、换材料、改补丁或撤权。分别注入落盘前失败、写后通知失败、导出登记失败和响应丢失 | 过期确认零写入。区分 `saved`、`not_written` 与 `unknown`，未知先读回，不能超时重放。文件写成和项目登记成功分开报告 |
 
-源码核对入口包括 [Node 比较](../../desktop/agent/workspace.ts)、[图片回传与 CLI 复制](../../desktop/agent/main.ts)、[无图兼容用例](../../desktop/agent/safety.py)、[Rust 代理](../../desktop/src-tauri/src/agent/mod.rs)、[协议读图](../../desktop/src-tauri/src/agent/protocol.rs)、[输出处理](../../desktop/src-tauri/src/agent/render.rs)和[宿主文件保护](../../engine/host/platform.cpp)。上层路径判断和底层禁止替换共同起作用，不能只凭一层代码认定原图会被覆盖。
+### 2026-12-29 · 比较失败后的隐式保存
+
+Windows 上用隔离配置、4.1.0 正式包宿主和合成 PNG 分别运行 Rust 与 Node。先在 [f31ebe02](https://github.com/Markhhyu/ClearRoll/commit/f31ebe0205c034138f22e8bca736379b718aea77) 复现，再在修复版重放。只验证工具调用、回传和磁盘状态。
+
+1. 选无编辑记录的合成图，比较曝光 +0.4 EV，显式指定两张 JPEG。宿主先写基准图，MCP 先读候选图。在基准图写完、回读前将其移走。确认候选图存在、第二张读取报错。若回传成功则没有命中故障。
+2. 同一会话用相同补丁调用 `edit_image`，省略令牌。原版两端均返回 `saved`，生成一份编辑记录，另起进程读到 +0.4 EV。修复版均返回 `not_written`，零编辑记录，重开仍为 0 EV。自动化回归在 [Node](../../desktop/agent/workspace.test.ts) 和 [Rust](../../desktop/src-tauri/src/agent/protocol.rs) 中固定第二张缺失，避免依赖文件移动时机。
+3. 用[真实宿主脚本](../../desktop/agent/safety.py)复查参数校验失败、重新比较再保存、输出路径和图片顺序。CLI 的三种单侧输出在原版都会返回已清理的临时路径。修复后只报告保留的路径，详见[输出约定](../../desktop/AGENTS-CLI.md#comparison-previews-and-diffs)。
+
+本项未验证人工看图或客户端收到回复。无图比较仍可取得令牌，调用方须单独确认回传与写入权限。独立复核、真实桌面切换、并发保存和回执丢失继续分项验收。
+
+源码核对入口包括 [Node 比较](../../desktop/agent/workspace.ts)、[图片回传](../../desktop/agent/content.ts)、[CLI 复制](../../desktop/agent/main.ts)、[无图兼容用例](../../desktop/agent/safety.py)、[Rust 代理](../../desktop/src-tauri/src/agent/mod.rs)、[协议读图](../../desktop/src-tauri/src/agent/protocol.rs)、[输出处理](../../desktop/src-tauri/src/agent/render.rs)和[宿主文件保护](../../engine/host/platform.cpp)。上层路径判断和底层禁止替换共同起作用，不能只凭一层代码认定原图会被覆盖。
 
 <a id="pilot"></a>
 

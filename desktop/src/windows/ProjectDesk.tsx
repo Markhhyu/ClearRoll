@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { FILTERS_DEFAULT } from '@shared/catalog';
-import { isProject, type ProjectCollection, type ProjectTarget } from '@shared/creativeProject';
+import { isProject, type FinishedPhoto, type ProjectCollection, type ProjectTarget } from '@shared/creativeProject';
 import { decodeSidecar, newSidecar, ORIGINAL_VARIANT_ID, type Sidecar } from '@shared/sidecar';
 import { t } from '../i18n';
 import { baseName, platform } from '../platform';
@@ -9,7 +9,9 @@ import { catalogPort } from '../ports/catalog';
 import { assignProjectPhotos, deleteCollectionById, openSelection, removeSelectionFromCollection,
   holdProjectForm, saveProject, setFilters, useLibrary } from '../state/library';
 import { selectPhotoVariant, sessionStore, useSession } from '../state/session';
-import { CHANNELS, availableMedia } from '@shared/publication';
+import { sameReceipt } from '@shared/outputIdentity';
+import { useOutputReview, type ReviewStatus } from './useOutputReview';
+import { CHANNELS } from '@shared/publication';
 import { PostDesk, publicationLabel } from './PostDesk';
 import { LinkedReferences, SampleDesk } from './SampleDesk';
 import { type ImportedPlan, PlanFiles, PlanPreview } from './PlanFiles';
@@ -76,14 +78,67 @@ function Plan({ existing, draft, onSaved }: { existing?: ProjectCollection; draf
   </form>;
 }
 
-function Versions({ path, outputs, collection, open }: {
+type PathStatus = 'checking' | 'pathFound' | 'pathError' | 'revealError';
+
+function ProjectOutput({ photo, grade, content, refresh }: {
+  photo: FinishedPhoto; grade: string; content: ReviewStatus; refresh: () => void;
+}) {
+  const [status, setStatus] = useState<PathStatus>();
+  const pending = useRef<AbortController | null>(null);
+  // Stop before opening the folder if a filter, selection or newer receipt
+  // has removed this row while the platform was checking the path.
+  useLayoutEffect(() => () => pending.current?.abort(), []);
+  const check = async (reveal: boolean) => {
+    if (pending.current) return;
+    const request = new AbortController();
+    pending.current = request;
+    setStatus('checking');
+    refresh();
+    let next: PathStatus = 'pathError';
+    try {
+      const exists = await platform().pathExists(photo.path);
+      if (request.signal.aborted) return;
+      if (exists) {
+        if (reveal) {
+          next = 'revealError';
+          await platform().reveal(photo.path);
+        }
+        next = 'pathFound';
+      }
+    } catch {
+      // A failed existence check and a failed shell action need different messages.
+    } finally {
+      if (!request.signal.aborted) setStatus(next);
+      pending.current = null;
+    }
+  };
+  const busy = status === 'checking';
+  return <div className="project-output-item">
+    <button className="project-row" title={photo.path} data-testid="project-output" data-content-status={content} disabled={busy}
+      aria-label={t('exportPage.showInFolder') + ' · ' + photo.path} onClick={() => void check(true)}>
+      <strong>{baseName(photo.path)} ↗</strong>
+      <small>{photo.path}</small>
+      {content === 'matched' ? <small data-testid="project-publication">{publicationLabel(photo.publishedOn)}</small>
+        : <small>{t(`project.${content}`)}</small>}
+      <small>{grade}</small>
+      <small>{photo.width} × {photo.height} · {new Date(photo.exportedAt).toLocaleString()}</small>
+    </button>
+    <div className="project-line">
+      <button className="library-btn" disabled={busy} data-testid="project-check" onClick={() => void check(false)}
+        aria-label={t('project.checkPath') + ' · ' + photo.path}>{t('project.checkPath')}</button>
+      {status && <small role="status">{t(`project.${status}`)}</small>}
+    </div>
+  </div>;
+}
+
+function Versions({ path, outputs, collection, open, review }: {
+  review: ReturnType<typeof useOutputReview>;
   path: string; outputs: ProjectCollection['project']['outputs']; collection: ProjectCollection; open: (id?: string) => void }) {
   const active = useSession((s) => s.selection === path ? s.sidecar : null);
   const stocks = useSession((s) => s.catalog);
   const thumb = useLibrary((s) => s.thumbs[path]);
   const [preview, setPreview] = useState('');
   const [disk, setDisk] = useState<Sidecar | null>();
-  const [missing, setMissing] = useState(false);
   useEffect(() => {
     let disposed = false;
     if (!thumb) void catalogPort().thumbRead(path).then((v) => {
@@ -115,26 +170,33 @@ function Versions({ path, outputs, collection, open }: {
     {doc?.snapshots.map((s) => <small key={s.id}>{s.name} · {doc.variants.find((v) => v.id === s.variantId)?.name || t('photoVersions.original')}</small>)}
     <h3>{t('project.outputs')} · {outputs.length}</h3>
     {!outputs.length && <small>{t('project.empty')}</small>}
-    {outputs.map((o) => <button key={o.path} title={o.path} className="project-row" data-testid="project-output"
-      onClick={async () => {
-        try {
-          if (!await platform().pathExists(o.path)) { setMissing(true); return; }
-          await platform().reveal(o.path);
-          setMissing(false);
-        } catch { setMissing(true); }
-      }}>
-      {baseName(o.path)} ↗
-      <small data-testid="project-publication">{publicationLabel(o.publishedOn)}</small>
-      <small>{[o.grade.name || t('photoVersions.original'), stock(o.grade.film), stock(o.grade.paper)].filter(Boolean).join(' · ')}</small>
-      <small>{o.width} × {o.height} · {new Date(o.exportedAt).toLocaleString()}</small>
-    </button>)}
-    {missing && <span role="alert">{t('project.pathError')}</span>}
+    {outputs.map(o => <ProjectOutput key={JSON.stringify([o.path, o.exportedAt])} photo={o} content={review.status(o.path)} refresh={review.refresh}
+      grade={[o.grade.name || t('photoVersions.original'), stock(o.grade.film), stock(o.grade.paper)].filter(Boolean).join(' · ')} />)}
     <button className="library-btn" onClick={async () => {
       if (await platform().confirm(t('project.remove'), t('project.detachHint'), 'warning')) {
         await removeSelectionFromCollection(collection.id, [path]);
       }
     }}>{t('project.remove')}</button>
   </section>;
+}
+
+function OutputHistory({ collection: { project }, review }: {
+  collection: ProjectCollection; review: ReturnType<typeof useOutputReview>;
+}) {
+  const past = [...project.outputHistory ?? [], ...project.outputs.filter(o =>
+    review.checked && review.status(o.path) !== 'matched').map(o => ({
+      ...o, draftChannels: CHANNELS.filter(ch => project.drafts?.[ch]?.media.some(
+        f => f.path === o.path && f.exportedAt === o.exportedAt)),
+    }))];
+  if (!past.length) return null;
+  return <details data-testid="project-history">
+    <summary>{t('project.history')} · {past.length}</summary>
+    {past.map((o, index) => <p key={index} title={o.path}>
+      {baseName(o.path)} · {o.grade.name || t('photoVersions.original')} · {new Date(o.exportedAt).toLocaleString()}
+      <br />{publicationLabel(o.publishedOn)}
+      {!!o.draftChannels?.length && <> · {t('project.draftLinks')} {o.draftChannels.map(c => t(`post.${c}`)).join(', ')}</>}
+    </p>)}
+  </details>;
 }
 
 function Board({ collection, onClose, onReferences }: { collection: ProjectCollection; onClose: () => void; onReferences: () => void }) {
@@ -145,22 +207,36 @@ function Board({ collection, onClose, onReferences }: { collection: ProjectColle
   const [selected, pick] = useState(selection.at(-1)?.toLowerCase());
   const [search, find] = useState('');
   const [filter, setFilter] = useState('');
-  const files = availableMedia(project.outputs);
+  const review = useOutputReview(collection);
+  const { files } = review;
+  const verified = files.filter(o => review.status(o.path) === 'matched');
   useEffect(() => { if (!files.length) setFilter(''); }, [files.length]);
-  const published = files.filter((o) => o.publishedOn?.length).length;
+  const published = verified.filter((o) => o.publishedOn?.length).length;
+  // Keep the same file versions as the media picker before filtering. A
+  // collage can link several originals to one exact path and export time.
+  const current = new Map(files.map(o => [o.path, o]));
+  const q = search.trim().toLowerCase();
   const shown = project.outputs.filter((o) => {
+    if (!sameReceipt(o, current.get(o.path))) return false;
+    if (q && !o.source.includes(q) && !o.path.toLowerCase().includes(q)) return false;
     if (!filter) return true;
+    if (review.status(o.path) !== 'matched') return false;
     if (filter === 'published') return o.publishedOn?.length;
     if (filter === 'unpublished') return !o.publishedOn?.length;
     return o.publishedOn?.some((ch) => ch === filter);
   });
-  const filtered = new Set(shown.map((o) => o.source));
-  const q = search.trim().toLowerCase();
   const counts = new Map<string, number>();
   for (const output of shown) counts.set(output.source, (counts.get(output.source) ?? 0) + 1);
-  const match = new Set(shown.filter((o) => q && o.path.toLowerCase().includes(q)).map((o) => o.source));
-  const shots = project.shots.map((s) => ({ ...s, paths: s.paths.filter((p) => lookup.has(p) && (!filter || filtered.has(p)) && (!q || p.includes(q) || match.has(p))) }));
-  const visible = shots.flatMap((s) => s.paths);
+  const shots = project.shots.map(s => ({ ...s, paths: s.paths.filter(p =>
+    lookup.has(p) && (counts.has(p) || (!filter && (!q || p.includes(q))))) }));
+  const visible = shots.flatMap(s => s.paths);
+  const names = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const p of visible) {
+    const name = lookup.get(p)!.name.toLowerCase();
+    if (names.has(name)) duplicates.add(name);
+    names.add(name);
+  }
   const key = selected && visible.includes(selected) ? selected : visible[0];
   const path = key && lookup.get(key)?.path;
   const browse = () => { setFilters({ ...FILTERS_DEFAULT, collectionId: id }); onClose(); };
@@ -177,15 +253,19 @@ function Board({ collection, onClose, onReferences }: { collection: ProjectColle
     <section>
       <h3>{t('project.originals')} · {collection.paths.length} · {t('project.outputs')} · {files.length}</h3>
       {!!files.length && <div className="project-line">
-        <strong>{t('post.published')} {published} · {t('post.unpublished')} {files.length - published}</strong>
+        <strong>{t('post.published')} {published} · {t('post.unpublished')} {verified.length - published}</strong>
         <select data-testid="project-publication-filter" aria-label={t('post.status')} value={filter}
-          onChange={(e) => setFilter(e.target.value)}>
+          onChange={(e) => { setFilter(e.target.value); review.refresh(); }}>
           <option value="">{t('post.all')}</option>
           <option value="published">{t('post.published')}</option>
           <option value="unpublished">{t('post.unpublished')}</option>
           {CHANNELS.map((ch) => <option key={ch} value={ch}>{t(`post.${ch}`)}</option>)}
         </select>
       </div>}
+      {!!files.length && verified.length < files.length && <p data-testid="project-unverified">
+        {review.checked ? t('project.unverified') : t('project.checking')} · {files.length - verified.length}
+      </p>}
+      <OutputHistory collection={collection} review={review} />
       {project.brief && <PlanPreview text={project.brief} />}
       <LinkedReferences id={id} open={onReferences} />
       <div className="project-line">
@@ -209,12 +289,12 @@ function Board({ collection, onClose, onReferences }: { collection: ProjectColle
         </div>
         {shot.paths.map((p) => <button key={p} className="project-row" aria-pressed={p === key}
           data-testid="project-source" onClick={() => pick(p)} title={lookup.get(p)?.path}>
-          {lookup.get(p)?.name}
+          {duplicates.has(lookup.get(p)!.name.toLowerCase()) ? lookup.get(p)!.path : lookup.get(p)!.name}
           {!!counts.get(p) && <small>{t('project.outputs')} · {counts.get(p)}</small>}
         </button>)}
       </article>)}
     </section>
-    {path && <Versions key={path} path={path} collection={collection} outputs={shown.filter((o) => o.source === key)} open={open} />}
+    {path && <Versions key={path} path={path} review={review} collection={collection} outputs={shown.filter((o) => o.source === key)} open={open} />}
   </div>;
 }
 

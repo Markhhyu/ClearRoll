@@ -11,7 +11,7 @@ import { t } from '../i18n';
 import { platform } from '../platform';
 import { hostPort } from '../ports/host';
 import { previewParams } from './displayRecipe';
-import { readEditSnapshot } from './editSnapshot';
+import { readPreviewSnapshot } from './editSnapshot';
 import { indexPortraitEdits } from './library';
 import { previewPortrait } from './portraitLight';
 import { hasPendingEdits, select, sessionStore } from './session';
@@ -80,7 +80,7 @@ async function measureFrame(path: string, options: AutoPortrait, validate: () =>
   const s = state();
   const versions = s.hello?.process_versions ?? legacyProcessVersions;
   if (isPairPath(path)) throw new Error(t('portrait.skipEdited'));
-  const { raw: previous, token } = await readEditSnapshot(path);
+  const { raw: previous, token } = await readPreviewSnapshot(path);
   const sc = previous === null ? newPhotoSidecar(s.catalog, settingsStore.getState()) : decodeSidecar(previous);
   if (!canSaveSidecar(sc, versions) || sc.retouch?.some(op => op.enabled) || sc.placementNeedsFit ||
       portraitLayers(sc.adjustments).length || sc.packs?.film || sc.packs?.print || sc.packs?.lut) {

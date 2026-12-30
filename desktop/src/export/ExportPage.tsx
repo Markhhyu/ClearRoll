@@ -12,7 +12,7 @@ import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState }
 import { Checkbox, NumberField, PillMenu, ScrubSlider, Section } from '../controls/controls';
 import { t } from '../i18n';
 import { platform, baseName, joinPath } from '../platform';
-import { sessionStore, setPages, useSession } from '../state/session';
+import { canQuickExportCurrent, sessionStore, setPages, useSession } from '../state/session';
 import { libraryStore, useLibrary } from '../state/library';
 import { allowEditorBatch, useFlow } from '../state/photoFlow';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
@@ -167,7 +167,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
   const pinnedBorder = sidecar.packs?.border;
   const cardPaper = useFramePaperStyle(sidecar.border ?? (pinnedBorder ? undefined : paper), pinnedBorder);
   const engineSession = useSession((s) => s.engineSession);
-  const developing = useSession((s) => s.developing || s.redecoding);
+  const developing = useSession((s) => s.developing || s.redecoding || s.nativeSizePending);
   const display = useSession((s) => s.displaySpace);
   const metadata = useSession((s) => s.metadata);
   const pair = useSession((s) => s.pair);
@@ -411,6 +411,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
     const processVersions = [...(state.hello?.process_versions ?? legacyProcessVersions)];
     const selected = state.selection ? {
       path: state.selection, sidecar: structuredClone(state.sidecar),
+      nativeSizePending: state.nativeSizePending,
       session: !state.developing && !state.redecoding ? state.engineSession ?? undefined : undefined,
       native: state.nativeSize ?? undefined, dateTaken: state.metadata?.datetime_original, metadata: state.metadata,
       pair: state.pair, pairInfo: state.pairInfo,
@@ -626,6 +627,10 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
   const quick = (next: typeof scope) => {
     const paths = next === 'selected' ? [...picked] : selection ? [selection] : [];
     if (needsReview(paths) || !lastRecipe || !canExport(paths) || lastRecipe.id !== r.id) { configure(next); return; }
+    if (next === 'current' && !canQuickExportCurrent()) {
+      setNotice({ message: t('exportPage.checkCurrentPreview') });
+      return;
+    }
     void run(paths);
   };
   const receiptDialog = receipt && showReceipt && !batch &&

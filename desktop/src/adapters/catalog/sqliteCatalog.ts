@@ -1,3 +1,4 @@
+import type { ContentStatus } from '@shared/outputIdentity';
 // sqliteCatalog.ts — the catalogue in SQLite, with the JSON store as the
 // migration path and the browser fallback.
 //
@@ -24,6 +25,12 @@ export function createSqliteCatalogPort(): CatalogPort {
   return {
     supportsNativeQuery: () => inTauri() && sqliteReady,
     agentRevision: () => inTauri() ? invoke<number>('catalog_agent_revision') : Promise.resolve(0),
+    pendingOutputStatus: files => inTauri() && sqliteReady
+      ? invoke<ContentStatus[]>('catalog_pending_output_status', { files })
+      : Promise.resolve(files.map(() => 'unknown')),
+    outputStatus: (projectId, files) => inTauri() && sqliteReady
+      ? invoke<ContentStatus[]>('catalog_output_status', { projectId, files })
+      : Promise.resolve(files.map(() => 'unknown')),
     async query(query) {
       if (!inTauri()) return legacy.query(query);
       const page = await invoke<CatalogPage>('catalog_db_query', { query });

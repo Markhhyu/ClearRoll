@@ -8,7 +8,7 @@
 // and `geometry.test.ts` + `surfaces.test.ts` pin that they agree — AGENTS.md
 // trap 33: every surface that shows the frame shows the canvas's frame.
 
-import { clamp } from './params.ts';
+import { clamp, filmFormatMM, type FilmSide } from './params.ts';
 
 export interface Point {
   x: number;
@@ -168,6 +168,14 @@ export function outputSize(g: Geometry, image: Size): Size {
   return mod4(g.quarterTurns) % 2 === 0 ? { width: w, height: h } : { width: h, height: w };
 }
 
+/** Derive the long film dimension from the same geometry for display and export. */
+export function frameFilmFormat(side: FilmSide, mm: number, g: Geometry, native: Size | null, afterCrop: boolean) {
+  const size = native && afterCrop ? outputSize(g, native) : native;
+  const aspect = size ? Math.max(size.width, size.height) / Math.max(1, Math.min(size.width, size.height)) : 1.5;
+  const scale = afterCrop ? 1 / Math.max(g.crop.width, g.crop.height, 1e-3) : 1;
+  return filmFormatMM(side, mm, aspect, scale);
+}
+
 /** Output uv (0…1, top-left) → source uv. The one map (trap 33). */
 export function sourcePoint(g: Geometry, p: Point, image: Size): Point {
   let u = { x: p.x, y: p.y };
@@ -316,8 +324,22 @@ export function corners(g: Geometry, image: Size): Point[] {
   });
 }
 
-export function fits(g: Geometry, image: Size, eps = 1e-6): boolean {
+const FRAME_EPSILON = 1e-6;
+
+export function fits(g: Geometry, image: Size, eps = FRAME_EPSILON): boolean {
   return corners(g, image).every((p) => p.x >= -eps && p.y >= -eps && p.x <= 1 + eps && p.y <= 1 + eps);
+}
+
+/** A fitted aspect lock may have lost one fit tolerance at each snapped
+ * edge. Moving or straightening it carries that small discrepancy along.
+ * Fitting again by area would move the opposite axis and reset tilt intent. */
+export function fitsLockedRatio(g: Geometry, image: Size, ratio: number): boolean {
+  const { x, y, width, height } = g.crop;
+  if (g.lockedRatio !== ratio || !(width > 0 && height > 0) || !fits(g, image)) return false;
+  if (g.angle === 0 && (x < 0 || y < 0 || x + width > 1 || y + height > 1)) return false;
+  const tolerance = 2 * FRAME_EPSILON + 8 * Number.EPSILON;
+  const normalized = ratio * image.height / image.width;
+  return height * normalized - width <= tolerance && width / normalized - height <= tolerance;
 }
 
 export function snappedToFrame(g: Geometry, eps = 1e-5): Geometry {

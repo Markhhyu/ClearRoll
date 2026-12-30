@@ -6,7 +6,7 @@ import struct
 import tempfile
 
 from host_smoke import Host, write_png
-from host_proof import good
+from host_proof import check_digest, good
 
 
 def directory(data, at):
@@ -39,6 +39,7 @@ def exercise(host, root, resources):
                    adjustments=dict(exposure=5, saturation=100), long_edge=3, color_space='rec2020')
     first = root / '数字中间片.tif'
     reply, payload = good(host, 'export_cineon', dict(request, path=str(first)))
+    check_digest(reply, first)
     assert not payload and (reply['width'], reply['height']) == (65, 97)
     assert reply['encoding'] == 'cineon' and reply['color_space'] == 'untagged Cineon'
     data = first.read_bytes()

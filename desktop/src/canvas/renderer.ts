@@ -21,7 +21,8 @@ export interface CanvasRenderer {
   setImage(img: DisplayImage | null): void;
   setOriginal(img: DisplayImage | null): void;
   clear(width: number, height: number, surround: number): void;
-  draw(s: DrawState): void;
+  /** True only if a draw with the requested image was submitted. */
+  draw(s: DrawState): boolean;
   prepareLinearPreview?(input: LinearPreviewInput, table?: PackLut, requestHdr?: boolean): Promise<LinearPreview>;
   drawLinearPreview?(state: DrawState, draft: LinearPreview, grade: Adjustments, geometry: Geometry): boolean;
   renderOutput(s: DrawState, width: number, height: number): Promise<Uint8Array | null> | Uint8Array | null;

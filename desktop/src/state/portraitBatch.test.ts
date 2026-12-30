@@ -88,6 +88,16 @@ it('keeps the confirmed row and its undo after a workspace release reply fails',
   expect(f.end).toHaveBeenCalledTimes(2);
 });
 
+it('preserves the original error if the operation and workspace release both fail', async () => {
+  const original = new Error('could not verify draft');
+  f.pending.mockReturnValueOnce(false).mockImplementationOnce(() => { throw original; });
+  f.end.mockRejectedValueOnce(new Error('release reply lost'));
+  await expect(applyPortraits([])).rejects.toBe(original);
+  expect(f.end).toHaveBeenCalledWith(61);
+  expect(f.swap).not.toHaveBeenCalled();
+  expect(f.set).toHaveBeenLastCalledWith({ batchExporting: false });
+});
+
 it('does not return an applicable scan result after an unconfirmed release', async () => {
   f.end.mockRejectedValueOnce(new Error('scan release reply lost'));
   await expect(scanPortraits([], {})).rejects.toThrow('scan release reply lost');

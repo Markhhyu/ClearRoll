@@ -6,6 +6,7 @@
 
 import { invoke } from '@tauri-apps/api/core';
 import { host } from '../../host/client';
+import { beginTrial } from './tauriTrial';
 import { inTauri } from '../../host/transport';
 import type { DisplayImage } from '@shared/displayImage';
 import type { HostImage, HostPort, RenderOptions, RenderViewOptions } from '../../ports/host';
@@ -16,6 +17,7 @@ function image(pixels: DisplayImage): HostImage {
 
 export function createTauriHostPort(): HostPort {
   return {
+    beginTrial: inTauri() ? beginTrial : undefined,
     state: () => host().state(),
     hello: () => host().hello(),
     restart: () => host().restart(),

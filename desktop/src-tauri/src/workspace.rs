@@ -37,20 +37,29 @@ impl Versions {
     }
 
     fn token(&self, source: Option<&str>, key: &Path, disk: &Option<Value>) -> Result<Value, String> {
+        self.token_at(source, key, key, disk)
+    }
+
+    fn apply_legacy(&self, store: &SidecarStore, image: &Path, record: &Path, value: &Value, expected: &str) -> Result<(), String> {
+        store.save_legacy(image, record, value, || {
+            let (current, found) = store.lookup(image)?;
+            let source = source_revision::read(image).ok_or("EXTERNAL_EDIT_CONFLICT")?;
+            let actual = self.token_at(Some(&source), &store.path_for(image), &found, &current)?;
+            if found != record || actual["stamp"] != expected {
+                return Err("EXTERNAL_EDIT_CONFLICT".into());
+            }
+            Ok(())
+        })
+    }
+
+    fn token_at(&self, source: Option<&str>, key: &Path, record: &Path, disk: &Option<Value>) -> Result<Value, String> {
         let base = revision(disk);
         // Atomic replacements by other processes also count, even if the
         // contents cycle back to A. Include times for in-place external edits.
         let document = if disk.is_some() {
-            let meta = key.metadata().map_err(|e| e.to_string())?;
-            let modified = meta.modified().map_err(|e| e.to_string())?;
-            #[cfg(unix)]
-            let change = {
-                use std::os::unix::fs::MetadataExt;
-                (meta.ctime(), meta.ctime_nsec())
-            };
-            #[cfg(not(unix))]
-            let change = meta.created().ok();
-            Some((crate::files::identity(key).to_string(), modified, change))
+            // Preserve the full file identity, including its resolved path,
+            // and use the same change-time evidence as the original photo.
+            Some((crate::files::identity(record).to_string(), source_revision::read(record).ok_or(CONFLICT)?))
         } else {
             None
         };
@@ -86,32 +95,66 @@ impl Workspace {
         if a.batch!=Some(token){return Err("Workspace batch token does not match".into())}
         a.batch=None;if a.users==0{a.file=None;}Ok(())
     }
+    // Keep preview reads under the same lease and mutex as editor snapshots.
+    // A thumbnail needs no token. For comparisons we return only the stamp,
+    // never a save receipt or a legacy document's embedded revision.
+    pub fn preview(&self, store: &SidecarStore, image: &Path, snapshot: bool) -> Result<Option<Value>, String> {
+        let versions = self.versions.lock().map_err(|e| e.to_string())?;
+        let (mut raw, record) = store.lookup(image)?;
+        if let Some(object) = raw.as_mut().and_then(Value::as_object_mut) {
+            object.remove("_spkRevision");
+        }
+        if !snapshot {
+            return Ok(raw);
+        }
+        let source = source_revision::read(image).ok_or(CONFLICT)?;
+        let token = versions.token_at(Some(&source), &store.path_for(image), &record, &raw)?;
+        Ok(Some(json!({"raw": raw, "token": {"stamp": token["stamp"]}})))
+    }
+
     // A batch preview owns an exact disk revision. Do not follow the editor's
     // autosave chain across a new user edit. Null only restores a newly created
     // portrait document, and only while that exact saved revision is current.
     pub fn portrait_swap(&self, store: &SidecarStore, image: &Path, expected: &str, next: Option<Value>) -> Result<String, String> {
         let mut versions = self.versions.lock().map_err(|e| e.to_string())?;
-        let disk = store.load(image)?;
+        let (disk, record) = store.lookup(image)?;
         let key = store.path_for(image);
         let source = source_revision::read(image).ok_or("EXTERNAL_EDIT_CONFLICT")?;
-        if versions.portrait_revision(&source, &key, &disk)? != expected {
+        let token = versions.token_at(Some(&source), &key, &record, &disk)?;
+        if token["stamp"] != expected {
             return Err("EXTERNAL_EDIT_CONFLICT".into());
         }
-        if let Some(mut value) = next {
+        let written = if let Some(mut value) = next {
             value.as_object_mut().ok_or("Invalid edit")?.remove("_spkRevision");
-            store.save(image, &value)?;
+            value["source"] = crate::files::identity(image);
+            // An explicit apply may migrate the matching legacy recipe, but
+            // only after validating the exact record that was actually seen.
+            if record != key {
+                versions.apply_legacy(store, image, &record, &value, expected)?;
+            } else {
+                store.save(image, &value)?;
+            }
+            Some(value)
         } else {
             let created = disk.as_ref().and_then(|v| v.pointer("/adjustments/local")).and_then(Value::as_array)
                 .is_some_and(|layers| layers.iter().any(|layer| layer["id"] == "clearroll-portrait-fill"));
             if !created || versions.portrait_created.get(&key).map(String::as_str) != Some(expected) {
                 return Err("Not a new portrait sidecar".into());
             }
+            if store.has_legacy(image)? {
+                return Err("EXTERNAL_EDIT_CONFLICT".into());
+            }
             store.remove(image)?;
-        }
+            None
+        };
         versions.changed(&key);
         // The swap committed. Bind its undo to the source we checked, even
         // if an external application replaces that file during readback.
-        let applied = versions.portrait_revision(&source, &key, &store.load(image)?)?;
+        let (readback, path) = store.lookup(image)?;
+        if path != key || readback != written {
+            return Err("EXTERNAL_EDIT_CONFLICT".into());
+        }
+        let applied = versions.portrait_revision(&source, &key, &readback)?;
         if disk.is_none() {
             versions.portrait_created.insert(key, applied.clone());
         }
@@ -148,9 +191,9 @@ impl Workspace {
             return Err(CONFLICT.into());
         }
         let key = store.path_for(image);
-        let disk = store.load(image)?;
+        let (disk, record) = store.lookup(image)?;
         let source = source_revision::read(image).ok_or(CONFLICT)?;
-        if disk.is_none() || &versions.token(Some(&source), &key, &disk)? != receipt {
+        if record != key || disk.is_none() || &versions.token(Some(&source), &key, &disk)? != receipt {
             return Err(CONFLICT.into());
         }
         pairs.save(image, pair)?;
@@ -164,7 +207,10 @@ impl Workspace {
         let key = store.path_for(image);
         let mut clean = value.clone();
         let token = clean.as_object_mut().ok_or("Invalid edit")?.remove("_spkRevision");
-        let disk = store.load(image)?;
+        let (disk, record) = store.lookup(image)?;
+        if record != key {
+            return Err(CONFLICT.into());
+        }
         let source = source_revision::read(image).ok_or(CONFLICT)?;
         match (token, &disk) {
             (None, None) => {}
@@ -176,8 +222,8 @@ impl Workspace {
         // Issue the receipt under the same mutex and OS lease. Never adopt
         // another writer's contents as the baseline of this draft.
         clean["source"] = crate::files::identity(image);
-        let applied = store.load(image)?;
-        if applied.as_ref() != Some(&clean) {
+        let (applied, path_read) = store.lookup(image)?;
+        if path_read != key || applied.as_ref() != Some(&clean) {
             return Err(CONFLICT.into());
         }
         Ok(Saved { token: versions.token(Some(&source), &key, &applied)?, path })
@@ -189,6 +235,7 @@ fn revision(value:&Option<Value>)->String{
 }
 
 #[cfg(test)] mod receipts;
+#[cfg(test)] mod preview;
 #[cfg(test)] mod tests {
     use super::*;use serde_json::json;
     #[test] fn overlapping_gui_and_batch_exclude_agents_and_release_on_drop(){

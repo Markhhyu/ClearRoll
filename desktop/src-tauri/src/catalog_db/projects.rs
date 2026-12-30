@@ -9,7 +9,11 @@ use sha2::{Digest, Sha256};
 use std::{collections::HashMap, path::Path, sync::Arc};
 use tauri::{AppHandle, State};
 
+mod content;
+pub(crate) mod pending;
+mod projection;
 mod write;
+
 type Result<T> = std::result::Result<T, String>;
 type Entries = HashMap<String, Value>;
 
@@ -42,6 +46,59 @@ pub async fn catalog_agent_revision(
             }
             revision(conn)
         })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+fn registered(project: &Value, file: &Value) -> bool {
+    content::output(project, file).is_some_and(|o| o["contentSha256"] == file["contentSha256"])
+}
+
+/// Resolve only exact references already persisted in this project. No path
+/// supplied by the caller is opened without its matching writer's receipt.
+#[tauri::command]
+pub async fn catalog_output_status(
+    app: AppHandle,
+    pool: State<'_, Arc<CatalogDbPool>>,
+    project_id: String,
+    files: Vec<Value>,
+) -> std::result::Result<Vec<&'static str>, String> {
+    if files.len() > 64 || project_id.trim().is_empty() {
+        return Err("Invalid project output batch".into());
+    }
+    let pool = Arc::clone(&pool);
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = db_path(&app)?;
+        let refs = || {
+            pool.with_conn(&path, |conn| {
+                let project = collections(conn, &json!({"projectId":project_id}))?
+                    .pop()
+                    .ok_or("Unknown project")?;
+                Ok(files
+                    .iter()
+                    .map(|file| registered(&project["project"], file))
+                    .collect::<Vec<_>>())
+            })
+        };
+        // Never hold the catalog mutex during disk reads. Reconcile any
+        // concurrent replacement of the registered version before returning.
+        let mut statuses = files
+            .iter()
+            .zip(refs()?)
+            .map(|(file, allowed)| {
+                if allowed {
+                    content::status(file)
+                } else {
+                    content::UNKNOWN
+                }
+            })
+            .collect::<Vec<_>>();
+        for (state, still_registered) in statuses.iter_mut().zip(refs()?) {
+            if !still_registered {
+                *state = content::UNKNOWN
+            }
+        }
+        Ok(statuses)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -150,9 +207,11 @@ fn summary(c: &Value, entries: &Entries) -> Value {
         .iter()
         .map(|s| json!({"id":s["id"],"title":s["title"],"count":array(s,"paths").len()}))
         .collect();
-    json!({"projectId":c["id"],"name":c["name"],"revision":token(c,entries),"brief":c["project"]["brief"],"shots":shots,
+    let mut result = json!({"projectId":c["id"],"name":c["name"],"revision":token(c,entries),"brief":c["project"]["brief"],"shots":shots,
         "sources":array(c,"paths").len(),"outputs":array(&c["project"],"outputs").len(),
-        "drafts":c["project"].get("drafts").cloned().unwrap_or_else(||json!({}))})
+        "drafts":projection::drafts(&c["project"])});
+    projection::history(&mut result, &c["project"]);
+    result
 }
 fn page(items: Vec<Value>, a: &Value) -> Value {
     let start = a["offset"].as_u64().unwrap_or(0) as usize;
@@ -242,6 +301,9 @@ pub(crate) fn call(root: &Path, name: &str, a: &Value) -> Result<Value> {
         "get_project" => return Ok(summary(&c, &entries)),
         "project_media" => {
             let mut result = page(media(&c, &entries, a)?, a);
+            if a["kind"] == "outputs" {
+                projection::outputs(&c["project"], rows(&mut result["items"])?, false)?;
+            }
             result["revision"] = json!(token(&c, &entries));
             return Ok(result);
         }
@@ -253,7 +315,10 @@ pub(crate) fn call(root: &Path, name: &str, a: &Value) -> Result<Value> {
                     .iter()
                     .find(|e| e["path"] == *path)
                     .ok_or("Not in this project or media type")?;
-                items.push(file);
+                items.push(file.clone());
+            }
+            if a["kind"] == "outputs" {
+                projection::outputs(&c["project"], &mut items, true)?;
             }
             return Ok(json!({"items":items}));
         }
@@ -297,66 +362,68 @@ pub(crate) fn record(root: &Path, mut output: Value) -> Result<Value> {
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| e.to_string())?;
     let output_path = string(&output["path"])?.to_owned();
-    let path = path_key(&output_path);
+    let path = content::key(&output_path);
     let source = path_key(string(&output["source"])?);
     let grade = output["grade"].clone();
     let mut changed = vec![];
     let projects = collections(&tx, &Value::Null)?;
-    let same = |v: &Value| v["path"].as_str().is_some_and(|s| path_key(s) == path);
+    let same = |v: &Value| v["path"].as_str().is_some_and(|s| content::key(s) == path);
     let last = projects
         .iter()
-        .flat_map(|c| array(&c["project"], "outputs"))
+        .flat_map(|c| {
+            array(&c["project"], "outputs")
+                .iter()
+                .chain(array(&c["project"], "outputHistory"))
+        })
         .filter(|o| same(o))
         .filter_map(|o| o["exportedAt"].as_i64())
         .max()
         .unwrap_or(0);
-    let exported_at = now().max(last.saturating_add(1));
+    let fresh_time = now().max(last.saturating_add(1));
     let mut recorded = vec![];
     let mut expected: Vec<(String, String, i64)> = vec![];
     for mut c in projects {
-        let member = array(&c, "paths")
+        let Some(member) = array(&c, "paths")
             .iter()
             .find(|v| v.as_str().is_some_and(|p| path_key(p) == source))
-            .cloned();
-        let outputs = rows(&mut c["project"]["outputs"])?;
-        if member.is_none() && !outputs.iter().any(same) {
+            .cloned()
+        else {
             continue;
-        }
-        output["exportedAt"] = json!(exported_at);
-        outputs.retain(|o| !same(o));
-        if let Some(member) = member {
-            let member_key = member.as_str().map(path_key).unwrap_or_default();
-            output["source"] = member;
-            outputs.insert(0, output.clone());
-            recorded.push(json!({
-                "projectId": c["id"],
-                "exportedAt": exported_at,
-            }));
-            expected.push((
-                c["id"].as_str().unwrap_or_default().to_owned(),
-                member_key,
-                exported_at,
-            ));
-        }
-        if let Some(drafts) = c["project"]
-            .get_mut("drafts")
-            .and_then(Value::as_object_mut)
-        {
-            for draft in drafts.values_mut() {
-                if let Some(media) = draft.get_mut("media").and_then(Value::as_array_mut) {
-                    media.retain(|f| !same(f));
-                }
+        };
+        // A delayed or unproven receipt must never evict a newer registration.
+        // Check this single output once, regardless of linked project count.
+        if recorded.is_empty() {
+            let state = content::status(&output);
+            if state != content::MATCHED {
+                return Ok(
+                    json!({"state":"unknown","error":format!("Project output content is {state}. Check the destination before retrying."),
+                    "readBack":{"state":"unknown","contentStatus":state}}),
+                );
             }
         }
-        changed.push(c);
-    }
-    if changed.is_empty() {
-        tx.commit().map_err(|e| e.to_string())?;
-        return Ok(json!({
-            "state": "not_applicable",
-            "reason": "no_linked_project",
-            "readBack": {"state": "not_applicable"},
-        }));
+        output["source"] = member;
+        let mut prior = array(&c["project"], "outputs").iter().filter(|o| same(o));
+        let repeat = prior
+            .next()
+            .filter(|o| {
+                prior.next().is_none()
+                    && ["source", "grade", "width", "height", "contentSha256"]
+                        .iter()
+                        .all(|k| o[*k] == output[*k])
+            })
+            .and_then(|o| o["exportedAt"].as_i64());
+        let exported_at = repeat.unwrap_or(fresh_time);
+        recorded.push(json!({"projectId": c["id"],"exportedAt": exported_at}));
+        expected.push((
+            c["id"].as_str().unwrap_or_default().to_owned(),
+            source.clone(),
+            exported_at,
+        ));
+        if repeat.is_none() {
+            output["exportedAt"] = json!(exported_at);
+            write::replace(&mut c["project"], &output)?;
+            changed.push(c);
+        }
     }
     if !changed.is_empty() {
         upsert_rows(&tx, "collections", "id", &changed)?;
@@ -393,10 +460,11 @@ pub(crate) fn record(root: &Path, mut output: Value) -> Result<Value> {
         };
         let mut matched = false;
         for item in array(&c["project"], "outputs") {
-            if path_key(item["path"].as_str().unwrap_or_default()) == path
+            if content::key(item["path"].as_str().unwrap_or_default()) == path
                 && item["exportedAt"].as_i64() == Some(*exported_at)
                 && path_key(item["source"].as_str().unwrap_or_default()) == *source_key
                 && item["grade"] == grade
+                && item["contentSha256"] == output["contentSha256"]
             {
                 matched = true;
                 found.push(json!({
@@ -412,11 +480,16 @@ pub(crate) fn record(root: &Path, mut output: Value) -> Result<Value> {
             verified = false;
         }
     }
+    // A concurrent writer can win between the first check and SQLite commit.
+    // Preserve the writer's original record, but never claim the new bytes.
+    let state = content::status(&output);
+    verified &= state == content::MATCHED;
     let mut body = json!({
         "state": if verified { "recorded" } else { "unknown" },
         "projects": recorded,
         "readBack": {
             "state": if verified { "verified" } else { "unknown" },
+            "contentStatus":state,
             "outputs": found,
         },
     });
@@ -429,15 +502,19 @@ pub(crate) fn record(root: &Path, mut output: Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    const A: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    const B: &str = "3608bca1e44ea6c4d268eb6db02260269892c0b42b86bbf1e77a6fa16c3c9282";
     #[test]
-    fn replacement_clears_stale_media_and_preserves_copy_across_projects() {
+    fn replacement_preserves_history_and_leaves_unrelated_projects_alone() {
         let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("A.jpg");
+        std::fs::write(&path, b"abc").unwrap();
         let mut conn = connect(root.path()).unwrap();
-        let draft = json!({"title":"Keep me","media":[{"path":"A.jpg","exportedAt":123}]});
+        let draft = json!({"title":"Keep me","media":[{"path":path,"exportedAt":123}]});
         let collection = |id, source| {
             json!({"id":id,"name":id,"paths":[source],
             "project":{"shots":[{"id":"s","title":"S","paths":[source]}],
-            "outputs":[{"path":"A.jpg","exportedAt":123,"source":source}],
+            "outputs":[{"path":path,"exportedAt":123,"source":source}],
             "drafts":{"rednote":draft}}})
         };
         super::super::save_into(
@@ -445,20 +522,26 @@ mod tests {
             &json!({"collections":[collection("a","a.raw"),collection("b","b.raw")]}),
         )
         .unwrap();
-        record(root.path(), json!({"path":"A.jpg","source":"b.raw"})).unwrap();
+        record(
+            root.path(),
+            json!({"path":path,"source":"b.raw","contentSha256":A}),
+        )
+        .unwrap();
         let items = collections(&conn, &Value::Null).unwrap();
-        assert_eq!(items[0]["project"]["outputs"], json!([]));
+        assert_eq!(items[0], collection("a", "a.raw"));
         assert_eq!(items[1]["project"]["outputs"][0]["source"], "b.raw");
-        for item in items {
-            assert_eq!(
-                item["project"]["drafts"]["rednote"],
-                json!({"title":"Keep me","media":[]})
-            );
-        }
+        assert_eq!(
+            items[1]["project"]["outputHistory"][0]["draftChannels"],
+            json!(["rednote"])
+        );
+        assert_eq!(
+            items[1]["project"]["drafts"]["rednote"],
+            json!({"title":"Keep me","media":[]})
+        );
     }
 
     #[test]
-    fn record_keeps_existing_project_shape_and_does_not_report_removal_only_as_recorded() {
+    fn missing_proof_cannot_register_or_clear_another_record() {
         let root = tempfile::tempdir().unwrap();
         let mut conn = connect(root.path()).unwrap();
         let collection = |id: &str, source: &str| {
@@ -484,11 +567,12 @@ mod tests {
             }),
         )
         .unwrap();
-        assert_eq!(recorded["state"], "recorded");
+        assert_eq!(recorded["state"], "unknown");
+        assert_eq!(recorded["readBack"]["contentStatus"], "unknown");
         let items = collections(&conn, &Value::Null).unwrap();
         let output = &items[0]["project"]["outputs"][0];
         assert!(output.get("file").is_none());
-        assert_eq!(items[0]["project"]["drafts"]["rednote"]["media"], json!([]));
+        assert_eq!(items[0], collection("a", "a.raw"));
 
         let removed = record(
             root.path(),
@@ -500,6 +584,134 @@ mod tests {
         .unwrap();
         assert_eq!(removed["state"], "not_applicable");
         let items = collections(&conn, &Value::Null).unwrap();
-        assert_eq!(items[0]["project"]["outputs"], json!([]));
+        assert_eq!(items[0], collection("a", "a.raw"));
+    }
+
+    #[test]
+    fn check_content_on_each_read_write_and_delayed_registration() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = root.join("export.jpg");
+        let args = json!({"projectId":"p","kind":"outputs"});
+        let receipt = json!({"source":"a.raw","path":path,"width":3,"height":1,"grade":{"id":"original"},"contentSha256":A});
+        let mut conn = connect(root).unwrap();
+        super::super::save_into(
+            &mut conn,
+            &json!({"entries":[{"path":"a.raw"}],
+            "collections":[{"id":"p","name":"P","paths":["a.raw"],
+            "project":{"shots":[{"id":"s","paths":["a.raw"]}],"outputs":[]}}]}),
+        )
+        .unwrap();
+        std::fs::write(&path, b"abc").unwrap();
+        let first = record(root, receipt.clone()).unwrap();
+        assert_eq!(first["state"], "recorded");
+        let file = json!({"path":path,"exportedAt":first["projects"][0]["exportedAt"]});
+        let mut evidence = file.clone();
+        evidence["contentSha256"] = json!(A);
+        let stored = collections(&conn, &args).unwrap().remove(0);
+        assert!(registered(&stored["project"], &evidence));
+        assert!(!registered(&stored["project"], &file));
+        evidence["contentSha256"] = json!(B);
+        assert!(!registered(&stored["project"], &evidence));
+        let listing = call(root, "project_media", &args).unwrap();
+        assert_eq!(listing["items"][0]["contentStatus"], "matched");
+        assert!(!listing.to_string().contains(A));
+        let mut draft = json!({"projectId":"p","revision":listing["revision"],"channel":"rednote",
+            "draft":{"title":"My post","media":[file]}});
+        let saved = call(root, "save_post_draft", &draft).unwrap();
+        let mut mark = json!({"projectId":"p","revision":saved["revision"],"channel":"douyin","media":[file],"status":"published"});
+        let current = call(root, "set_publication_status", &mark).unwrap();
+        let generation = revision(&conn).unwrap();
+        assert_eq!(record(root, receipt.clone()).unwrap(), first);
+        assert_eq!(revision(&conn).unwrap(), generation);
+        draft["revision"] = current["revision"].clone();
+        mark["revision"] = current["revision"].clone();
+        let preview =
+            json!({"projectId":"p","kind":"outputs","revision":current["revision"],"paths":[path]});
+        assert!(call(root, "preview_project", &preview).is_ok());
+
+        let mtime = std::fs::metadata(&path).unwrap().modified().unwrap();
+        std::fs::write(&path, b"xyz").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(mtime)
+            .unwrap();
+        for _ in 0..2 {
+            let stale = call(root, "project_media", &args).unwrap();
+            assert_eq!(stale["items"][0]["contentStatus"], "changed");
+            assert_eq!(stale["items"][0]["publishedOn"], json!([]));
+            assert_eq!(
+                stale["items"][0]["historicalPublishedOn"],
+                json!(["douyin"])
+            );
+            let project = call(root, "get_project", &args).unwrap();
+            assert_eq!(project["drafts"]["rednote"]["media"], json!([]));
+            assert_eq!(
+                project["drafts"]["rednote"]["historicalMedia"][0]["contentStatus"],
+                "changed"
+            );
+            assert!(call(root, "preview_project", &preview).is_err());
+            assert!(call(root, "save_post_draft", &draft).is_err());
+            assert!(call(root, "set_publication_status", &mark).is_err());
+            assert_eq!(
+                record(root, receipt.clone()).unwrap()["readBack"]["contentStatus"],
+                "changed"
+            );
+            assert_eq!(revision(&conn).unwrap(), generation);
+        }
+        let mut later = receipt.clone();
+        later["contentSha256"] = json!(B);
+        assert_eq!(record(root, later).unwrap()["state"], "recorded");
+        let project = call(root, "get_project", &args).unwrap();
+        assert!(!project.to_string().contains(A));
+        assert_eq!(
+            project["outputHistory"]["items"][0]["publishedOn"],
+            json!(["douyin"])
+        );
+        assert_eq!(
+            project["outputHistory"]["items"][0]["draftChannels"],
+            json!(["rednote"])
+        );
+        assert_eq!(
+            project["drafts"]["rednote"],
+            json!({"title":"My post","media":[],"body":"","tags":"","detail":"","activity":"","mood":"light"})
+        );
+        assert_eq!(record(root, receipt).unwrap()["state"], "unknown");
+        let active = call(root, "project_media", &args).unwrap();
+        assert_eq!(active["items"][0]["contentStatus"], "matched");
+        assert_eq!(active["items"][0]["publishedOn"], json!([]));
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(
+            call(root, "project_media", &args).unwrap()["items"][0]["contentStatus"],
+            "unknown"
+        );
+    }
+
+    #[test]
+    fn only_regular_local_exports_can_match() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.jpg");
+        let link = dir.path().join("copy.jpg");
+        let state = |name: &Path| content::status(&json!({"path":name,"contentSha256":A}));
+        std::fs::write(&path, b"abc").unwrap();
+        assert_eq!(state(&path), "matched");
+        assert_eq!(state(Path::new("a.jpg")), "unknown");
+        assert_eq!(
+            content::status(&json!({"path":path,"contentStatus":"matched"})),
+            "unknown"
+        );
+        std::fs::hard_link(&path, &link).unwrap();
+        assert_eq!(state(&link), "unknown");
+        std::fs::remove_file(&link).unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&path, &link).unwrap();
+            assert_eq!(state(&link), "unknown");
+            let redirected = dir.path().join("other");
+            std::os::unix::fs::symlink(dir.path(), &redirected).unwrap();
+            assert_eq!(state(&redirected.join("a.jpg")), "unknown");
+        }
     }
 }

@@ -658,14 +658,15 @@ export class GLRenderer implements CanvasRenderer {
     gl.uniform1i(this.u('lCurves'), l.curvesActive ? 1 : 0);
   }
 
-  draw(s: DrawState) {
-    if (this.contextLost || this.gl.isContextLost?.()) return;
+  draw(s: DrawState): boolean {
+    if (this.contextLost || this.gl.isContextLost?.()) return false;
     const gl = this.gl;
     this.drawingBuffer(s.viewport.width, s.viewport.height);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, s.viewport.width, s.viewport.height);
     this.bind(s, false);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
+    return s.compare === 2 ? this.hasOriginal : this.hasImage;
   }
 
   /**

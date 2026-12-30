@@ -330,29 +330,38 @@ void sync_optical_print_exposure(HostContext& host, Session& session,
         subject_tag = mask_key;
     }
 
-    uint32_t gw = 0, gh = 0;
-    if (active) {
-        // The print cannot resolve more samples than the visible frame has
-        // pixels, and the tier's own long edge bounds it further (§4.3): a
-        // 96 px chart does not upsample to a 1600 px grid.
-        const spkhost::SubjectSource* source = subject_source.rgb ? &subject_source : nullptr;
-        uint32_t visible_w = 0, visible_h = 0;
-        const uint32_t frame_edge = std::max<uint32_t>({session.width, session.height, 1u});
-        approx_view_dimensions(session, layout, source, frame_edge, visible_w, visible_h);
-        // Never oversample the visible frame: the design asks for the print's
-        // own density, so a 96 px chart gets a 96 px grid even on the live
-        // tier whose nominal edge is 1600.
-        const uint32_t visible_edge = std::max<uint32_t>({visible_w, visible_h, 1u});
-        const uint32_t tier_edge = std::min(
-            visible_edge,
-            spkhost::dodge_burn_tier_long_edge(req.tier.c_str(), visible_edge,
-                                               session.preview_long_edge));
-        approx_view_dimensions(session, layout, source, tier_edge, gw, gh);
-    }
-
     spkhost::PrintExposureMapState state;
     state.key = session.print_exposure_map_key[size_t(tier)];
     state.active = session.print_exposure_map_active[size_t(tier)];
+    uint32_t gw = 0, gh = 0;
+    if (active) {
+        // The subject follows its own raster. Ordinary strokes need the
+        // current film canvas, even if the last render was in another tier
+        // or this is the very first print of a saved edit.
+        const spkhost::SubjectSource* source = subject_source.rgb ? &subject_source : nullptr;
+        spk::view::PrintExposureContext context;
+        if (!spk::view::print_exposure_context(session.handle, req.tier.c_str(), !source, context, error))
+            throw HostError{"engine_error", error};
+        // A resize or retouch can evict the tier even if the new stroke
+        // has the same dimensions. Never skip an upload on a stale key.
+        if (state.active != context.map_resident) {
+            state.key.clear();
+            state.active = context.map_resident;
+        }
+        SubjectFrameLayout canvas;
+        canvas.overscan_w = context.canvas_w;
+        canvas.overscan_h = context.canvas_h;
+        canvas.has_overscan = canvas.overscan_w && canvas.overscan_h;
+        // Fit the long edge to both source and tier before scaling the
+        // canvas (§4.3). A 96 px chart must not upsample to a 1600 px grid.
+        const uint32_t frame_edge = std::max<uint32_t>({session.width, session.height, 1u});
+        const uint32_t tier_edge = std::min(
+            frame_edge,
+            spkhost::dodge_burn_tier_long_edge(req.tier.c_str(), frame_edge,
+                                               session.preview_long_edge));
+        approx_view_dimensions(session, canvas.has_overscan ? canvas : layout, source, tier_edge, gw, gh);
+    }
+
     spkhost::DodgeBurnMapPlan plan;
     double raster_ms = 0.0;
     if (!spkhost::prepare_dodge_burn_map(layers, subject, gw, gh,

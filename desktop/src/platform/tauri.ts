@@ -32,8 +32,10 @@ export function tauriPlatform(): Platform {
     listImages: (dir) => invoke<FileEntry[]>('list_images', { dir }),
     expandPaths: (paths) => invoke<FileEntry[]>('expand_paths', { paths }),
     renameImage: (from, to) => invoke<void>('rename_image', { from, to }),
-    sidecarLoad: (image) => invoke<unknown | null>('sidecar_load', { image }),
-    sidecarSnapshot: (image) => invoke('sidecar_load', { image, snapshot: true }),
+    // A host without the preview command must fail closed. An extra flag
+    // on sidecar_load would be silently ignored by an older desktop.
+    sidecarLoad: (image) => invoke<unknown | null>('sidecar_preview', { image }),
+    sidecarSnapshot: (image, intent) => invoke(intent === 'edit' ? 'sidecar_load' : 'sidecar_preview', { image, snapshot: true }),
     sidecarSave: (image, sidecar) => invoke<{ path: string; token: unknown }>('sidecar_save', { image, sidecar, receipt: true }),
     portraitSwap: (image, expected, next, access) => invoke<string>('portrait_swap', { image, expected, next, access }),
     sidecarPath: (image) => invoke<string>('sidecar_path', { image }),

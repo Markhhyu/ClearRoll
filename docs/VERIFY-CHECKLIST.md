@@ -42,6 +42,28 @@
 3. **Windows build**：仅改动 `engine/**`、`CMakeLists.txt` 或该工作流时跑（MSYS2 MinGW 干净编译，`-SkipTests`，无 Vulkan 设备）。
 4. **C++ Sanitizers (ASan + UBSan)** 在目标为 main 且改动 `engine/**`、根 CMake 文件或该工作流的 PR 上执行。
 5. **Engine parity (public Python reference)**：在目标分支为 `main`（以及遗留的 `Windows_Linux`）且改动 `engine/**` 的 PR 上跑（Linux lavapipe，`--size 256`），另有每日 UTC 03:17 的 schedule 整图回归。
+6. **Planning reminders** 在目标为 `main` 或 `research/**` 的 PR 及两条主线推送时运行。查看 [工作流](../.github/workflows/plan-sync.yml) 摘要和警告。提醒不阻断提交或合并，不改变原有检查。
+
+<a id="plan-sync"></a>
+
+### 提交前核对规划和台账
+
+在仓库根目录运行。首次启用只需安装一次，同一克隆的工作树共用该钩子。未引入检查脚本的分支会跳过。安装器不更改 Git 配置，不覆盖现有 `pre-commit` 或自定义钩子目录。已有钩子时可单独运行第二条命令。停用前先确认本地钩子仍是安装器写入的原文，仅移除这一份。
+
+```powershell
+node scripts/check-plan-sync.mjs --install-hook
+node scripts/check-plan-sync.mjs
+node --test scripts/check-plan-sync.test.mjs
+```
+
+- **本地**只查暂存区，包括删除和改名。未暂存的修改不能抵消提醒。要核对同一分支的多笔提交，刷新目标后用 `node scripts/check-plan-sync.mjs --base origin/main`。研究线改用 `origin/research/imaging-next`，串联 PR 用实际目标。范围从共同祖先到当前暂存区。
+- **CI** 用 PR 目标提交与 GitHub 预合并结果对照。修改 PR 正文也会重查。主线推送比较推送前后的完整范围。只读运行，不发评论。看到“未完成检查”时手动核对基线和文件清单，不能按零提醒签收。
+- **产品**核对桌面、引擎、胶片资源和验收工具与 `PRODUCT.md`、`QUALITY.md`、`RESEARCH.md` 或 `LEGACY.md`。单改交付统计、专项文档或摄影用例仍可能提醒。**研究**核对研究工具、实验和报告与 `WORK.md` 或 `BOARD.md`。部分宿主、协议和架构入口会提示复核总规划，决定没变就无需改动。
+- **范围**只检查指定记录新增行中的相对路径和显式声明的产品台账编号。外链、锚点、结论是否正确、另一条线是否已交付仍由集成人核实。纯测试、翻译和一般文档通常不触发台账提醒。研究实验和报告须按任务性质判断。
+
+PR 正文可独立写一行，例如 `规划同步：台账 P-07，摄影验收`、`规划同步：总规划` 或 `规划同步：无影响，内部改名且行为和验收不变`。无影响说明只免除路径推断，不能消除断链提醒。跨线工作可用 `规划同步：跨线待同步，等待产品复验，产品集成人回填结果`，附另一端链接。跨线提醒保留给集成人复核。无须另填表或为消除提示而改文档。
+
+试行两周或累计 30 个有效 PR 后，在原台账复盘有用提醒、误报、漏报、额外提交和等待。重复运行按 PR 去重。历史回放只验证触发规则，升级为必需检查须另行决定。
 
 ---
 
@@ -58,6 +80,28 @@ Windows 上运行 Python 工具时使用 `py -3` 或已确认的虚拟环境解�
 - 主体分割可在「设置 → 渲染 → 本地 AI 推理 → 加速后端」选择后端。未显式配置的独立宿主可用 `CLEARROLL_ORT_EP=cpu`（兼容 `SPEKTRALAB_ORT_EP`），检查 `subject segmenter` 日志。
 - 桌面测试桥用 `CLEARROLL_TEST_BRIDGE=1` 启用。需要时补非模态操作，用 `window.__CLEARROLL_TEST__.getState()` 或 `getFullSidecar()` 读回状态。断言应覆盖像素、直方图、文件内容或明确状态。
 - 宿主协议测试入口为 `.github/scripts/host_hello.py`、`desktop/src/export/realhost.test.ts` 和 `desktop/agent/smoke.py`。关键流程接入 `desktop/scripts/live-verify.mjs` 或 `scripts/agent-verify.mjs`。使用 `ctest --test-dir build/windows -N` 核实用例清单，成像对照可用 `engine/tools/film_ab_review.py`。
+
+<a id="edit-regressions"></a>
+
+### 按改动核对原生编辑回归
+
+从仓库根目录运行。先按下节在当前工作树的独立构建目录重建宿主，启用测试和 Python。构建目录可在工作树外。复核已合入的改动时，基线应选合入前的提交。检查当前分支时先刷新 `origin/main`。
+
+```powershell
+node scripts/agent-verify.mjs --mode edit --base origin/main --build-dir build/windows
+```
+
+[选择规则](../scripts/verify-edits.mjs)从共同祖先起核对提交、暂存、未暂存和未跟踪文件，改名保留旧路径。纯文档只跑仓库检查，省略 `--build-dir` 即可。核对报告的 `edit_plan` 和文件清单，按实际影响重复传入 `--require rejected_edit`、`--require print_geometry` 或 `--require overscan_grid` 追加检查。未命中规则不代表其他验证已完成。
+
+| 触发示例 | 原生合成回归 | 最低证据 |
+| --- | --- | --- |
+| 仅修改 [拒绝编辑用例](../engine/tests/host_rejected_edit.py) | `rejected_edit` | 下一笔合法编辑、切档、帧快照 |
+| 修改笔迹处理或片门几何 | [print_geometry](../engine/tests/host_print_geometry.py) 和 [overscan_grid](../engine/tests/host_overscan_grid.py) | 翻转及移动分别核实时预览和 TIFF16。另核线性印相、预览、导出、网格回收及切档 |
+| 修改共享引擎、会话提交或检查工具 | 以上三组 | 由当次原生 Vulkan 宿主完成全部子项 |
+
+按终端给出的路径查 `verify-report.json` 与 `verify-report.md`。必验项须注册在本工作树的构建中，且实际运行并返回[原生回执](../engine/tests/host_edit_evidence.py)。缺项时退出非零。检查 CTest 命令、实际宿主和资源目录、宿主文件摘要与子项清单。若显式提供 `--host-dir`，应指向该构建的 `engine/host`。此入口不自动改用其他宿主，也不接受网页模拟代替原生检查。
+
+本检查不重建宿主，目录匹配不能证明二进制已随源码更新。保留构建记录，由集成人将报告与实际提交对照。仍须按改动补完整 CTest、实拍、桌面和导出验收。用 `node --test scripts/verify-edits.test.mjs` 单独复查选择与判定逻辑。该命令使用模拟回执。
 
 ### 1. 改动引擎或渲染（`engine/`）
 1. **本机编译与 CTest**。从仓库根目录启动 PowerShell，替换依赖根目录。当前会话直接调用脚本，避免跨 `pwsh -File` 传数组。并行测试使用当前工作树的独立构建目录。
@@ -147,6 +191,18 @@ Windows 上运行 Python 工具时使用 `py -3` 或已确认的虚拟环境解�
    ```
    窗口标题应为 `ClearRoll`。在隔离环境用授权样片的副本走通以下流程，记录验证结果。需要提供截图时应保护样片隐私。**图库导入 RAW（出现缩略图）→ 进编辑改片种/曝光（画面随滑块实时变化）→ 导出得到文件 → 回到图库仍能正常选中该照片**（真机也可配合 `live-verify.mjs --suite all --audit-commit` 收集真实主机渲染的 `acceptance-measurements.json`）。
 
+#### 浏览旧作不迁移编辑记录
+
+用独立资料库、获准 RAW 的副本和合成照片准备以下样本。只在临时目录操作。约两分钟可复查一次。
+
+1. 第一张为正常打开的 RAW。第二、三张分别带有 `b.png.spektra.json` 和 `c.spektra.json`。第四张先保存编辑记录，再关闭编辑器并在同一磁盘改名。第五张有当前格式的记录，第六张未编辑。给中间四张设不同的调直角度。记录这些文件的位置、字节和修改时间。
+2. 一次打开六张，停在第一张，等精细预览出现。核对缩略图和 `savedGeometry`。导出第二到第四张的 TIFF16，再预览拼图。旧记录仍在原处，不新增对应的新记录，第一张的编辑和撤销保持不变。图库索引、锁和缩略图缓存单独检查。
+3. 重新打开第二张编辑，旧记录此时才迁移，原调整保留。另取一份旧作副本，在预览后用相同内容的新文件替换记录。再次确认原预览应拒绝，不能先迁移再报错。首次粘贴和同步也须核对最初选中的图，即使当时还没有记录。
+
+[桌面读取入口](../desktop/src/platform/tauri.ts)把普通查询与编辑快照分开。[原生反例](../desktop/src-tauri/src/workspace/preview.rs)覆盖改名与两种旧记录的优先级、同内容替换、确认前后出现其他记录、应用和撤销。运行 `cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml --lib workspace::` 和 `npm --prefix desktop run test -- src/platform/tauri.test.ts src/state/syncPreview.test.ts src/state/clipboard.test.ts src/state/library-blocks.test.ts`。
+
+人像调整确认时，若旧记录尚未迁移，先写临时文件，再重新核对来源、记录和版本。仅当目标不存在时，用同目录硬链接建立正式文件。文件系统不支持时应报告失败并保留原记录，可在编辑器中正常打开后重新预览。回退时一并撤回桌面读取入口和对应原生命令，用副本复验。已存在的作品格式不变。
+
 #### 照片被同名文件替换后的保存和撤销
 
 使用独立资料库和获准样片的临时副本。只在测试目录中将副本移至备用位置，再用另一份副本占用原路径。分别核对编辑器、应用数据内的编辑记录和原图字节。
@@ -155,6 +211,7 @@ Windows 上运行 Python 工具时使用 `py -3` 或已确认的虚拟环境解�
 - 在全新测试目录正常应用一次，确认退出重开后仍有原调整。另起一轮应用后先换图再用 `live_undo`，检查原记录逐字节不变。
 - 预览两张自动人像，确认前替换第一张，应只应用第二张。撤销前再替换第二张，原编辑记录必须保留。
 - 两张均无记录时，为其中一张保留 Agent 人像预览。在同一桌面用手动面板应用两张再撤销，确认记录数依次为 0、2、0。用原预览确认应跳过，重新预览后可应用和撤销。
+- 首次应用人像调整后，在测试照片旁新增一份旧格式记录。撤销应跳过冲突项，同时保留当前记录与后来出现的文件。桌面这次撤销到此结束。仅原生测试再移开新增文件，用原凭据复验拒绝时未消耗写入版本。
 
 原生编辑快照由 `sidecar_load` 的 `snapshot: true` 模式返回，包含 `raw` 和 `token`。新照片的 `raw` 仍为空，首次编辑也需核对原图版本。常规只读调用保留原返回格式。新建再撤销的空记录计数只在当前工作区实例内有效，跨进程复核另见 `workspace::receipts::competing_process_replaces_identical_contents`，该测试从已有记录开始。
 

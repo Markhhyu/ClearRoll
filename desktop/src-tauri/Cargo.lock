@@ -475,6 +475,7 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "ed25519-dalek",
+ "libc",
  "log",
  "png",
  "reqwest",

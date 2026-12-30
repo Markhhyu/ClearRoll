@@ -934,6 +934,86 @@ std::vector<float> block_grid(uint32_t gw, uint32_t gh, uint32_t x0, uint32_t x1
     return grid;
 }
 
+// The grid stays in visible-frame coordinates while the print is cached in
+// source coordinates. Hold the grid fixed while editing the composition.
+void composition_cache(const std::string& resources) {
+    constexpr uint32_t w = 96, h = 64;
+    const std::vector<float> grey(size_t(w) * h * 3, 0.18f);
+    const auto grid = block_grid(16, 12, 2, 5, 2, 4, 1.5f);
+    auto warm = open_session(resources, grey, w, h);
+    auto reference = open_session(resources, grey, w, h);
+    std::string error;
+    auto map = [&](Session& target, uint32_t gw, uint32_t gh) {
+        check(spk::view::set_print_exposure_map(target.session.get(), "live",
+                                                gw ? grid.data() : nullptr, gw, gh, error), error);
+    };
+    auto draw = [&](Session& target, const char* geometry, bool cached, uint32_t edge = 0) {
+        auto req = pv2_request();
+        req.long_edge = edge;
+        check(spk::Json::parse(geometry, req.geometry, error), error);
+        spk::view::Result result;
+        check(spk::view::render(target.session.get(), req, result, error), error);
+        check(!result.pixels.empty(), "empty composition");
+        check(result.print_cached == cached,
+              std::string(cached ? "lost print reuse: " : "stale print: ") + geometry);
+        return result.pixels;
+    };
+    // The eyedropper supplies a source position but no view geometry. The
+    // upper-left patch is covered at identity and uncovered after a flip.
+    auto sample = [&]() {
+        auto req = pv2_request();
+        req.sample_linear_print = true;
+        req.sample_x = req.sample_y = 0.25;
+        spk::view::Result patch;
+        check(spk::view::render(warm.session.get(), req, patch, error), error);
+        check(patch.print_cached, "the eyedropper replaced the current print");
+        return patch.sample_rgb;
+    };
+    constexpr auto flip = R"({"flipH":true})";
+    draw(warm, "{}", false);
+    const auto uncovered = sample();
+    draw(warm, flip, true); // No grid: composition only changes the view.
+    map(warm, 16, 12);
+    const auto initial = draw(warm, "{}", false);
+    check(sample() != uncovered, "the control patch missed the burn");
+
+    auto compare = [&](const char* geometry) {
+        // Clearing and restoring the grid forces a fresh reference print.
+        map(reference, 0, 0);
+        const auto blank = draw(reference, geometry, false);
+        map(reference, 16, 12);
+        const auto expected = draw(reference, geometry, false);
+        check(expected != blank, std::string("missing burn: ") + geometry);
+        check(draw(warm, geometry, false) == expected, std::string("wrong mapping: ") + geometry);
+        map(warm, 16, 12);
+        check(draw(warm, geometry, true) == expected, std::string("wrong repeat: ") + geometry);
+    };
+    compare(flip);
+    check(sample() == uncovered, "the eyedropper read the unflipped burn");
+    auto invalid = pv2_request();
+    check(spk::Json::parse(R"({"crop":{"x":0.5,"width":1}})", invalid.geometry, error), error);
+    spk::view::Result rejected;
+    std::string reason;
+    check(!spk::view::render(warm.session.get(), invalid, rejected, reason) &&
+              reason.find("crop extends outside source") != std::string::npos,
+          "expected rejection for a crop outside the source");
+    draw(warm, flip, true); // Neither sampling nor a rejected crop evicts the print.
+    for (const char* geometry : {
+             R"({"flipH":true,"flipV":true})", R"({"quarterTurns":1})", R"({"quarterTurns":2})",
+             R"({"angle":5})", R"({"angle":-5})",
+             R"({"crop":{"x":0.1,"y":0.1,"width":0.6,"height":0.6}})",
+             R"({"crop":{"x":0.3,"y":0.1,"width":0.6,"height":0.6}})",
+             R"({"crop":{"x":0.3,"y":0.3,"width":0.6,"height":0.6}})",
+             R"({"crop":{"x":0.2,"y":0.3,"width":0.8,"height":0.6}})",
+             R"({"crop":{"x":0.2,"y":0.2,"width":0.8,"height":0.8}})", "{}"})
+        compare(geometry);
+    check(draw(warm, R"({"quarterTurns":4})", true) == initial, "wrong restored print");
+    draw(warm, "{}", true, 48); // Resizing the output does not move the grid.
+    map(warm, 12, 16);          // Same bytes, different grid dimensions.
+    check(draw(warm, "{}", false) != initial, "reshaped grid did not move the burn");
+    draw(warm, "{}", true);
+}
+
 void session_surface(const std::string& resources) {
     constexpr uint32_t w = 96, h = 64;
     std::vector<float> scene(size_t(w) * h * 3);
@@ -1427,6 +1507,8 @@ int main(int argc, char** argv) {
         minilab_fallback(resources, *gpu, blob, colour, cache);
         std::printf("session: view render, cache, validation, legacy refusal\n");
         session_surface(resources);
+        std::printf("session: optical print reuse across composition changes\n");
+        composition_cache(resources);
 
         std::printf("optical dodge/burn gate passed: %zu parity cases, worst absolute deviation "
                     "%s across kernel/geometry/print-curve\n", parity.cases,

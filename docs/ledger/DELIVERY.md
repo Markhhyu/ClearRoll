@@ -1,0 +1,144 @@
+# 分支、PR 和验收对账
+
+[回到台账](README.md) · [当前开放 PR](https://github.com/Markhhyu/ClearRoll/pulls) · [已合入记录](https://github.com/Markhhyu/ClearRoll/pulls?q=is%3Apr+is%3Amerged) · [分支](https://github.com/Markhhyu/ClearRoll/branches/all) · [实际作业](https://github.com/Markhhyu/ClearRoll/actions)
+
+<a id="v5"></a>
+
+## 第五版交付与缺口
+
+**本次排期核对。** 产品 [be9c7f3f](https://github.com/Markhhyu/ClearRoll/tree/be9c7f3f61e81fdb416e0f3682f41ec1413297ec) 已含 [#495](https://github.com/Markhhyu/ClearRoll/pull/495) 试印状态、[#496](https://github.com/Markhhyu/ClearRoll/pull/496) 拖动撤销、[#497](https://github.com/Markhhyu/ClearRoll/pull/497) 快速导出、[#498](https://github.com/Markhhyu/ClearRoll/pull/498) 首次点击和 [#499](https://github.com/Markhhyu/ClearRoll/pull/499) 规划提醒。研究 [dbbffab7](https://github.com/Markhhyu/ClearRoll/tree/dbbffab77f03d2a9c2371f632c6015c742af8af5) 已含 [#500](https://github.com/Markhhyu/ClearRoll/pull/500) 规划提醒。下列统计保留原截点，合入范围不等于完整验收或发布。
+
+按[调整后的顺序](../product/ROADMAP-5.md#sequence)，下一项对账先查 [R-05 → P-44](RESEARCH.md#v5-order) 和 [P-26 至 P-28](../product/PHOTO-WORKFLOW-5.md#recovery)。接手前核对在途的 RAW、打样、队列和批量确认工作，不重复派发。旧作兼容暂缓，历史记录保留。此处没有新增实测或签收。
+
+**统计截点为 2026-12-30 08:20 UTC+8。** 产品 [f61935cd](https://github.com/Markhhyu/ClearRoll/commit/f61935cdc31f29ecd624aa44f25d4b7a1991b729)，研究 [0c0335da](https://github.com/Markhhyu/ClearRoll/commit/0c0335dae53ee8bfd4ffd7e8006c7a96bc0931d9)。第五版规划分别在 [#475](https://github.com/Markhhyu/ClearRoll/pull/475) 和 [#476](https://github.com/Markhhyu/ClearRoll/pull/476) 合入。产品随后合入下列 12 项。自正式版 [4.1.0](https://github.com/Markhhyu/ClearRoll/releases/tag/v4.1.0) 起至截点，产品一父历史共有 38 次合入和一次直推 `ed3e14bc`。标签包不包含这些变化。
+
+### 产品合入和验收范围
+
+检查列是截点时各 PR 头提交的成功 / 跳过作业数，均无失败或待定项。检查通过不代表跳过的任务、安装包或实拍已验收。下表摘自原 PR 的记录，未为本次对账重跑。复验入口见[摄影任务](../product/PHOTO-WORKFLOW-5.md)、[编辑检查](../VERIFY-CHECKLIST.md#edit-regressions)和[宿主异常](QUALITY.md#host-exits)。
+
+**合入后的主线检查。** 08:31 UTC+8 复核 [main 推送触发的工作流](https://github.com/Markhhyu/ClearRoll/actions?query=branch%3Amain+event%3Apush)。#483 至 #493 共 48 次工作流运行均成功。#494 的[仓库检查](https://github.com/Markhhyu/ClearRoll/actions/runs/52643896472)、[CodeQL](https://github.com/Markhhyu/ClearRoll/actions/runs/52643896607) 及[桌面检查](https://github.com/Markhhyu/ClearRoll/actions/runs/52643896431)均成功。
+
+| PR | 头提交 → 合入提交 | 检查 | 范围与余项 |
+| --- | --- | --- | --- |
+| [#483](https://github.com/Markhhyu/ClearRoll/pull/483) | `82a9efd9` → [160513e5](https://github.com/Markhhyu/ClearRoll/commit/160513e5a5a3989d22a463b73e0272c4779ce1a2) | [12 / 3](https://github.com/Markhhyu/ClearRoll/pull/483/checks) | 拒绝后继续编辑与帧快照。自动和手动曝光、撤销、重开与 TIFF 分开核对 |
+| [#484](https://github.com/Markhhyu/ClearRoll/pull/484) | `3dace22d` → [64d6315e](https://github.com/Markhhyu/ClearRoll/commit/64d6315e7a58cc7ad962d1d003632b92a1075746) | [10 / 5](https://github.com/Markhhyu/ClearRoll/pull/484/checks) | 翻转及平移，实时与 TIFF16 四项热冷差异归零，实体屏幕单列 |
+| [#485](https://github.com/Markhhyu/ClearRoll/pull/485) | `0d58100a` → [06f2027a](https://github.com/Markhhyu/ClearRoll/commit/06f2027a831800abe343cd078b214a96133f9a0d) | [12 / 3](https://github.com/Markhhyu/ClearRoll/pull/485/checks) | 文件内容与发布、草稿归属。未登记的跨进程恢复仍需核对 |
+| [#486](https://github.com/Markhhyu/ClearRoll/pull/486) | `c500fd73` → [37ee0754](https://github.com/Markhhyu/ClearRoll/commit/37ee075495a8d34348b7b8ac610ecce2fb59a216) | [10 / 5](https://github.com/Markhhyu/ClearRoll/pull/486/checks) | 超扫首帧、网格回收与切档。原图首导差异 598,895 像素，候选归零 |
+| [#487](https://github.com/Markhhyu/ClearRoll/pull/487) | `3d3e9cb0` → [b2569364](https://github.com/Markhhyu/ClearRoll/commit/b25693640fa74b39fbd1b73c17d6d16a86a5c75c) | [9 / 3](https://github.com/Markhhyu/ClearRoll/pull/487/checks) | 撤销和旧作取景，调直归零保留裁框。未签收其他设备和安装包 |
+| [#488](https://github.com/Markhhyu/ClearRoll/pull/488) | `fd122bfc` → [f2d8704f](https://github.com/Markhhyu/ClearRoll/commit/f2d8704f9104be626279af7dc7a57c360b57f62f) | [10 / 5](https://github.com/Markhhyu/ClearRoll/pull/488/checks) | 按改动选择三组原生合成回归。缺项拦截，不证明实拍或全部桌面行为 |
+| [#489](https://github.com/Markhhyu/ClearRoll/pull/489) | `ebfcdbc7` → [91deb72e](https://github.com/Markhhyu/ClearRoll/commit/91deb72e64dff6f43682c4e1e710420e3c4b02ca) | [6 / 6](https://github.com/Markhhyu/ClearRoll/pull/489/checks) | 裁剪草稿在确认前隔离，取消不写，正常换片与中断分开核对 |
+| [#490](https://github.com/Markhhyu/ClearRoll/pull/490) | `37786a3e` → [ac1a1de5](https://github.com/Markhhyu/ClearRoll/commit/ac1a1de5fc1a74f4635c26312e78ad616efd848c) | [9 / 3](https://github.com/Markhhyu/ClearRoll/pull/490/checks) | 预览旧作不迁移记录。硬链接不可用及外部并发替换另计 |
+| [#491](https://github.com/Markhhyu/ClearRoll/pull/491) | `a7df44d7` → [68f00ab3](https://github.com/Markhhyu/ClearRoll/commit/68f00ab314ef344f46990dc42e139edc515214d9) | [9 / 3](https://github.com/Markhhyu/ClearRoll/pull/491/checks) | 单张试片须两侧画布均已显示，绘制失败时禁止采用 |
+| [#492](https://github.com/Markhhyu/ClearRoll/pull/492) | `7525fdfb` → [b6cd8fda](https://github.com/Markhhyu/ClearRoll/commit/b6cd8fda009b3517beac7f84b8032ca834e494ba) | [6 / 6](https://github.com/Markhhyu/ClearRoll/pull/492/checks) | 固定定调片绑定当次自动保存，后改再改回须重新定调 |
+| [#493](https://github.com/Markhhyu/ClearRoll/pull/493) | `42291e11` → [10a3cbe0](https://github.com/Markhhyu/ClearRoll/commit/10a3cbe024734c134ee2fb5101a00e69c1a1f863) | [9 / 3](https://github.com/Markhhyu/ClearRoll/pull/493/checks) | 三张两列只读试印。实机脚本为一张公开实拍和两张合成图，未验真人偏好 |
+| [#494](https://github.com/Markhhyu/ClearRoll/pull/494) | `1190da42` → [f61935cd](https://github.com/Markhhyu/ClearRoll/commit/f61935cdc31f29ecd624aa44f25d4b7a1991b729) | [9 / 3](https://github.com/Markhhyu/ClearRoll/pull/494/checks) | 单张采用后只比较印相和保留项。六格起步的完整两版流程仅全合成跑通 |
+
+### 研究和在途工作
+
+- 从原统计到第五版，产品原开放项 [#441](https://github.com/Markhhyu/ClearRoll/pull/441)、[#462](https://github.com/Markhhyu/ClearRoll/pull/462)、[#465](https://github.com/Markhhyu/ClearRoll/pull/465) 已合入，另有 [#468](https://github.com/Markhhyu/ClearRoll/pull/468)、[#469](https://github.com/Markhhyu/ClearRoll/pull/469)、[#478](https://github.com/Markhhyu/ClearRoll/pull/478)、[#482](https://github.com/Markhhyu/ClearRoll/pull/482)。研究在 [#479](https://github.com/Markhhyu/ClearRoll/pull/479)、[#480](https://github.com/Markhhyu/ClearRoll/pull/480)、[#481](https://github.com/Markhhyu/ClearRoll/pull/481) 后合入第五版。[#480](https://github.com/Markhhyu/ClearRoll/pull/480) 的六项结论已按[产品交付](PRODUCT.md#v5-progress)反馈到[研究任务记录](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/WORK.md#product-feedback)。研究 PR 未返回作业时不能填作 CI 通过。
+- 产品 [#495](https://github.com/Markhhyu/ClearRoll/pull/495) 在截点后已由 `ea6632d0` 合入 [d554523c](https://github.com/Markhhyu/ClearRoll/commit/d554523cd9300a7050546476ec6e742e9b7babf9)，合入前[六项通过，六项跳过](https://github.com/Markhhyu/ClearRoll/pull/495/checks)。后台占用已有桌面对照，启动失败和中断仅受控复验，见[质量台账](QUALITY.md#host-exits)。[#463](https://github.com/Markhhyu/ClearRoll/pull/463)、[#464](https://github.com/Markhhyu/ClearRoll/pull/464)、[#466](https://github.com/Markhhyu/ClearRoll/pull/466)、[#467](https://github.com/Markhhyu/ClearRoll/pull/467) 仍为草稿。缺字节回执、锁释放和整批跳过后的撤销各需独立核对。
+- [#314](https://github.com/Markhhyu/ClearRoll/pull/314) 目标为 main，内容归研究，禁止整线合入。[#470](https://github.com/Markhhyu/ClearRoll/pull/470)、[#471](https://github.com/Markhhyu/ClearRoll/pull/471)、[#472](https://github.com/Markhhyu/ClearRoll/pull/472)、[#473](https://github.com/Markhhyu/ClearRoll/pull/473)、[#474](https://github.com/Markhhyu/ClearRoll/pull/474)、[#477](https://github.com/Markhhyu/ClearRoll/pull/477) 是已存在的串联研究 PR。仅 [#470](https://github.com/Markhhyu/ClearRoll/pull/470) 直接指向研究主线，其余逐个以前一项为目标。开放状态不意味着已回迁或获准续测。
+- 指向研究主线的草稿为 [#374](https://github.com/Markhhyu/ClearRoll/pull/374)、[#416](https://github.com/Markhhyu/ClearRoll/pull/416)、[#418](https://github.com/Markhhyu/ClearRoll/pull/418)、[#421](https://github.com/Markhhyu/ClearRoll/pull/421)、[#425](https://github.com/Markhhyu/ClearRoll/pull/425)、[#457](https://github.com/Markhhyu/ClearRoll/pull/457)、[#459](https://github.com/Markhhyu/ClearRoll/pull/459)。原失败、暂停条件和缺证原因看[研究台账](RESEARCH.md)。
+
+| GitHub 目标分支 | 已合入 | 关闭未合 | 开放草稿 | 开放非草稿 |
+| --- | ---: | ---: | ---: | ---: |
+| main | 370 | 13 | 4 | 2 |
+| research/imaging-next | 90 | 0 | 7 | 1 |
+| 串联研究的中间分支 | 0 | 0 | 0 | 5 |
+| 合计 492 个 PR | 460 | 13 | 11 | 8 |
+
+截点远端有 21 个分支。开工时按页首实时链接核对，认领和预算不从分支名推断。后续只更新变化的结论，统计保留原时间窗。
+
+## 第四版历史快照
+
+以下原文仅用于追溯当时证据，开放状态和分支数量以各自截点为限。
+
+**2026-12-29 16:47:52 UTC+8**　产品 [0aa751fc](https://github.com/Markhhyu/ClearRoll/commit/0aa751fca2204a0946e768cb3a487e7b38789bfb)，研究 [80f4948a](https://github.com/Markhhyu/ClearRoll/commit/80f4948a133890659f41d3896f5d0146ffb386e0)。按 GitHub 目标分支计数。[#314](https://github.com/Markhhyu/ClearRoll/pull/314) 的目标是 main，内容归研究，不能整线回迁。本次台账 PR 在截点后创建。旧状态保留在对应提交，复核时点开链接确认最新头提交。
+
+| 目标 | 已合入 | 关闭未合 | 草稿 | 非草稿开放 |
+| --- | ---: | ---: | ---: | ---: |
+| main | 350 | 13 | 4 | 3 |
+| research/imaging-next | 86 | 0 | 7 | 0 |
+| 合计 | 436 | 13 | 11 | 3 |
+
+全历史 463 个 PR，按头提交读取当前可见的检查汇总。成功 399，失败汇总 18，等待或执行 5，无记录 41。同一提交可能有多套工作流。下表分别列成功、跳过、等待及其他结果的作业数量，其他包含取消、失败等。无记录不等于零失败，检查成功也不等于独立验收。冲突只记录 GitHub 返回的判定，待算表示未知。「可合并」仅反映 Git 自动合并的结果。
+
+- 已合入中 40 个头提交未返回 CI 汇总。历史失败汇总中已合入 8 个，#4、#44 可见取消，#60、#79、#136 至 #139 可见前端失败。按头提交回溯，不推断当时带错放行或现版仍失败。旧 PR 的合入提交与后续修复要分查。
+- 关闭未合的 13 项包括验收专用 #426 和 12 项早期依赖更新（#14、#16 至 #19、#21、#24 至 #28、#33）。重开前先核现有锁文件。现存 3 个 Issue 中，[Issue 2](https://github.com/Markhhyu/ClearRoll/issues/2) 为社区公告，[Issue 3](https://github.com/Markhhyu/ClearRoll/issues/3)、[Issue 188](https://github.com/Markhhyu/ClearRoll/issues/188) 已关闭，见 P-47。没有仓库里程碑，发布记录 44 条。
+- 远端列表与本地跟踪引用分开。仅登记服务端仍列出的引用，工作树、未跟踪内容、旧跟踪引用与本地归属清单留在本机。盘点没有变更分支保护、合并或删除任何分支。
+
+### 历史 · 产品待审与草稿
+
+| PR 与范围 | 关联项 | PR 头 → 合入提交或状态 | CI 成 / 跳 / 待 / 其他 | 验收记录与待核边界 |
+| --- | --- | --- | --- | --- |
+| [#441](https://github.com/Markhhyu/ClearRoll/pull/441) 比较缺图与 CLI 输出 | P-02 P-03 P-04 | [7c9e2e1d](https://github.com/Markhhyu/ClearRoll/commit/7c9e2e1db26fdfb177feb921fd968b650095be3f) → 开放 · 待算 | [9/3/0/0](https://github.com/Markhhyu/ClearRoll/pull/441/checks) | 4.1.0 上 Node、Rust 合成 PNG 与真实宿主复现，重开 +0.4 EV → 0。独立复核、客户端收到、并发接管待核。 |
+| [#462](https://github.com/Markhhyu/ClearRoll/pull/462) 桌面回信失败 | P-03 Q-07 | [e837d061](https://github.com/Markhhyu/ClearRoll/commit/e837d061e1bb3a6d66021e14cd28595bf2f8fc62) → 草稿 · 待算 | [6/6/0/0](https://github.com/Markhhyu/ClearRoll/pull/462/checks) | 模拟调用。补真实通讯、拒绝旧确认与成功重试，不能由响应构造推定已送达。 |
+| [#463](https://github.com/Markhhyu/ClearRoll/pull/463) 缺字节数的导出回执 | P-12 Q-08 | [42141bfc](https://github.com/Markhhyu/ClearRoll/commit/42141bfcca7d80a8331cc80b96776c6409c2817f) → 草稿 · 待算 | [6/1/3/0](https://github.com/Markhhyu/ClearRoll/pull/463/checks) | 271 项定向通过，2 项真实宿主未运行。补实际大小、响应缺项和未知状态。 |
+| [#464](https://github.com/Markhhyu/ClearRoll/pull/464) 人像释放回执 | P-21 Q-02 | [d3b87170](https://github.com/Markhhyu/ClearRoll/commit/d3b871706863bbd707c486ea529de40bc1d36cd5) → 草稿 · 待算 | [5/4/1/0](https://github.com/Markhhyu/ClearRoll/pull/464/checks) | 释放工作区时保留已确认行。16 项定向与 23 项合成联合验证。与逐行写后读取失败分开核验。 |
+| [#465](https://github.com/Markhhyu/ClearRoll/pull/465) 成片路径逐项核对 | P-13 Q-08 | [99dcb96d](https://github.com/Markhhyu/ClearRoll/commit/99dcb96d7bf4385f48057256c4b54f6334eb863c) → 开放 · 待算 | [5/4/1/0](https://github.com/Markhhyu/ClearRoll/pull/465/checks) | 29 项定向，jsdom 与模拟平台。补实机同名跨目录、文件移动和切换原片。路径存在不保证内容一致。 |
+| [#466](https://github.com/Markhhyu/ClearRoll/pull/466) 全跳过时保留有效撤销 | P-21 Q-07 | [e2ab8718](https://github.com/Markhhyu/ClearRoll/commit/e2ab87184425aab69cc5d4cf336d519cc50e5d6d) → 草稿 · 待算 | [6/1/3/0](https://github.com/Markhhyu/ClearRoll/pull/466/checks) | 合成 35 项定向和 44 项联合通过。零张成功、部分成功和回执未知分别验，旧撤销不被空操作覆盖。 |
+
+### 历史 · 4.1.0 后的产品主线
+
+[4.1.0 标签](https://github.com/Markhhyu/ClearRoll/releases/tag/v4.1.0) 为 `f31ebe02`。到快照的一父历史有 18 项合入。以下均在该标签之后，不能用旧安装包为这些变化验收。记录按 PR 编号排列，PR 正文中的旧草稿状态不覆盖 GitHub 实际状态。
+
+| PR 与范围 | 关联项 | PR 头 → 合入提交或状态 | CI 成 / 跳 / 待 / 其他 | 验收记录与待核边界 |
+| --- | --- | --- | --- | --- |
+| [#461](https://github.com/Markhhyu/ClearRoll/pull/461) 比较图生成失败 | P-03 Q-07 | [9a7eb9ec](https://github.com/Markhhyu/ClearRoll/commit/9a7eb9ec8982b81aa30d155429f0e93ba56822fb) → [4f28d5e4](https://github.com/Markhhyu/ClearRoll/commit/4f28d5e461070892ed5984791c8e751a9a189645) | [6/6/0/0](https://github.com/Markhhyu/ClearRoll/pull/461/checks) | 模拟渲染与解码，响应构造失败不得激活新计划。与文件比较、回信失败分别验。 |
+| [#460](https://github.com/Markhhyu/ClearRoll/pull/460) 换图、打分和撤销 | P-14 Q-07 | [1bbe5408](https://github.com/Markhhyu/ClearRoll/commit/1bbe54086680dd1be3a4b4348b1343c2f98d26d2) → [0aa751fc](https://github.com/Markhhyu/ClearRoll/commit/0aa751fca2204a0946e768cb3a487e7b38789bfb) | [9/3/0/0](https://github.com/Markhhyu/ClearRoll/pull/460/checks) | 真实 Windows 同一公开 RAW 的副本验证并重开，撤销保留手改。与 [#456](https://github.com/Markhhyu/ClearRoll/pull/456) 组合复验，未覆盖慢存储和独立大库。 |
+| [#458](https://github.com/Markhhyu/ClearRoll/pull/458) 标签大小写与批量撤标 | P-46 | [21ffac2f](https://github.com/Markhhyu/ClearRoll/commit/21ffac2f8a5ee6546f7c46245128307e8f91defc) → [7f554a8f](https://github.com/Markhhyu/ClearRoll/commit/7f554a8f90e1513084f43ec2f3997d754f025591) | [9/3/0/0](https://github.com/Markhhyu/ClearRoll/pull/458/checks) | 云端额外两条页面测试未进入页面，浏览器启动失败。CI 作业与额外尝试分列，补真实图库复核。 |
+| [#456](https://github.com/Markhhyu/ClearRoll/pull/456) 重复标记与撤销 | P-14 Q-07 | [037b50bf](https://github.com/Markhhyu/ClearRoll/commit/037b50bf5c00e1eb3270785145cfd865d488f51e) → [7149d1fa](https://github.com/Markhhyu/ClearRoll/commit/7149d1fabe5b3903c8685afdccfcefa35d27ce9d) | [9/3/0/0](https://github.com/Markhhyu/ClearRoll/pull/456/checks) | 模拟目录。与 [#460](https://github.com/Markhhyu/ClearRoll/pull/460) 早期试合 14 项通过。最终组合另核零写入、旧令牌与手改。 |
+| [#455](https://github.com/Markhhyu/ClearRoll/pull/455) 截断图像统计 | P-05 | [723c1423](https://github.com/Markhhyu/ClearRoll/commit/723c1423324da23c7ee549998334f6fbf3b86918) → [b17fb7dd](https://github.com/Markhhyu/ClearRoll/commit/b17fb7dd1fd368bf6a0a5a41f0a2a67e50ad15ad) | [9/3/0/0](https://github.com/Markhhyu/ClearRoll/pull/455/checks) | 38 项定向。模拟无效缓冲，补宿主对照，不作实拍画质结论。 |
+| [#454](https://github.com/Markhhyu/ClearRoll/pull/454) 审片路径别名 | P-19 | [6a13d367](https://github.com/Markhhyu/ClearRoll/commit/6a13d36784afb569d54a79bc9f796a55382a24c2) → [62ef7174](https://github.com/Markhhyu/ClearRoll/commit/62ef71749bb4a5c14695e1ec816fe7342e19d502) | [9/3/0/0](https://github.com/Markhhyu/ClearRoll/pull/454/checks) | 合成覆盖导航与计数。补真实图库筛选、跳转、回到当前版本，未增加持久化。 |
+| [#453](https://github.com/Markhhyu/ClearRoll/pull/453) 同名替换后的旧记录 | P-13 Q-08 | [0c9669bb](https://github.com/Markhhyu/ClearRoll/commit/0c9669bb82287af554b33c9aae83b5def428a503) → [af74e93d](https://github.com/Markhhyu/ClearRoll/commit/af74e93d3f453565ee05bae02a3161218c322cb5) | [9/3/0/0](https://github.com/Markhhyu/ClearRoll/pull/453/checks) | 25 项模拟与状态测试。实际导出、项目重开及旧草稿失效待联验。 |
+| [#452](https://github.com/Markhhyu/ClearRoll/pull/452) 读图期间撤权 | P-06 | [f3aa45ca](https://github.com/Markhhyu/ClearRoll/commit/f3aa45cadccecbbc0a335331259ba7f1383931d8) → [05eefb82](https://github.com/Markhhyu/ClearRoll/commit/05eefb824f9434b69534556ddb327e7a4730f79e) | [6/6/0/0](https://github.com/Markhhyu/ClearRoll/pull/452/checks) | 真实桌面读回与重启有记录，保留手改。Linux 图形和安装版另核。 |
+| [#451](https://github.com/Markhhyu/ClearRoll/pull/451) 同步色彩与暗角 | P-25 | [b607c21a](https://github.com/Markhhyu/ClearRoll/commit/b607c21a30204c8426f2038fbf422f7d5499877b) → [cff58429](https://github.com/Markhhyu/ClearRoll/commit/cff5842966afb3712447e1bcab617d18135cf7ab) | [9/3/0/0](https://github.com/Markhhyu/ClearRoll/pull/451/checks) | 65 项定向。补界面逐条核对、排除后选片不变项和来源过期。 |
+| [#450](https://github.com/Markhhyu/ClearRoll/pull/450) 参考调色零修改 | P-20 | [0a7ffece](https://github.com/Markhhyu/ClearRoll/commit/0a7ffece9d67298df9951a477448f6a45bc91f85) → [67077107](https://github.com/Markhhyu/ClearRoll/commit/67077107269006cb6508aaa246f51dfdf1f32716) | [9/3/0/0](https://github.com/Markhhyu/ClearRoll/pull/450/checks) | 合成与组合回归。补真实桌面零强度、关闭状态和有效调整对照。 |
+| [#449](https://github.com/Markhhyu/ClearRoll/pull/449) 同路径替换与人像撤销 | P-06 P-21 | [c8d5cf28](https://github.com/Markhhyu/ClearRoll/commit/c8d5cf281eda40bccc577bb61db2d45e4565cdc2) → [6191f0f8](https://github.com/Markhhyu/ClearRoll/commit/6191f0f8cade27f8b9619076ec0e53bf7a48d025) | [9/3/0/0](https://github.com/Markhhyu/ClearRoll/pull/449/checks) | 真实桌面有记录。最后校验后的外部替换、跨进程创建再删除仍有边界。 |
+| [#448](https://github.com/Markhhyu/ClearRoll/pull/448) 换纸提示 | P-16 | [818d3cf5](https://github.com/Markhhyu/ClearRoll/commit/818d3cf56bcd937225d5dce0e5820ed6a8a45710) → [8a641a8b](https://github.com/Markhhyu/ClearRoll/commit/8a641a8bea8cf98292fbf4193d7e17d38867ba31) | [6/6/0/0](https://github.com/Markhhyu/ClearRoll/pull/448/checks) | 模拟目录及预览。补真机视觉、保留旧相纸与不兼容退回。 |
+| [#446](https://github.com/Markhhyu/ClearRoll/pull/446) 保存与安装交接 | P-45 | [f0312408](https://github.com/Markhhyu/ClearRoll/commit/f0312408c030c2e4118b4da139857980b20eff8c) → [3504cb48](https://github.com/Markhhyu/ClearRoll/commit/3504cb4805f99c357eac17e2974ef9e1ea97240b) | [6/6/0/0](https://github.com/Markhhyu/ClearRoll/pull/446/checks) | 模拟平台错误。需隔离验证旧版保存失败、安装器启动失败和用户取消三条路径。 |
+| [#445](https://github.com/Markhhyu/ClearRoll/pull/445) 撤权和人像中断 | P-06 P-21 | [273f26bb](https://github.com/Markhhyu/ClearRoll/commit/273f26bbc088b0d99be40f5b129b0fa6f6696207) → [1160ca63](https://github.com/Markhhyu/ClearRoll/commit/1160ca63f76a57a27dca80e0655645bcd35813da) | [9/3/0/0](https://github.com/Markhhyu/ClearRoll/pull/445/checks) | 桌面及人像写入有记录。配套版本复核，Linux 图形与混用版本未涵盖。另看 [#452](https://github.com/Markhhyu/ClearRoll/pull/452) 的读图窗口。 |
+| [#444](https://github.com/Markhhyu/ClearRoll/pull/444) PNG、Deflate TIFF 打开 | P-01 | [9b2f0167](https://github.com/Markhhyu/ClearRoll/commit/9b2f01677905567968ed9ccde881585250700681) → [c03f20d3](https://github.com/Markhhyu/ClearRoll/commit/c03f20d31079bd78f83a27a2c83254439b3860a7) | [10/5/0/0](https://github.com/Markhhyu/ClearRoll/pull/444/checks) | 原 PNG、内嵌色彩与宿主回归有证据。复核安装版和其他解码路径，不扩大格式结论。 |
+| [#443](https://github.com/Markhhyu/ClearRoll/pull/443) 同步预览与恢复设计 | P-25 P-27 P-28 | [ea12dba5](https://github.com/Markhhyu/ClearRoll/commit/ea12dba5ad66016eedf7d10c090900a0a123cf00) → [a5982913](https://github.com/Markhhyu/ClearRoll/commit/a5982913c40be658a006324c4b4c3f08788edbfb) | [9/3/0/0](https://github.com/Markhhyu/ClearRoll/pull/443/checks) | 合成目录及 jsdom。真实中断、跨进程重开及持久历史均不能据此签收。 |
+| [#442](https://github.com/Markhhyu/ClearRoll/pull/442) 巡片草稿保护 | P-07 P-08 | [6e0ae651](https://github.com/Markhhyu/ClearRoll/commit/6e0ae6517330fbaa5193be9087b4c697ceb05611) → [7d73d324](https://github.com/Markhhyu/ClearRoll/commit/7d73d324fc2473bd3903db1af49ce6a789615328) | [9/3/0/0](https://github.com/Markhhyu/ClearRoll/pull/442/checks) | 桌面竞争及重开有记录。曾观察 PNG 崩溃，随后由 [#444](https://github.com/Markhhyu/ClearRoll/pull/444) 专项处理。后续撤权与换片路径另列。 |
+| [#440](https://github.com/Markhhyu/ClearRoll/pull/440) 导出同名、登记和回执 | P-12 Q-08 | [5d7b9620](https://github.com/Markhhyu/ClearRoll/commit/5d7b9620b641f50d0578b1a54d0fe2aa6addb0e1) → [073a7ad7](https://github.com/Markhhyu/ClearRoll/commit/073a7ad7195c9939ae7f5f52f26ca4d997377149) | [9/3/0/0](https://github.com/Markhhyu/ClearRoll/pull/440/checks) | 有模拟、定向回归。补真实文件碰撞、停止、重开与登记失败对账。窗口内结果不代表跨重启恢复。 |
+
+### 历史 · 研究线的全部开放项及第四版关键结果
+
+| PR 与范围 | 关联项 | PR 头 → 合入提交或状态 | CI 成 / 跳 / 待 / 其他 | 验收记录与待核边界 |
+| --- | --- | --- | --- | --- |
+| [#459](https://github.com/Markhhyu/ClearRoll/pull/459) 机型提示与升档 | R-05 R-06 | [6cd330c6](https://github.com/Markhhyu/ClearRoll/commit/6cd330c604047b94123ce07feadbc80a04c7751f) → 草稿 · 可合并 | [0/0/1/0](https://github.com/Markhhyu/ClearRoll/pull/459/checks) | 静态设计之后已登记 F01 合成升档对照，见 [Linux 作业](https://github.com/Markhhyu/ClearRoll/actions/runs/52483512942/job/162363716746)。不能转为整套 C1 通过。 |
+| [#457](https://github.com/Markhhyu/ClearRoll/pull/457) 桌面安装换版 | R-04 | [46d9d3d3](https://github.com/Markhhyu/ClearRoll/commit/46d9d3d33f4d6bd33e4780e2497d6e17921cfc93) → 草稿 · 可合并 | [1/0/0/1](https://github.com/Markhhyu/ClearRoll/pull/457/checks) | [46d9d3d3 采集失败](https://github.com/Markhhyu/ClearRoll/actions/runs/52481339145/job/162356718494)，桌面步骤报 pool route None 后提前终止。先核归档，未证成片。 |
+| [#447](https://github.com/Markhhyu/ClearRoll/pull/447) 构图和网格 | R-02 R-03 | [a90ee92b](https://github.com/Markhhyu/ClearRoll/commit/a90ee92b13dac3501dfd4001de8bda7fe9a2a177) → [80f4948a](https://github.com/Markhhyu/ClearRoll/commit/80f4948a133890659f41d3896f5d0146ffb386e0) | [1/0/0/0](https://github.com/Markhhyu/ClearRoll/pull/447/checks) | 限定合成宿主，不证明上屏或运行中取消。两条变量分开。 |
+| [#425](https://github.com/Markhhyu/ClearRoll/pull/425) 有效区和黑位 | R-12 | [a3f94c50](https://github.com/Markhhyu/ClearRoll/commit/a3f94c5079da751daf2471f69f3913d6f22d7c19) → 草稿 · 可合并 | [10/0/0/0](https://github.com/Markhhyu/ClearRoll/pull/425/checks) | 合成 24/80 到 0/80。等主流机身证据，禁止直接切换产品默认值。 |
+| [#421](https://github.com/Markhhyu/ClearRoll/pull/421) 跨图预览及导出 | R-04 | [b2984e19](https://github.com/Markhhyu/ClearRoll/commit/b2984e19a9766ceb06504c14d029beec958efc5b) → 草稿 · 冲突 | [11/1/0/0](https://github.com/Markhhyu/ClearRoll/pull/421/checks) | 合成对照保留。真实安装可达性由 [#457](https://github.com/Markhhyu/ClearRoll/pull/457) 承接，独立核对固定引用与冷开输出。 |
+| [#418](https://github.com/Markhhyu/ClearRoll/pull/418) 预热旧版反例 | R-04 | [d04b1391](https://github.com/Markhhyu/ClearRoll/commit/d04b1391e39588f85cdba7e63745b1f98c0d4f63) → 草稿 · 冲突 | [9/0/0/0](https://github.com/Markhhyu/ClearRoll/pull/418/checks) | 只预热旧版即影响建表的条件，保留 Ubuntu RAW 回放警告。沿用当前轮次，避免重复采样。 |
+| [#416](https://github.com/Markhhyu/ClearRoll/pull/416) 安装根与派发，合成 | R-04 | [f453c84b](https://github.com/Markhhyu/ClearRoll/commit/f453c84b31515705a1dd05c5acdbc3f54737b0b2) → 草稿 · 可合并 | [9/0/0/0](https://github.com/Markhhyu/ClearRoll/pull/416/checks) | 核白点材料同名跨版路径，未跑真实桌面。与后续两阶段一并留证。 |
+| [#374](https://github.com/Markhhyu/ClearRoll/pull/374) 长稳失败，已回退 | R-43 | [1bb0446b](https://github.com/Markhhyu/ClearRoll/commit/1bb0446bf7ec19455c3adca652b2306b7b0d5207) → 草稿 · 冲突 | [20/0/0/0](https://github.com/Markhhyu/ClearRoll/pull/374/checks) | 保留失败与同步回退。合成复测不能关闭高负载实拍长稳缺口，旧分支不直接集成。 |
+| [#314](https://github.com/Markhhyu/ClearRoll/pull/314) 研究汇总 · 保留分线 | R-17 R-18 R-33 | [80f4948a](https://github.com/Markhhyu/ClearRoll/commit/80f4948a133890659f41d3896f5d0146ffb386e0) → 开放 · 待算 | [无记录](https://github.com/Markhhyu/ClearRoll/pull/314/checks) | 基准和历史失败记录。禁止把整条研究线当作产品候选，按单项另评。 |
+| [#438](https://github.com/Markhhyu/ClearRoll/pull/438) Vulkan 清零同步 | R-01 P-38 | [731698ee](https://github.com/Markhhyu/ClearRoll/commit/731698ee9cdca03e32dee09acf6b2e3066feecac) → [838284ba](https://github.com/Markhhyu/ClearRoll/commit/838284bae22aa3461082af6baddd408806f92add) | [1/0/0/0](https://github.com/Markhhyu/ClearRoll/pull/438/checks) | Linux 软件设备上限定复现，停止同条件采集。补 Windows 真实设备和回退对照再评议。 |
+
+### 历史 · 远端分支清单
+
+共 16 个。相对各自基线计算 `git rev-list --left-right --count 基线...分支` 的可达提交数，计入非一父历史，左右均非零也不能直接判定冲突。两条基线对自身为零。无开放 PR 不意味着可以清理。
+
+| 远端分支 | 头提交 | 对照线 | 仅对照 / 仅分支 | 用途 |
+| --- | --- | --- | ---: | --- |
+| `Markhhyu/cr-r4-r3-948f` | [46d9d3d3](https://github.com/Markhhyu/ClearRoll/commit/46d9d3d33f4d6bd33e4780e2497d6e17921cfc93) | 研究 | 0 / 9 | [#457](https://github.com/Markhhyu/ClearRoll/pull/457) |
+| `dot/product-export-receipt-bytes` | [42141bfc](https://github.com/Markhhyu/ClearRoll/commit/42141bfcca7d80a8331cc80b96776c6409c2817f) | 产品 | 10 / 1 | [#463](https://github.com/Markhhyu/ClearRoll/pull/463) |
+| `dot/product-live-mailbox-delivery` | [e837d061](https://github.com/Markhhyu/ClearRoll/commit/e837d061e1bb3a6d66021e14cd28595bf2f8fc62) | 产品 | 14 / 2 | [#462](https://github.com/Markhhyu/ClearRoll/pull/462) |
+| `dot/product-portrait-empty-undo` | [e2ab8718](https://github.com/Markhhyu/ClearRoll/commit/e2ab87184425aab69cc5d4cf336d519cc50e5d6d) | 产品 | 4 / 1 | [#466](https://github.com/Markhhyu/ClearRoll/pull/466) |
+| `dot/product-portrait-release-receipt` | [d3b87170](https://github.com/Markhhyu/ClearRoll/commit/d3b871706863bbd707c486ea529de40bc1d36cd5) | 产品 | 6 / 1 | [#464](https://github.com/Markhhyu/ClearRoll/pull/464) |
+| `fix/product-compare-bf50` | [7c9e2e1d](https://github.com/Markhhyu/ClearRoll/commit/7c9e2e1db26fdfb177feb921fd968b650095be3f) | 产品 | 50 / 1 | [#441](https://github.com/Markhhyu/ClearRoll/pull/441) |
+| `fix/project-output-check-0b79` | [99dcb96d](https://github.com/Markhhyu/ClearRoll/commit/99dcb96d7bf4385f48057256c4b54f6334eb863c) | 产品 | 4 / 3 | [#465](https://github.com/Markhhyu/ClearRoll/pull/465) |
+| `main` | [0aa751fc](https://github.com/Markhhyu/ClearRoll/commit/0aa751fca2204a0946e768cb3a487e7b38789bfb) | 产品 | 0 / 0 | 产品基线 |
+| `research/b1-thumb-live-35cc` | [1bb0446b](https://github.com/Markhhyu/ClearRoll/commit/1bb0446bf7ec19455c3adca652b2306b7b0d5207) | 研究 | 247 / 14 | [#374](https://github.com/Markhhyu/ClearRoll/pull/374) |
+| `research/b5-device-e41c` | [7c93b26a](https://github.com/Markhhyu/ClearRoll/commit/7c93b26a2ba3a29715628aa6022a7441174cecae) | 研究 | 531 / 0 | 无开放 PR |
+| `research/camera-raw-static-08dd` | [6cd330c6](https://github.com/Markhhyu/ClearRoll/commit/6cd330c604047b94123ce07feadbc80a04c7751f) | 研究 | 0 / 2 | [#459](https://github.com/Markhhyu/ClearRoll/pull/459) |
+| `research/cr396-raw-input-b34b` | [a3f94c50](https://github.com/Markhhyu/ClearRoll/commit/a3f94c5079da751daf2471f69f3913d6f22d7c19) | 研究 | 14 / 3 | [#425](https://github.com/Markhhyu/ClearRoll/pull/425) |
+| `research/cr396-stage2-white-delivery` | [f453c84b](https://github.com/Markhhyu/ClearRoll/commit/f453c84b31515705a1dd05c5acdbc3f54737b0b2) | 研究 | 14 / 2 | [#416](https://github.com/Markhhyu/ClearRoll/pull/416) |
+| `research/cr396-stage3-white-b34b` | [d04b1391](https://github.com/Markhhyu/ClearRoll/commit/d04b1391e39588f85cdba7e63745b1f98c0d4f63) | 研究 | 14 / 3 | [#418](https://github.com/Markhhyu/ClearRoll/pull/418) |
+| `research/cr396-white-key-b34b` | [b2984e19](https://github.com/Markhhyu/ClearRoll/commit/b2984e19a9766ceb06504c14d029beec958efc5b) | 研究 | 14 / 9 | [#421](https://github.com/Markhhyu/ClearRoll/pull/421) |
+| `research/imaging-next` | [80f4948a](https://github.com/Markhhyu/ClearRoll/commit/80f4948a133890659f41d3896f5d0146ffb386e0) | 研究 | 0 / 0 | [#314](https://github.com/Markhhyu/ClearRoll/pull/314) · 研究基线，勿整线集成 |
+
+`research/b5-device-e41c` 的 `7c93b26a` 已是研究线祖先，保留研究来源。#416、#418、#421 记录不同阶段，先核后继试验和冲突再决定是否需要整合。#374 的旧分支保留失败证据。任何后续操作都需重新确认归属及最新引用。

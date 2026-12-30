@@ -1,3 +1,4 @@
+import { hasDigest, pathKey, sameReceipt } from './outputIdentity';
 import { availableMedia, CHANNELS, readDrafts, type Channel, type PostDraft, type PostDrafts } from './publication';
 import type { Catalog, CatalogCollection } from './catalog';
 
@@ -9,16 +10,20 @@ export interface FinishedPhoto {
   path: string;
   grade: Grade;
   publishedOn?: Channel[];
+  contentSha256?: string;
   exportedAt: number;
   width: number;
   height: number;
 }
+
+type HistoricalOutput = FinishedPhoto & { draftChannels?: Channel[] };
 
 export interface CreativeProject {
   brief: string;
   drafts?: PostDrafts;
   shots: Shot[];
   outputs: FinishedPhoto[];
+  outputHistory?: HistoricalOutput[];
 }
 
 export type ProjectCollection = CatalogCollection & { project: CreativeProject };
@@ -54,23 +59,41 @@ export function decodeProject(raw: unknown, paths: string[]): CreativeProject | 
   }
   if (!shots.length) return;
   shots[0]!.paths.push(...available);
+  const receipts = decodeOutputs(raw.outputs, members);
+  const eligible = new Map(availableMedia(receipts).map(o => [pathKey(o.path), o]));
   const outputs: FinishedPhoto[] = [];
+  const outputHistory: HistoricalOutput[] = [];
+  for (const o of receipts) {
+    if (sameReceipt(o, eligible.get(pathKey(o.path)))) outputs.push(o);
+    else outputHistory.push(archive(o, readDrafts(raw.drafts, [o])));
+  }
+  outputHistory.push(...decodeOutputs(raw.outputHistory, members, true));
+  return { brief: text(raw.brief), shots, outputs, drafts: readDrafts(raw.drafts, outputs),
+    ...(outputHistory.length && { outputHistory }) };
+}
+
+function decodeOutputs(records: unknown, members: Set<string>, history = false) {
+  const outputs: HistoricalOutput[] = [];
   const seen = new Set<string>();
-  for (const o of Array.isArray(raw.outputs) ? raw.outputs : []) {
+  for (const o of Array.isArray(records) ? records : []) {
     if (!row(o) || !row(o.grade)) continue;
     const source = text(o.source).toLowerCase();
     const path = text(o.path);
     const id = text(o.grade.id);
-    const key = source + '\0' + path.toLowerCase();
-    if (!members.has(source) || !path || !id || seen.has(key)
+    const key = JSON.stringify([source, path, o.exportedAt, o.contentSha256]);
+    if (!members.has(source) || !path || !id || (!history && seen.has(key))
       || typeof o.exportedAt !== 'number' || typeof o.width !== 'number' || typeof o.height !== 'number') continue;
     seen.add(key);
     const channels = o.publishedOn;
     const publishedOn = Array.isArray(channels) ? CHANNELS.filter((ch) => channels.includes(ch)) : [];
-    outputs.push({ source, path, ...(publishedOn.length && { publishedOn }), exportedAt: o.exportedAt, width: o.width, height: o.height,
+    const draftChannels = o.draftChannels;
+    outputs.push({ source, path,
+      ...(hasDigest(o.contentSha256) && { contentSha256: o.contentSha256 }),
+      ...(history && Array.isArray(draftChannels) && { draftChannels: CHANNELS.filter(ch => draftChannels.includes(ch)) }),
+      ...(publishedOn.length && { publishedOn }), exportedAt: o.exportedAt, width: o.width, height: o.height,
       grade: { id, name: text(o.grade.name), film: text(o.grade.film) || null, paper: text(o.grade.paper) || null } });
   }
-  return { brief: text(raw.brief), shots, outputs, drafts: readDrafts(raw.drafts, outputs) };
+  return outputs;
 }
 
 export function changeMembers(c: CatalogCollection, paths: string[], rename?: [string, string]): CatalogCollection {
@@ -81,7 +104,8 @@ export function changeMembers(c: CatalogCollection, paths: string[], rename?: [s
   shots[0]!.paths.push(...keep);
   const members = new Set(paths);
   const outputs = c.project.outputs.map((o) => ({ ...o, source: remap(o.source) })).filter((o) => members.has(o.source));
-  return { ...c, paths, project: { ...c.project, shots, outputs, drafts: readDrafts(c.project.drafts, outputs) } };
+  const outputHistory = c.project.outputHistory?.map(o => ({ ...o, source: remap(o.source) })).filter(o => members.has(o.source));
+  return { ...c, paths, project: { ...c.project, shots, outputs, ...(outputHistory && { outputHistory }), drafts: readDrafts(c.project.drafts, outputs) } };
 }
 
 /** A deliberate target applies only to this import / selection. Keep other projects independent. */
@@ -97,29 +121,56 @@ export function linkShot(catalog: Catalog, target: ProjectTarget, paths: readonl
   }) };
 }
 
-/** A path belongs to the last successful writer, even if the replacement isn't a project photo. */
+function archive(o: FinishedPhoto, drafts?: PostDrafts): HistoricalOutput {
+  const draftChannels = CHANNELS.filter(ch => drafts?.[ch]?.media.some(
+    m => m.path === o.path && m.exportedAt === o.exportedAt));
+  return { ...o, ...(draftChannels.length && { draftChannels }) };
+}
+
+/** Keep the last write per location (all links of a collage). A registration
+ * never makes an earlier publication refer to a different export. */
 export function recordOutputs(catalog: Catalog, writes: readonly FinishedPhoto[]): Catalog {
   if (!writes.length || !catalog.collections.some(isProject)) return catalog;
-  // Receipts arrive in write order. Keep all source links of the last
-  // physical output version (e.g. a collage), not an older receipt that
-  // happens to belong to a different project.
-  const newestFirst = [...writes].reverse();
-  const last = new Map(availableMedia(newestFirst).map((o) => [o.path.toLowerCase(), o]));
-  const freshOutputs = newestFirst.filter((o) => {
-    const current = last.get(o.path.toLowerCase())!;
-    return o.path === current.path && o.exportedAt === current.exportedAt;
-  });
+  const groups = new Map<string, FinishedPhoto[]>();
+  for (const output of [...writes].reverse()) {
+    const key = pathKey(output.path);
+    const latest = groups.get(key);
+    if (!latest) groups.set(key, [output]);
+    else if (sameReceipt(output, latest[0])) latest.push(output);
+  }
   let changed = false;
-  const collections = catalog.collections.map((c) => {
+  const collections = catalog.collections.map(c => {
     if (!isProject(c)) return c;
     const members = new Set(c.paths);
-    const fresh = freshOutputs.filter((o) => members.has(o.source));
-    const kept = c.project.outputs.filter((o) => !last.has(o.path.toLowerCase()));
-    if (!fresh.length && kept.length === c.project.outputs.length) return c;
+    const previous = new Map<string, FinishedPhoto[]>();
+    for (const o of c.project.outputs) {
+      const key = pathKey(o.path);
+      const rows = previous.get(key);
+      if (rows) rows.push(o);
+      else previous.set(key, [o]);
+    }
+    const fresh: FinishedPhoto[] = [], archived: HistoricalOutput[] = [];
+    const replaced = new Set<string>();
+    for (const [key, group] of groups) {
+      const linked = group.filter(o => members.has(o.source));
+      if (!linked.length) continue;
+      const prior = previous.get(key) ?? [];
+      // Replaying a complete receipt must not reset an existing publication.
+      if (prior.length === linked.length && linked.every(o => hasDigest(o.contentSha256) &&
+        prior.some(p => p.source === o.source && p.path === o.path && p.contentSha256 === o.contentSha256 &&
+          p.width === o.width && p.height === o.height && p.grade.id === o.grade.id && p.grade.name === o.grade.name && p.grade.film === o.grade.film &&
+          p.grade.paper === o.grade.paper))) continue;
+      // Keep legacy draft references unambiguous even for two writes in one millisecond.
+      const exportedAt = prior.reduce((t, o) => Math.max(t, o.exportedAt + 1), linked[0]!.exportedAt);
+      fresh.push(...linked.map(o => ({ ...o, exportedAt })));
+      for (const o of prior) archived.push(archive(o, c.project.drafts));
+      replaced.add(key);
+    }
+    if (!fresh.length) return c;
     changed = true;
-    const outputs = [...fresh, ...kept];
-    // A re-export to the same filename must not silently replace an already chosen picture.
-    return { ...c, project: { ...c.project, outputs, drafts: readDrafts(c.project.drafts, outputs) } };
+    const outputs = [...fresh, ...c.project.outputs.filter(o => !replaced.has(pathKey(o.path)))];
+    return { ...c, project: { ...c.project, outputs, drafts: readDrafts(c.project.drafts, outputs),
+      ...(archived.length && { outputHistory: [...archived, ...c.project.outputHistory ?? []] }) } };
   });
   return changed ? { ...catalog, collections } : catalog;
 }
@@ -128,11 +179,11 @@ export function recordOutputs(catalog: Catalog, writes: readonly FinishedPhoto[]
 export function markPublication(project: CreativeProject, files: PostDraft['media'], channel: Channel, published: boolean) {
   const requested = new Map(files.map((f) => [f.path, f.exportedAt]));
   if (!requested.size || requested.size !== files.length) return null;
-  const available = new Map(availableMedia(project.outputs).map((o) => [o.path, o.exportedAt]));
-  if (files.some((file) => available.get(file.path) !== file.exportedAt)) return null;
+  const available = new Map(availableMedia(project.outputs).map((o) => [o.path, o]));
+  if (files.some((file) => available.get(file.path)?.exportedAt !== file.exportedAt)) return null;
   const matched = new Set<string>();
   const outputs = project.outputs.map((output) => {
-    if (requested.get(output.path) !== output.exportedAt) return output;
+    if (requested.get(output.path) !== output.exportedAt || !sameReceipt(output, available.get(output.path))) return output;
     matched.add(output.path);
     const updated = { ...output };
     const channels = new Set(output.publishedOn);

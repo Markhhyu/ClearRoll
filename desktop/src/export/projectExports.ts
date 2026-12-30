@@ -1,3 +1,4 @@
+import { pathKey } from '@shared/outputIdentity';
 import type { FinishedPhoto } from '@shared/creativeProject';
 import { saveProjectOutputs } from '../state/library';
 import type { ExportOutcome, FrameToExport } from './exporter';
@@ -26,8 +27,9 @@ export function projectExports() {
   return {
     add(frame: FrameToExport, outcome: ExportOutcome) {
       if (outcome.kind !== 'written' || !frame.variant) return;
-      writes.set(outcome.path.toLowerCase(), {
+      writes.set(pathKey(outcome.path), {
         ...projectSource(frame, outcome.carriesEdits), path: outcome.path,
+        ...(outcome.contentSha256 && { contentSha256: outcome.contentSha256 }),
         exportedAt: Date.now(), width: outcome.width, height: outcome.height,
       });
     },

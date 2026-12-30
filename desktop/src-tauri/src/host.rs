@@ -256,14 +256,21 @@ impl HostClient {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HostMode {
+    Editor,
+    Agent,
+    Background,
+    // Trial session ids and UI events are only valid for one process.
+    Trial(u64),
+}
+
 pub struct HostManager {
     client: HostClient,
     /// Distinguishes the interactive host from a render-pool worker in logs
     /// and diagnostics; it never reaches the engine protocol.
     label: String,
-    /// Pool workers are background processes: their state must not drive the
-    /// window's host-status UI, so they skip the `host-state` event.
-    quiet: bool,
+    mode: HostMode,
     conn: tokio::sync::Mutex<Option<Conn>>,
     pending: Mutex<Requests>,
     transition: tokio::sync::Mutex<()>,
@@ -347,30 +354,40 @@ fn cancel_params(params: &Value) -> Option<Value> {
 
 impl HostManager {
     pub fn new(app: AppHandle<Wry>) -> Arc<Self> {
-        Self::new_named(HostClient::Desktop(app), "host", false, Arc::default(), Arc::default())
+        Self::new_named(HostClient::Desktop(app), "host", HostMode::Editor, Arc::default(), Arc::default())
     }
 
     pub(crate) fn new_agent(launch: Launch, packs_root: PathBuf) -> Arc<Self> {
-        Self::new_named(HostClient::Agent { launch, packs_root }, "agent", true, Arc::default(), Arc::default())
+        Self::new_named(HostClient::Agent { launch, packs_root }, "agent", HostMode::Agent, Arc::default(), Arc::default())
     }
 
     /// A second host process for the render pool. It shares resolution, AI
     /// model configuration, and retouch cache directory with the interactive
     /// host but stays out of the UI's state stream.
     pub fn new_render_worker(&self) -> Arc<Self> {
+        self.background_worker("pool-0", HostMode::Background)
+    }
+
+    pub fn new_trial_worker(&self, id: u64) -> Arc<Self> {
+        self.background_worker("trial", HostMode::Trial(id))
+    }
+
+    fn background_worker(&self, label: &str, mode: HostMode) -> Arc<Self> {
         Self::new_named(
             self.client.clone(),
-            "pool-0",
-            true,
+            label,
+            mode,
             Arc::clone(&self.ai_models),
-            Arc::clone(&self.retouch_cache_dir),
+            // A comparison must neither populate nor prune the editor's
+            // on-disk retouch cache. Its worker can reuse in-memory results.
+            if matches!(mode, HostMode::Trial(_)) { Arc::default() } else { Arc::clone(&self.retouch_cache_dir) },
         )
     }
 
     fn new_named(
         client: HostClient,
         label: &str,
-        quiet: bool,
+        mode: HostMode,
         ai_models: Arc<Mutex<Vec<crate::packs::ActiveAiModel>>>,
         retouch_cache_dir: Arc<Mutex<Option<PathBuf>>>,
     ) -> Arc<Self> {
@@ -378,7 +395,7 @@ impl HostManager {
         Arc::new(Self {
             client,
             label: label.to_string(),
-            quiet,
+            mode,
             conn: tokio::sync::Mutex::new(None),
             pending: Mutex::new(Requests::default()),
             transition: tokio::sync::Mutex::new(()),
@@ -459,11 +476,20 @@ impl HostManager {
         Value::Object(payload)
     }
 
+    fn holds_background_slot(&self) -> bool {
+        matches!(self.mode, HostMode::Background | HostMode::Trial(_))
+    }
+
     fn set_state(&self, v: Value) {
+        if self.holds_background_slot() && self.shutting_down.load(Ordering::SeqCst) { return; }
         log::info!(target: "host", "{} state -> {}", self.label, v["phase"]);
         self.state_tx.send_replace(v.clone());
-        if let Some(app) = self.client.app().filter(|_| !self.quiet) {
-            let _ = app.emit("host-state", v);
+        if let Some(app) = self.client.app() {
+            match self.mode {
+                HostMode::Editor => { let _ = app.emit("host-state", v); }
+                HostMode::Trial(id) if v["phase"] == "failed" => { let _ = app.emit("trial-failed", id); }
+                _ => {}
+            }
         }
     }
 
@@ -471,7 +497,7 @@ impl HostManager {
         let launch = self.launch.lock().unwrap_or_else(|e| e.into_inner()).clone();
         json!({
             "label": self.label,
-            "pool_worker": self.quiet,
+            "pool_worker": self.mode != HostMode::Editor,
             "state": self.state(),
             "launch": launch.map(|l| json!({
                 "program": l.program.display().to_string(),
@@ -516,7 +542,7 @@ impl HostManager {
         *self.launch.lock().unwrap_or_else(|e| e.into_inner()) = Some(launch.clone());
 
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
-        let shm = if !launch.mock && !self.quiet {
+        let shm = if !launch.mock && self.mode == HostMode::Editor {
             match ShmRing::create(&self.label, generation) {
                 Ok(ring) => Some(Arc::new(ring)),
                 Err(e) => {
@@ -545,7 +571,7 @@ impl HostManager {
         if !launch.mock {
             let config = self.client.app().map(crate::diagnostics::configuration).unwrap_or_default();
             cmd.args(["--log-level", &config.level]);
-            if self.quiet && self.client.app().is_some() {
+            if self.mode != HostMode::Editor && self.client.app().is_some() {
                 cmd.arg("--pipeline");
             }
             if config.per_node { cmd.env("SPEKTRAFILM_NODE_TIMINGS", "1"); }
@@ -715,6 +741,12 @@ impl HostManager {
             });
         }
 
+        // A worker can be dismissed between the initial check and publishing
+        // the connection. The watcher is installed now, so we can reap it.
+        if self.holds_background_slot() && self.shutting_down.load(Ordering::SeqCst) {
+            self.stop_child().await;
+            return;
+        }
         // hello
         match self.request_inner("hello", json!({}), Vec::new(), HELLO_TIMEOUT, None).await {
             Ok((header, _)) if header["ok"] == json!(true) => {
@@ -730,7 +762,7 @@ impl HostManager {
                     hello["mock"] = json!(true);
                 } else {
                     let ai_payload = self.ai_models_payload();
-                    let requires_models = self.quiet && ai_payload["models"].as_object().is_some_and(|models| !models.is_empty());
+                    let requires_models = self.mode != HostMode::Editor && ai_payload["models"].as_object().is_some_and(|models| !models.is_empty());
                     let configuration = self
                         .request_inner("configure_ai_models", ai_payload.clone(), Vec::new(), Duration::from_secs(5), None)
                         .await;
@@ -796,7 +828,7 @@ impl HostManager {
                     _ => log::info!(target: "host", "{msg}"),
                 }
             }
-            if let Some(app) = self.client.app() {
+            if let Some(app) = self.client.app().filter(|_| !matches!(self.mode, HostMode::Trial(_))) {
                 let _ = app.emit("host-event", header);
             }
         } else {
@@ -842,6 +874,11 @@ impl HostManager {
             return;
         }
         log::warn!(target: "host", "{reason}");
+        if matches!(self.mode, HostMode::Trial(_)) {
+            // Never replay a queued trial operation on a new generation.
+            self.set_state(json!({"phase": "failed", "reason": reason}));
+            return;
+        }
         let attempt = {
             let mut r = self.restarts.lock().unwrap_or_else(|e| e.into_inner());
             let now = Instant::now();
@@ -876,6 +913,15 @@ impl HostManager {
 
     pub async fn shutdown(&self) {
         self.shutting_down.store(true, Ordering::SeqCst);
+        // A background reservation must outlive startup, even if Esc arrives
+        // while spawn has not yet published a connection. Interrupt a pending
+        // handshake before waiting for the launch transition to complete.
+        let _startup = if self.holds_background_slot() {
+            if self.state()["phase"] == "starting" { self.stop_child().await; }
+            Some(self.transition.lock().await)
+        } else {
+            None
+        };
         let _ = tokio::time::timeout(
             Duration::from_secs(2),
             self.request_inner("shutdown", json!({}), Vec::new(), Duration::from_secs(2), None),
@@ -1200,6 +1246,47 @@ pub fn resolve_launch<R: Runtime>(app: &AppHandle<R>) -> Result<Launch, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn trial_does_not_inherit_editor_retouch_storage() {
+        let launch = Launch { program: PathBuf::new(), args: vec![], mock: false, origin: "test".into() };
+        let editor = HostManager::new_agent(launch, PathBuf::new());
+        editor.set_retouch_cache_dir(PathBuf::from("editor-cache"));
+        let worker = editor.new_render_worker();
+        let trial = editor.new_trial_worker(1);
+        editor.set_retouch_cache_dir(PathBuf::from("another-cache"));
+        assert_eq!(*worker.retouch_cache_dir.lock().unwrap(), Some(PathBuf::from("another-cache")));
+        assert!(trial.retouch_cache_dir.lock().unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn worker_close_waits_for_incomplete_startup_and_rejects_late_ready() {
+        let launch = Launch { program: PathBuf::new(), args: vec![], mock: false, origin: "test".into() };
+        let editor = HostManager::new_agent(launch, PathBuf::new());
+        for worker in [editor.new_trial_worker(1), editor.new_render_worker()] {
+            let launching = worker.transition.lock().await;
+            let closing = worker.shutdown();
+            tokio::pin!(closing);
+            assert!(tokio::time::timeout(Duration::from_millis(20), &mut closing).await.is_err());
+            assert!(worker.shutting_down.load(Ordering::SeqCst));
+            worker.set_state(json!({"phase": "ready"}));
+            assert_eq!(worker.state()["phase"], "starting");
+            drop(launching);
+            tokio::time::timeout(Duration::from_secs(1), closing).await.unwrap();
+            assert_eq!(worker.state()["phase"], "stopped");
+        }
+    }
+
+    #[tokio::test]
+    async fn trial_exit_is_terminal_without_reusing_the_session_number() {
+        let launch = Launch { program: PathBuf::new(), args: vec![], mock: false, origin: "test".into() };
+        let editor = HostManager::new_agent(launch, PathBuf::new());
+        let trial = editor.new_trial_worker(1);
+        trial.on_exit(0, "test end".into()).await;
+        assert_eq!(trial.state()["phase"], "failed");
+        assert_eq!(trial.generation.load(Ordering::SeqCst), 0);
+        assert_eq!(editor.state()["phase"], "starting");
+    }
 
     #[tokio::test]
     async fn intentional_shutdown_is_terminal_without_reporting_failure() {

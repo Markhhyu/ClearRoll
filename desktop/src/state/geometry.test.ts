@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { ALL_FEATURES } from '@shared/params';
 import { GEOMETRY_DEFAULT } from '@shared/geometry';
 import { newSidecar } from '@shared/sidecar';
-import { createGeometryActions, type GeometryActionState } from './geometry';
+import { createGeometryActions, startCrop, toolGeometry, type GeometryActionState } from './geometry';
 
 function harness(over: Partial<GeometryActionState> = {}, hostViews = true) {
   let state: GeometryActionState = {
-    sidecar: newSidecar(), pair: null, nativeSize: null, gate: ALL_FEATURES,
+    sidecar: newSidecar(), pair: null, nativeSize: null, nativeSizePending: false, retouchActive: false, gate: ALL_FEATURES,
     selection: '/a.ARW', savedGeometry: {}, tool: 'select', batchExporting: false,
     cropSnapshot: null, autoLevelStatus: { phase: 'idle' },
     ...over,
@@ -71,13 +71,17 @@ describe('geometry actions', () => {
     expect(h.state().savedGeometry['/a.ARW']).toEqual(GEOMETRY_DEFAULT);
   });
 
-  it('cancels a crop back to its snapshot and selects', () => {
+  it('discards the draft without ever changing saved geometry, derived values or history', () => {
     const snapshot = { ...GEOMETRY_DEFAULT, quarterTurns: 1 };
-    const h = harness({ tool: 'crop', cropSnapshot: snapshot, savedGeometry: { '/a.ARW': { ...GEOMETRY_DEFAULT, crop } } });
+    const h = harness({ tool: 'crop', cropSnapshot: startCrop(snapshot), sidecar: { ...newSidecar(), geometry: snapshot },
+      savedGeometry: { '/a.ARW': snapshot } });
+    h.actions.setGeometry(g => ({ ...g, crop }));
+    expect(toolGeometry(h.state()).crop).toEqual(crop);
     h.actions.cancelCrop();
     expect(h.state().sidecar.geometry).toEqual(snapshot);
+    expect(h.state().savedGeometry['/a.ARW']).toEqual(snapshot);
     expect(h.state().cropSnapshot).toBeNull();
-    expect(h.calls).toMatchObject({ resolve: 1, save: 1, tool: 'select' });
+    expect(h.calls).toMatchObject({ undo: 0, resolve: 0, recompute: 0, save: 0, tool: 'select' });
   });
 
   it('commits crop mode without touching the geometry', () => {
@@ -90,7 +94,7 @@ describe('geometry actions', () => {
 
   it('blocks geometry edits and crop transitions while batchExporting is active (Trap 34)', () => {
     const snapshot = { ...GEOMETRY_DEFAULT, quarterTurns: 1 };
-    const h = harness({ batchExporting: true, tool: 'crop', cropSnapshot: snapshot });
+    const h = harness({ batchExporting: true, tool: 'crop', cropSnapshot: startCrop(snapshot) });
     h.actions.setGeometry((g) => ({ ...g, crop }));
     h.actions.applyCrop();
     h.actions.cancelCrop();

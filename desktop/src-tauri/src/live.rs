@@ -1,7 +1,7 @@
 //! Single local mailbox shared by the installed CLI and the running desktop.
 //! The desktop owns edits and the normal workspace lease. Never hold that
 //! lease while waiting for a render or an editor save in the other process.
-use crate::{agent_files, files, resolve_app_data_dir, source_revision};
+use crate::{agent_files, files, pairs, resolve_app_data_dir, source_revision};
 use serde_json::{Value, json};
 use std::{
     fs::{self, File},
@@ -35,6 +35,50 @@ fn check_access(root: &Path, access: &str) -> Result<(), String> {
 #[tauri::command]
 pub fn desktop_check_access(app: AppHandle, access: String) -> Result<(), String> {
     check_access(&resolve_app_data_dir(&app)?, &access)
+}
+
+// Review entries can outlive a file replacement at the same path. Read only
+// source metadata, never load or migrate a sidecar just to preview a rating.
+fn review_source(path: &Path) -> Option<String> {
+    if !path.is_absolute() {
+        return None;
+    }
+    if files::is_image(path) {
+        return source_revision::read(path);
+    }
+    if !pairs::is_pair(path) {
+        return None;
+    }
+    let revision = source_revision::read(path)?;
+    let pair = pairs::PairStore::load(path).ok()??;
+    let mut stamp = revision.clone();
+    for side in ["left", "right"] {
+        stamp.push('|');
+        if let Some(photo) = pair[side]["path"].as_str() {
+            stamp.push_str(&source_revision::read(Path::new(photo))?);
+        }
+    }
+    (source_revision::read(path)? == revision).then_some(stamp)
+}
+
+#[tauri::command]
+pub async fn desktop_review_sources(
+    app: AppHandle,
+    access: String,
+    paths: Vec<String>,
+) -> Result<Vec<Option<String>>, String> {
+    if paths.len() > 2000 {
+        return Err("Select at most 2000 photos".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = resolve_app_data_dir(&app)?;
+        check_access(&root, &access)?;
+        let stamps = paths.iter().map(|p| review_source(Path::new(p))).collect();
+        check_access(&root, &access)?;
+        Ok(stamps)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn now() -> i64 {
@@ -165,6 +209,32 @@ pub fn desktop_reply(app: AppHandle, response: Value) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn review_tracks_same_path_replacements_and_both_half_frame_sources() {
+        let home = tempfile::tempdir().unwrap();
+        let photo = home.path().join("frame.ARW");
+        let other = home.path().join("other.jpg");
+        let pair = home.path().join("strip.spektrapair");
+        fs::write(&photo, b"raw").unwrap();
+        fs::write(&other, b"jpg").unwrap();
+        fs::write(&pair, json!({
+            "folder":home.path(), "left":{"path":photo}, "right":{"path":other}
+        }).to_string()).unwrap();
+        let original = review_source(&photo).unwrap();
+        let both = review_source(&pair).unwrap();
+        assert_eq!(review_source(&pair).unwrap(), both);
+        let replacement = home.path().join("new.ARW");
+        fs::write(&replacement, b"raw").unwrap();
+        fs::rename(replacement, &photo).unwrap();
+        assert_ne!(review_source(&photo).unwrap(), original);
+        assert_ne!(review_source(&pair).unwrap(), both);
+        fs::remove_file(&other).unwrap();
+        assert!(review_source(&pair).is_none());
+        assert!(review_source(&other).is_none());
+        fs::write(&pair, b"invalid").unwrap();
+        assert!(review_source(&pair).is_none());
+    }
+
     #[test]
     fn validate_before_dispatch() {
         use crate::agent::validate_live;

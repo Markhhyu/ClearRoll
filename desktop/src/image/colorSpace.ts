@@ -2,6 +2,7 @@
 // Never attach an sRGB label to unconverted P3 byte values.
 import type { DisplaySpace } from '@shared/protocol';
 import type { PreviewGamut } from '@shared/displayImage';
+import { decodeDisplay as decode, displayByte as encode } from './displayTransfer';
 
 export interface PreviewPixels {
   width: number;
@@ -23,9 +24,6 @@ export function previewSpace(tag?: string): DisplaySpace {
     default: throw new Error(`Unsupported preview colour space: ${tag}`);
   }
 }
-
-const decode = (v: number) => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-const encode = (v: number) => Math.round(255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055));
 
 /** Fallback only: D65 linear Display P3 → XYZ → sRGB, then the sRGB curve.
  * Matrix product from https://www.w3.org/TR/css-color-4/#color-conversion-code.
@@ -90,5 +88,6 @@ export function paintOutput(canvas: HTMLCanvasElement, img: PreviewPixels): bool
   }
   if (!ctx) return false;
   ctx.putImageData(pixels, 0, 0);
-  return true;
+  // Lost 2D contexts can silently ignore writes.
+  return !ctx.isContextLost?.();
 }
