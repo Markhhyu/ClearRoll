@@ -9,10 +9,11 @@ import sys
 import numpy as np
 
 from cell import SIZE, Stop, check, compare, digest
-from cross_cell import (PLAN, PRODUCT, TRACKED, check_reference, describe, frame_path, load,
+from cross_cell import (PLAN, PRODUCT, QUIET, TRACKED, check_reference, describe, frame_path, load,
                         probe_rows, readings, signature, verify_probe)
 from replay import number, samples, timed_out_series
-from vram_trace import alive, recovery_points, tail_agreement, verify_accounts, verify_lifetimes
+from vram_trace import (alive, recovery_points, tail_agreement, telemetry, verify_accounts,
+                        verify_lifetimes)
 
 QUALITY = "quality_only_cpu_observed_v1"
 
@@ -21,7 +22,19 @@ def aligned(item, desc):
     return all(type(item[k]) is type(v) and item[k] == v for k, v in desc.items())
 
 
-def window(rows, previous, capacity, tag, *, observe_cpu=False):
+def preflight(out, manifest):
+    expected = load(out.parent / "preflight.json")
+    check(all(manifest[key] == expected[key] for key in ("files", "device", "luid")), "preflight")
+
+
+def startup_breach(idle, entry=None):
+    """Additional X4 screen only. All points from both windows and the actual first admission."""
+    check(idle and (entry is None or len(entry) == 5), "startup_count")
+    values = [number(r["vram_used_mib"]) for r in idle + (entry or [])]
+    return max(values) - min(values) > 128
+
+
+def window(rows, previous, capacity, tag, *, observe_cpu=False, entry=False):
     for index, r in enumerate(rows):
         now = number(r["ts_mono_s"])
         if not index:
@@ -40,7 +53,8 @@ def window(rows, previous, capacity, tag, *, observe_cpu=False):
             # Identify the terminating point, without echoing the private batch tag.
             n = 1 if tag.endswith("_idle1") else 2
             raise Stop(f"idle_{n}_sample_{index + 1}_cpu_load_breach")
-        check(r["breach_flags"] == [] and r["complete"] is (index == len(rows) - 1), "idle_sequence")
+        check(r["breach_flags"] == [] and r["complete"] is (not entry and index == len(rows) - 1),
+              "idle_sequence")
         check(r["campaign_kind"] == "quality_only" and r["timing_claims_allowed"] is False
               and r["idle_cpu_limit_pct"] == (None if observe_cpu else 40)
               and r["idle_load_limit_pct"] == 40 and r["temp_limit_c"] == 85
@@ -55,7 +69,10 @@ def window(rows, previous, capacity, tag, *, observe_cpu=False):
               and r["vram_used_mib"] + 3100 + math.ceil(total * .05) < math.floor(total * .78),
               "idle_budget")
         previous = now
-    check(rows and rows[-1]["ts_mono_s"] - rows[0]["ts_mono_s"] >= 30, "idle_duration")
+    if entry:
+        check(len(rows) == 5, "startup_count")
+    else:
+        check(rows and rows[-1]["ts_mono_s"] - rows[0]["ts_mono_s"] >= 30, "idle_duration")
     return previous, capacity
 
 
@@ -209,22 +226,68 @@ def reject_late(out, manifest, i, rows, previous, capacity, frozen, pids):
                f"matching_slots={matches}/{slots}")
 
 
+def reject_startup(out, manifest, idle, previous, capacity, rows=None):
+    """Verify a stopped prefix. A marker at the admission ceiling is not a sixth sample."""
+    d = describe(manifest, 0)
+    folder = out / d["tag"]
+    entry = rows is not None
+    check(not (out / "complete.json").exists() and not (out / "linear.bin").exists()
+          and all(not (out / describe(manifest, i)["tag"]).exists()
+                  for i in range(int(entry), len(PLAN))), "after_stop")
+    points = idle.copy()
+    if entry:
+        check({p.name for p in folder.iterdir()} ==
+              {"samples.jsonl", "scans.json", "expected.json", "stage", "worker.log"}
+              and (folder / "worker.log").stat().st_size == 0
+              and (folder / "stage").read_text(encoding="ascii") == "startup"
+              and load(folder / "expected.json") == {}, "startup_worker")
+        marker = rows[-1]
+        first = rows[:5]
+        last, _ = window(first, previous, capacity, d["tag"], observe_cpu=True, entry=True)
+        telemetry(first)
+        scans = load(folder / "scans.json")
+        check(len(scans) == 1 and scans[0][1] is True and previous + 3 <= number(scans[0][0])
+              <= first[0]["ts_mono_s"] - first[0]["gap_s"], "startup_job")
+        check(all(r["binding"] == signature([d, manifest["luid"], None, None])
+                  and not any(r["accounts"][key]["known"] for key in ("target", "worker"))
+                  for r in first), "startup_binding")
+        previous = number(marker["ts_mono_s"])
+        check(len(rows) == 6 and marker["seq"] == 6 and marker["tag"] == d["tag"]
+              and marker["stage"] == "idle" and marker["breach_flags"] == ["startup_span"]
+              and marker["complete"] is False and "vram_used_mib" not in marker
+              and 0 < previous - last <= 1 and abs(previous - last - marker["gap_s"]) < 1e-6,
+              "startup_marker")
+        points.extend(first)
+    verify_lock(readings(out.parent / "measure.log"), manifest, previous, expected_exit=2)
+    values = [r["vram_used_mib"] for r in points]
+    phase = "entry" if entry else "idle"
+    raise Stop(f"{phase}_span points={len(values)} min_mib={min(values):g} "
+               f"max_mib={max(values):g} span_mib={max(values)-min(values):g}")
+
+
 def review(out):
     manifest = load(out / "manifest.json")
     check(manifest["product"] == PRODUCT, "product")
     # The original campaign had no policy key. Never infer policy from CPU values.
     observe_cpu = "admission" in manifest
-    check(not observe_cpu or manifest["admission"] in (QUALITY, TRACKED), "admission")
-    tracked = manifest.get("admission") == TRACKED
+    check(not observe_cpu or manifest["admission"] in (QUALITY, TRACKED, QUIET), "admission")
+    quiet = manifest.get("admission") == QUIET
+    tracked = quiet or manifest.get("admission") == TRACKED
+    if quiet:
+        preflight(out, manifest)
     luid = manifest.get("luid")
     check((tracked and type(luid) is int and luid > 0) or
           (not tracked and "luid" not in manifest), "device_binding")
     start = previous = manifest["start"]
     capacity = None
+    idle = []
     for n in (1, 2):
         tag = f"{manifest['batch']}_idle{n}"
-        previous, capacity = window(readings(out / (tag + ".jsonl")), previous, capacity, tag,
-                                    observe_cpu=observe_cpu)
+        rows = readings(out / (tag + ".jsonl"))
+        previous, capacity = window(rows, previous, capacity, tag, observe_cpu=observe_cpu)
+        idle.extend(rows)
+    if quiet and startup_breach(idle):
+        reject_startup(out, manifest, idle, previous, capacity)
     frozen, pids, pairs = {}, set(), []
     for i in range(len(PLAN)):
         d = describe(manifest, i)
@@ -232,6 +295,8 @@ def review(out):
         check(load(folder / "expected.json") == frozen, "prior")
         if tracked:
             rows = readings(folder / "samples.jsonl")
+            if quiet and i == 0 and startup_breach(idle, rows[:5]):
+                reject_startup(out, manifest, idle, previous, capacity, rows)
             if rows[-1]["breach_flags"] == ["drain_time"]:
                 reject_late(out, manifest, i, rows, previous, capacity, frozen, pids)
         previous, capacity = monitor(folder, previous, capacity, d, observe_cpu=observe_cpu, luid=luid)

@@ -13,8 +13,8 @@ import threading
 import time
 
 from cell import Stop, check, digest
-from cross_cell import PLAN, PRODUCT, TRACKED, describe, load, save, signature
-from cross_review import monitor, pair, readings, verify_process, window
+from cross_cell import PLAN, PRODUCT, QUIET, describe, load, save, signature
+from cross_review import monitor, pair, preflight, readings, startup_breach, verify_process, window
 from guarded import (BUDGET_MIB, HERE, TOOLS, QualityWatch, alone, attach_private_job,
                      owns_gate, with_memory)
 from print_study import SHA
@@ -104,7 +104,7 @@ def identity(args):
     return files
 
 
-def launch(args, desc, capacity, previous, frozen):
+def launch(args, desc, capacity, previous, frozen, idle):
     here = args.out / desc["tag"]
     here.mkdir()
     save(here / "expected.json", frozen)
@@ -116,11 +116,11 @@ def launch(args, desc, capacity, previous, frozen):
     for key in ("product", "out", "source", "resources"):
         cmd.extend(("--" + key, str(getattr(args, key))))
 
-    guarded_process(args, here, desc, capacity, cmd, marker)
+    guarded_process(args, here, desc, capacity, cmd, marker, idle=idle)
     return monitor(here, previous, capacity, desc, observe_cpu=True, luid=args.accounts.luid)
 
 
-def guarded_process(args, here, desc, capacity, cmd, marker, watch_type=Study):
+def guarded_process(args, here, desc, capacity, cmd, marker, watch_type=Study, *, idle=None):
     """One full tracked admission, worker and drain. No warning or restart path."""
     scans = []
 
@@ -134,6 +134,9 @@ def guarded_process(args, here, desc, capacity, cmd, marker, watch_type=Study):
     with watch_type(here, desc["tag"], args.active, capacity, args.accounts, desc) as watch, \
             (here / "worker.log").open("xb") as log:
         rows = watch.admit(BUDGET_MIB, exclusive=owns_gate(args.active), clear=clear)
+        if idle is not None and startup_breach(idle, rows):
+            save(here / "scans.json", scans)
+            watch._record("idle", ["startup_span"])
         deadline = rows[-1]["ts_mono_s"] + 119
         proc = subprocess.Popen(cmd, env=dict(os.environ, RAW01_STAGE=str(marker)),
                                 stdin=subprocess.DEVNULL, stdout=log, stderr=log,
@@ -176,14 +179,19 @@ def campaign(args, start):
 def capture(args, start, card, luid):
     owner = load(args.active)
     manifest = dict(batch=secrets.token_hex(12), run=owner["run"], start=start, product=PRODUCT,
-                    admission=TRACKED, acquired_utc=owner["started"], gate_pid=owner["pid"],
+                    admission=QUIET, acquired_utc=owner["started"], gate_pid=owner["pid"],
                     files=identity(args), device=card, luid=luid)
+    preflight(args.out, manifest)
     save(args.out / "manifest.json", manifest)
     print("manifest frozen", flush=True)
     previous, capacity = start, None
+    idle = []
     for n in (1, 2):
         print("idle", n, flush=True)
-        previous, capacity = observe(args, f"{manifest['batch']}_idle{n}", previous, capacity)
+        tag = f"{manifest['batch']}_idle{n}"
+        previous, capacity = observe(args, tag, previous, capacity)
+        idle.extend(readings(args.out / (tag + ".jsonl")))
+    check(not startup_breach(idle), "idle_span")
     frozen, pids, pairs = {}, set(), []
     for i, (step, side, _) in enumerate(PLAN):
         print(step, side, flush=True)
@@ -191,7 +199,7 @@ def capture(args, start, card, luid):
               and cuda(card)[2] == luid, "before")
         check(time.monotonic() + 150 < start + 1800, "time_reserve")
         desc = describe(manifest, i)
-        previous, capacity = launch(args, desc, capacity, previous, frozen)
+        previous, capacity = launch(args, desc, capacity, previous, frozen, idle if i == 0 else None)
         check(identity(args) == manifest["files"] and device() == card and cuda(card)[2] == luid
               and load(args.out / "manifest.json") == manifest, "after")
         verify_process(args.out, manifest, i, frozen, pids)
