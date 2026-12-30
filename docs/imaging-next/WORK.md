@@ -1,7 +1,11 @@
 # 研发任务台账与并行派单
 <a id="r05-offline"></a>
 
-## 第五版 · R-05 离线研究与复核
+## 第五版 · R-05 同帧交叉实验与离线复核
+
+**2026-12-30 · 交叉实验停批。** [#506](https://github.com/Markhhyu/ClearRoll/pull/506) 已合入研究线 `1a16afda`。在产品 `1340567b` 的独立副本上，研究主控完成原版及 [观察版](https://github.com/Markhhyu/ClearRoll/commit/b75f9d8e6b3deb58811834caa5740700b2d2f03a) 构建，冻结[采集器](https://github.com/Markhhyu/ClearRoll/commit/71e47428b37175d5d70eec07076dcb2b7f224d7b)。独立复核 C-01 至 C-03 已关闭。首段空载第 6 点 CPU 50.00%，上限要求低于 40%，未进入第二段。占锁 3.23 秒并释放，0/12 个冷宿主、0/24 次请求。独立复核停批有效。[本轮证据与重启条件](R05-CROSS.md)及[只读回放](../../scripts/v5-quality/README.md#cross)保留，未签收 50D + 2383 归因、撤回、PV2 或完整六格。
+
+### 先前的离线工作
 
 **2026-12-30** 产品 [1340567b](https://github.com/Markhhyu/ClearRoll/tree/1340567bb2bf1bd35ad4178f71be42344105ffc3)，研究 [5d2a3da0](https://github.com/Markhhyu/ClearRoll/tree/5d2a3da0a048a48d1ad7d9df69cc3ad7588008b8)。#503、[#504](https://github.com/Markhhyu/ClearRoll/pull/504) 和 [#505](https://github.com/Markhhyu/ClearRoll/pull/505) 已各自合入。研究复用 #503 的三格汇总，未重测队列、批量范围或桌面打样。下方两个旧截点保留原判据和失败证据。
 
@@ -11,7 +15,7 @@
 | [B · 换印片和首笔](R05-PRINT.md) | 两线六份资源一致。50D 配 2383 有专用表，2393 无此配对。中性滤色和色相处理也可能变化。首笔要把整图换底与同底局部作用分开 | #503 没有实际分派记录。不能凭表项、缓存或印片名确认路径、排材料优劣或决定更换模型 |
 | [C · 独立复核通过](R05-REVIEW.md#review) | A `5d635098`，B `70647646` 退回 B-01，原作者 `ed718ee0` 区分原始样本与拟合显影曲线后通过复验。[离线复验](../../scripts/v5-quality/README.md)与[下一轮分端冷开设计](R05-REVIEW.md#next) | 新增设备投入为零。PV2 原批未开图，半幅、原生全幅与印相扩批继续暂停，均未签收 |
 
-**下一责任人。** 研究负责人先核观测能力、实际资源、可用设备时段和新增预算。只在获准后另开新批。原两批占锁合计约 24 秒，本轮不重置。产品仍按 [P-44 与单张验收](https://github.com/Markhhyu/ClearRoll/blob/1340567bb2bf1bd35ad4178f71be42344105ffc3/docs/product/PHOTO-WORKFLOW-5.md#single)保留默认和精细打样。跨线待同步，由产品负责人取得现行修订的可比结果后回填 [R-05 与 P-44](https://github.com/Markhhyu/ClearRoll/blob/main/docs/ledger/RESEARCH.md#v5-order)，并将复验结论交回本条。本轮只有研究方法和证据范围变化，不修改产品台账及并行开发的文件。
+**下一责任人。** 研究负责人暂停同条件实拍。含前两批累计占锁约 27 秒。设备锁不能阻止所有 CPU 尖峰，原因未定位。取得独立设备或已有可核实的新负载条件，仍需区分出口与上游并另获授权后，才从第一段空载重新开始。产品仍按 [P-44 与单张验收](https://github.com/Markhhyu/ClearRoll/blob/1340567bb2bf1bd35ad4178f71be42344105ffc3/docs/product/PHOTO-WORKFLOW-5.md#single)保留默认和精细打样。跨线待同步，由产品负责人取得现行修订的可比结果后回填 [R-05 与 P-44](https://github.com/Markhhyu/ClearRoll/blob/main/docs/ledger/RESEARCH.md#v5-order)，并将复验结论交回本条。本轮无新画质证据，产品台账由产品线承接，避免与在途桌面开发重叠。
 
 <a id="product-feedback"></a>
 

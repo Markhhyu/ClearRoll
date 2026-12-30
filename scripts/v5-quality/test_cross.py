@@ -189,6 +189,19 @@ class Cold(unittest.TestCase):
         with self.assertRaisesRegex(cell.Stop, "process"):
             review.review(root)
 
+    def test_stop_sample_and_threshold(self):
+        # No gate, timer or monitor here. Replay the short prefix including the failed point.
+        for n, load in ((1, 50), (2, 40)):
+            tag = f"example_idle{n}"
+            prefix = [dict(rows()[0], seq=j, tag=tag, ts_mono_s=2 + j / 2,
+                           gap_s=.5, elapsed_s=j / 2, complete=False) for j in range(1, 7)]
+            prefix[-1].update(cpu_load_pct=load, breach_flags=["cpu_load_breach"])
+            with self.assertRaisesRegex(cell.Stop, f"idle_{n}_sample_6_cpu_load_breach"):
+                review.window(prefix, 1, None, tag)
+            prefix[-1].update(cpu_load_pct=39)
+            with self.assertRaisesRegex(cell.Stop, "idle_sequence"):
+                review.window(prefix, 1, None, tag)
+
     def test_changed_linear_and_idle(self):
         root = self.simulate("changed")
         (root / "linear.bin").write_bytes(bytes(23) + b"\x80")

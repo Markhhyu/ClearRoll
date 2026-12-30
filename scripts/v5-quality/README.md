@@ -2,6 +2,29 @@
 
 [研究规划](../../docs/imaging-next/REVISION-5.md#quality) · [原生全幅限制](../../docs/imaging-next/STAGE1-INPUT.md#31-预算严格余量与归属) · [配方基准](../../engine/tests/imaging_next/raw01d_probe/recipe.py)
 
+<a id="cross"></a>
+
+## 50D + 2383 分端冷开
+
+本项对应[预先冻结的顺序](../../docs/imaging-next/R05-REVIEW.md#next)。[本轮记录](../../docs/imaging-next/R05-CROSS.md)在首段空载停止，当前只做离线复核。以下命令在研究树根目录运行，需 Python 3.11 以上、NumPy 和 tifffile。第一条只用合成夹具。第二条只读一批本地回执，若采到像素，会访问该批私有的 RGB 和线性参考文件。两条都不读取相机原片或启动产品宿主。
+
+~~~powershell
+python -B -m unittest discover -s scripts/v5-quality -p 'test_cross*.py'
+python -B scripts/v5-quality/cross_review.py $batchDirectory
+~~~
+
+本次目录应退出 2，提示 `rejected idle_1_sample_6_cpu_load_breach`。冻结的采集提交原报 `rejected idle_sequence`。补充诊断只根据同一份末点的 CPU 值、阈值及失败标记报告位置。不得补写回执或把未采集计为零差。完整批的复核还需核实来源、构建、实际锁归属与释放。
+
+### 重建与证据归属
+
+重新使用前先确认[重启条件](../../docs/imaging-next/R05-CROSS.md#何时重启)。下列是一次获准批次的复现约定，不会自动启动下一批。
+
+1. 在工作树外用 `git archive 1340567bb2bf1bd35ad4178f71be42344105ffc3` 提取 `engine`、`CMakeLists.txt`、`desktop/package.json` 和 `assets/DI`。在独立目录准备编解码器、镜头库、LibRaw、Vulkan 头文件和 glslang。核对 libheif 的静态库引用也在副本内。按[冻结选项](../../docs/imaging-next/R05-CROSS.md#冻结与复核)用 Ninja 构建 `clearroll-host` 目标，另存原版。保存生成的 `CMakeCache.txt` 和 `build/engine/resources`。
+2. 仅对该一次性源码副本运行 `python -B scripts/v5-quality/cross_probe.py $isolatedProductRoot`。工具拒绝 Git 工作树、链接和不符的源文件。复用相同构建配置和资源，增量构建宿主，另存观察版。用 [instrument](cross_probe.py) 从产品归档重算生成文件，确认与编译输入逐字节一致。核对实际表、着色器、ICC、驱动和宿主。构建与设备测量分别排他，二者错开。
+3. [守护入口](cross_run.py)仅接受 Windows 测量锁的直接子进程。参数 `--active` 为锁记录，`--product` 为上述副本，`--source` 为获准的 ARW 副本，`--plain` 和 `--probe` 为两版宿主，`--resources` 和 `--cache` 为共用资源目录与配置文件，`--out` 为新的、独立的本地批次目录。均用绝对路径。必须先核在途任务、设备与材料归属。一次独占只运行一批，超线、身份变化或缺证即停。原目录封存。
+4. [单端采集](cross_cell.py)按批次、步骤、端点、进程和代次绑定两次输出。原版两端为方向基准。后五组在 Vulkan 分派点留存实际变体，命中缓存时还须追溯本进程的首算。每次核实同一线性帧及预期方向的全部 RGB16 通道。去除覆盖仅发生在新进程。关闭进程或释放测量锁均不能算作已验证像素撤回。
+5. [本地回放](cross_review.py)重读两段空载、逐端监控、宿主时窗、请求与探针回执，复算像素和各组差异。与旧六格只共用底层采样和像素检查。禁止重排请求套用合成判读器。输入、衍生像素、设备标识、原始记录和私有摘要均留在本机，Git、CI 和评审仅使用合成用例及脱敏统计。
+
 ## 只做离线研究
 
 在研究树根目录执行。以下命令沿用 Python 3.11 及以上环境，只依赖标准库与仓库文件，无需安装产品或提供样片。

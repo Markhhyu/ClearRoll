@@ -29,8 +29,14 @@ def window(rows, previous, capacity, tag):
         check(r["tag"] == tag and type(r["seq"]) is int and r["seq"] == index + 1
               and r["stage"] == "idle"
               and 0 < now - previous <= 1 and abs(now - previous - r["gap_s"]) < 1e-6
-              and abs(now - start - r["elapsed_s"]) < 1e-6 and r["breach_flags"] == []
-              and r["complete"] is (index == len(rows) - 1), "idle_sequence")
+              and abs(now - start - r["elapsed_s"]) < 1e-6, "idle_sequence")
+        if (r["breach_flags"] == ["cpu_load_breach"] and index == len(rows) - 1
+                and r["complete"] is False and r["idle_cpu_limit_pct"] == 40
+                and 40 <= number(r["cpu_load_pct"]) <= 100):
+            # Identify the terminating point, without echoing the private batch tag.
+            n = 1 if tag.endswith("_idle1") else 2
+            raise Stop(f"idle_{n}_sample_{index + 1}_cpu_load_breach")
+        check(r["breach_flags"] == [] and r["complete"] is (index == len(rows) - 1), "idle_sequence")
         check(r["on_ac"] is True and 0 <= number(r["temp_c"]) < 85 and r["budget_mib"] == 3100
               and min(number(r["physical_mib"]), number(r["commit_mib"])) > 16384
               and all(0 <= number(r[key]) < 40 for key in ("gpu_load_pct", "cpu_load_pct"))
