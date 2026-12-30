@@ -470,6 +470,7 @@
  "exporter.lateConflict": "The destination appeared during export. It was not overwritten. {{path}}",
  "exporter.unknownPairInputs": "A half-frame pair could not be read. To protect its originals, choose a new name or add a suffix instead of overwriting {{path}}.",
  "exporter.protectedTarget": "Cannot overwrite an input, a path used in this batch, or an export still under review. Choose another name or add a suffix. {{path}}",
+ "exporter.sourceChanged": "The source changed or could not be verified. No file was written for this photo. Check the photo and confirm the export again.",
  "exporter.diLocalMasks": "Cineon Digital Intermediate does not support local masks. Choose TIFF to keep your local adjustments.",
  "exporter.cineonDigitalIntermediateProofingIsNotAvailable": "Cineon Digital Intermediate proofing is not available on this engine.",
  "exporter.exportFrameUnexpectedlyReturnedImageData": "export_frame unexpectedly returned image data.",

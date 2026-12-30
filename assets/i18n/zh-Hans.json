@@ -470,6 +470,7 @@
  "exporter.lateConflict": "导出期间出现同名文件，已保留该文件。{{path}}",
  "exporter.unknownPairInputs": "有半格配对无法读取。为保护原片，本批次不能覆盖 {{path}}，请改名或添加后缀。",
  "exporter.protectedTarget": "此路径是原片、已被本批次使用或仍有导出待核对。请更改文件名或选择自动添加后缀。{{path}}",
+ "exporter.sourceChanged": "来源已变化或无法核对。这张照片未写出。请检查照片后重新确认导出。",
  "exporter.diLocalMasks": "Cineon 数字中间片不支持局部蒙版。要保留局部调整，请选择 TIFF 导出。",
  "exporter.cineonDigitalIntermediateProofingIsNotAvailable": "此引擎不支持 Cineon 数字中间片软打样。",
  "exporter.exportFrameUnexpectedlyReturnedImageData": "export_frame 意外返回了图像数据。",
