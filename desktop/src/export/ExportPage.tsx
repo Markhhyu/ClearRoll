@@ -12,7 +12,7 @@ import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState }
 import { Checkbox, NumberField, PillMenu, ScrubSlider, Section } from '../controls/controls';
 import { t } from '../i18n';
 import { platform, baseName, joinPath } from '../platform';
-import { sessionStore, setPages, useSession } from '../state/session';
+import { canQuickExportCurrent, sessionStore, setPages, useSession } from '../state/session';
 import { libraryStore, useLibrary } from '../state/library';
 import { allowEditorBatch, useFlow } from '../state/photoFlow';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
@@ -627,6 +627,10 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
   const quick = (next: typeof scope) => {
     const paths = next === 'selected' ? [...picked] : selection ? [selection] : [];
     if (needsReview(paths) || !lastRecipe || !canExport(paths) || lastRecipe.id !== r.id) { configure(next); return; }
+    if (next === 'current' && !canQuickExportCurrent()) {
+      setNotice({ message: t('exportPage.checkCurrentPreview') });
+      return;
+    }
     void run(paths);
   };
   const receiptDialog = receipt && showReceipt && !batch &&

@@ -190,6 +190,9 @@ export function createSessionRuntime({
   }
 
   let detailedGeneration = -1;
+  // A quiet-window full render reuses the current native settings. It must
+  // never relabel the previous settings after set_params/update_pair failed.
+  let syncedGeneration = -1;
   let pendingPrintOpts: PrintOptions = {};
   let commitFullPending = false;
   const detectedSubjectKeys = new Set<string>();
@@ -277,6 +280,7 @@ export function createSessionRuntime({
             if (get().stalePacks.length) set({ stalePacks: [] });
           }
         }
+        syncedGeneration = gen;
         const reprint = d.layers.size === 1 && d.layers.has('print');
         const interactive = reqOpts.full === false;
         const edge = viewLongEdge(s);
@@ -305,10 +309,13 @@ export function createSessionRuntime({
             detectedSubjectKeys.add(subjectKey);
             if (detectedSubjectKeys.size > 64) detectedSubjectKeys.clear();
           }
-          publishPrint(r, get());
+          if (!publishPrint(r, get())) {
+            finishRender(r, 'stale');
+            break; // let the ordinary full pass request the visible region
+          }
           if (detail) detailedGeneration = gen;
-          set({ imageVersion: get().imageVersion + 1, badge: detail ? 'full' : 'preview', status: '', subjectDetecting: false });
           notePrintCommitted(sid, r);
+          set({ imageVersion: get().imageVersion + 1, badge: detail ? 'full' : 'preview', status: '', subjectDetecting: false });
           if (sync.pendingFullDecode === sid) {
             sync.pendingFullDecode = null;
             triggeredFullDecode = true;
@@ -378,6 +385,7 @@ export function createSessionRuntime({
   async function renderFull(gen: number, scheduledAt = performance.now()) {
     const s = get();
     const sid = s.engineSession;
+    if (syncedGeneration !== gen) return;
     if (!sid || renderScheduler.inFlight || s.redecoding || gen !== renderScheduler.current || (s.tool === 'crop' && geometryInNegative(s.sidecar.params, s.gate, s.sidecar.noFilm))) return;
     const refs = profileRefs(s.sidecar);
     if (s.stalePacks.length || (refs.length && sync.configuredProfileRefKey !== profileRefKey(refs))) return;
@@ -403,7 +411,11 @@ export function createSessionRuntime({
         finishRender(r, 'stale');
         return;
       }
-      publishPrint(r, get());
+      if (!publishPrint(r, get())) {
+        finishRender(r, 'stale');
+        if (!renderScheduler.zoomDetailPending()) scheduleFull();
+        return;
+      }
       notePrintCommitted(sid, r);
       platform().log('info', `session: full render ${r.width}x${r.height} landed in ${Math.round(performance.now() - t0)} ms`);
       set({ imageVersion: get().imageVersion + 1, badge: 'full' });

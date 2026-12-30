@@ -812,7 +812,7 @@ describe('WebGPURenderer swapchain, upload, readback, and fallback', () => {
     await Promise.resolve();
     expect(onLost).toHaveBeenCalledWith('GPU TDR reset');
     const beforeDraws = h.drawCounts.length;
-    r!.draw({
+    expect(r!.draw({
       viewport: { width: 100, height: 80 },
       offset: { x: 0, y: 0 },
       outSize: { width: 100, height: 80 },
@@ -823,7 +823,7 @@ describe('WebGPURenderer swapchain, upload, readback, and fallback', () => {
       compare: 0,
       split: 0.5,
       surround: 0.09,
-    });
+    })).toBe(false);
     expect(h.drawCounts.length).toBe(beforeDraws);
   });
 
