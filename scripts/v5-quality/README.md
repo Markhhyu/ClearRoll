@@ -73,7 +73,7 @@ python -B scripts/v5-quality/cpu_review.py $lab
 
 ## 50D + 2383 分端冷开
 
-本项对应[预先冻结的顺序](../../docs/imaging-next/R05-REVIEW.md#next)和[三次独立的交叉记录](../../docs/imaging-next/R05-CROSS.md)。以下命令在研究树根目录运行，需 Python 3.11 以上、NumPy 和 tifffile。第一条只用合成夹具。第二条只读一批本地回执，若采到像素，会访问该批私有的 RGB 和线性参考文件。两条都不读取相机原片或启动产品宿主。
+本项对应[预先冻结的顺序](../../docs/imaging-next/R05-REVIEW.md#next)和[四次独立的交叉记录](../../docs/imaging-next/R05-CROSS.md)。以下命令在研究树根目录运行，需 Python 3.11 以上、NumPy 和 tifffile。第一条只用合成夹具。第二条只读一批本地回执，若采到像素，会访问该批私有的 RGB 和线性参考文件。两条都不读取相机原片或启动产品宿主。
 
 ~~~powershell
 python -B -m unittest discover -s scripts/v5-quality -p 'test_cross*.py'
@@ -86,6 +86,9 @@ python -B scripts/v5-quality/cross_review.py $batchDirectory
 - [第三批](../../docs/imaging-next/R05-CROSS.md#tracked)使用 `admission=quality_only_process_vram_v2`。在第二批保护上增加[进程采样](vram_meter.py)与[回放核对](vram_trace.py)。清单记录同卡 LUID。每端以 `worker.json`、`target.json`、`scans.json` 绑定进程身份与退出扫描，监测行同时核对清单、端点和当时已知的进程。至少两个连续正读数须完整落在宿主在世时段内。原版和观察版均不补时、不额外分配测试缓冲。
 - 第三批冻结版退出 2，报 `rejected ValueError`。补充诊断后同一原目录仍退出 2，应见 `rejected process_1_drain_late limit_mib=2486 in_time=9 min_excess_mib=28 late_mib=2409 late_s=5.102867 host_peak_mib=496.738 tail_instances=0 adapter_drops_mib=58.515625,105.019531 matching_slots=1/45`。须保留原始锁回执、首端像素和清单，不需要原图。此诊断仅用于拒收。要求末点开始读取时已超时，之前所有新点均超线，锁以 2 释放且没有接续采集。
 - `matching_slots` 事后统计本端所有采样均有有效读数的匿名列。仅在末三点的两次适配器变化均为下降时，逐列比较未舍入差值。分子为两次均精确匹配的列数。不能据此识别具体应用或扣减整卡余量。
+
+- [第四批](../../docs/imaging-next/R05-CROSS.md#quiet)使用 `admission=quality_only_startup_span_v3`。保留第三批全部保护。两段首次空载合并，按整卡最大值减最小值检查一次，再计入首端已采五点复查。恰好 128 MiB 可继续，超过即拒绝。在两窗后超线应无首端目录，在首五点后超线应无工作进程和像素。回放退出 2，分别提示 `idle_span` 或 `entry_span`。末尾的 `startup_span` 标记不算采样。旧三批按原策略回放，不补记新准入。
+- 已完成的第四批需在批次目录同级保留 `preflight.json` 和 `measure.log`。完整回放退出 0，六行的 `changed` 依次为 7824335、7824335、0、0、7824335、7824335。回放还会逐代核对各端与指定原版方向的一致性，只看非零数或绝对差不足以确认反转。
 - 测量锁的标准错误单独原样写到批次目录同级的 `measure.log`，标准输出另存。完整批回放用清单中的启动时间、进程和任务名核对取得及释放，要求退出 0 且总占锁不超过 1800 秒。失败批另核测量锁和退出原因。不得改写旧回执、拼批或把未采集计为零差。另核输入许可、构建、资源和现场占用。
 
 ### 重建与证据归属
@@ -94,7 +97,7 @@ python -B scripts/v5-quality/cross_review.py $batchDirectory
 
 1. 在工作树外用 `git archive 1340567bb2bf1bd35ad4178f71be42344105ffc3` 提取 `engine`、`CMakeLists.txt`、`desktop/package.json` 和 `assets/DI`。在独立目录准备编解码器、镜头库、LibRaw、Vulkan 头文件和 glslang。核对 libheif 的静态库引用也在副本内。按[冻结选项](../../docs/imaging-next/R05-CROSS.md#冻结与复核)用 Ninja 构建 `clearroll-host` 目标，另存原版。保存生成的 `CMakeCache.txt` 和 `build/engine/resources`。
 2. 仅对该一次性源码副本运行 `python -B scripts/v5-quality/cross_probe.py $isolatedProductRoot`。工具拒绝 Git 工作树、链接和不符的源文件。复用相同构建配置和资源，增量构建宿主，另存观察版。用 [instrument](cross_probe.py) 从产品归档重算生成文件，确认与编译输入逐字节一致。核对实际表、着色器、ICC、驱动和宿主。构建与设备测量分别排他，二者错开。
-3. [守护入口](cross_run.py)仅接受 Windows 测量锁的直接子进程。参数 `--active` 为锁记录，`--product` 为上述副本，`--source` 为获准的 ARW 副本，`--plain` 和 `--probe` 为两版宿主，`--resources` 和 `--cache` 为共用资源目录与配置文件，`--out` 为新的、独立的本地批次目录。均用绝对路径。必须先核在途任务、设备与材料归属。一次独占只运行一批，超线、身份变化或缺证即停。原目录封存。
+3. 测量前在批次目录同级独立冻结 `preflight.json`。其中 `files` 为 [identity](cross_run.py) 对已核对的输入、两个宿主、脚本、资源和配置生成的完整映射，`device` 和正整数 `luid` 为事前确认的设备身份。第四批沿用第三批的同卡记录。采集和回放都逐项核对，不能从事后结果倒填。[守护入口](cross_run.py)仅接受 Windows 测量锁的直接子进程。参数 `--active` 为锁记录，`--product` 为上述副本，`--source` 为获准的 ARW 副本，`--plain` 和 `--probe` 为两版宿主，`--resources` 和 `--cache` 为共用资源目录与配置文件，`--out` 为新的、独立的本地批次目录。均用绝对路径。必须先核在途任务、设备与材料归属。一次独占只运行一批，超线、身份变化或缺证即停。原目录封存。
 4. [单端采集](cross_cell.py)按批次、步骤、端点、进程和代次绑定两次输出。原版两端为方向基准。后五组在 Vulkan 分派点留存实际变体，命中缓存时还须追溯本进程的首算。每次核实同一线性帧及预期方向的全部 RGB16 通道。去除覆盖仅发生在新进程。关闭进程或释放测量锁均不能算作已验证像素撤回。
 5. [本地回放](cross_review.py)重读两段空载、逐端监控、宿主时窗、请求与探针回执，复算像素和各组差异。与旧六格只共用底层采样和像素检查。禁止重排请求套用合成判读器。输入、衍生像素、设备标识、原始记录和私有摘要均留在本机，Git、CI 和评审仅使用合成用例及脱敏统计。
 
