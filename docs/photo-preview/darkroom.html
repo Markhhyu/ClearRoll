@@ -11,7 +11,12 @@
 <body>
   <header>
     <div class="brand"><svg viewBox="0 0 30 30" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M2 8a5 5 0 0 1 5-5h16a5 5 0 0 1 5 5v14a5 5 0 0 1-5 5H7a5 5 0 0 1-5-5zM5 8h20v14H5zM6 5v2h3V5zm5 0v2h3V5zm5 0v2h3V5zm5 0v2h3V5zM6 23v2h3v-2zm5 0v2h3v-2zm5 0v2h3v-2zm5 0v2h3v-2z"/><circle cx="15" cy="15" r="5" fill="currentColor"/></svg>ClearRoll</div>
-    <small data-en="Prototype">界面原型</small>
+    <div id="layouts" role="group" aria-label="布局 / Layout">
+      <button data-layout="A" data-en="A  Dual">A　双栏</button>
+      <button data-layout="B" data-en="B  Single">B　单栏</button>
+      <button data-layout="C" data-en="C  Adaptive">C　自适应</button>
+    </div>
+    <button id="pin" data-icon="pin" data-tip="固定冲印栏 / Pin film controls"></button>
     <nav>
       <button id="library" data-icon="grid" data-en="Cull">选片</button>
       <button id="edit" data-icon="sliders" data-en="Edit">修图</button>
@@ -24,16 +29,18 @@
       <button id="deliver" class="primary" data-icon="export" data-en="Delivery">交付预览</button>
     </div>
   </header>
+  <section id="left" hidden aria-label="冲印 / Film and print"></section>
   <main>
     <div class="toolbar">
-      <span id="name"></span>
+      <span id="name" aria-live="polite"></span>
       <button id="pick" data-icon="flag" data-tip="入选或取消 / Toggle pick · P / U"></button>
+      <button id="hold" data-en="Hold">按住看参考</button>
       <i></i>
-      <button id="before" data-icon="split" data-en="Before / after">前后对比</button>
+      <button id="before" data-icon="split" data-en="Before / after" title="Y">前后对比</button>
       <button id="compare" data-icon="pair" data-en="Reference">参考对照</button>
-      <button id="hold" data-en="Hold to peek">按住看参考</button>
       <div class="end">
-        <button id="zoom" data-icon="zoom" data-en="Detail">放大</button>
+        <button id="gray" data-icon="surround" data-tip="中灰审片背景 / Mid-gray surround"></button>
+        <button id="zoom" data-icon="zoom" data-tip="放大或适合窗口 / Detail or fit"></button>
         <button id="focus" data-icon="expand" data-tip="专注看图 / Focus · Ctrl B"></button>
       </div>
     </div>
@@ -59,12 +66,25 @@
         <button data-group="basic" data-en="Basic">常用</button>
         <button data-group="tone" data-en="Tone">影调</button>
         <button data-group="color" data-en="Color">色彩</button>
+        <button id="processTab" data-group="lab" data-en="Film">冲印</button>
       </div>
       <div id="controls"></div>
+      <div id="inline">
+        <section id="lab">
+          <h2 data-icon="film" data-en="Film and print">底片与印相</h2>
+          <div id="process"></div>
+          <div id="prints">
+            <h2 data-en="Compare prints">试印对照</h2>
+            <div id="proofs"></div>
+            <small data-en="Preview first. Only Apply changes this photo.">点样片先比较，确认后只改当前片。</small>
+          </div>
+        </section>
+      </div>
     </div>
     <div id="info"></div>
-    <div id="note" data-en="Sample images · Changes stay in this tab">合成样片 · 调整仅在本页生效</div>
+    <div id="note" data-en="Prototype · Simulated edits · Not saved">界面原型 · 模拟调色 · 不保存</div>
   </aside>
+  <div id="notice" role="status" aria-live="polite"></div>
   <dialog id="prefs">
     <form method="dialog"><b data-en="Display &amp; shortcuts">显示与快捷键</b><button data-icon="close" data-tip="关闭 / Close"></button></form>
     <label>语言 / Language<select id="language"><option value="zh-CN">简体中文</option><option value="en">English</option></select></label>
@@ -72,7 +92,9 @@
     <label><span data-en="Light controls">浅色工具栏</span><input type="checkbox" id="light"></label>
     <p data-en="← / →  Move between photos　 P / U  Pick / unpick">← / →　切换照片　　 P / U　入选 / 取消</p>
     <p data-en="Y  Before / after　 Ctrl B  Focus　 Esc  Return">Y　前后对比　　 Ctrl B　专注看图　　 Esc　返回</p>
-    <p data-en="Click a photo for detail. Click a slider label to reset it.">点击照片放大查看。点击参数名恢复默认值。</p>
+    <p data-en="Click a photo for detail. Click an arrow to reset one value.">点击照片放大查看，点参数旁的回转箭头复位。</p>
+    <p data-en="C docks Film on wide single views. Pin it to keep it open.">C 在宽窗单图时展开冲印栏，点图钉可固定。</p>
+    <p data-en="Switch the surround to mid-gray in the image toolbar.">画布右上角可切换中灰背景，工具主题不变。</p>
     <small data-en="A layout study with simulated edits. Reload to reset.">本页仅演示布局和操作，刷新后还原。调色效果为示意。</small>
   </dialog>
 </body>

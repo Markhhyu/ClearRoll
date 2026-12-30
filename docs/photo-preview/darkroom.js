@@ -15,6 +15,7 @@ const icons = {
   split: 'M12 2v20M9 5H3v14h6M15 5h6v14h-6M17 8v8',
   pair: 'M2 4h8v16H2zM14 4h8v16h-8z',
   zoom: 'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6M10 7v6M7 10h6',
+  surround: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 3v18M15 5v14M18 7v10',
   expand: 'M4 10V4h6M14 4h6v6M20 14v6h-6M10 20H4v-6',
   pin: 'M8 3h8l-1 7 4 4H5l4-4zM12 14v8',
   film: 'M2 4h20v16H2zM7 4v16M17 4v16M2 9h5m-5 6h5M17 9h5m-5 6h5',
@@ -34,34 +35,37 @@ function translate() {
       node.setAttribute('aria-label', node.title);
     }
   }
+  $('before').title = $('before').textContent+' · Y';
+  $('compare').title = $('compare').textContent;
 }
 
 const fields = {
-  negative: ['底片曝光', 'Negative EV', -2, 2, .05, 0],
-  temp: ['色温', 'Temperature', 2500, 8500, 50, 5500, '#7796e3,#bbbfc0,#edb860'],
+  negative: ['底片曝光', 'Negative EV', -2, 2, .01, 0],
+  temp: ['色温', 'Temperature', 2500, 8500, 1, 5500, '#7796e3,#bbbfc0,#edb860'],
   tint: ['色调', 'Tint', -100, 100, 1, 0, '#73bb94,#a8a9aa,#d783bf'],
-  print: ['放相亮度', 'Print brightness', -2, 2, .05, 0],
-  output: ['成片曝光', 'Output EV', -2, 2, .05, 0],
+  print: ['放相亮度', 'Print brightness', -2, 2, .01, 0],
+  output: ['成片曝光', 'Output EV', -2, 2, .01, 0],
   contrast: ['对比度', 'Contrast', -100, 100, 1, 0],
   saturation: ['饱和度', 'Saturation', -100, 100, 1, 0, '#838487,#b28b69,#eea34a'],
   highlights: ['高光', 'Highlights', -100, 100, 1, 0],
   shadows: ['阴影', 'Shadows', -100, 100, 1, 0],
 };
 const sections = {
-  negative: ['底片', 'Negative', ['negative','temp','tint']],
-  print: ['印相', 'Print', ['print']],
-  output: ['成片', 'Finish', ['output','contrast','saturation']],
+  negative: ['01　底片', '01　Negative', ['negative'], '进入胶片前，调整底片受光。', 'Set exposure before the film response.'],
+  print: ['02　印相', '02　Print', ['print'], '换印片后在这里调亮暗，保留底片曝光。', 'Balance a print without changing negative exposure.'],
+  basic: ['单张微调', 'Quick adjustments', ['output','temp','tint'], '成片曝光只调最终明暗，不改底片和放相设置。', 'Output EV adjusts the finish, leaving film and print settings intact.'],
+  finish: ['明暗与色彩', 'Tone and color', ['contrast','highlights','shadows','saturation']],
   tone: ['明暗层次', 'Tonal range', ['output','contrast','highlights','shadows']],
   color: ['色彩平衡', 'Color balance', ['temp','tint','saturation']],
 };
-const groups = { basic: ['negative','print','output'], tone: ['tone'], color: ['color'] };
+const groups = { basic: ['basic','finish'], tone: ['tone'], color: ['color'], lab: ['negative','print'] };
 const defaults = Object.fromEntries(Object.entries(fields).map(([key,f]) => [key,f[5]]));
 // Each third of the triptych is shown as three framings. IDs are stable across filters.
 const frames = Array.from({length:9}, (_,i) => ({
   id: i+1, panel: Math.floor(i/3), wide: [1,4,8].includes(i+1),
   factor: [1,1,1.45,1,1,1.4,1,1,1.35][i], picked: [2,5,7].includes(i+1),
   values: {...defaults, paper:2383, ...(i===4 ? {temp:5700,negative:.15,contrast:6} : {})},
-  undo: [], redo: [],
+  undo: [], redo: [], detail: null,
 }));
 const frame = id => frames[id - 1];
 const picked = () => frames.filter(f => f.picked);
@@ -69,20 +73,58 @@ const visible = () => $('filter').value === 'picked' ? picked() : frames;
 let active = frame(5);
 let reference = {...frame(7)};
 let mode = 'edit', group = 'basic', view = 'single', candidate = null;
-let detail = null, deliveryGroup = false;
+let deliveryGroup = false;
+let layout = 'C', pinned = false, lastTool = 'basic';
+let movingControls = false;
+let drag = null;
+const wide = matchMedia('(min-width: 1320px)');
 const scroll = new Map();
+
+// One set of controls moves between a dock and a tab. Never move it on a photo change.
+function positionTools() {
+  const dock = layout==='A' || (layout==='C' && (pinned || (wide.matches && view==='single')));
+  const parent = dock ? $('left') : $('inline');
+  if ($('lab').parentElement!==parent) {
+    const focused = $('lab').contains(document.activeElement) ? document.activeElement : null;
+    // Moving a focused field can fire blur synchronously. Retain the uncommitted text.
+    movingControls = true;
+    try { parent.append($('lab')); }
+    finally { movingControls = false; }
+    if (focused && !dock) group = 'lab';
+    if (dock && group==='lab') group = lastTool;
+    if (focused) queueMicrotask(() => focused.focus());
+  }
+  const editing = mode==='edit';
+  $('left').hidden = !dock || !editing;
+  $('processTab').hidden = dock;
+  $('controls').hidden = group==='lab';
+  $('inline').hidden = group!=='lab';
+  $('pin').hidden = layout!=='C' || !editing;
+  pressed($('pin'),pinned);
+  for (const button of $('layouts').children) pressed(button,button.dataset.layout===layout);
+  for (const button of $('tabs').children) pressed(button,button.dataset.group===group);
+}
+let dismissal;
+function announce(message) {
+  clearTimeout(dismissal);
+  $('notice').textContent = message;
+  dismissal = setTimeout(() => { $('notice').textContent = ''; },5000);
+}
 
 // Illustrative CSS effects only. These are not the film model or a soft proof.
 function look(values) {
   if (!values) return 'none';
   const {negative,temp,tint,print,output,contrast,saturation,highlights,shadows,paper} = values;
-  const lift = 2**((negative + print + output)/2) * (1 + (highlights + shadows)/500);
+  // Distinct visual cues only. Never use this CSS mock to judge real exposure or color.
+  const lift = 2**(output/2) * (1 + (highlights + shadows)/500);
   const curve = (paper === 2393 ? 1.12 : 1) + (contrast + highlights/2 - shadows/2)/170;
   const warmth = (temp-5500)/3000;
-  return 'brightness('+lift+') contrast('+curve+') saturate('+(1+saturation/100)+') sepia('+
+  return 'brightness('+2**(negative/2)+') contrast('+(1+negative*.07)+') '+
+    'brightness('+2**(print/2)+') contrast('+curve+') brightness('+lift+') saturate('+(1+saturation/100)+') sepia('+
     Math.max(warmth,0)*.55+') hue-rotate('+(warmth*12 + tint/4)+'deg)';
 }
 function photo(f, values, zoom = false) {
+  const detail = active.detail;
   const node = document.createElement('span');
   node.className = 'photo';
   node.dataset.frame = f.id;
@@ -99,26 +141,43 @@ function photo(f, values, zoom = false) {
   return node;
 }
 
+function refreshEdits() {
+  // Keep pointer targets alive when leaving a number field by clicking a photo.
+  const style = look(active.values);
+  for (const photo of document.querySelectorAll('#stage [data-live] .photo,#frames [aria-current=true] .photo')) {
+    photo.style.filter = style;
+  }
+  $('undo').disabled = mode!=='edit' || !active.undo.length;
+  $('redo').disabled = mode!=='edit' || !active.redo.length;
+  $('print').textContent = 'Kodak '+active.values.paper+text(' 印片',' print');
+  if (mode==='edit') showProofs();
+  for (const row of document.querySelectorAll('.param')) row.refresh();
+}
 function commit(key, value) {
   if (active.values[key] === value) return;
   active.undo.push(active.values);
   active.redo = [];
   active.values = {...active.values, [key]: value};
-  if (view === 'before') view = 'single';
-  render();
+  refreshEdits();
 }
 function historyStep(from, to) {
   if (mode !== 'edit' || !active[from].length) return;
   active[to].push(active.values);
   active.values = active[from].pop();
-  render();
+  refreshEdits();
 }
-function controls() {
-  $('controls').replaceChildren();
-  for (const section of groups[group]) {
-    const [zh,en,keys] = sections[section];
+function controls(target='controls', page=lastTool) {
+  const container = $(target);
+  container.replaceChildren();
+  for (const section of groups[page]) {
+    const [zh,en,keys,hintZh,hintEn] = sections[section];
     const box = document.createElement('fieldset');
     box.innerHTML = '<h2>'+text(zh,en)+'</h2>';
+    if (hintZh) {
+      const hint = document.createElement('small');
+      hint.textContent = text(hintZh,hintEn);
+      box.append(hint);
+    }
     for (const key of keys) {
       const [cn,eng,min,max,step,initial,ramp] = fields[key];
       const label = text(cn,eng);
@@ -126,9 +185,12 @@ function controls() {
       const row = document.createElement('div');
       row.className = 'param';
       row.dataset.key = key;
-      row.innerHTML = '<button type="button"></button><input type="number"><input type="range">';
-      const [reset,num,range] = row.children;
-      reset.textContent = name;
+      row.innerHTML = '<label></label><button type="button">↺</button><input type="number"><input type="range"><small role="alert"></small>';
+      const [caption,reset,num,range,warning] = row.children;
+      caption.textContent = name;
+      caption.htmlFor = num.id = 'value-'+key;
+      warning.id = 'error-'+key;
+      num.setAttribute('aria-describedby',warning.id);
       reset.title = text('恢复默认值','Reset');
       reset.onclick = () => commit(key,initial);
       for (const input of [num,range]) {
@@ -136,32 +198,61 @@ function controls() {
         input.setAttribute('aria-label', name);
       }
       if (ramp) range.style.setProperty('--ramp','linear-gradient(to right,'+ramp+')');
+      function clearError() {
+        warning.textContent = '';
+        num.removeAttribute('aria-invalid');
+      }
       const show = value => {
+        clearError();
         num.value = value.toFixed(step < 1 ? 2 : 0);
         range.value = value;
         row.classList.toggle('changed',value!==initial);
+        reset.disabled = value===initial;
         reset.setAttribute('aria-label',name+(value!==initial ? text('，已改，点击复位',', modified, reset') : text('，复位',', reset')));
       };
       row.refresh = () => show(active.values[key]);
+      range.onpointerdown = e => {
+        if (e.button!==0 || !e.isPrimary || drag) { e.preventDefault(); return; }
+        drag = {owner:active,range,id:e.pointerId,canceled:false};
+        range.setPointerCapture(e.pointerId);
+      };
       range.oninput = () => {
+        if (drag && (drag.canceled || drag.owner!==active)) { row.refresh(); return; }
         show(range.valueAsNumber);
         for (const node of $('stage').querySelectorAll('[data-live] .photo')) {
           node.style.filter = look({...active.values, [key]:range.valueAsNumber});
         }
       };
-      range.onchange = () => commit(key,range.valueAsNumber);
-      range.onpointercancel = () => { row.refresh(); drawStage(); };
-      num.onchange = () => {
-        if (num.value && num.validity.valid) commit(key,num.valueAsNumber);
+      range.onchange = () => { if (!drag) commit(key,range.valueAsNumber); };
+      range.onpointerup = range.onpointercancel = range.onlostpointercapture = e => {
+        if (drag?.id!==e.pointerId || drag.range!==range) return;
+        const accept = e.type==='pointerup' && drag.owner===active && !drag.canceled;
+        drag = null;
+        if (accept) commit(key,range.valueAsNumber);
+        else refreshEdits();
+        positionTools();
+      };
+      function validate() {
+        if (num.value && num.validity.valid) return true;
+        num.setAttribute('aria-invalid','true');
+        warning.textContent = text('请输入 '+min+' 至 '+max+'，步长 '+step+'。Esc 取消。',
+          'Enter '+min+' to '+max+' in steps of '+step+'. Esc cancels.');
+        return false;
+      }
+      num.oninput = clearError;
+      num.onblur = () => {
+        if (movingControls) return;
+        if (validate()) commit(key,num.valueAsNumber);
+        else announce(text(name+' 未更新。',name+' unchanged. ')+warning.textContent);
         row.refresh();
       };
       num.onkeydown = e => {
         if (e.key === 'Escape') row.refresh();
-        if (e.key === 'Enter' || e.key === 'Escape') num.blur();
+        if (e.key === 'Escape' || (e.key==='Enter' && validate())) num.blur();
       };
       box.append(row);
     }
-    $('controls').append(box);
+    container.append(box);
   }
 }
 function thumb(f, grid) {
@@ -184,7 +275,6 @@ function select(f,fromGrid=false) {
   if (mode==='delivery' || mode==='trial') return;
   if (mode==='library' && fromGrid && active===f) { navigate('edit'); return; }
   active = f;
-  detail = null;
   render();
 }
 function step(by, origin=active) {
@@ -192,18 +282,22 @@ function step(by, origin=active) {
   const f = list[list.indexOf(origin)+by] ?? origin;
   if (f!==active) select(f);
   else if (origin!==active) render();
+  if (mode==='library') $('stage').querySelector('[aria-current=true]').focus();
 }
 function mark(pick) {
   if (!['library','edit'].includes(mode)) return;
   const index = visible().indexOf(active);
   active.picked = pick;
-  if (!visible().length) $('filter').value = 'all';
+  if (!visible().length) {
+    $('filter').value = 'all';
+    announce(text('入选已清空，已显示全部照片。','No picks left. Showing all photos.'));
+  }
   if (!visible().includes(active)) select(visible()[index] ?? visible().at(-1));
   else render();
 }
-function navigate(next) {
+function navigate(next, paper=active.values.paper) {
   mode = next;
-  candidate = next==='trial' ? active.values.paper : null;
+  candidate = next==='trial' ? paper : null;
   if (next==='delivery') deliveryGroup = false;
   document.body.classList.remove('focus');
   pressed($('focus'),false);
@@ -216,11 +310,12 @@ function toggleView(which) {
   render();
 }
 function zoom(x=.5,y=.42) {
-  detail = detail ? null : {x,y};
+  active.detail = active.detail ? null : {x,y};
   drawStage();
 }
 
 function drawStage() {
+  const detail = active.detail;
   const stage = $('stage');
   const keep = document.activeElement.closest('#stage button');
   const index = Array.from(stage.querySelectorAll('button')).indexOf(keep);
@@ -338,12 +433,30 @@ function showInfo() {
   }
   if (old) $(old)?.focus({preventScroll:true});
 }
+function showProofs() {
+  for (const paper of [2383,2393]) {
+    let button = $('proof'+paper);
+    if (!button) {
+      button = document.createElement('button');
+      button.id = 'proof'+paper;
+      button.onclick = () => navigate('trial',paper);
+      button.innerHTML = '<span class="mount"></span><span></span>';
+      $('proofs').append(button);
+    }
+    const current = paper===active.values.paper;
+    button.firstChild.replaceChildren(photo(active,{...active.values,paper}));
+    button.lastChild.textContent = (current ? '✓ ' : '') + paper;
+    button.setAttribute('aria-label',text('试印 ','Proof ')+paper+(current ? text(' · 当前',' · Current') : ''));
+    button.setAttribute('aria-current',String(current));
+  }
+}
 function render() {
   const editing = mode==='edit', locked = mode==='trial' || mode==='delivery';
   $('hold').hidden = !editing || view!=='reference';
   $('stage').classList.remove('peek');
   document.body.dataset.mode = mode;
   $('tools').hidden = !editing;
+  positionTools();
   $('info').hidden = editing;
   $('name').textContent = 'DSC_00'+no(active.id)+'.ARW';
   pressed($('library'),mode==='library');
@@ -353,8 +466,6 @@ function render() {
   pressed($('compare'),view==='reference');
   for (const id of ['before','compare','focus']) $(id).hidden = !editing;
   $('zoom').hidden = mode==='library';
-  $('undo').disabled = !editing || !active.undo.length;
-  $('redo').disabled = !editing || !active.redo.length;
   $('deliver').disabled = locked;
   for (const id of ['filter','pick','source','ref']) $(id).disabled = locked;
   $('filter').options[0].textContent = text('全部','All')+' · '+frames.length;
@@ -372,11 +483,9 @@ function render() {
   const current = $('frames').querySelector('[aria-current=true]');
   if (stripFocused) current.focus({preventScroll:true});
   current.scrollIntoView({block:'nearest',inline:'nearest'});
-  $('print').textContent = 'Kodak '+active.values.paper+text(' 印片',' print');
-  for (const node of $('tabs').children) pressed(node,node.dataset.group===group);
-  for (const row of document.querySelectorAll('.param')) row.refresh();
   if (!editing) showInfo();
   drawStage();
+  refreshEdits();
 }
 
 for (const id of ['source','ref']) {
@@ -400,11 +509,23 @@ $('try').onclick = () => navigate('trial');
 $('deliver').onclick = () => navigate('delivery');
 $('settings').onclick = () => $('prefs').showModal();
 $('light').onchange = e => document.documentElement.classList.toggle('light', e.target.checked);
+$('gray').onclick = () => pressed($('gray'),$('stage').classList.toggle('gray'));
+function changeLayout() {
+  positionTools();
+  $('frames').querySelector('[aria-current=true]').scrollIntoView({block:'nearest',inline:'nearest'});
+}
+for (const button of $('layouts').children) button.onclick = () => {
+  layout = button.dataset.layout;
+  changeLayout();
+};
+$('pin').onclick = () => { pinned = !pinned; changeLayout(); };
+wide.onchange = () => { if (!drag) changeLayout(); };
 $('scale').onchange = e => document.documentElement.style.setProperty('--unit',parseInt(e.target.value,10)/100);
 $('language').onchange = e => {
   document.documentElement.lang = e.target.value;
   translate();
   controls();
+  controls('process','lab');
   render();
 };
 $('undo').onclick = () => historyStep('undo','redo');
@@ -424,22 +545,52 @@ $('hold').onkeydown = e => {
   }
 };
 function releasePeek() { $('stage').classList.remove('peek'); }
-$('hold').onlostpointercapture = $('hold').onblur = window.onblur = releasePeek;
+$('hold').onlostpointercapture = $('hold').onblur = releasePeek;
+function cancelDrag() {
+  if (!drag) return;
+  drag.canceled = true;
+  refreshEdits();
+}
+window.onblur = () => { releasePeek(); cancelDrag(); };
 $('hold').onkeyup = e => { if (e.key===' ' || e.key==='Enter') releasePeek(); };
 $('zoom').onclick = () => zoom();
-$('focus').onclick = () => pressed($('focus'),document.body.classList.toggle('focus'));
+let focusReturn;
+$('focus').onclick = () => {
+  const enabled = document.body.classList.toggle('focus');
+  pressed($('focus'),enabled);
+  if (enabled) {
+    focusReturn = document.activeElement;
+    $('focus').focus();
+  } else {
+    if (focusReturn?.isConnected && focusReturn.getClientRects().length) focusReturn.focus();
+    else $('focus').focus();
+    focusReturn = null;
+  }
+};
 for (const button of $('tabs').children) button.onclick = () => {
   scroll.set(group,$('tools').scrollTop);
   group = button.dataset.group;
-  controls();
+  if (group!=='lab' && group!==lastTool) {
+    lastTool = group;
+    controls();
+  }
   render();
   $('tools').scrollTop = scroll.get(group) || 0;
 };
+document.addEventListener('pointerdown', e => {
+  if (drag && e.pointerId!==drag.id) e.preventDefault();
+},true);
 document.addEventListener('keydown', e => {
+  // A held slider owns one photo until release, including when the filter could advance.
+  if (drag) {
+    if (e.key==='Escape') cancelDrag();
+    e.preventDefault();
+    return;
+  }
   if ($('prefs').open || e.isComposing || e.altKey || e.target.closest('input:not([type=range]),select,[contenteditable]')) return;
-  if (e.target.matches('input[type=range]') && !e.ctrlKey && !e.metaKey) return;
   const key = e.key.toLowerCase();
-  const target = mode==='library' ? e.target.closest('.thumb') : null;
+  if (e.target.matches('input[type=range]') && key.startsWith('arrow')) return;
+  const target = e.target.closest('.thumb');
   const origin = target ? frame(Number(target.dataset.id)) : active;
   if (e.ctrlKey || e.metaKey) {
     if (key==='z') (e.shiftKey ? $('redo') : $('undo')).click();
@@ -457,11 +608,10 @@ document.addEventListener('keydown', e => {
   else if (key==='escape') {
     if (document.body.classList.contains('focus')) $('focus').click();
     else if (mode!=='edit') navigate('edit');
-    else if (detail) zoom();
+    else if (active.detail) zoom();
     else if (view!=='single') toggleView(view);
   } else if (key==='enter' && mode==='library' && !e.target.closest('button:not(.thumb)')) {
     active = origin;
-    detail = null;
     navigate('edit');
   }
   else return;
@@ -469,4 +619,5 @@ document.addEventListener('keydown', e => {
 });
 translate();
 controls();
+controls('process','lab');
 render();
