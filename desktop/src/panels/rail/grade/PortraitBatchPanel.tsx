@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo } from 'react';
 import { create } from 'zustand';
 import { baseNameOf } from '@shared/catalog';
 import type { AutoPortrait } from '@shared/portraitLight';
@@ -8,11 +8,12 @@ import { allowEditorBatch, useFlow } from '../../../state/photoFlow';
 import { useLibrary } from '../../../state/library';
 import { sessionStore, useSession } from '../../../state/session';
 
-// Retain the last undo across tab changes and editor reloads. The native
-// revision guard still refuses photos that have changed since the batch.
+// Keep exclusions with their preview across panel remounts. A new scan
+// creates a new checklist. The native revision guard still checks each row.
 type Task = {
-  batch?: PortraitBatch; key?: string; pending?: boolean; progress?: string;
-  stop?: AbortController; note?: string; undo?: Awaited<ReturnType<typeof applyPortraits>>['undo'];
+  batch?: PortraitBatch & { omit: string[] }; key?: string; pending?: boolean; progress?: string;
+  stop?: AbortController; note?: string;
+  lastWrite?: { paths: string[]; undo: Awaited<ReturnType<typeof applyPortraits>>['undo'] };
 };
 const useTask = create<Task>(() => ({}));
 const update = useTask.setState;
@@ -30,32 +31,42 @@ export function PortraitBatchPanel({ options, disabled }: { options: AutoPortrai
     task.stop?.abort();
     if (task.batch || task.key) update({ batch: undefined, key: undefined });
   }, [allowed, task.stop, task.batch, task.key]);
-  const [omit, setOmit] = useState<string[]>([]);
-  if (!paths?.length || (paths.length < 2 && !task.pending && !task.undo && !task.note)) return null;
+  if (!paths?.length || (paths.length < 2 && !task.pending && !task.lastWrite && !task.note)) return null;
   const key = JSON.stringify([paths, options]);
   const batch = allowed && key === task.key ? task.batch : undefined;
+  const omit = batch?.omit ?? [];
   const chosen = batch?.rows.filter(r => !omit.includes(r.path)) ?? [];
   const busy = task.pending || disabled;
   async function run(action: 'preview' | 'apply' | 'undo') {
     if (useTask.getState().pending) return;
     const current = () => paths === sessionStore.getState().picked && allowEditorBatch(paths);
-    if (action !== 'undo' && (!current() || (action === 'apply' && !batch))) return;
+    if (action !== 'undo' && !current()) return;
+    if (action === 'apply' && (!chosen.length || batch !== useTask.getState().batch)) return;
     update({ pending: true, note: '', progress: '' });
     try {
       if (action === 'preview') {
         const stop = new AbortController();
         update({ batch: undefined, key, stop });
-        setOmit([]);
         const result = await scanPortraits(paths, options, done => update({ progress: done + ' / ' + paths.length }), stop.signal);
-        if (!stop.signal.aborted && current()) update({ batch: result });
-      } else if (action === 'apply' || task.undo) {
-        const result = action === 'apply' ? await applyPortraits(chosen) : await task.undo!();
+        if (!stop.signal.aborted && current()) update({ batch: { ...result, omit: [] } });
+      } else if (action === 'apply' || task.lastWrite) {
+        const result = action === 'apply' ? await applyPortraits(chosen) : await task.lastWrite!.undo();
         const summary = 'changed' in result ? t('portrait.saved') + ' ' + result.changed : t('portrait.restore') + ' ' + result.restored;
-        const note = [summary, ...result.skipped.map(r => name(r.path, r.reason)), ...result.warnings].join('\n');
-        update({ batch: undefined, note, undo: 'undo' in result && result.changed ? result.undo : undefined });
+        // The native swap can reject before writing or during readback.
+        // Only a returned revision confirms a change and authorizes its undo.
+        const note = [summary, ...(result.skipped.length ? [t('portrait.unconfirmed')] : []),
+          ...result.skipped.map(r => name(r.path, r.reason)), ...result.warnings].join('\n');
+        let lastWrite = task.lastWrite;
+        if ('restored' in result) lastWrite = undefined;
+        else if (result.changed) {
+          const skipped = new Set(result.skipped.map(row => row.path));
+          lastWrite = { paths: chosen.map(row => row.path).filter(path => !skipped.has(path)), undo: result.undo };
+        }
+        update({ batch: undefined, note, lastWrite });
       }
     } catch (e) {
-      update({ note: e instanceof Error ? e.message : String(e) });
+      const message = e instanceof Error ? e.message : String(e);
+      update({ note: action === 'preview' ? message : t('portrait.unconfirmed') + '\n' + message });
     } finally {
       update({ pending: false, stop: undefined });
     }
@@ -73,7 +84,11 @@ export function PortraitBatchPanel({ options, disabled }: { options: AutoPortrai
       <div style={{ overflowY: 'auto', maxHeight: 360 }}>
         {batch.rows.map(r => <label key={r.path} style={{ display: 'block', paddingBottom: 8 }}>
           <input type="checkbox" checked={!omit.includes(r.path)} disabled={busy}
-            onChange={e => setOmit(e.target.checked ? omit.filter(p => p !== r.path) : [...omit, r.path])} />
+            onChange={e => {
+              if (batch !== useTask.getState().batch) return;
+              const next = e.target.checked ? omit.filter(p => p !== r.path) : [...omit, r.path];
+              update({ batch: { ...batch, omit: next } });
+            }} />
           {baseNameOf(r.path)} · {r.report.amount}%
           <div style={{ display: 'flex', gap: 3, marginTop: 4 }}>
             <img alt={t('portrait.before')} width="49%" src={r.before} />
@@ -86,6 +101,14 @@ export function PortraitBatchPanel({ options, disabled }: { options: AutoPortrai
         onClick={() => void run('apply')}>{t('portrait.apply')} · {chosen.length}</button>}
     </>}
     {task.note && <span role="status" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{task.note}</span>}
-    {task.undo && <button className="btn" disabled={busy} onClick={() => void run('undo')}>{t('portrait.undo')}</button>}
+    {task.lastWrite && <>
+      <span>{t('portrait.undoScope')}</span>
+      <div data-testid="portrait-batch-undo-paths" style={{ overflowWrap: 'anywhere', maxHeight: '7em', overflowY: 'auto' }}>
+        {task.lastWrite.paths.map(path => <div key={path}>{path}</div>)}
+      </div>
+      <button className="btn" disabled={busy} onClick={() => void run('undo')} title={task.lastWrite.paths.join('\n')}>
+        {t('portrait.undo')} · {task.lastWrite.paths.length}
+      </button>
+    </>}
   </div>;
 }

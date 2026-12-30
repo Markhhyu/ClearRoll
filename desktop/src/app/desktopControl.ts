@@ -228,17 +228,21 @@ async function grade(a: Args, access: string) {
       && a.strength === undefined && a.personalWeight === undefined, 'Batch accepts autoPortrait and paths only');
     const rows = resolveRows(a.paths);
     const batch = await scanPortraits(rows.map(row => row.path), a.autoPortrait);
+    // Measurements can cover more photos than the before/after sheet.
+    // Never turn an incomplete preview into a full or silently partial write.
+    const shown = batch.rows.slice(0, 6);
     const token = uid();
     let pending: Plan | undefined;
-    if (batch.rows.length) pending = { token, async apply(paths) {
-      const chosen = paths ? batch.rows.filter(r => paths.includes(r.path)) : batch.rows;
-      ensure(chosen.length && (!paths || chosen.length === paths.length));
+    if (shown.length) pending = { token, async apply(paths) {
+      const chosen = paths ? shown.filter(r => paths.includes(r.path)) : shown;
+      ensure(chosen.length && chosen.length === (paths?.length ?? batch.rows.length),
+        'Request a fresh live_grade. Specify only paths on its contact sheet or preview the remaining photos separately.');
       resolveRows(chosen.map(r => r.path));
       const { undo, ...result } = await applyPortraits(chosen, access);
       return { result, revert: undo };
     } };
     const images = [];
-    for (const r of batch.rows.slice(0, 6)) {
+    for (const r of shown) {
       for (const url of [r.before, r.after]) {
         const img = new Image();
         img.src = url;
@@ -250,9 +254,11 @@ async function grade(a: Args, access: string) {
         images.push(canvas);
       }
     }
+    const contact = images.length ? sheet(images, undefined, true) : undefined;
+    ensure(!shown.length || contact?.contactSheet, 'Could not create the portrait contact sheet');
     const response = { token: pending?.token ?? null, skipped: batch.skipped,
       previews: batch.rows.map(({ path, report }) => ({ path, ...report })),
-      ...(images.length && sheet(images, undefined, true)) };
+      ...contact };
     // Do not leave a usable plan if decoding or constructing the sheet fails.
     plan = pending;
     return response;
