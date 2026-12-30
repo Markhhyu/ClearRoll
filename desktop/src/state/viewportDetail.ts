@@ -39,20 +39,20 @@ export function planViewport(s: SessionState, padding = 192): ViewportROI | null
 export function markRegion(image: DisplayRender, region: ViewportROI) {
   regions.set(image, region);
 }
-export function publishPrint(image: DisplayRender, s: SessionState) {
+export function publishPrint(image: DisplayRender, s: SessionState): boolean {
   const region = regions.get(image);
   if (!region) {
     clearDetail();
     frameImages.print = image;
-    return;
+    return true;
   }
-  if (frameImages.print && s.nativeSize) {
-    // An out-and-back drag can return to the previous tile while its
-    // replacement is still in flight. Never evict a covering tile for it.
-    const visible = planViewport(s, 0);
-    if (visible && !covers(region, visible) && !needsDetail(s)) return;
-    current = { base: frameImages.print, image, region, output: outputSize(s.sidecar.geometry, s.nativeSize) };
-  }
+  if (!frameImages.print || !s.nativeSize) return false;
+  // Keep a covering tile on screen after a reversed pan. Its replacement
+  // may carry new exposure settings, so it still needs a fresh visible draw.
+  const visible = planViewport(s, 0);
+  if (!visible || !covers(region, visible)) return false;
+  current = { base: frameImages.print, image, region, output: outputSize(s.sidecar.geometry, s.nativeSize) };
+  return true;
 }
 export function detailFor(base: DisplayRender | null) {
   return current?.base === base ? current : undefined;

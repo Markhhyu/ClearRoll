@@ -12,6 +12,7 @@ import { EMPTY_CATALOG } from '@shared/stocks';
 
 const libState = vi.hoisted(() => ({ entries: [] as unknown[], open: false }));
 const fake = vi.hoisted(() => ({
+  currentPrintDrawn: vi.fn(),
   select: vi.fn(), request: vi.fn(), renderProof: vi.fn(), cancel: vi.fn(), probe: vi.fn(), sidecarLoad: vi.fn(), pairLoad: vi.fn(),
   ensureDir: vi.fn(), pathExists: vi.fn(), log: vi.fn(), storeRead: vi.fn(), storeWrite: vi.fn(), pickFolder: vi.fn(), paint: vi.fn(),
   saveProjectOutputs: vi.fn(), workspaceBegin: vi.fn(), workspaceEnd: vi.fn(),
@@ -22,7 +23,7 @@ vi.mock('../state/session', async () => {
   const { createStore } = await import('zustand/vanilla');
   const { useStore } = await import('zustand');
   const sessionStore = createStore<SessionState>(() => ({} as SessionState));
-  return { sessionStore, select: fake.select, setPages: vi.fn(),
+  return { sessionStore, select: fake.select, setPages: vi.fn(), canQuickExportCurrent: fake.currentPrintDrawn,
     useSession: <T,>(selector: (s: SessionState) => T) => useStore(sessionStore, selector) };
 });
 vi.mock('../state/settings', () => {
@@ -90,6 +91,7 @@ async function type(input: HTMLInputElement, value: string) {
 beforeEach(() => {
   endPhotoFlow(true);
   vi.resetAllMocks();
+  fake.currentPrintDrawn.mockReturnValue(true);
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   // The Node Vitest config uses classic JSX; production Vite uses the React plugin.
   vi.stubGlobal('React', React);
@@ -686,6 +688,45 @@ describe('export progress and completion', () => {
     await act(async () => { sessionStore.setState({ exportOpen: false }); });
     await act(async () => { sessionStore.setState({ exportOpen: true, picked: [] }); });
     expect(dialog()).toBeNull();
+  });
+  it('refuses an unseen current recipe before any export work and waits for a new click', async () => {
+    fake.storeRead.mockImplementation(async (_area, file) => file === 'last-used.json' ? 'tiff-prophoto' : null);
+    fake.currentPrintDrawn.mockReturnValue(false);
+    sessionStore.setState({ exportOpen: false });
+    await mount();
+    const button = () => div.querySelector<HTMLButtonElement>('[data-testid=quick-current]')!;
+    const before = fake.storeWrite.mock.calls.length;
+    await click(button()); await settle();
+    expect(div.querySelector('.export-notice')?.textContent).toContain('Check the updated preview');
+    expect(sessionStore.getState()).toMatchObject({ batchExporting: false, exportOpen: false });
+    expect(fake.workspaceBegin).not.toHaveBeenCalled();
+    expect(fake.ensureDir).not.toHaveBeenCalled();
+    expect(fake.pathExists).not.toHaveBeenCalled();
+    expect(fake.request).not.toHaveBeenCalled();
+    expect(fake.saveProjectOutputs).not.toHaveBeenCalled();
+    expect(fake.storeWrite).toHaveBeenCalledTimes(before);
+
+    fake.currentPrintDrawn.mockReturnValue(true);
+    await act(async () => sessionStore.setState({ imageVersion: 42 }));
+    await settle();
+    expect(fake.request).not.toHaveBeenCalled();
+    await click(button()); await settle();
+    expect(fake.request).toHaveBeenCalledOnce();
+    expect(div.textContent).toContain('1 exported');
+    fake.currentPrintDrawn.mockReturnValue(false);
+    await click(button()); await settle();
+    expect(div.querySelector('.export-notice')?.textContent).not.toContain('1 exported');
+    expect(fake.request).toHaveBeenCalledOnce();
+  });
+  it('keeps first-use setup accessible while the editor is still rendering', async () => {
+    fake.currentPrintDrawn.mockReturnValue(false);
+    sessionStore.setState({ exportOpen: false });
+    await mount();
+    await click(div.querySelector('[data-testid=quick-current]')!); await settle();
+    const { setPages } = await import('../state/session');
+    expect(setPages).toHaveBeenCalledWith({ exportOpen: true });
+    expect(fake.currentPrintDrawn).not.toHaveBeenCalled();
+    expect(fake.request).not.toHaveBeenCalled();
   });
   it('quick export reuses the saved recipe and explicitly writes only the current image in a multi-selection', async () => {
     fake.storeRead.mockImplementation(async (_area, file) => file === 'last-used.json' ? 'tiff-prophoto' : null);

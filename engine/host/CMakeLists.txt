@@ -21,6 +21,15 @@ target_include_directories(spk_host_ai PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/../src/core"
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/onnxruntime/include")
 
+add_library(spk_export_digest STATIC export_digest.cpp)
+target_compile_features(spk_export_digest PRIVATE cxx_std_20)
+if(WIN32)
+    target_link_libraries(spk_export_digest PRIVATE bcrypt)
+else()
+    find_package(OpenSSL REQUIRED COMPONENTS Crypto)
+    target_link_libraries(spk_export_digest PRIVATE OpenSSL::Crypto)
+endif()
+
 add_executable(clearroll-host
     main.cpp
     ai_handlers.cpp
@@ -66,7 +75,7 @@ target_include_directories(clearroll-host PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/../src"
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/onnxruntime/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/stb")
-target_link_libraries(clearroll-host PRIVATE spk_host_ai spk_image_io spk_libraw spektralab_engine spektralab_core spk_codec_jpeg spk_codec_png spk_codec_webpmux spk_codec_avif spk_codec_jxl spk_input_codecs spk_lens)
+target_link_libraries(clearroll-host PRIVATE spk_export_digest spk_host_ai spk_image_io spk_libraw spektralab_engine spektralab_core spk_codec_jpeg spk_codec_png spk_codec_webpmux spk_codec_avif spk_codec_jxl spk_input_codecs spk_lens)
 
 set(SPEKTRALAB_LAYER2_SPIKE_COMPILER "" CACHE FILEPATH "Opt-in slangc executable for the WP-2C host probe")
 if(SPEKTRALAB_LAYER2_SPIKE_COMPILER)
@@ -131,7 +140,7 @@ endif()
 if(BUILD_TESTING)
     find_package(Python3 QUIET COMPONENTS Interpreter)
     if(Python3_Interpreter_FOUND)
-        foreach(workflow source bayer_rcd navigation proof cineon film_edge pair no_film no_film_upstream exposure_hold cube_delivery retouch_cache vk_cache process_version pv2 linear_print view_tier_cache mask_preview view_resample)
+        foreach(workflow source bayer_rcd navigation proof cineon film_edge pair no_film no_film_upstream exposure_hold rejected_edit print_geometry overscan_grid cube_delivery retouch_cache vk_cache process_version pv2 linear_print view_tier_cache mask_preview view_resample)
             add_test(NAME spk_host_${workflow}_workflow COMMAND "${Python3_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/../tests/host_${workflow}.py"
                 --host "$<TARGET_FILE:clearroll-host>" --resources "${CMAKE_CURRENT_BINARY_DIR}/../resources")
@@ -208,6 +217,7 @@ if(BUILD_TESTING)
     add_test(NAME spk_host_instant_finish COMMAND spk_host_instant_finish)
     add_executable(spk_host_export_pipeline ../tests/host_export_pipeline.cpp platform.cpp)
     target_compile_features(spk_host_export_pipeline PRIVATE cxx_std_20)
+    target_link_libraries(spk_host_export_pipeline PRIVATE spk_export_digest)
     target_include_directories(spk_host_export_pipeline PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     if(WIN32)
         target_link_libraries(spk_host_export_pipeline PRIVATE shell32)

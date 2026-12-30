@@ -226,6 +226,17 @@ struct RetouchPatch {
 bool set_retouch_patches(spk_session* session,
                          const std::vector<RetouchPatch>& patches,
                          std::string& error);
+
+// Snapshot of this tier before rasterising a stroke. A tier reset can drop
+// the map independently of the host's last key. Zero sides mean no canvas
+// was requested or Film Edge is off.
+struct PrintExposureContext {
+    uint32_t canvas_w = 0, canvas_h = 0;
+    bool map_resident = false;
+};
+bool print_exposure_context(spk_session* session, const char* tier_name, bool need_canvas,
+                            PrintExposureContext& out, std::string& error);
+
 // WP-3E: the print-side optical dodge/burn map. One float32 EV grid per tier,
 // in the visible frame's normalised coordinates -- crop, rotation, pair layout
 // and flips already applied, exactly the frame a mask is drawn on. The engine

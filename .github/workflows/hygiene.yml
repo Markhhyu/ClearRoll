@@ -20,7 +20,7 @@ jobs:
         with:
           node-version-file: .node-version
       - name: Guardrail script unit tests
-        run: node --test scripts/guardrails.test.mjs
+        run: node --test scripts/guardrails.test.mjs scripts/verify-edits.test.mjs
       - name: Check version sync across all 6 manifests
         run: node scripts/check-versions.mjs
       - name: Check generated parameter contracts

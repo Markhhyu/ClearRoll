@@ -51,6 +51,7 @@ import { libraryStore } from '../state/library';
 import {
   AUTO_LEVEL_LEVEL_DEG,
   beginGesture,
+  beginGeometryGesture,
   choosePairHole,
   click,
   commitPairPlacement,
@@ -87,6 +88,8 @@ import {
   useSession,
   resetCropToOriginal,
 } from '../state/session';
+import { toolGeometry } from '../state/geometry';
+import { notePrintDrawn } from '../state/printReview';
 import { PillMenu } from '../controls/controls';
 import { histogramOf, type Histogram } from './histogram';
 import { hasOutputSubscribers, publishHistogram, publishOutput } from './output';
@@ -146,7 +149,7 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
   const panNext = useRef<{ cx: number; cy: number } | null>(null);
 
   const imageVersion = useSession((s) => s.imageVersion);
-  const geometry = useSession((s) => s.sidecar.geometry);
+  const geometry = useSession(toolGeometry);
   const params = useSession((s) => s.sidecar.params);
   const metadata = useSession((s) => s.metadata);
   const catalog = useSession((s) => s.catalog);
@@ -275,6 +278,7 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
 
     const clearUploaded = () => {
       uploaded.current = { print: null, original: null };
+      notePrintDrawn(null);
     };
 
     const initRenderer = () => {
@@ -343,6 +347,7 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
     queueMicrotask(() => { if (!cancelled) initRenderer(); });
     return () => {
       cancelled = true;
+      notePrintDrawn(null);
       if (retryTimer !== null) clearTimeout(retryTimer);
       noteHdrOutput('unknown');
       noteHdrPreview(false);
@@ -509,7 +514,10 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
   useEffect(() => {
     const r = rendererRef.current;
     const c = canvas.current;
-    if (!r || !c || size.width === 0) return;
+    if (!r || !c || !size.width || !size.height) {
+      notePrintDrawn(null);
+      return;
+    }
     const vw = Math.round(size.width * size.dpr);
     const vh = Math.round(size.height * size.dpr);
     if (c.width !== vw || c.height !== vh) {
@@ -520,6 +528,7 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
     ensureUploaded(r, drawnPrint.current);
     if (!layout) {
       drawState.current = null;
+      notePrintDrawn(null);
       r.clear(vw, vh, surround);
       noteHdrPreview(false);
       return;
@@ -552,7 +561,10 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
       recordCanvasDraw();
       return;
     }
-    r.draw(state);
+    if (!r.draw(state)) {
+      notePrintDrawn(null);
+      return;
+    }
     noteHdrPreview(false);
     recordDisplayDraw(displayProfile);
     recordCanvasDraw();
@@ -735,7 +747,7 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
     const { angle, confidence, kind } = result;
     // A hair off level is left alone: straightening it only shrinks the crop.
     if (Math.abs(angle) >= AUTO_LEVEL_LEVEL_DEG) {
-      beginGesture();
+      beginGeometryGesture();
       setGeometry((q) => straightened(q, angle, nativeSize), { coalesce: true });
     }
     resolveAutoLevel(angle, confidence, kind);
@@ -844,7 +856,7 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
       const tol = (12 * size.dpr) / layout.zoom;
       const h = handleAt(geometry, s, layout.native, tol);
       if (h) {
-        beginGesture();
+        beginGeometryGesture();
         drag.current = { kind: 'crop', handle: h, start: s, g: geometry };
       }
       return;
@@ -924,7 +936,7 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
       // old angle (as in Mac's rotating edit-space view) would double it.
       const angle = to ? straightenAngle(d.start, to, layout.native) : null;
       if (angle !== null) {
-        beginGesture();
+        beginGeometryGesture();
         setGeometry(() => straightened(d.g, angle, layout.native), { coalesce: true });
       }
     }

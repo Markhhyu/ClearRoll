@@ -23,8 +23,8 @@ describe('creative project catalog links', () => {
     expect(restored.collections.map((c) => c.project!.outputs.length)).toEqual([3, 2]);
     expect(restored.collections[0]!.project!.outputs[2]).toEqual(output);
     const replaced = recordOutputs(restored, [{ ...output, path: 'd:/A-2.jpg', source: 'd:/b.arw' }]);
-    expect(replaced.collections.map((c) => c.project!.outputs.length)).toEqual([3, 1]);
-    expect(recordOutputs(replaced, [{ ...output, source: 'd:/other.arw' }]).collections[0]!.project!.outputs).toHaveLength(2);
+    expect(replaced.collections.map((c) => c.project!.outputs.length)).toEqual([3, 2]); // Other projects retain their own historical receipt.
+    expect(recordOutputs(replaced, [{ ...output, source: 'd:/other.arw' }]).collections[0]!.project!.outputs).toHaveLength(3);
   });
 
   it('follows file renames and unlinks only the selected membership', () => {
@@ -49,6 +49,18 @@ describe('creative project catalog links', () => {
     expect(restored.collections[0]!.project!.outputs).toEqual([output]);
     expect(recordOutputs(catalog, [])).toBe(catalog);
   });
+});
+
+it('archives alias rows with their publication and draft links instead of dropping them during decode', () => {
+  const catalog = fixture();
+  const project = catalog.collections[0]!.project!;
+  project.outputs = [{ ...output, path: 'D:/./A-2.jpg', exportedAt: 11 },
+    { ...output, publishedOn: ['rednote'] }];
+  project.drafts = { rednote: { media: [output], title: 'before', body: '', activity: '', tags: '', detail: '', mood: 'fun' } };
+  const c = decodeCatalog(encodeCatalog(decodeCatalog(encodeCatalog(catalog)))).collections[0]!.project!;
+  expect(c.outputs).toHaveLength(1);
+  expect(c.drafts?.rednote).toMatchObject({ media: [], title: 'before' });
+  expect(c.outputHistory).toEqual([{ ...output, publishedOn: ['rednote'], draftChannels: ['rednote'] }]);
 });
 
 it('keeps publication by platform and version across reloads, independently of editable drafts', () => {
@@ -98,4 +110,27 @@ it('does not accept a stale publication marker when legacy receipts share an out
     { ...replacement, publishedOn: ['rednote'] }, output,
   ]);
   expect(project.outputs).toEqual([replacement, output]);
+});
+
+it('retains A once and never rebinds its marks to B on an equal-time alias, including a replay', () => {
+  const a = { ...output, contentSha256: 'a'.repeat(64) };
+  const b = { ...a, path: 'd:\\a-2.jpg', contentSha256: 'b'.repeat(64) };
+  const saved = recordOutputs(fixture(), [a]);
+  const c = saved.collections[0]!;
+  c.project = markPublication(c.project!, [a], 'rednote', true)!;
+  c.project.drafts = { rednote: { title: 'Caption', media: [a], tags: '', body: '', mood: 'fun', detail: '', activity: '' } };
+  const next = recordOutputs(saved, [b]);
+  const again = recordOutputs(next, [b]);
+  expect(again).toBe(next);
+  const current = decodeCatalog(encodeCatalog(again)).collections[0]!.project!;
+  expect(current.outputs).toEqual([{ ...b, exportedAt: 11 }]);
+  expect(current.outputHistory).toEqual([{ ...a, draftChannels: ['rednote'], publishedOn: ['rednote'] }]);
+  expect(current.drafts?.rednote).toMatchObject({ title: 'Caption', media: [] });
+  expect(markPublication(current, [a], 'douyin', true)).toBeNull();
+});
+
+it('keeps distinct case-sensitive filenames separate', () => {
+  const names = ['/out/File.jpg', '/out/file.jpg'];
+  const next = recordOutputs(fixture(), names.map(path => ({ ...output, path })));
+  expect(next.collections[0]!.project!.outputs.map(o => o.path)).toEqual([...names].reverse());
 });

@@ -1,3 +1,4 @@
+import type { ContentStatus, OutputRef } from '@shared/outputIdentity';
 // catalog.ts — the catalogue's storage port.
 //
 // The library model lives in @shared/catalog; this port is only persistence:
@@ -37,6 +38,8 @@ export interface CatalogPort {
   load(): Promise<Catalog>;
   save(catalog: Catalog): Promise<void>;
   agentRevision?(): Promise<number>;
+  pendingOutputStatus?(files: OutputRef[]): Promise<ContentStatus[]>;
+  outputStatus?(projectId: string, files: OutputRef[]): Promise<ContentStatus[]>;
   /** Persist only modified/inserted entries when native SQLite storage is active. */
   upsertEntries?(entries: readonly CatalogEntry[], updatedAt: number, revision?: number): Promise<void>;
   /** Delete only removed entry paths when native SQLite storage is active. */

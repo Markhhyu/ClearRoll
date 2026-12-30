@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { existsSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
-import { rmdir } from 'node:fs/promises';
+import { rmdir, writeFile } from 'node:fs/promises';
+import { mcpContent } from './content';
 import { Workspace } from './workspace';
+import { mcp } from './tools';
 import retouchFixture from './fixtures/retouch-wire.json';
 import { decodeRetouchOps, wireRetouchOps } from '../src/shared/retouch';
 import { newSidecar, encodeSidecar } from '../src/shared/sidecar';
@@ -110,6 +112,50 @@ describe('agent saved display mode', () => {
       if (folder && basename(folder).startsWith('clearroll-agent-') && existsSync(folder)) await rmdir(folder);
     }
   });
+
+  it.each(['restore', 'end', 'second image', 'invalid request'] as const)(
+    'blocks the same implicit edit after comparison fails at %s', async (failure) => {
+      const w = workspace();
+      const args = { path, patch: { decode: { temperature: 4700 } }, preview: false };
+      includeWriteImage = false;
+      fake.request.mockResolvedValue({
+        result: { image: { width: 1, height: 1, format: 'rgba8', row_bytes: 4 }, tier: 'preview' },
+        payload: Buffer.from([10, 20, 30, 255]),
+      });
+      await w.call('compare_preview', args);
+      const result = fake.result.getMockImplementation()!;
+      const fileCall = fake.call.getMockImplementation()!;
+      let exported = false;
+      fake.result.mockImplementation(async (method, request) => {
+        if (method === 'export_frame') exported = true;
+        if (failure === 'restore' && exported && method === 'open') throw new Error('restore failed');
+        return result(method, request);
+      });
+      fake.call.mockImplementation(async (method, request) => {
+        if (failure === 'end' && method === 'end') throw new Error('end failed');
+        return fileCall(method, request);
+      });
+      const reply = await mcp({
+        jsonrpc: '2.0', id: 1, method: 'tools/call',
+        params: { name: 'compare_preview', arguments: { ...args, preview: failure === 'invalid request' ? 'yes' : true } },
+      }, (name, input) => w.call(name, input), async (r) => {
+        // Only the candidate exists. The second read must fail and clean both paths.
+        await writeFile(r.preview!, 'candidate');
+        return mcpContent(r);
+      }, (photo) => w.blockComparison(photo));
+      const expected = {
+        'invalid request': 'Invalid preview', 'second image': 'baseline.jpg',
+        restore: 'restore failed', end: 'end failed',
+      };
+      expect(reply).toMatchObject({ result: { isError: true, content: [
+        { text: expect.stringContaining(expected[failure]) },
+      ] } });
+      fake.result.mockImplementation(result);
+      fake.call.mockImplementation(fileCall);
+      await expect(w.call('edit_image', args)).rejects.toThrow(/Compare preview did not complete/);
+      expect(fake.call.mock.calls.some(([method]) => method === 'sidecar_save')).toBe(false);
+    },
+  );
 
   it('uses host mask keys for development, preview, analysis and comparison', async () => {
     saved.noFilm = false;
@@ -542,7 +588,7 @@ describe('agent saved display mode', () => {
     expect(body.export.state).toBe('written');
     expect(body.export.path).toBe(body.files[0]);
     expect(body.registration.state).toBe('unknown');
-    expect(body.readBack.export.state).toBe('verified');
+    expect(body.readBack.export).toMatchObject({ state: 'unknown', contentStatus: 'unknown' });
     expect(body.readBack.registration.state).toBe('unknown');
   });
 

@@ -6,8 +6,8 @@
   {"name":"live_sheet","command":"live-sheet","description":"Inspect up to 36 visible source photos, in order, as a numbered contact sheet. Optional normalized square detail crop with centerX, centerY and size in percent.","inputSchema":{"type":"object","properties":{"paths":{"type":"array","items":{"type":"string","minLength":1},"minItems":1,"maxItems":36},"centerX":{"type":"integer","minimum":0,"maximum":100},"centerY":{"type":"integer","minimum":0,"maximum":100},"size":{"type":"integer","minimum":5,"maximum":100}},"required":["paths"],"additionalProperties":false}},
   {"name":"live_cull","command":"live-cull","description":"Preview similar bursts in the visible library or selection, grouped by time and image content. Never writes. Use live_sheet to check groups. Apply the returned token or override with live_mark.","inputSchema":{"type":"object","properties":{"scope":{"type":"string","minLength":1,"enum":["visible","selection"]},"mode":{"type":"string","minLength":1,"enum":["strict","balanced","loose"]},"seconds":{"type":"integer","minimum":1,"maximum":180}},"required":[],"additionalProperties":false}},
   {"name":"live_mark","command":"live-mark","description":"Plan changed flags or ratings for explicitly listed visible photos. Count is the number that would change; an unchanged request returns a null token. Does not write until live_apply.","inputSchema":{"type":"object","properties":{"paths":{"type":"array","items":{"type":"string","minLength":1},"minItems":1,"maxItems":500},"flag":{"type":"string","minLength":1,"enum":["none","pick","reject"]},"rating":{"type":"integer","minimum":0,"maximum":5}},"required":["paths"],"additionalProperties":false}},
-  {"name":"live_grade","command":"live-grade","description":"Preview current editor print vs a new editable grade. Supply external reference images and/or personal finished photos as absolute paths. personalWeight and strength are percentages. Optional signed slider nudges, exposure in hundredths of an EV. Does not save. Optional portrait lighting on one face. x,y are percentages from top left of the displayed crop, width is percent of its short edge. Defaults fresh, amount 70, protect. Replaces previous portrait masks. Use autoPortrait:{} instead of portrait for local face landmarks. Optional paths with autoPortrait previews independent grades on up to 24 visible photographs. Batch skips ambiguous or already lit portraits and requires a clean editor.","inputSchema":{"type":"object","properties":{"references":{"type":"array","items":{"type":"string","minLength":1},"minItems":1,"maxItems":12},"personal":{"type":"array","items":{"type":"string","minLength":1},"minItems":1,"maxItems":12},"personalWeight":{"type":"integer","minimum":0,"maximum":100},"strength":{"type":"integer","minimum":0,"maximum":100},"exposure":{"type":"integer","minimum":-300,"maximum":300},"contrast":{"type":"integer","minimum":-100,"maximum":100},"temperature":{"type":"integer","minimum":-100,"maximum":100},"tint":{"type":"integer","minimum":-100,"maximum":100},"saturation":{"type":"integer","minimum":-100,"maximum":100},"highlights":{"type":"integer","minimum":-100,"maximum":100},"shadows":{"type":"integer","minimum":-100,"maximum":100},"blackPoint":{"type":"integer","minimum":-100,"maximum":100},"whitePoint":{"type":"integer","minimum":-100,"maximum":100},"brightness":{"type":"integer","minimum":-100,"maximum":100},"portrait":{"type":"object","properties":{"x":{"type":"integer","minimum":0,"maximum":100},"y":{"type":"integer","minimum":0,"maximum":100},"width":{"type":"integer","minimum":6,"maximum":95},"style":{"type":"string","enum":["fresh","natural","backlight"]},"amount":{"type":"integer","minimum":1,"maximum":100},"window":{"type":"string","enum":["keep","protect"]}},"required":["x","y","width"],"additionalProperties":false},"autoPortrait":{"type":"object","properties":{"style":{"type":"string","enum":["fresh","natural","backlight"]},"amount":{"type":"integer","minimum":1,"maximum":100},"window":{"type":"string","enum":["keep","protect"]}},"additionalProperties":false,"required":[]},"paths":{"type":"array","minItems":1,"maxItems":24,"items":{"type":"string","minLength":1}}},"required":[],"additionalProperties":false}},
-  {"name":"live_apply","command":"live-apply","description":"Commit the exact latest live_cull, live_mark or live_grade plan. Optional paths narrows a cull or portrait batch. Returns an undo token for a change, or null if all rows were skipped.","inputSchema":{"type":"object","properties":{"token":{"type":"string","minLength":1},"paths":{"type":"array","items":{"type":"string","minLength":1},"minItems":1,"maxItems":500}},"required":["token"],"additionalProperties":false}},
+  {"name":"live_grade","command":"live-grade","description":"Preview current editor print vs a new editable grade. Supply external reference images and/or personal finished photos as absolute paths. personalWeight and strength are percentages. Optional signed slider nudges, exposure in hundredths of an EV. Does not save. Optional portrait lighting on one face. x,y are percentages from top left of the displayed crop, width is percent of its short edge. Defaults fresh, amount 70, protect. Replaces previous portrait masks. Use autoPortrait:{} instead of portrait for local face landmarks. Optional paths with autoPortrait previews independent grades on up to 24 visible photographs. Batch skips ambiguous or already lit portraits and requires a clean editor. The contact sheet shows only the first six successful before/after pairs. Preview other photos separately before applying them.","inputSchema":{"type":"object","properties":{"references":{"type":"array","items":{"type":"string","minLength":1},"minItems":1,"maxItems":12},"personal":{"type":"array","items":{"type":"string","minLength":1},"minItems":1,"maxItems":12},"personalWeight":{"type":"integer","minimum":0,"maximum":100},"strength":{"type":"integer","minimum":0,"maximum":100},"exposure":{"type":"integer","minimum":-300,"maximum":300},"contrast":{"type":"integer","minimum":-100,"maximum":100},"temperature":{"type":"integer","minimum":-100,"maximum":100},"tint":{"type":"integer","minimum":-100,"maximum":100},"saturation":{"type":"integer","minimum":-100,"maximum":100},"highlights":{"type":"integer","minimum":-100,"maximum":100},"shadows":{"type":"integer","minimum":-100,"maximum":100},"blackPoint":{"type":"integer","minimum":-100,"maximum":100},"whitePoint":{"type":"integer","minimum":-100,"maximum":100},"brightness":{"type":"integer","minimum":-100,"maximum":100},"portrait":{"type":"object","properties":{"x":{"type":"integer","minimum":0,"maximum":100},"y":{"type":"integer","minimum":0,"maximum":100},"width":{"type":"integer","minimum":6,"maximum":95},"style":{"type":"string","enum":["fresh","natural","backlight"]},"amount":{"type":"integer","minimum":1,"maximum":100},"window":{"type":"string","enum":["keep","protect"]}},"required":["x","y","width"],"additionalProperties":false},"autoPortrait":{"type":"object","properties":{"style":{"type":"string","enum":["fresh","natural","backlight"]},"amount":{"type":"integer","minimum":1,"maximum":100},"window":{"type":"string","enum":["keep","protect"]}},"additionalProperties":false,"required":[]},"paths":{"type":"array","minItems":1,"maxItems":24,"items":{"type":"string","minLength":1}}},"required":[],"additionalProperties":false}},
+  {"name":"live_apply","command":"live-apply","description":"Commit the exact latest live_cull, live_mark or live_grade plan. Optional paths narrows a cull. For portrait batches select only paths on the contact sheet. With more than six successful previews, explicit paths are required. A rejected scope consumes the plan. Returns a new undo token for confirmed changes. If all portrait rows are skipped, returns null for undoToken and preserves any prior undo.","inputSchema":{"type":"object","properties":{"token":{"type":"string","minLength":1},"paths":{"type":"array","items":{"type":"string","minLength":1},"minItems":1,"maxItems":500}},"required":["token"],"additionalProperties":false}},
   {"name":"live_undo","command":"live-undo","description":"Undo last live batch or grade only if unchanged.","inputSchema":{"type":"object","properties":{"token":{"type":"string","minLength":1}},"required":["token"],"additionalProperties":false}},
   {
     "name": "list_projects",
@@ -34,7 +34,7 @@
   {
     "name": "get_project",
     "command": "project",
-    "description": "Read plan, stable shot IDs, revision and local drafts, including ordered media. Use project_media for files.",
+    "description": "Read the plan, shot IDs, revision and local drafts. Only matched files appear in media. historicalMedia retains changed or unknown references. outputHistory shows up to 50 superseded rows with total and truncated. Use project_media to check files.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -120,7 +120,7 @@
   {
     "name": "project_media",
     "command": "project-media",
-    "description": "Page original entries or finished exports with source, grade and export timestamp. Optionally filter by shot. Each output includes publishedOn (channel IDs, empty if unpublished).",
+    "description": "Page originals or finished exports, optionally by shot. Only use outputs with contentStatus matched. For changed or unknown files publishedOn is empty and prior marks appear in historicalPublishedOn. Recheck before using a path.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -155,7 +155,7 @@
   {
     "name": "preview_project",
     "command": "project-preview",
-    "description": "View 1–9 project originals or actual exports as an ordered PNG contact sheet. Use current paths from project_media.",
+    "description": "View 1–9 project originals or matched exports as an ordered PNG contact sheet. Use current paths from project_media. Refuses changed or unknown outputs.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -248,7 +248,7 @@
   {
     "name": "save_post_draft",
     "command": "post-save",
-    "description": "Patch a local draft. First media item is the cover. Use music for BGM and timing, detail for a scene to write about. No publishing.",
+    "description": "Patch a local draft with matched project exports. First media item is the cover. Use music for BGM and timing, detail for a scene to write about. No publishing.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -337,7 +337,7 @@
   {
     "name": "set_publication_status",
     "command": "post-status",
-    "description": "Record or undo confirmed external publication for these exact exports on one channel in this project. Never posts online. Do not infer publication from a draft, export or clipboard copy.",
+    "description": "Record or undo confirmed external publication for matched exports on one channel in this project. Never posts online. Do not infer publication from a draft, export or clipboard copy.",
     "inputSchema": {
       "type": "object",
       "properties": {

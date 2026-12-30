@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ALL_FEATURES, FILM_PARAMS_DEFAULT, fullDelta } from './params';
-import { GEOMETRY_DEFAULT, outputSize } from './geometry';
+import { GEOMETRY_DEFAULT, fits, outputSize, straightened } from './geometry';
 import { StockCatalog } from './stocks';
 import { captureDate, shootingText, edgeText, resolveFilmEdgeParams, canvasGeometryFor, sourceGeometryFor, gateFramed, datePrints, dateEffective, edgeEffective, geometryInNegative } from './filmEdge';
 import { decodeSidecar, encodeSidecar, newSidecar } from './sidecar';
@@ -10,6 +10,67 @@ const native = { width: 6000, height: 4000 };
 const crop = { ...GEOMETRY_DEFAULT, crop: { x: .1, y: .1, width: .6, height: .7 }, angle: 3, quarterTurns: 1, flipH: true };
 
 describe('the camera gate and date back contract', () => {
+  it('keeps a snapped 135 gate fixed across repeated renders and source upgrades', () => {
+    const edge = { ...FILM_PARAMS_DEFAULT.filmEdge, active: true, format: '135' };
+    const full = { width: 7028, height: 4688 };
+    const half = { width: 3514, height: 2344 };
+    const first = gateFramed(GEOMETRY_DEFAULT, edge, full);
+    expect(first.lockedRatio).toBe(1.5);
+    expect(first.crop.width).toBe(1);
+    expect(first.crop.height).toBeLessThan(1);
+    let current = first;
+    for (let n = 0; n < 20; n++) {
+      current = gateFramed(current, edge, n % 2 ? full : half);
+      expect(current).toStrictEqual(first);
+    }
+    const flipped = gateFramed(first, edge, full, false);
+    expect(flipped.lockedRatio).toBe(2 / 3);
+    expect(flipped.crop.width).toBeLessThan(1);
+    expect(gateFramed(flipped, edge, full)).toStrictEqual(flipped);
+    const halfFrame = gateFramed(first, { ...edge, format: '135_half' }, full);
+    expect(halfFrame.lockedRatio).toBe(4 / 3);
+    expect(gateFramed(halfFrame, { ...edge, format: '120_6x6' }, full).lockedRatio).toBe(1);
+  });
+  it('retains a valid straighten intent and repairs a stale gate even with the right lock', () => {
+    const edge = { ...FILM_PARAMS_DEFAULT.filmEdge, active: true, format: '135' };
+    const tilted = { ...GEOMETRY_DEFAULT, lockedRatio: 1.5, angle: 6, quarterTurns: 1, flipV: true,
+      crop: { x: .1, y: .1, width: .8, height: .8 }, intendedSize: { width: .97, height: .97 } };
+    expect(gateFramed(tilted, edge, native)).toStrictEqual(tilted);
+    expect(straightened(gateFramed(tilted, edge, native), 0, native).crop.width).toBeCloseTo(.97, 12);
+    const other = { width: 4000, height: 3000 };
+    for (const original of [
+      { ...GEOMETRY_DEFAULT, lockedRatio: 1.5 },
+      { ...tilted, crop: { x: 0, y: 0, width: .9, height: .8 } },
+    ]) {
+      const fitted = gateFramed(original, edge, other);
+      expect(fitted.crop).not.toEqual(original.crop);
+      expect(fits(fitted, other)).toBe(true);
+      expect(fitted.crop.width * other.width / (fitted.crop.height * other.height)).toBeCloseTo(1.5, 5);
+      expect(gateFramed(fitted, edge, other)).toStrictEqual(fitted);
+    }
+  });
+  it('keeps a snapped gate through straighten, save, reopen and return to zero', () => {
+    const edge = { ...FILM_PARAMS_DEFAULT.filmEdge, active: true, format: '135' };
+    const size = { width: 7028, height: 4688 };
+    const before = gateFramed(GEOMETRY_DEFAULT, edge, size);
+    const tilted = gateFramed(straightened(before, 6, size), edge, size);
+    expect(tilted.crop.width).toBeLessThan(.9);
+    const saved = { ...newSidecar(), geometry: tilted };
+    const reopened = gateFramed(decodeSidecar(encodeSidecar(saved)).geometry, edge, size);
+    const restored = gateFramed(straightened(reopened, 0, size), edge, size);
+    expect(restored).toStrictEqual(before);
+  });
+  it('snaps out-of-bounds edges, leaving the same inset alone inside the frame', () => {
+    const edge = { ...FILM_PARAMS_DEFAULT.filmEdge, active: true, format: '135' };
+    for (const x of [-.0000005, .0000005, .1999995, .2000005]) {
+      const g = { ...GEOMETRY_DEFAULT, lockedRatio: 1.5, crop: { x, y: .1, width: .8, height: .8 } };
+      const framed = gateFramed(g, edge, native);
+      expect(framed.crop.x).toBeGreaterThanOrEqual(0);
+      expect(framed.crop.x + framed.crop.width).toBeLessThanOrEqual(1);
+      if (x > 0 && x < .2) expect(framed).toStrictEqual(g);
+      expect(gateFramed(framed, edge, native)).toStrictEqual(framed);
+    }
+  });
   it('bypasses the film edge and date back without losing normal crop, rotation or saved parameters', () => {
     const p = structuredClone(FILM_PARAMS_DEFAULT);
     p.filmEdge.active = true; p.dateBack.active = true;

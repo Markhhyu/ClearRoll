@@ -6,11 +6,13 @@ import { createClipboardActions, type ClipboardState } from './clipboard';
 const io = vi.hoisted(() => ({
   confirm: vi.fn<() => Promise<boolean>>(),
   load: vi.fn<(path: string) => Promise<unknown>>(),
+  snapshot: vi.fn(),
   save: vi.fn<(path: string, data: unknown) => Promise<string>>(),
 }));
 vi.mock('../platform', () => ({
   baseName: (path: string) => path.split('/').pop(),
-  platform: () => ({ confirm: io.confirm, sidecarLoad: io.load, sidecarSave: io.save }),
+  platform: () => ({ confirm: io.confirm, sidecarLoad: io.load, sidecarSave: io.save,
+    sidecarSnapshot: io.snapshot.getMockImplementation() ? io.snapshot : undefined }),
 }));
 
 function deferredRead() {
@@ -56,6 +58,7 @@ function editor(draft = false) {
 beforeEach(() => {
   registerSelectionReader(() => null);
   io.confirm.mockReset().mockResolvedValue(false);
+  io.snapshot.mockReset();
   io.load.mockReset().mockResolvedValue(null);
   io.save.mockReset().mockResolvedValue('ok');
 });
@@ -126,6 +129,18 @@ describe('editor batch settings', () => {
     await e[action]();
     expect(io.save).toHaveBeenCalledTimes(1);
     expect(io.save.mock.calls[0]?.[0]).toBe('c');
+  });
+
+  it.each(['syncSettings', 'pasteSettings'] as const)('%s binds a new recipe to the original photo before saving', async action => {
+    const e = editor();
+    e.copySettings();
+    e.current().picked = ['b'];
+    const token = { stamp: 'original-file', base: 'missing', key: 'b' };
+    io.snapshot.mockResolvedValue({ raw: null, token });
+    await e[action]();
+    expect(io.snapshot).toHaveBeenCalledExactlyOnceWith('b', 'edit');
+    expect(io.save).toHaveBeenCalledExactlyOnceWith('b', expect.objectContaining({ _spkRevision: token }));
+    expect(io.load).not.toHaveBeenCalled();
   });
 
   it('stops on a new source edit, even when the photo and target list are unchanged', async () => {

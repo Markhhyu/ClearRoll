@@ -22,7 +22,7 @@ it('keeps native texels beyond the whole-frame texture cap and isolates the tile
   const tile = { ...base, width: region.width, height: region.height };
   publishPrint(base, s);
   markRegion(tile, region);
-  publishPrint(tile, s);
+  expect(publishPrint(tile, s)).toBe(true);
   expect(frameImages.print).toBe(base);
   const layout = { zoom: 1, offset: { x: -4152.3, y: -2768.4 }, outSize: s.nativeSize!, viewport: s.canvasPx };
   expect(visibleDetail(base, layout)?.offset).toEqual({ x: -192, y: -192 });
@@ -33,7 +33,7 @@ it('keeps native texels beyond the whole-frame texture cap and isolates the tile
   const late = { ...tile };
   markRegion(late, planViewport(s)!);
   s.view = { ...s.view, cx: 0.5 };
-  publishPrint(late, s);
+  expect(publishPrint(late, s)).toBe(false);
   expect(detailFor(base)?.image).toBe(tile);
   clearDetail();
   expect(detailFor(base)).toBeUndefined();

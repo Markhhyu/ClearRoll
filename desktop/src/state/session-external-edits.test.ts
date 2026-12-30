@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { decodeSidecar, encodeSidecar, newSidecar } from '@shared/sidecar';
+import { resolveFilmEdgeParams } from '@shared/filmEdge';
 import type { HelloResult } from '@shared/protocol';
 import type * as SessionModule from './session';
 const fake = vi.hoisted(() => ({ changes: vi.fn(), load: vi.fn(), save: vi.fn(), open: vi.fn(), close: vi.fn(),
@@ -273,6 +274,50 @@ describe('saving before leaving a frame', () => {
       adjustments: expect.objectContaining({ exposure: 0.75 }),
     })]);
     expect(state().selection).toBe(other);
+  });
+
+  it.each([false, true])('keeps the last exposure when switching during an earlier save (conflict %s)', async conflict => {
+    // B is a 2:1 frame with a 24 mm short edge. Start with its derived
+    // dimensions so opening it cannot trigger an unrelated format repair.
+    const b = saved();
+    b.params.filmFormatMM = 48;
+    b.params = resolveFilmEdgeParams(b.params, b.geometry, null, state().catalog, { width: 20, height: 10 });
+    fake.load.mockResolvedValue(encodeSidecar(b));
+    const sidecar = saved();
+    Object.assign(sidecar.params, { autoExposure: false, exposureBaselineEV: .25, exposureCompensationEV: -.5, printBrightnessStops: .75 });
+    session.sessionStore.setState({ sidecar });
+    let complete!: (value: string) => void;
+    fake.save.mockImplementationOnce(() => new Promise<string>(resolve => { complete = resolve; }));
+    const drag = session.beginCameraExposureGesture();
+    drag(0);
+    const first = session.flushSave();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fake.save).toHaveBeenCalledOnce();
+    drag(1);
+    if (conflict) fake.save.mockRejectedValueOnce(new Error('EXTERNAL_EDIT_CONFLICT: changed outside'));
+    const switching = session.select(other);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fake.close).not.toHaveBeenCalled();
+    complete('/owned/sidecar.json');
+    await first; await switching;
+    await vi.advanceTimersByTimeAsync(700);
+    expect(fake.save.mock.calls.map(([p, doc]) => [p, doc.params.exposureBaselineEV,
+      doc.params.exposureCompensationEV, doc.params.printBrightnessStops])).toEqual([[path, .5, -.5, .75], [path, 1.5, -.5, .75]]);
+    if (conflict) {
+      expect(state().externalEditConflict).toBe(true);
+      expect(state().selection).toBe(path);
+      expect(state().sidecar.params.exposureBaselineEV).toBe(1.5);
+      expect(state().undo).toHaveLength(1);
+      expect(fake.close).not.toHaveBeenCalled();
+      await session.flushSave();
+      expect(fake.save).toHaveBeenCalledTimes(2);
+    } else {
+      expect(state().selection).toBe(other);
+      expect(state().undo).toHaveLength(0);
+      const neighbour = state().sidecar;
+      drag(3);
+      expect(state().sidecar).toBe(neighbour);
+    }
   });
 
   it('drains edits made while a save is in flight before granting a window close', async () => {

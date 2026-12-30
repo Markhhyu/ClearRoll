@@ -102,6 +102,66 @@ def stop(server):
         pass
 
 
+def check_compare_delivery(r, patch):
+    before = r.sidecar().read_bytes()
+    args = {'path': str(r.img), 'patch': patch, 'preview': False}
+
+    def check_paths(body, candidate, baseline, copy=None):
+        assert body['previewOrder'] == ['candidate', 'baseline']
+        for key, side, target in [('preview', 'candidate', candidate), ('baselinePreview', 'baseline', baseline)]:
+            top = copy if side == 'candidate' and copy else target
+            if top is None:
+                assert key not in body and 'path' not in body['previews'][side]
+            else:
+                assert Path(body[key]) == top
+                assert Path(body['previews'][side]['path']) == (target or top)
+                assert jpeg_dims(base64.b64encode(top.read_bytes())) == (
+                    body['previews'][side]['width'], body['previews'][side]['height'])
+        if copy and candidate:
+            assert copy.read_bytes() == candidate.read_bytes()
+        assert list(r.tempdir.iterdir()) == []
+        assert r.sidecar().read_bytes() == before
+
+    for mask in range(1, 8):
+        outdir = r.root / f'cli-{mask}'
+        outdir.mkdir()
+        candidate = outdir / 'candidate.jpg' if mask & 1 else None
+        baseline = outdir / 'baseline.jpg' if mask & 2 else None
+        copy = outdir / 'copy.jpg' if mask & 4 else None
+        opts = [item for flag, path in [('-o', candidate), ('--baseline-output', baseline), ('--preview', copy)]
+                if path for item in (flag, str(path))]
+        _, body = r.cli('compare', str(r.img), '--patch', json.dumps(patch), *opts, code=0)
+        check_paths(body, candidate, baseline, copy)
+        assert set(outdir.iterdir()) == {p for p in (candidate, baseline, copy) if p}
+
+    m = r.mcp()
+    try:
+        for mask in range(4):
+            candidate = r.root / f'mcp-candidate-{mask}.jpg' if mask & 1 else None
+            baseline = r.root / f'mcp-baseline-{mask}.jpg' if mask & 2 else None
+            opts = {key: str(path) for key, path in [('output', candidate), ('baseline_output', baseline)] if path}
+            response = r.tool(m, 'compare_preview', {**args, 'preview': not mask, **opts})
+            assert not response['isError']
+            text, first, second = response['content']
+            check_paths(json.loads(text['text']), candidate, baseline)
+            for image, target in [(first, candidate), (second, baseline)]:
+                assert image['type'] == 'image' and image['mimeType'] == 'image/jpeg'
+                if target:
+                    assert base64.b64decode(image['data']) == target.read_bytes()
+
+        # A validation failure before dispatch must invalidate the previous implicit binding.
+        assert r.tool(m, 'compare_preview', {**args, 'preview': 'bad'})['isError']
+        denied = r.tool(m, 'edit_image', args)
+        assert denied['isError'] and denied['structuredContent']['write']['state'] == 'not_written'
+        assert r.sidecar().read_bytes() == before
+        assert r.good(m, 'compare_preview', args)['token']
+        assert r.good(m, 'edit_image', args)['write']['state'] == 'saved'
+    finally:
+        stop(m)
+    _, reopened = r.cli('get', str(r.img), code=0)
+    assert reopened['adjustments']['exposure'] == patch['adjustments']['exposure']
+
+
 def check_runtime(label, cmd, exe, host, resources):
     print(f'[{label}] binding/outcome/preview checks', flush=True)
     r = Run(label, cmd, exe, host, resources, None)
@@ -552,11 +612,7 @@ def check_runtime(label, cmd, exe, host, resources):
                     assert d[key] is None
             finally:
                 stop(m)
-            outdir = r8.root / 'cmpout'
-            outdir.mkdir()
-            r8.cli('compare', str(r8.img), '--patch', json.dumps(P), '-o', str(outdir / 'cand.jpg'),
-                   '--baseline-output', str(outdir / 'base.jpg'), code=0)
-            assert sorted(p.name for p in outdir.iterdir()) == ['base.jpg', 'cand.jpg']
+            check_compare_delivery(r8, P)
         finally:
             r8.close()
     finally:

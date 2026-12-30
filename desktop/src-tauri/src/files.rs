@@ -254,6 +254,15 @@ fn read_sidecar(path: &Path) -> Result<Option<Value>, String> {
 
 /// Write whole: a uniquely named temporary beside the target, then a rename.
 pub fn write_atomic(target: &Path, bytes: &[u8]) -> Result<(), String> {
+    let tmp = stage_bytes(target, bytes)?;
+    if let Err(e) = fs::rename(&tmp, target) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("{}: {e}", target.display()));
+    }
+    Ok(())
+}
+
+fn stage_bytes(target: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
     use std::io::Write;
     use std::sync::atomic::{AtomicU64, Ordering};
     static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -278,11 +287,7 @@ pub fn write_atomic(target: &Path, bytes: &[u8]) -> Result<(), String> {
         let _ = fs::remove_file(&tmp);
         return Err(format!("{}: {e}", tmp.display()));
     }
-    if let Err(e) = fs::rename(&tmp, target) {
-        let _ = fs::remove_file(&tmp);
-        return Err(format!("{}: {e}", target.display()));
-    }
-    Ok(())
+    Ok(tmp)
 }
 
 /// A plan is text, never an image export or a general purpose file writer.
@@ -310,7 +315,9 @@ pub fn save_image(path: String, data: String) -> Result<(), String> {
     if !matches!(extension.as_str(), "png" | "jpg" | "jpeg") {
         return Err("collage must be saved as PNG or JPEG".into());
     }
-    write_atomic(&target, &bytes)
+    write_atomic(&target, &bytes)?;
+    crate::catalog_db::projects::pending::from_collage(&path, &bytes);
+    Ok(())
 }
 
 pub struct SidecarStore {
@@ -322,13 +329,23 @@ impl SidecarStore {
         self.dir.join(sidecar_key(image))
     }
 
-    /// The frame's sidecar, or `None` for a frame never edited. Recognises a
-    /// moved file by its fingerprint and migrates a neighbour sidecar.
-    pub fn load(&self, image: &Path) -> Result<Option<Value>, String> {
+    /// Resolve a recipe without migrating it. The path identifies the actual
+    /// record for revision checks, or the canonical destination if absent.
+    pub(crate) fn lookup(&self, image: &Path) -> Result<(Option<Value>, PathBuf), String> {
         let own = self.path_for(image);
         if let Some(v) = read_sidecar(&own)? {
-            return Ok(Some(v));
+            return Ok((Some(v), own));
         }
+        self.lookup_legacy(image, own)
+    }
+
+    /// Removing a newly created recipe must not expose and silently migrate
+    /// an external record which appeared since the original preview.
+    pub(crate) fn has_legacy(&self, image: &Path) -> Result<bool, String> {
+        self.lookup_legacy(image, self.path_for(image)).map(|(value, _)| value.is_some())
+    }
+
+    fn lookup_legacy(&self, image: &Path, own: PathBuf) -> Result<(Option<Value>, PathBuf), String> {
         // Moved or renamed: a sidecar whose remembered file is gone and whose
         // fingerprint is this file's.
         let wanted = identity(image);
@@ -336,7 +353,7 @@ impl SidecarStore {
             if let Ok(rd) = fs::read_dir(&self.dir) {
                 for d in rd.filter_map(Result::ok) {
                     let p = d.path();
-                    if !p.to_string_lossy().ends_with(".spektra.json") {
+                    if p == own || !p.to_string_lossy().ends_with(".spektra.json") {
                         continue;
                     }
                     // Candidates may belong to unrelated photos. Only direct
@@ -351,15 +368,12 @@ impl SidecarStore {
                     let remembered = src.get("path").and_then(Value::as_str).unwrap_or("");
                     if !remembered.is_empty() && !Path::new(remembered).exists() {
                         v["source"] = wanted.clone();
-                        if self.save(image, &v).is_ok() && p != own {
-                            let _ = fs::remove_file(&p);
-                        }
-                        return Ok(Some(v));
+                        return Ok((Some(v), p));
                     }
                 }
             }
         }
-        // The old home, beside the photograph: moved into the store.
+        // The old home beside the photograph, in either naming convention.
         let neighbours = [
             image.with_file_name(format!(
                 "{}.spektra.json",
@@ -370,22 +384,58 @@ impl SidecarStore {
         for n in neighbours {
             if let Some(mut v) = read_sidecar(&n)? {
                 v["source"] = wanted.clone();
-                if self.save(image, &v).is_ok() {
-                    let _ = fs::remove_file(&n);
-                }
-                return Ok(Some(v));
+                return Ok((Some(v), n));
             }
         }
-        Ok(None)
+        Ok((None, own))
+    }
+
+    /// Opening for editing keeps the existing migration policy. Browsing,
+    /// proofs and export must only use lookup.
+    pub fn load(&self, image: &Path) -> Result<Option<Value>, String> {
+        let (value, path) = self.lookup(image)?;
+        if let Some(v) = &value
+            && path != self.path_for(image) && self.save(image, v).is_ok()
+        {
+            let _ = fs::remove_file(path);
+        }
+        Ok(value)
+    }
+
+    fn encode(image: &Path, sidecar: &Value) -> Result<Vec<u8>, String> {
+        let mut v = sidecar.clone();
+        v["source"] = identity(image);
+        serde_json::to_vec_pretty(&v).map_err(|e| e.to_string())
     }
 
     pub fn save(&self, image: &Path, sidecar: &Value) -> Result<PathBuf, String> {
-        let mut v = sidecar.clone();
-        v["source"] = identity(image);
         let target = self.path_for(image);
-        let bytes = serde_json::to_vec_pretty(&v).map_err(|e| e.to_string())?;
-        write_atomic(&target, &bytes)?;
+        write_atomic(&target, &Self::encode(image, sidecar)?)?;
         Ok(target)
+    }
+
+    /// Publish a confirmed legacy edit once, without first moving a record
+    /// we might need to reject. A competing canonical file always wins.
+    pub(crate) fn save_legacy(
+        &self, image: &Path, record: &Path, next: &Value, validate: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
+        let target = self.path_for(image);
+        let original = crate::source_revision::read(record).ok_or("EXTERNAL_EDIT_CONFLICT")?;
+        let tmp = stage_bytes(&target, &Self::encode(image, next)?)?;
+        let result = validate().and_then(|()| {
+            // Same-directory hard link installs the complete file only if
+            // absent. Never fall back to an overwriting rename on failure.
+            fs::hard_link(&tmp, &target).map_err(|e| match e.kind() {
+                std::io::ErrorKind::AlreadyExists => "EXTERNAL_EDIT_CONFLICT".to_owned(),
+                _ => format!("{}: {e}", target.display()),
+            })
+        });
+        let _ = fs::remove_file(&tmp);
+        result?;
+        if crate::source_revision::read(record).as_ref() == Some(&original) {
+            let _ = fs::remove_file(record);
+        }
+        Ok(())
     }
 
     pub fn remove(&self, image: &Path) -> Result<(), String> {

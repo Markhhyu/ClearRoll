@@ -59,10 +59,11 @@ that has a `compare_preview` binding is verified implicitly even when no token
 is passed; changing the patch, a stale sidecar or source, switching the active
 variant, swapping, disabling or tampering with a pack, changing rendering
 preferences or revoking access fails closed. Once `compare_preview` has been
-attempted on a photo in the session, any failed comparison leaves that photo
-blocked and any consumed binding rejects later implicit edits, even with a
-different patch or key order or after an intervening version switch; run a new
-successful `compare_preview` before editing again in that session. Direct edits
+attempted on a photo in the session, a failure (including invalid arguments
+with a known path or an unreadable second image) blocks implicit edits on that
+photo. A consumed binding also rejects later implicit edits, even with a
+different patch or key order or after an intervening version switch. Run a new
+successful `compare_preview` before retrying an implicit edit. Direct edits
 in a fresh session with no prior `compare_preview` on that photo, and standalone
 CLI edits without a token, remain supported. The implicit session state is not
 shared between OS processes: a separate CLI `edit` must pass the explicit token
@@ -103,14 +104,19 @@ Every candidate target, including suffix retries and Cineon DI, is checked
 against the photograph, pair document and both pair holes using canonical
 paths, case/slash normalization and file identity; conflicts or unsafe checks
 refuse `not_written` without registration, while authorized overwrite of other
-targets remains allowed. A written export is verified at the requested target
-as a non-empty regular file before registration; a missing, empty or mismatched
-file or a lost host reply is `unknown` and retains the attempted `path` for
-inspection; on Windows the path is shown in normalized native separators and
-transport-internal markers are removed from caller-facing errors. Registration readback verifies each linked project and output
-relation, reports post-commit readback failures as `unknown`, and never reports
-`recorded` when an old link was merely cleared. Existing project output shape is
-unchanged; no file fingerprint field is persisted.
+targets remains allowed. With `overwrite`, only a target that already exists
+when the name is chosen can be replaced. If another writer takes a free name
+during export, `overwrite` stops with `not_written` and no registration,
+`skip` reports `skipped`, and only `addSuffix` tries a different name.
+A lost host reply or a missing, empty or unexpected destination gives `unknown`
+with the attempted path for inspection. Registration compares the actual local
+file against the SHA-256 receipt from the writer before updating linked
+projects. The digest stays in the project record and is omitted from tool
+results. When registration is `not_applicable`, a verified export readback
+checks only the destination and file metadata and omits `contentStatus`.
+For linked projects, a successful write may have an unconfirmed registration.
+Check `readBack.export.contentStatus` and the registration readback. A failed
+post-commit readback makes the registration `unknown`.
 When the file is written but registration fails, inspect the reported path and
 catalog instead of blindly retrying into a suffixed duplicate. Retries are
 per-operation; inspect the reported state before repeating an export.
@@ -121,12 +127,19 @@ per-operation; inspect the reported state before repeating an export.
 candidate analytics, diff, and previews. Both sides are rendered under the same
 conditions; the engine encodes the compared pixel buffers directly when
 `write_image` is available, otherwise both sides use the same preview render
-configuration. The JSON body keeps the candidate path in `preview` and adds
-`baselinePreview`, `previews` metadata and `previewOrder` (`candidate`,
-`baseline`). MCP returns both JPEG image blocks in that order; the CLI keeps
-`-o`/`--output` for the candidate and adds `--baseline-output` for an explicit
-baseline path, so no extra permanent file is created implicitly. Temporary MCP
-previews are removed after reading or on error. `diff` reports `comparable`,
+configuration. MCP returns both JPEG blocks in `previewOrder` (candidate,
+baseline) with dimensions in `previews`. With `preview: false` and no output
+paths, a successful comparison still returns a binding but no images. Either
+`output` or `baseline_output` requests the image pair even with `preview: false`.
+A binding alone does not confirm that anyone saw the images.
+
+Only retained files get path fields. CLI `-o` or `--output` sets `preview` and
+`previews.candidate.path`. `--baseline-output` sets `baselinePreview` and
+`previews.baseline.path`. `--preview` saves a candidate copy and sets `preview`.
+The nested candidate path points to `-o` if supplied, otherwise to that copy.
+Temporary images are cleaned up after use or on error.
+
+`diff` reports `comparable`,
 `reason`, baseline and candidate dimensions, and `sampleCount`. Different
 dimensions, zero samples, invalid or truncated buffers, invalid dimensions or
 stride, and format mismatch are incomparable and emit `null` diff metrics
@@ -244,10 +257,14 @@ MCP returns images directly. The CLI returns a base64 PNG in `contactSheet`.
 3. Inspect source photos with `live_sheet` using up to 36 visible paths in
    reading order. A detail crop uses `size` as a percent of the short side
    and optional `centerX` and `centerY` percentages. For explicit overrides,
-   `live_mark` creates a plan for changed flags and/or ratings on listed paths;
-   an entirely unchanged request returns a null token and does not write.
+   `live_mark` creates a plan for changed flags and/or ratings on listed paths.
+   An entirely unchanged request returns a null token and does not write.
 4. `live_apply` takes the latest plan's token. A cull may specify a subset
-   of suggested paths. Use `live_focus` with `{"view":"library","flag":"none"}`
+   of suggested paths. The desktop checks each marked source and all
+   members of each selected burst, including the keeper. If one has changed
+   or disappeared, the whole selection stays untouched. Preview again.
+   Undo checks only the written photos and preserves later manual changes.
+   Use `live_focus` with `{"view":"library","flag":"none"}`
    to see unflagged photos. Previously picked photos use their own filter.
 5. Open a visible photo with `live_focus` and `{"view":"edit","target":"…"}`.
    Wait for `live_state.ready`. Call `live_grade` with absolute paths, for example
@@ -261,8 +278,8 @@ MCP returns images directly. The CLI returns a base64 PNG in `contactSheet`.
    `{"exposure":-20,"temperature":6}` means −0.20 EV and +6 warmth.
    Applying updates the open editor's Layer 2 settings and saves through
    the standard sidecar flow. It preserves other controls and masks.
-6. Read back with `live_state`. `live_undo` accepts the last successful
-   apply's `undoToken` in the `token` field while the desktop is running.
+6. Read back with `live_state`. `live_undo` accepts the latest available
+   `undoToken` in the `token` field while the desktop is running.
    Keep the same photo open for grade undo. A later user change invalidates
    conflicting actions.
 
@@ -330,10 +347,22 @@ For the current photo use `live_grade` with `{"autoPortrait":{"style":"fresh","a
 This also works with reference/personal grades. For batch preview add
 `paths` (1–24 visible photo paths per request) and omit the global grade.
 The result contains per-photo measurements, skipped reasons and a contact
-sheet of the first six pairs. Apply the token with `live_apply`, optionally
-narrowing to previewed paths. Pass its non-null undo token to `live_undo`.
-If every row is skipped, the apply result has `undoToken:null`; the prior
-successful undo remains available in `live_state`. Check changed/restored
+sheet of the first six successful pairs in `previews` order. Compare each
+pair before confirming. A token identifies the plan, not who reviewed it.
+
+With more than six successful measurements, `live_apply` requires explicit
+`paths` drawn only from those six pairs. Omitting the list or including even
+one unseen photo rejects the entire request and consumes the token. Request a
+fresh `live_grade` for the remaining photos. With six or fewer successful pairs,
+omitting `paths` applies all of them. Use an explicit list for a subset.
+This restriction concerns live portrait previews. It does not change standalone
+direct edits.
+
+If at least one photo changes, `live_apply` returns a new `undoToken` for
+the changed photos only. If every photo is skipped, it returns
+`undoToken: null` and consumes the plan. Any previous undo token stays
+available in `live_state` under the same access grant. Pass that token to
+`live_undo` only to revert the earlier changes. Check changed and restored
 counts and skipped reasons on both calls.
 
 ## Build and validation
@@ -422,7 +451,7 @@ Send the following arguments in order, substituting returned IDs and revisions.
 5. On request, use `export_image` as usual. A successful write records the active grade and dimensions
    in all linked projects. A skipped export adds nothing. If `projectWarning` is returned, the file was written
    but tracking failed. Check the destination before retrying. Read `project_media` with `kind:"outputs"` again.
-6. Use exact path and timestamp pairs from that result. For example, pass
+6. Use exact path and timestamp pairs from outputs whose `contentStatus` is `matched`. For example, pass
    `{"projectId":"P","revision":"R2","channel":"douyin","draft":{"title":"After class","body":"One more take","music":"106 BPM, cut every four beats","media":[{"path":"D:\\Out\\A.jpg","exportedAt":1797200000000}]}}`.
    Omitted fields and other channels are preserved. Supported channels are `rednote`, `douyin`, `wechat`, `instagram`, `zhihu`.
    Music and timing are private notes, excluded from copied text. No social account access, music licensing check, upload or publication is performed.
@@ -430,12 +459,28 @@ Send the following arguments in order, substituting returned IDs and revisions.
 7. After the user confirms an external post, record it with `set_publication_status` and
    `{"projectId":"P","revision":"R3","channel":"douyin","status":"published","media":[{"path":"D:\\Out\\A.jpg","exportedAt":1797200000000}]}`.
    Read `project_media` for outputs. Each `publishedOn` lists recorded channels in this project.
-   An empty array means no publication recorded. Use `unpublished` to undo only that channel.
-   Changing drafts leaves these marks alone. Replacing an export starts a new, unmarked version.
+   For a matched file, an empty array means no publication recorded. Use `unpublished` to undo only that channel.
+   Changing drafts leaves these marks alone.
    These local records never create or delete posts on any platform.
 
 Read the latest revision before changing an existing project or photo. Project and photo tokens are separate.
-Re-read after conflicts or exports. Replacing a file at the same path removes its old draft references.
+Re-read after conflicts or exports. A revision covers the catalog only. The output
+state is checked against disk on each read, before and after contact sheet generation,
+and before accepting draft media or a publication change.
+
+- `matched` means the bytes checked at that instant agree with the original writer.
+- `changed` means a different file occupies the path, even with identical size and timestamp.
+- `unknown` includes legacy records without a receipt, missing or unreadable files
+  and unsupported paths such as links. Never infer ownership from the current file.
+
+Only matched exports are usable. Otherwise `project_media` shows `publishedOn: []`
+and keeps earlier marks in `historicalPublishedOn`. `get_project` separates those
+draft references into `historicalMedia` with their status. Neither observation
+changes the saved project. A new registered version starts unmarked and moves
+the previous record to `outputHistory`, including `draftChannels` and previous
+publication marks. The project summary returns the most recent 50 history rows,
+their total and a truncation flag. Repeating a registration for the same file,
+source, grade and dimensions preserves its timestamp, marks and draft links.
 The desktop refreshes clean library snapshots in the background. Finish or close open forms before agent edits.
 The agent tools return local paths and requested previews to the calling client. Only use a remote client
 when the user permits sharing those photos.

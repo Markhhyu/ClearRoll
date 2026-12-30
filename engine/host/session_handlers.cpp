@@ -1722,7 +1722,8 @@ void apply_snapshot(HostContext& host, const std::shared_ptr<Session>& s, const 
     if (!p.has("params") && (ignore_source_geometry || !p.has("source_geometry"))) return;
     if (p.has("params") && !p.at("params").is_object()) throw HostError{"bad_request", "params must be an object"};
     Json requested = p.has("params") ? p.at("params") : Json::object();
-    if (!ignore_source_geometry && p.has("source_geometry")) {
+    const bool update_geometry = !ignore_source_geometry && p.has("source_geometry");
+    if (update_geometry) {
         const Json& g = p.at("source_geometry");
         if (!g.is_object() || (g.has("crop") && !g.at("crop").is_object()))
             throw HostError{"bad_request", "source_geometry must contain a geometry object"};
@@ -1748,13 +1749,11 @@ void apply_snapshot(HostContext& host, const std::shared_ptr<Session>& s, const 
                 throw HostError{"bad_request", std::string("invalid source_geometry ") + pair.first};
             requested.set(pair.second, Json(g.at(pair.first).as_bool()));
         }
-        s->source_geometry = g;
     }
     char* reply = nullptr;
     auto st = spk_get_params(s->handle, &reply);
     if (st != SPK_OK) { if (reply) spk_string_free(reply); host.engine_fail(st, "read frame snapshot"); }
     const Json current = take_json(reply);
-    remember_preview_long_edge(*s, current);
     Json delta = Json::object();
     // A frozen full snapshot is common during export. Resending unchanged
     // stock keys would rebuild the film and regenerate stochastic grain.
@@ -1762,11 +1761,19 @@ void apply_snapshot(HostContext& host, const std::shared_ptr<Session>& s, const 
     for (const auto& kv : requested.fields())
         if (!current.has(kv.first) || current.at(kv.first).dump() != kv.second.dump())
             delta.set(kv.first, kv.second);
-    if (delta.fields().empty()) return;
-    reply = nullptr;
-    st = spk_set_params(s->handle, delta.dump().c_str(), &reply);
-    if (st != SPK_OK) { if (reply) spk_string_free(reply); host.engine_fail(st, "apply frame snapshot"); }
-    s->output_space = output_space_of(take_json(reply).at("params"));
+    if (!delta.fields().empty()) {
+        reply = nullptr;
+        st = spk_set_params(s->handle, delta.dump().c_str(), &reply);
+        if (st != SPK_OK) { if (reply) spk_string_free(reply); host.engine_fail(st, "apply frame snapshot"); }
+        const Json accepted = take_json(reply);
+        s->output_space = output_space_of(accepted.at("params"));
+        remember_preview_long_edge(*s, accepted.at("params"));
+    } else {
+        remember_preview_long_edge(*s, current);
+    }
+    // Future frames may omit source_geometry. Publish it only after acceptance,
+    // even when its projected fields already match and no engine call was needed.
+    if (update_geometry) s->source_geometry = p.at("source_geometry");
 }
 
 } // namespace spkhost::app

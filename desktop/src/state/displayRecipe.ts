@@ -1,7 +1,7 @@
 // Display request sizing and cache identity are computed from one frame
 // snapshot. This module does not open sessions, read pixels or schedule work.
-import { canvasGeometryFor, sourceGeometryFor } from '@shared/filmEdge';
-import { GEOMETRY_DEFAULT, outputSize } from '@shared/geometry';
+import { canvasGeometryFor, edgeEffective, resolveFilmEdgeParams, sourceGeometryFor, stagedGateFramed } from '@shared/filmEdge';
+import { frameFilmFormat, GEOMETRY_DEFAULT, outputSize } from '@shared/geometry';
 import { PAIR_SIDES, pairSnapshotFor } from '@shared/pair';
 import { fullDelta, type FilmParams } from '@shared/params';
 import { wireRetouchOps } from '@shared/retouch';
@@ -14,6 +14,23 @@ import { settingsStore } from './settings';
 
 export function previewEdge() {
   return settingsStore.getState().previewLongEdge;
+}
+
+export function singleGate(s: Pick<SessionState, 'pair' | 'gate' | 'sidecar' | 'retouchActive'>) {
+  return !s.pair && edgeEffective(s.sidecar.params.filmEdge, s.gate, effectiveNoFilm(s));
+}
+
+/** The first print, its host parameters and its display key share a temporary
+ * gate. Saving or switching photos must never commit a half-size refit. */
+export function stateForView(s: SessionState): SessionState {
+  if (!s.nativeSizePending || !s.nativeSize || s.pair) return s;
+  const sc = s.sidecar;
+  const geometry = singleGate(s) ? stagedGateFramed(sc.geometry, sc.params.filmEdge, s.nativeSize) : sc.geometry;
+  const params = geometry === sc.geometry ? { ...sc.params }
+    : resolveFilmEdgeParams(sc.params, geometry, s.metadata, s.catalog, s.nativeSize);
+  params.filmFormatMM = frameFilmFormat(params.filmSide, params.sideLengthMM, geometry, s.nativeSize,
+    settingsStore.getState().recalculateEffectsAfterCrop);
+  return { ...s, sidecar: { ...sc, params, geometry } };
 }
 
 export function previewParams(s: Pick<SessionState, 'gate' | 'catalog'>, params: FilmParams, edge = previewEdge()) {

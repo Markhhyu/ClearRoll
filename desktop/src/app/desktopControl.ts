@@ -28,7 +28,7 @@ type Args = Sliders & SampleArgs & {
 type Request = { name: string; args: Args; id: string; access: string };
 type Marks = Map<string, Pick<CatalogEntry, 'flag' | 'rating'>>;
 type Undo = { token: string; run: () => Promise<unknown> };
-type Plan = { token: string; apply: (paths?: string[]) => Promise<{ result: object; revert?: Undo['run'] }> };
+type Plan = { token: string; apply: (paths?: string[]) => Promise<{ result: object; revert: Undo['run'] | undefined }> };
 let plan: Plan | undefined;
 let last: Undo | undefined;
 let currentAccess: string | undefined;
@@ -102,25 +102,57 @@ async function focus(a: Args) {
   return snapshot({ limit: 1 });
 }
 
-function markPlan(rows: CatalogEntry[], patch: { flag?: Flag; rating?: Rating }, cull: boolean) {
-  const { filters, selection, catalog } = library();
-  const token = uid();
-  plan = undefined;
+async function reviewSources(paths: string[], access: string) {
+  const stamps = await invoke<(string | null)[]>('desktop_review_sources', { paths, access });
+  ensure(stamps.length === paths.length, 'Could not verify the reviewed photos');
+  return new Map(paths.map((path, i) => [path, stamps[i] ?? null]));
+}
+
+type Sources = ReadonlyMap<string, string | null>;
+async function checkReviewSources(paths: string[], expected: Sources, access: string) {
+  const current = await reviewSources(paths, access);
+  ensure(paths.every(path => current.get(path) && current.get(path) === expected.get(path)),
+    'A reviewed photo changed or is unavailable. Review the photos again.');
+}
+
+function reviewScope() {
+  const { catalog, filters, selection } = library();
+  return { catalog, filters, selection };
+}
+
+function checkReviewScope(scope: ReturnType<typeof reviewScope>, cull: boolean) {
+  ready();
+  const current = library();
+  ensure(current.open && current.filters === scope.filters && current.catalog === scope.catalog
+    && (!cull || current.selection === scope.selection));
+}
+
+function createMarkPlan(sources: Sources, access: string, rows: CatalogEntry[],
+  patch: { flag?: Flag; rating?: Rating }, groups: ReturnType<typeof bursts> | false) {
   if (!rows.length) return null;
+  const scope = reviewScope();
+  const token = uid();
   plan = { token, async apply(paths) {
-    ensure(library().open && filters === library().filters && library().catalog === catalog
-      && (!cull || library().selection === selection));
-    ensure(!paths || cull, 'Only a cull plan can be narrowed');
+    checkReviewScope(scope, !!groups);
+    ensure(!paths || groups, 'Only a cull plan can be narrowed');
     const chosen = paths ? resolveRows(paths, rows) : rows;
-    ensure(resolveRows(chosen.map(e => e.path)).every((e, i) => e === chosen[i]));
+    const targets = chosen.map(e => e.path);
+    // A reject decision also depends on the keeper and the rest of its burst.
+    const selected = new Set(targets);
+    const dependencies = groups ? groups.filter(g => g.reject.some(path => selected.has(path)))
+      .flatMap(g => g.members.map(m => m.path)) : targets;
+    await checkReviewSources(dependencies, sources, access);
+    checkReviewScope(scope, !!groups);
+    ensure(resolveRows(targets).every((e, i) => e === chosen[i]));
     const before: Marks = new Map(), after: Marks = new Map();
     for (const e of chosen) {
       before.set(e.path, { flag: e.flag, rating: e.rating });
       after.set(e.path, { flag: patch.flag ?? e.flag, rating: patch.rating ?? e.rating });
     }
-    await applyReviewMarks(after);
-    const saved = library().catalog.entries.filter(e => after.has(e.path));
+    const saved = await applyReviewMarks(after);
     return { result: { changed: after.size, visible: visibleEntries().length }, async revert() {
+      await checkReviewSources(targets, sources, access);
+      ready();
       const current = new Map(library().catalog.entries.map(e => [e.path, e]));
       ensure(saved.every(e => current.get(e.path) === e), 'A reviewed photo changed after application');
       await applyReviewMarks(before);
@@ -130,10 +162,20 @@ function markPlan(rows: CatalogEntry[], patch: { flag?: Flag; rating?: Rating },
   return token;
 }
 
-async function review(a: Args, cull: boolean) {
+async function review(a: Args, cull: boolean, access: string) {
+  plan = undefined;
   ensure(library().open, 'Open library first');
-  const scope = library();
+  const scope = reviewScope();
   const rows = visibleEntries();
+  // Resolve only visible paths before asking the desktop for any file metadata.
+  const entries = !cull ? resolveRows(a.paths ?? [], rows)
+    : a.scope === 'selection' ? resolveRows(scope.selection, rows) : rows;
+  ensure(entries.length && entries.length <= 2000, 'Select 1–2000 photos');
+  const start = performance.now();
+  const sources = await reviewSources(entries.map(e => e.path), access);
+  checkReviewScope(scope, cull);
+  if (!cull) ensure(entries.every(e => sources.get(e.path)), 'A reviewed photo is unavailable.');
+  const markPlan = createMarkPlan.bind(null, sources, access);
   if (!cull) {
     ensure(a.flag !== 'all' && (a.flag || a.rating !== undefined) && a.paths, 'Supply flag or rating');
     const patch = { flag: a.flag, rating: a.rating };
@@ -144,17 +186,13 @@ async function review(a: Args, cull: boolean) {
       (patch.rating !== undefined && patch.rating !== e.rating));
     return { count: changed.length, token: markPlan(changed, patch, false) };
   }
-  const entries = a.scope === 'selection' ? resolveRows(scope.selection) : rows;
-  ensure(entries.length && entries.length <= 2000, 'Select 1–2000 photos');
-  const start = performance.now();
-  const { items, skipped } = await inspect(entries);
-  ready();
-  ensure(library().open && library().catalog === scope.catalog && library().filters === scope.filters
-    && library().selection === scope.selection);
+  const { items, skipped } = await inspect(entries, sources);
   const groups = bursts(items, a.seconds ?? 15, a.mode ?? 'balanced');
+  if (groups.length) await checkReviewSources(groups.flatMap(g => g.members.map(m => m.path)), sources, access);
+  checkReviewScope(scope, true);
   const paths = groups.flatMap(g => g.reject);
   return { groups, skipped, total: entries.length, suggested: paths.length,
-    token: markPlan(paths.length ? resolveRows(paths, entries) : [], { flag: 'reject' }, true),
+    token: markPlan(paths.length ? resolveRows(paths, entries) : [], { flag: 'reject' }, groups),
     elapsedMs: Math.round(performance.now() - start) };
 }
 
@@ -190,16 +228,21 @@ async function grade(a: Args, access: string) {
       && a.strength === undefined && a.personalWeight === undefined, 'Batch accepts autoPortrait and paths only');
     const rows = resolveRows(a.paths);
     const batch = await scanPortraits(rows.map(row => row.path), a.autoPortrait);
+    // Measurements can cover more photos than the before/after sheet.
+    // Never turn an incomplete preview into a full or silently partial write.
+    const shown = batch.rows.slice(0, 6);
     const token = uid();
-    if (batch.rows.length) plan = { token, async apply(paths) {
-      const chosen = paths ? batch.rows.filter(r => paths.includes(r.path)) : batch.rows;
-      ensure(chosen.length && (!paths || chosen.length === paths.length));
+    let pending: Plan | undefined;
+    if (shown.length) pending = { token, async apply(paths) {
+      const chosen = paths ? shown.filter(r => paths.includes(r.path)) : shown;
+      ensure(chosen.length && chosen.length === (paths?.length ?? batch.rows.length),
+        'Request a fresh live_grade. Specify only paths on its contact sheet or preview the remaining photos separately.');
       resolveRows(chosen.map(r => r.path));
       const { undo, ...result } = await applyPortraits(chosen, access);
       return { result, revert: result.changed > 0 ? undo : undefined };
     } };
     const images = [];
-    for (const r of batch.rows.slice(0, 6)) {
+    for (const r of shown) {
       for (const url of [r.before, r.after]) {
         const img = new Image();
         img.src = url;
@@ -211,9 +254,14 @@ async function grade(a: Args, access: string) {
         images.push(canvas);
       }
     }
-    return { token: plan?.token ?? null, skipped: batch.skipped,
+    const contact = images.length ? sheet(images, undefined, true) : undefined;
+    ensure(!shown.length || contact?.contactSheet, 'Could not create the portrait contact sheet');
+    const response = { token: pending?.token ?? null, skipped: batch.skipped,
       previews: batch.rows.map(({ path, report }) => ({ path, ...report })),
-      ...(images.length && sheet(images, undefined, true)) };
+      ...contact };
+    // Do not leave a usable plan if decoding or constructing the sheet fails.
+    plan = pending;
+    return response;
   }
   const s = gradeReady();
   const base = s.sidecar.adjustments;
@@ -249,7 +297,8 @@ async function grade(a: Args, access: string) {
   const next = best.next;
   const token = uid();
   const unchanged = JSON.stringify(base) === JSON.stringify(next);
-  if (!unchanged) plan = { token, async apply(paths) {
+  let pending: Plan | undefined;
+  if (!unchanged) pending = { token, async apply(paths) {
     ensure(!paths, 'Grade applies to the previewed photo only');
     validate();
     await checkGradeRevision(s, access);
@@ -274,9 +323,11 @@ async function grade(a: Args, access: string) {
       return { current: s.selection, grade: sliders(base), portrait: portraitLayers(base) };
     } };
   } };
-  return { token: plan?.token ?? null, current: s.selection, original: sliders(base), proposed: sliders(next),
+  const response = { token: pending?.token ?? null, current: s.selection, original: sliders(base), proposed: sliders(next),
     target: goal, errorBefore: baseline, errorAfter: best.error, improved: goal ? best.error! < baseline! : null,
     portrait: portrait?.report, ...sheet([source(before), source(best.image)]) };
+  plan = pending;
+  return response;
 }
 
 async function commit(a: Args) {
@@ -307,8 +358,8 @@ export async function desktopAction(name: string, a: Args, access: string) {
   switch (name) {
     case 'live_samples': case 'live_plan': return sampleControl(name, a);
     case 'live_focus': return focus(a);
-    case 'live_mark': return review(a, false);
-    case 'live_cull': return review(a, true);
+    case 'live_mark': return review(a, false, access);
+    case 'live_cull': return review(a, true, access);
     case 'live_grade': return grade(a, access);
     case 'live_apply': return commit(a);
     case 'live_undo': {
@@ -333,9 +384,19 @@ export function startDesktopControl() {
   async function poll() {
     const request = await invoke<Request | null>('desktop_take');
     if (!request) return;
+    const previousPlan = plan;
     const response = await desktopAction(request.name, request.args, request.access)
       .then(result => ({ id: request.id, result }), e => ({ id: request.id, error: String(e) }));
-    await invoke('desktop_reply', { response });
+    const replyPlan = plan;
+    try {
+      await invoke('desktop_reply', { response });
+    } catch (error) {
+      // A timed-out client may have removed the active request, or its
+      // response may not be writable. Require a fresh preview in either case.
+      // Keep an earlier delivered plan and the undo receipt of an actual write.
+      if (replyPlan !== previousPlan && plan === replyPlan) plan = undefined;
+      throw error;
+    }
   }
   const tick = () => { void poll().catch(() => undefined).finally(() => window.setTimeout(tick, 250)); };
   tick();
