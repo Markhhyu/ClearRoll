@@ -1,0 +1,186 @@
+"""One Windows R-05 campaign. The gate must launch this process directly."""
+
+import argparse
+from datetime import datetime, timezone
+import math
+import os
+from pathlib import Path
+import secrets
+import subprocess
+import sys
+import threading
+import time
+
+from cell import Stop, check, digest
+from cross_cell import PLAN, PRODUCT, describe, load, save, signature
+from cross_review import monitor, pair, readings, verify_process, window
+from guarded import (BUDGET_MIB, HERE, TOOLS, Monitor, attach_private_job,
+                     clear_of_known_jobs, owns_gate)
+from print_study import SHA
+from resource_watch import Stop as GuardStop
+
+
+class Guard(Monitor):
+    """Keep the previous limits and impose the conservative rounding on every idle point."""
+
+    def __init__(self, path, tag, active, capacity):
+        super().__init__(path, "host")
+        self.tag = tag
+        self.active = active
+        self.total = capacity
+        self.exit_seen = None
+
+    def _record(self, stage, flags, **fields):
+        if not owns_gate(self.active):
+            flags.append("ownership")
+        if stage == "idle" and "vram_used_mib" in fields:
+            if (fields["vram_used_mib"] + BUDGET_MIB + math.ceil(.05 * self.total)
+                    >= math.floor(.78 * self.total)):
+                flags.append("headroom_rounded")
+        if self.exit_seen is None and fields.get("exit_code") is not None:
+            self.exit_seen = self.clock()
+        if self.exit_seen is not None and self.clock() - self.exit_seen >= 5:
+            flags.append("drain_time")
+        return super()._record(stage, flags, tag=self.tag, **fields)
+
+
+def observe(args, tag, previous, capacity):
+    path = args.out / (tag + ".jsonl")
+    check(clear_of_known_jobs() and owns_gate(args.active), "occupancy")
+    with Guard(path, tag, args.active, capacity) as watch:
+        first = watch.tick("idle", budget_mib=BUDGET_MIB)["ts_mono_s"]
+        while True:
+            time.sleep(.4)
+            last = watch.clock() - first >= 30
+            watch.tick("idle", budget_mib=BUDGET_MIB, complete=last)
+            if last:
+                break
+    return window(readings(path), previous, capacity, tag)
+
+
+def identity(args):
+    files = {"source": digest(args.source), "plain": digest(args.plain), "probe": digest(args.probe),
+             "host_smoke": digest(args.product / "engine/tests/host_smoke.py"),
+             "cache": digest(args.cache)}
+    check(files["plain"] != files["probe"], "same_host")
+    for key, folder, pattern in (("assets", args.resources, "**/*"), ("capture", HERE, "*.py"),
+                                 ("watch", TOOLS / "raw01_monitor", "*.py"),
+                                 ("probe_tools", TOOLS / "raw01d_probe", "*.py")):
+        for path in folder.glob(pattern):
+            if path.is_file():
+                files[key + "/" + path.relative_to(folder).as_posix()] = digest(path)
+    for name in SHA:
+        check(files["assets/" + name] == SHA[name], "material")
+    check("assets/io/sRGB.icc" in files and
+          all("assets/vulkan/" + name + ".spv" in files
+              for name in ("spk_cam16ucs_compress", "spk_minilab_image", "spk_minilab",
+                           "spk_view_pack", "spk_cctf_decode_matmul3")), "assets")
+    return files
+
+
+def launch(args, desc, capacity, previous, frozen):
+    here = args.out / desc["tag"]
+    here.mkdir()
+    save(here / "expected.json", frozen)
+    marker = here / "stage"
+    marker.write_text("startup", encoding="ascii")
+    host = args.plain if desc["index"] < 2 else args.probe
+    cmd = [sys.executable, "-B", str(HERE / "cross_cell.py"), "--index", str(desc["index"]),
+           "--host", str(host)]
+    for key in ("product", "out", "source", "resources"):
+        cmd.extend(("--" + key, str(getattr(args, key))))
+
+    def empty():
+        return owns_gate(args.active) and clear_of_known_jobs()
+
+    time.sleep(3)
+    clear = clear_of_known_jobs()
+    with Guard(here / "samples.jsonl", desc["tag"], args.active, capacity) as watch, \
+            (here / "worker.log").open("xb") as log:
+        rows = watch.admit(BUDGET_MIB, exclusive=owns_gate(args.active), clear=clear)
+        deadline = rows[-1]["ts_mono_s"] + 119
+        proc = subprocess.Popen(cmd, env=dict(os.environ, RAW01_STAGE=str(marker)),
+                                stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                                creationflags=subprocess.CREATE_NO_WINDOW)
+        try:
+            watch.follow(proc, lambda: marker.read_text(encoding="ascii"), deadline - watch.clock())
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=2)
+        watch.drain(empty)
+        watch.finish(empty)
+    return monitor(here, previous, capacity, desc)
+
+
+def device():
+    info = subprocess.check_output(
+        ["nvidia-smi", "--query-gpu=name,driver_version,uuid", "--format=csv,noheader"],
+        stderr=subprocess.DEVNULL, timeout=3, creationflags=subprocess.CREATE_NO_WINDOW).decode().strip()
+    check(len(info.splitlines()) == 1 and len(info.split(",")) == 3, "single_device")
+    return info
+
+
+def campaign(args, start):
+    owner = load(args.active)
+    manifest = dict(batch=secrets.token_hex(12), run=owner["run"], start=start, product=PRODUCT,
+                    files=identity(args), device=device())
+    save(args.out / "manifest.json", manifest)
+    previous, capacity = start, None
+    for n in (1, 2):
+        print("idle", n, flush=True)
+        previous, capacity = observe(args, f"{manifest['batch']}_idle{n}", previous, capacity)
+    frozen, pids, pairs = {}, set(), []
+    for i, (step, side, _) in enumerate(PLAN):
+        print(step, side, flush=True)
+        check(identity(args) == manifest["files"] and device() == manifest["device"], "before")
+        check(time.monotonic() + 150 < start + 1800, "time_reserve")
+        desc = describe(manifest, i)
+        previous, capacity = launch(args, desc, capacity, previous, frozen)
+        check(identity(args) == manifest["files"] and device() == manifest["device"]
+              and load(args.out / "manifest.json") == manifest, "after")
+        verify_process(args.out, manifest, i, frozen, pids)
+        if i % 2:
+            pairs.append(pair(args.out, manifest, i))
+            print(step, pairs[-1], flush=True)
+            if i == 1 and pairs[0]["changed"] == 0:
+                break
+    check(owns_gate(args.active) and clear_of_known_jobs(), "end")
+    save(args.out / "complete.json", dict(end=time.monotonic(), manifest=signature(manifest),
+                                         pairs=pairs, processes=len(pids)))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("active", "product", "plain", "probe", "resources", "cache", "source", "out"):
+        parser.add_argument("--" + name, type=Path, required=True)
+    args = parser.parse_args()
+    for k, p in vars(args).items():
+        check(p.is_absolute(), "absolute")
+        setattr(args, k, p.resolve(strict=k != "out"))
+    check(owns_gate(args.active), "ownership")
+    acquired = datetime.fromisoformat(load(args.active)["started"])
+    elapsed = (datetime.now(timezone.utc) - acquired).total_seconds()
+    check(0 <= elapsed < 30, "gate_start")
+    start = time.monotonic() - elapsed
+    check(args.source.suffix.lower() == ".arw" and not any(args.out.is_relative_to(p) for p in
+          (HERE.parents[1], args.product, args.resources, args.source.parent, args.plain.parent,
+           args.probe.parent, args.cache.parent)), "paths")
+    args.out.mkdir()
+    attach_private_job()
+    # The shared gate owns the outer job. Leave at least 15 s for job teardown and lock release.
+    timer = threading.Timer(1785 - elapsed, lambda: os._exit(72))
+    timer.start()
+    try:
+        campaign(args, start)
+    finally:
+        timer.cancel()
+        timer.join()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as exc:
+        print("STOP", str(exc) if isinstance(exc, (Stop, GuardStop)) else type(exc).__name__)
+        sys.exit(2)
