@@ -1,30 +1,30 @@
 # 第五版研究计划 · 画质、响应与架构选型
 
-**2026-12-29**　[产品与架构总规划](https://github.com/Markhhyu/ClearRoll/blob/cc5fd766545cfe82c02e54c897a62886a497b9ba/docs/product/ROADMAP-5.md) · [摄影任务与验收](https://github.com/Markhhyu/ClearRoll/blob/cc5fd766545cfe82c02e54c897a62886a497b9ba/docs/product/PHOTO-WORKFLOW-5.md) · [看板](BOARD.md) · [逐路线签收](WORK.md#route-signoff) · [第四版原文](REVISION-4.md)
+**2026-12-30 · 08:18 UTC+8 对账**　[产品与架构总规划](https://github.com/Markhhyu/ClearRoll/blob/main/docs/product/ROADMAP-5.md) · [摄影任务与验收](https://github.com/Markhhyu/ClearRoll/blob/main/docs/product/PHOTO-WORKFLOW-5.md) · [看板](BOARD.md) · [研究台账](WORK.md#product-feedback) · [第四版原文](REVISION-4.md)
 
-产品规划由 `main` 维护，上方固定产品评审稿。规划核对至[产品 ed3e14bc](https://github.com/Markhhyu/ClearRoll/tree/ed3e14bcce9aa24de81acac01e263abfb3505d5e)与[研究 0c6a5039](https://github.com/Markhhyu/ClearRoll/tree/0c6a503970112ce47ad566fb434d2c257ecc9fd5)。各项实测沿用原报告的构建、设备和终点。规划合入后更新研究顺序，不授权开工、读取样片、扩大写入、产品移植或发布。
+按[产品 f61935cd](https://github.com/Markhhyu/ClearRoll/tree/f61935cdc31f29ecd624aa44f25d4b7a1991b729) 与[研究 0c0335da](https://github.com/Markhhyu/ClearRoll/tree/0c0335dae53ee8bfd4ffd7e8006c7a96bc0931d9)核对。首批产品修复已合入，研究不重复派单。[同帧画质对照](#quality)先核准入。各项实测沿用原报告的构建、设备和终点。此次同步没有新采样，不授权实验、产品移植、扩大写入或发布。
 
 **产品先修复会改变作品的错误。** 研究提供可复现的失败条件、独立对照与适用边界。F2 作为生产对照，允许最小修正、模块重写或整体技术替换。延续[第四版](REVISION-4.md)的预算、停批、独立复核与更严格的专项判据。DIR 局部优化、预读和异步缩略图的旧方案继续停止。
 
 <a id="handoff"></a>
 
-## 首项交接 · 拒绝编辑后，下一笔仍能正常生效
+## 拒绝编辑后的恢复已转为产品回归
 
-1. 在[六项实测](DECISION-STUDY.md)核对安装版 4.1.0 的失败记录。自动测光下同时关闭自动曝光、开启场景宽容度并提交交叉的高光和阴影转折点。宿主拒绝请求却留下六项变化，下一次合法修改也失败。先前[实验补丁](https://github.com/Markhhyu/ClearRoll/blob/fd62bad322865588d1dca42601a8b9dc08ee21e4/scripts/desktop-compare/j641-rollback.patch)只在三组合成对照中恢复，尚无产品修复验收。
-2. 产品集成人按[失败后再编辑](https://github.com/Markhhyu/ClearRoll/blob/cc5fd766545cfe82c02e54c897a62886a497b9ba/docs/product/PHOTO-WORKFLOW-5.md#rejected-edit)核对当前目标和在途改动，独立复核人先锁定反例。比较原版、单项修复与撤回。须证明错误请求到达宿主且因组合非法被拒。只测非法枚举或控件提前拦截，无法覆盖构建失败后的会话状态。
-3. 研究线提供[宿主复核说明](../../scripts/decision-study/proof/README.md)。用两份相同初态，仅一份先拒绝，再各设基准 +1 EV。读回 `rejection` 中的 `knee_rejected`、`rollback`、`next_accepted`、`next_params_match` 及 `next_ae` 均应为真，`next_ev` 为 1，干净组的自动测光画面不变，`next_vs_clean.pixels` 必须为 0。缺帧的 `null` 不算零。`complete` 只表明采集结束。该脚本还运行构图与导出，不单为获取编辑结论重跑整批。产品需另核手动曝光能产生新帧、帧快照拒绝后几何不变、桌面、撤销、保存、重开与精确输出。
+1. **原反例。** [六项实测](DECISION-STUDY.md)在安装版 4.1.0 上同时请求关闭自动曝光、开启场景宽容度并提交交叉转折点。宿主拒绝后仍改变六项状态，下一次合法修改也失败。[独立实验补丁](https://github.com/Markhhyu/ClearRoll/blob/fd62bad322865588d1dca42601a8b9dc08ee21e4/scripts/desktop-compare/j641-rollback.patch)只验证了三组合成对照。
+2. **产品证据。** [#483](https://github.com/Markhhyu/ClearRoll/pull/483) 已修复引擎与宿主状态提交。[宿主回归](https://github.com/Markhhyu/ClearRoll/blob/f61935cdc31f29ecd624aa44f25d4b7a1991b729/engine/tests/host_rejected_edit.py)覆盖拒绝后直接再编辑、切档、帧快照及手动曝光对照。Windows 调试桌面另验了实拍撤销、保存、重开与 TIFF16。[#488](https://github.com/Markhhyu/ClearRoll/pull/488) 将这些原生合成检查接入[编辑验证](https://github.com/Markhhyu/ClearRoll/blob/f61935cdc31f29ecd624aa44f25d4b7a1991b729/docs/VERIFY-CHECKLIST.md#edit-regressions)。产品再改此路径时按[双会话用例](https://github.com/Markhhyu/ClearRoll/blob/main/docs/product/PHOTO-WORKFLOW-5.md#rejected-edit)核原版、候选及撤回，另核相关桌面和安装版范围。
+3. **历史探针判读。** 研究线提供[宿主复核说明](../../scripts/decision-study/proof/README.md)。用两份相同初态，仅一份先拒绝，再各设基准 +1 EV。读回 `rejection` 中的 `knee_rejected`、`rollback`、`next_accepted`、`next_params_match` 及 `next_ae` 均应为真，`next_ev` 为 1，干净组的自动测光画面不变，`next_vs_clean.pixels` 必须为 0。缺帧的 `null` 不算零。`complete` 只表明采集结束。该脚本还运行构图与导出，不单为获取编辑结论重跑整批。只有非法枚举或界面拦截不能证明构建失败后回滚。
 
 ## 六项结果怎样改变分工
 
-[研究 #480](DECISION-STUDY.md)使用同一 Windows 设备。安装版、浏览器原型、受控中断与实验宿主分别判读。表中前两行同属成像状态。已确认的故障直接交产品，研究停止同图扩样。
+[研究 #480](DECISION-STUDY.md)使用同一 Windows 设备。表中前两行同属成像状态。中列保留当时的实测，右列按产品提交更新，不能将源码合入视作安装版已修复。
 
 | 任务 | 已知反例或收益 | 承接与边界 |
 | --- | --- | --- |
-| 编辑被拒 | 六项状态残留，下一笔失败 | [产品首项](#handoff)，独立于性能替换 |
-| 同构图的预览和导出 | 固定种子和局部笔画，翻转、同尺寸平移的连续编辑与冷开分别有 955,528、481,924 个 TIFF16 像素不同 | 产品另案核对构图与网格失效。两种操作的实时预览、TIFF16 各自与同类输出对照，须四项差异归零，重复和撤回仍一致。超扫冷开网格另验 |
-| 交付内容与路径 | 同路径换掉 JPEG 后，安装版重开仍保留原草稿和本地发布关联。[受控中断](../../scripts/decision-study/recovery/README.md)在三个构造情形中复现错认 | 产品另案拆开作品修订、文件内容与位置。冲突不自动认领，未知先对账。尚未验证完整持久层、断电或并发写入，暂不决定数据库迁移 |
-| 组内手调 | [内存对照](../../scripts/decision-study/group/README.md)中，改回原值时按数值比较仍覆盖 1/2，显式跟随为 0/2 | 产品逐项预览变化与保留项，只有明确选择的字段跟随。保护手改与未知来源。确立交互后再验跨会话、中断与条件撤销，正式组写仍关闭 |
-| 整组试片 | 浏览器固定任务从 7 次点击降至 5 次，单图面积剩 43%，未测真人耗时、误选或肤色判断 | 可与修复并行设计三张照片、两种印相的只读六格初选，逐张放大核对。停止同类点击计数，真人证据能改变布局决定时再比较 |
+| 编辑被拒 | 六项状态残留，下一笔失败 | [产品回归](#handoff)已有针对性验证，独立于性能替换 |
+| 同构图的预览和导出 | 固定种子和局部笔画，翻转、同尺寸平移的连续编辑与冷开分别有 955,528、481,924 个 TIFF16 像素不同 | [#484](https://github.com/Markhhyu/ClearRoll/pull/484) 实拍两种构图的 live 和 TIFF16 对比冷开四项差异归零。[#486](https://github.com/Markhhyu/ClearRoll/pull/486) 另修超扫首帧与切档。[#487](https://github.com/Markhhyu/ClearRoll/pull/487)、[#489](https://github.com/Markhhyu/ClearRoll/pull/489) 补旧作取景、撤销和裁剪草稿保护。保留同档比较、重复、撤回与取消用例 |
+| 交付内容与路径 | 同路径换掉 JPEG 后，安装版重开仍保留原草稿和本地发布关联。[受控中断](../../scripts/decision-study/recovery/README.md)在三个构造情形中复现错认 | [#485](https://github.com/Markhhyu/ClearRoll/pull/485) 按内容核对关联项目的成片。待登记凭据只在进程内保存。中断后未知项须核对，不能推断已支持跨进程自动补登、断电恢复或正式组写 |
+| 组内手调 | [内存对照](../../scripts/decision-study/group/README.md)中，改回原值时按数值比较仍覆盖 1/2，显式跟随为 0/2 | [#490](https://github.com/Markhhyu/ClearRoll/pull/490) 保护旧作只读预览，[#492](https://github.com/Markhhyu/ClearRoll/pull/492) 绑定定调时的保存修订，[#494](https://github.com/Markhhyu/ClearRoll/pull/494) 加入[印相风格只读差异](https://github.com/Markhhyu/ClearRoll/blob/f61935cdc31f29ecd624aa44f25d4b7a1991b729/docs/PHOTO-FLOW.md)。跟随关系持久化、条件撤销和中断恢复仍须独立验收 |
+| 整组试片 | 浏览器固定任务从 7 次点击降至 5 次，单图面积剩 43% | [#491](https://github.com/Markhhyu/ClearRoll/pull/491) 保护单张采用，[#493](https://github.com/Markhhyu/ClearRoll/pull/493) 合入[三张只读试印](https://github.com/Markhhyu/ClearRoll/blob/f61935cdc31f29ecd624aa44f25d4b7a1991b729/docs/FILM-TRIAL-MATRIX.md)。桌面脚本用一张公开实拍、两张合成图。不同光线的人像、肤色判断和真人误选率仍未验，不与浏览器点击数合并 |
 | 曝光与旧作 | 安装版滑杆方向正确，同为 0 EV 的两种基准与旧补偿组合却有 1,567,855 个 TIFF16 像素不同 | 保留两项语义，停止扩扫配方。构造的旧值只证明合并有风险，真实旧作兼容另验 |
 | 完整并行解包 | 同布局三张留出图的两档预览、TIFF16 像素与 ICC 共 18/18 项一致 | [仅保留限定候选](#j641)，未覆盖的格式沿用原生路径。停止截尾和本机线程数微调 |
 
@@ -44,7 +44,7 @@
 | [#447](M-COMPOSITION-R4.md) | 仅改几何键，翻转和同尺寸平移分别由 2,037、1,033 像素差异归零。仅改网格，冷开差异由 3,855 归零。撤回复现 | 两个故障分别验证。补运行中取消、上屏和旧作。缓存复用性能另走 L 路线 |
 | [#457 同名材料](https://github.com/Markhhyu/ClearRoll/blob/d336079945be657f9dcbaddbf3e6aad5f5c83918/docs/imaging-next/M-WHITE-R4.md) | 受控桌面换版错用旧表，完整预览和当前图 TIFF 都有偏差。按有效参考光改键后中步偏差归零 | 撤回构建对象摘要不同，未采撤回帧。两批耗尽，保持暂停。先证明洁净重建可重复，不能用控制检查通过替代撤回 |
 | [机型匹配](CAMERA-C1.md)与 [#459 重解码](https://github.com/Markhhyu/ClearRoll/blob/54bffc33581dfdba216e2e88ec12030f314493d4/docs/imaging-next/CAMERA-RAW-R4.md) | 应拒项曾有 12/13 误中。另一个合成用例完整重解码丢失机型提示 | 精确型号、显式别名、未知回退和元数据传递分别测。直接全幅、原位升档、重建句柄、换图须一致。适配默认关闭，不能据此解释默认成片 |
-| [#470 批量恢复模型](https://github.com/Markhhyu/ClearRoll/blob/edc8f19c501ba75100e0b732a859e992904367c2/docs/imaging-next/CANVAS-CROSSOVER.md#L96-L100) | 独立 SQLite 与本地文件模型能表达字段继承、条件撤销和中断对账 | 后续 [#480](DECISION-STUDY.md) 已复现本地关联错认。真实图库与跨进程恢复交产品验证，研究不另建一套写入服务 |
+| [#470 批量恢复模型](https://github.com/Markhhyu/ClearRoll/blob/edc8f19c501ba75100e0b732a859e992904367c2/docs/imaging-next/CANVAS-CROSSOVER.md#L96-L100) | 独立 SQLite 与本地文件模型能表达字段继承、条件撤销和中断对账 | 后续 [#480](DECISION-STUDY.md) 已复现本地关联错认。产品已核对交付归属，跨进程恢复另验，研究不另建一套写入服务 |
 
 <a id="quality"></a>
 
