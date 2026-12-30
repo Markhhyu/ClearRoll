@@ -86,7 +86,9 @@
 
 ### 从研究返回产品的待决事项与维护
 
-**P-44 先承接 [R-05](RESEARCH.md#v5-order)。** 以原批次记录为准，先看已完成的路径和停止原因。半幅诊断不能签收全幅，单格不能替代整批。按实际解码、材料、处理版本与输出目标复验，标明哪些结论可供 P-17、P-24 及 P-29 使用。
+<a id="p44"></a>
+
+**P-44 已复验 [R-05](RESEARCH.md#v5-order) 的一个条件。** [真实桌面打样与文件](../product/P44-PROOF.md)在 PV1、50D + 2383、sRGB 下，三项 TIFF 在 8 位显示精度内逐码一致。JPEG 显示压缩前效果，Q95 编码复现了成片差异。保留精细打样和默认设置。P-17、P-24 可复用同尺寸对照方法，风格和批量跟随仍须独立验收。
 
 以下列的是产品复现、采用与回退条件。研究记录由研究线维护，产品线不重复派发原实验。逐项核对最新主线、增加单项、撤回单项三组结果。改变成像语义的候选仍须独立准入，见 [product/ROADMAP.md:31](https://github.com/Markhhyu/ClearRoll/blob/af74e93d3f453565ee05bae02a3161218c322cb5/docs/product/ROADMAP.md#L31) 与 [9fb59147@product/ROADMAP.md:65,79–82](https://github.com/Markhhyu/ClearRoll/blob/9fb5914738629f3b8fcb694dab0809423faeda4b/docs/product/ROADMAP.md#L65)。
 
@@ -98,7 +100,7 @@
 | P-41 | 主体模型回退与局部笔画 | 分项待评议 | [9fb59147@product/ROADMAP.md:61](https://github.com/Markhhyu/ClearRoll/blob/9fb5914738629f3b8fcb694dab0809423faeda4b/docs/product/ROADMAP.md#L61) · [VERIFY-CHECKLIST.md:613–630](https://github.com/Markhhyu/ClearRoll/blob/af74e93d3f453565ee05bae02a3161218c322cb5/docs/VERIFY-CHECKLIST.md#L613) | 区分缺模型、无效设备、估算、真实推理和两级缓存。CPU 光学与 GPU 图层分别验证空笔、远处不变及近处差异，核小主体、多人、逆光、发丝、撤销和输出。 |
 | P-42 | 同名材料切换的参考光缓存 | 撤回未验，暂停 | [#457](https://github.com/Markhhyu/ClearRoll/pull/457) · [#404](https://github.com/Markhhyu/ClearRoll/pull/404) · [9fb59147@product/ROADMAP.md:62](https://github.com/Markhhyu/ClearRoll/blob/9fb5914738629f3b8fcb694dab0809423faeda4b/docs/product/ROADMAP.md#L62) | 先解决 R-04 洁净重建差异，核对真实内容包可达性后再决定是否恢复同名往返、参考光别名、建表输入、全幅与导出验证。不能推定内置 50D 已出错。 |
 | P-43 | 镜头畸变校正坐标 | 待产品复现 | [#402](https://github.com/Markhhyu/ClearRoll/pull/402) · [9fb59147@product/ROADMAP.md:63](https://github.com/Markhhyu/ClearRoll/blob/9fb5914738629f3b8fcb694dab0809423faeda4b/docs/product/ROADMAP.md#L63) | 用实际镜头路径重放偏差点，核原生 CPU、边界饱和、Vulkan 与导出。与 [#430](https://github.com/Markhhyu/ClearRoll/pull/430) 手选镜头重开分别验收。 |
-| P-44 | 高光、肤色与深暗纹理画质 | [R-05 半幅已停](RESEARCH.md)，全幅仍受限 | [单张对照](../product/PHOTO-WORKFLOW-5.md#single) · [9fb59147@product/ROADMAP.md:71–75](https://github.com/Markhhyu/ClearRoll/blob/9fb5914738629f3b8fcb694dab0809423faeda4b/docs/product/ROADMAP.md#L71) · [product/ROADMAP.md:9](https://github.com/Markhhyu/ClearRoll/blob/af74e93d3f453565ee05bae02a3161218c322cb5/docs/product/ROADMAP.md#L9) | 短曝参考验亮边，无胶片与 50D 配 2383、2393 分列肤色和暗部。先排错帧、尺度、ICC 干扰，再按独立组盲评。预设收益和非劣界，客观误差与偏好分列，缺参考或保护项失败不提名。 |
+| P-44 | 高光、肤色与深暗纹理画质 | [单张打样已核](#p44)，原尺寸文件和观感未验 | [打样与成片](../product/P44-PROOF.md) · [单张对照](../product/PHOTO-WORKFLOW-5.md#single) · [9fb59147@product/ROADMAP.md:71–75](https://github.com/Markhhyu/ClearRoll/blob/9fb5914738629f3b8fcb694dab0809423faeda4b/docs/product/ROADMAP.md#L71) · [product/ROADMAP.md:9](https://github.com/Markhhyu/ClearRoll/blob/af74e93d3f453565ee05bae02a3161218c322cb5/docs/product/ROADMAP.md#L9) | 短曝参考验亮边，无胶片与 50D 配 2383、2393 分列肤色和暗部。先排错帧、尺度、ICC 干扰，再按独立组盲评。预设收益和非劣界，客观误差与偏好分列，缺参考或保护项失败不提名。 |
 | P-45 | 模型目录重试与更新安装交接 | 目录有限定实测，安装待核 | [#437](https://github.com/Markhhyu/ClearRoll/pull/437) [#446](https://github.com/Markhhyu/ClearRoll/pull/446) · [RELEASE-RUNBOOK.md:119–161](https://github.com/Markhhyu/ClearRoll/blob/af74e93d3f453565ee05bae02a3161218c322cb5/docs/RELEASE-RUNBOOK.md#L119) | 分别核临时 503、签名和包错误。真实更新另核保存失败、安装器启动失败与成功交接，模拟 Windows 流程不可替代安装验收。 |
 
 ### 补充维护项
