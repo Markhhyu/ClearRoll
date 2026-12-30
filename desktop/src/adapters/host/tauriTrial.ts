@@ -3,13 +3,17 @@ import { listen } from '@tauri-apps/api/event';
 import type { HelloResult } from '@shared/protocol';
 import { Host } from '../../host/client';
 import { unpackHostReply } from '../../host/frameReply';
-import type { TrialWorker } from '../../ports/host';
+import { HostCallError, type TrialWorker } from '../../ports/host';
 
 /** The editor and a background worker both start counting at s1. Every
  * operation, including cancel and release, must name this sheet's owner. */
 export async function beginTrial(signal: AbortSignal, failed: () => void): Promise<TrialWorker> {
   if (signal.aborted) throw Error('Expired trial');
-  const id = await invoke<number>('trial_begin');
+  const id = await invoke<number>('trial_begin').catch((error: unknown) => {
+    // Only a refusal to reserve the background slot means it is busy.
+    if (error === 'background host busy') throw new HostCallError('trial_begin', 'busy', error);
+    throw error;
+  });
   let hello: HelloResult | undefined;
   let unlisten: (() => void) | undefined;
   let released: Promise<void> | undefined;

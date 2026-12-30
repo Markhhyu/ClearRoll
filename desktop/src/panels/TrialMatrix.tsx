@@ -5,6 +5,7 @@ import { sidecarProcessVersion, type PackRef, type Sidecar } from '@shared/sidec
 import { t } from '../i18n';
 import { dimTrial } from '../image/trialLight';
 import { baseName } from '../platform';
+import { HostCallError } from '../ports/host';
 import { flowScope, flowStore, useFlow } from '../state/photoFlow';
 import { sessionStore, useSession } from '../state/session';
 import { matrixRecipe, matrixSelection, switchRow, trialPapers, type Column, type Rows } from './matrixPlan';
@@ -13,7 +14,8 @@ import { TrialComparison, TrialImage, type TrialDetail } from './TrialComparison
 import type { TrialSample } from './trialDetail';
 import './trialMatrix.css';
 
-type Queue = (task: () => Promise<void>, failed: () => void) => void;
+type Queue = (task: () => Promise<void>, failed: (error: unknown) => void) => void;
+type WorkerIssue = 'busy' | 'unavailable' | 'interrupted';
 const columns = [0, 1] as const;
 const paper = (column: Column) => trialPapers[column].split('_')[1]!;
 const ev = (value: number) => (value > 0 ? '+' : '') + value.toFixed(2);
@@ -98,7 +100,7 @@ function MatrixSheet({ round, restart, queue }: { round: MatrixRound; restart: (
   const [rows, setRows] = useState<MatrixRow[]>([]);
   const [finished, setFinished] = useState<MatrixRound | null>(null);
   const complete = !!finished;
-  const [workerFailed, setWorkerFailed] = useState(false);
+  const [workerIssue, setWorkerIssue] = useState<WorkerIssue | null>(null);
   const [expired, setExpired] = useState(false);
   const [matched, match] = useState(false);
   const [index, inspect] = useState<number | null>(null);
@@ -114,7 +116,7 @@ function MatrixSheet({ round, restart, queue }: { round: MatrixRound; restart: (
   const flow = useFlow(s => s);
   const picked = useSession(s => s.picked);
   const live = useSession(() => matrixCurrent(round));
-  const valid = live && flow.source === round.pinned && !expired && !workerFailed;
+  const valid = live && flow.source === round.pinned && !expired && !workerIssue;
   const scope = useMemo(() => matrixSelection(flowScope({ ...round.editor, picked }, undefined, flow)), [flow, picked, round]);
   const choices = useMemo(() => [...new Set([...scope.choices, ...round.paths])], [scope, round]);
   useLayoutEffect(() => {
@@ -122,19 +124,27 @@ function MatrixSheet({ round, restart, queue }: { round: MatrixRound; restart: (
     const controller = new AbortController(), { signal } = controller;
     lifetime.current = signal;
     let opened: MatrixRound | undefined;
-    const unavailable = () => { if (!signal.aborted) setWorkerFailed(true); };
+    let stopped = false;
+    const failed = (error?: unknown) => {
+      if (signal.aborted || stopped) return;
+      stopped = true;
+      const occupied = error instanceof HostCallError && error.method === 'trial_begin' && error.code === 'busy';
+      // A notification can precede a rejected handshake. The first event
+      // belongs to this attempt, and only a validated worker started a round.
+      setWorkerIssue(opened?.worker ? 'interrupted' : occupied ? 'busy' : 'unavailable');
+    };
     queue(async () => {
       if (signal.aborted) return;
-      opened = await startMatrix(round, signal, unavailable);
-      if (signal.aborted) return;
+      opened = await startMatrix(round, signal, failed);
+      if (signal.aborted || stopped) return;
       const result = await printMatrix(opened, signal, setRows);
-      if (signal.aborted) return;
+      if (signal.aborted || stopped) return;
       if (!result) expire();
       else setFinished(opened);
-    }, unavailable);
+    }, failed);
     return () => {
       controller.abort();
-      queue(async () => { await opened?.worker?.release(); }, unavailable);
+      queue(async () => { await opened?.worker?.release(); }, failed);
     };
   }, [queue, round, valid, expire]);
 
@@ -203,7 +213,9 @@ function MatrixSheet({ round, restart, queue }: { round: MatrixRound; restart: (
         </div>}
         <Dialog.Close asChild><button className="btn matrix-close" aria-label={t('matrix.close')} data-testid="matrix-close">×</button></Dialog.Close>
       </header>
-      {!valid ? <div role="alert" className="matrix-invalid">{t(workerFailed ? 'matrix.worker' : 'matrix.changed')}</div>
+      {!valid ? <div role="alert" className="matrix-invalid" data-reason={workerIssue ?? 'changed'}>
+        {t(`matrix.${workerIssue ?? 'changed'}`)}
+      </div>
         : index !== null && finished ? <InspectRow key={index} round={finished} rows={rows} index={index} samples={images[index]!}
           matched={matched} lastPoint={points.get(round.paths[index]!)} remember={remember} queue={queue} expire={expire} select={selectRow} />
         : <>
