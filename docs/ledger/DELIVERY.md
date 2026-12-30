@@ -6,6 +6,10 @@
 
 ## 第五版交付与缺口
 
+**本次排期核对。** 产品 [be9c7f3f](https://github.com/Markhhyu/ClearRoll/tree/be9c7f3f61e81fdb416e0f3682f41ec1413297ec) 已含 [#495](https://github.com/Markhhyu/ClearRoll/pull/495) 试印状态、[#496](https://github.com/Markhhyu/ClearRoll/pull/496) 拖动撤销、[#497](https://github.com/Markhhyu/ClearRoll/pull/497) 快速导出、[#498](https://github.com/Markhhyu/ClearRoll/pull/498) 首次点击和 [#499](https://github.com/Markhhyu/ClearRoll/pull/499) 规划提醒。研究 [dbbffab7](https://github.com/Markhhyu/ClearRoll/tree/dbbffab77f03d2a9c2371f632c6015c742af8af5) 已含 [#500](https://github.com/Markhhyu/ClearRoll/pull/500) 规划提醒。下列统计保留原截点，合入范围不等于完整验收或发布。
+
+按[调整后的顺序](../product/ROADMAP-5.md#sequence)，下一项对账先查 [R-05 → P-44](RESEARCH.md#v5-order) 和 [P-26 至 P-28](../product/PHOTO-WORKFLOW-5.md#recovery)。接手前核对在途的 RAW、打样、队列和批量确认工作，不重复派发。旧作兼容暂缓，历史记录保留。此处没有新增实测或签收。
+
 **统计截点为 2026-12-30 08:20 UTC+8。** 产品 [f61935cd](https://github.com/Markhhyu/ClearRoll/commit/f61935cdc31f29ecd624aa44f25d4b7a1991b729)，研究 [0c0335da](https://github.com/Markhhyu/ClearRoll/commit/0c0335dae53ee8bfd4ffd7e8006c7a96bc0931d9)。第五版规划分别在 [#475](https://github.com/Markhhyu/ClearRoll/pull/475) 和 [#476](https://github.com/Markhhyu/ClearRoll/pull/476) 合入。产品随后合入下列 12 项。自正式版 [4.1.0](https://github.com/Markhhyu/ClearRoll/releases/tag/v4.1.0) 起至截点，产品一父历史共有 38 次合入和一次直推 `ed3e14bc`。标签包不包含这些变化。
 
 ### 产品合入和验收范围
