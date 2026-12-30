@@ -1,0 +1,61 @@
+name: Research DNG active area
+
+on:
+  pull_request:
+    branches: [research/imaging-next]
+    paths:
+      - 'engine/tools/imaging_next/raw_phase/**'
+      - 'engine/tools/imaging_next/raw_origin/**'
+      - 'engine/tests/imaging_next/raw_phase/**'
+      - 'engine/tests/imaging_next/raw_origin/**'
+      - 'engine/src/io/raw_*'
+      - 'engine/cmake/LibRaw.cmake'
+      - 'engine/third_party/libraw-arw6/**'
+      - 'engine/setup-libraw.sh'
+      - '.github/workflows/imaging-raw-phase.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  active-area:
+    name: Compare synthetic DNG phase and black levels (LibRaw)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.15.3'
+      - name: Build both probes against the pinned LibRaw and overlay
+        run: |
+          set -euo pipefail
+          libraw="$(bash engine/setup-libraw.sh "$RUNNER_TEMP/deps")"
+          b="$RUNNER_TEMP/raw-origin"
+          cmake -S engine/tools/imaging_next/raw_origin -B "$b" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DRAW_ORIGIN_INCLUDE_PHASE_TESTS=ON \
+            -DPython3_EXECUTABLE="$(command -v python)" \
+            -DSPEKTRALAB_LIBRAW_SOURCE="$libraw" -DSPEKTRALAB_LIBRAW_OPENMP=ON
+          cmake --build "$b" --target raw_phase raw_origin --parallel 2
+      - name: Require complete native and offline checks, then compare paired origins
+        run: |
+          set -euo pipefail
+          b="$RUNNER_TEMP/raw-origin"
+          ctest --test-dir "$b" --parallel 1 -V --output-on-failure --no-tests=error \
+            --output-junit "$b/tests.xml"
+          python -B - "$b" <<'PY'
+          from pathlib import Path
+          import sys
+          import xml.etree.ElementTree as ET
+          root = Path(sys.argv[1])
+          tests = ET.parse(root / "tests.xml").findall(".//testcase")
+          names = {f"raw_{arm}_{kind}" for arm in ("phase", "origin") for kind in ("offline", "native")}
+          if len(tests) != 4 or {x.get("name") for x in tests if x.get("status") == "run"} != names:
+              raise SystemExit("Expected all four CTest cases to execute")
+          for path in ("phase/evidence", "origin-evidence"):
+              if len((root / path / "observations.jsonl").read_bytes().splitlines()) != 80:
+                  raise SystemExit("Expected all 80 synthetic inputs in " + path)
+          PY
+          python -B engine/tools/imaging_next/raw_phase/paired_origin.py

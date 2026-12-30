@@ -1,0 +1,371 @@
+{
+  "controls_separated": {
+    "matrix": true,
+    "preview": true
+  },
+  "deltas": {
+    "A0-auto/A1-auto": [
+      0,
+      0
+    ],
+    "A0-auto/A2-auto": [
+      12288,
+      30
+    ],
+    "A0-auto/repeat-auto": [
+      0,
+      0
+    ],
+    "A0-sony_a7m4/A0-off": [
+      12288,
+      30
+    ],
+    "A2-auto/A2-off": [
+      0,
+      0
+    ]
+  },
+  "finding": "missing_after_reopen",
+  "pixel_effect": true,
+  "records": {
+    "A0-auto": {
+      "applied": 1,
+      "base": "88b03d204358890d370bd292c218bcc580cb740642e8b403a2606a6b23a8eebf",
+      "calibration": "f7807a87000e6dedfbf8542179189986229ffb0600159161ce5443115c75a8a5",
+      "linear": "5d25a8089570100fc28cad6a29b2cbb37a18c2549878d421010a37e6b1254c3c",
+      "matrix": "ab154aeb9cf28ff3d3ed2d1ad62da69f7eb3736adbac8e325df425bd75b37642",
+      "node": 2,
+      "node_input": "5d25a8089570100fc28cad6a29b2cbb37a18c2549878d421010a37e6b1254c3c",
+      "preview": "4dc0561b3a04b39805eea0ef413d34aa21fb1a299b07a1e4b16bd43088c1de0d",
+      "route": [
+        [
+          "open",
+          "1",
+          "1",
+          "Sony ILCE-7M4",
+          "Sony ILCE-7M4",
+          "auto",
+          "sony_a7m4",
+          "1",
+          "0"
+        ]
+      ],
+      "source": "fe4f058f4816dd7de3d2e1d4183e55e1a2f8fe75bcea21378089f4c33fc288b6"
+    },
+    "A0-off": {
+      "applied": 0,
+      "base": "88b03d204358890d370bd292c218bcc580cb740642e8b403a2606a6b23a8eebf",
+      "calibration": "f7807a87000e6dedfbf8542179189986229ffb0600159161ce5443115c75a8a5",
+      "linear": "5d25a8089570100fc28cad6a29b2cbb37a18c2549878d421010a37e6b1254c3c",
+      "matrix": "e5548e918c2804591968b46cfa2352b173a6990556ad109859a561dc6a90df11",
+      "node": 2,
+      "node_input": "5d25a8089570100fc28cad6a29b2cbb37a18c2549878d421010a37e6b1254c3c",
+      "preview": "473253fa67069e7e3f6b32d2d66679b0f7665f5fa972037f381f94e460e73ea8",
+      "route": [
+        [
+          "open",
+          "1",
+          "1",
+          "Sony ILCE-7M4",
+          "Sony ILCE-7M4",
+          "off",
+          "",
+          "1",
+          "0"
+        ]
+      ],
+      "source": "fe4f058f4816dd7de3d2e1d4183e55e1a2f8fe75bcea21378089f4c33fc288b6"
+    },
+    "A0-sony_a7m4": {
+      "applied": 1,
+      "base": "88b03d204358890d370bd292c218bcc580cb740642e8b403a2606a6b23a8eebf",
+      "calibration": "f7807a87000e6dedfbf8542179189986229ffb0600159161ce5443115c75a8a5",
+      "linear": "5d25a8089570100fc28cad6a29b2cbb37a18c2549878d421010a37e6b1254c3c",
+      "matrix": "ab154aeb9cf28ff3d3ed2d1ad62da69f7eb3736adbac8e325df425bd75b37642",
+      "node": 2,
+      "node_input": "5d25a8089570100fc28cad6a29b2cbb37a18c2549878d421010a37e6b1254c3c",
+      "preview": "4dc0561b3a04b39805eea0ef413d34aa21fb1a299b07a1e4b16bd43088c1de0d",
+      "route": [
+        [
+          "open",
+          "1",
+          "1",
+          "Sony ILCE-7M4",
+          "Sony ILCE-7M4",
+          "sony_a7m4",
+          "sony_a7m4",
+          "1",
+          "0"
+        ]
+      ],
+      "source": "fe4f058f4816dd7de3d2e1d4183e55e1a2f8fe75bcea21378089f4c33fc288b6"
+    },
+    "A1-auto": {
+      "applied": 1,
+      "base": "88b03d204358890d370bd292c218bcc580cb740642e8b403a2606a6b23a8eebf",
+      "calibration": "f7807a87000e6dedfbf8542179189986229ffb0600159161ce5443115c75a8a5",
+      "linear": "5d25a8089570100fc28cad6a29b2cbb37a18c2549878d421010a37e6b1254c3c",
+      "matrix": "ab154aeb9cf28ff3d3ed2d1ad62da69f7eb3736adbac8e325df425bd75b37642",
+      "node": 2,
+      "node_input": "5d25a8089570100fc28cad6a29b2cbb37a18c2549878d421010a37e6b1254c3c",
+      "preview": "4dc0561b3a04b39805eea0ef413d34aa21fb1a299b07a1e4b16bd43088c1de0d",
+      "route": [
+        [
+          "open",
+          "1",
+          "1",
+          "Sony ILCE-7M4",
+          "Sony ILCE-7M4",
+          "auto",
+          "sony_a7m4",
+          "1",
+          "1"
+        ],
+        [
+          "promote",
+          "1",
+          "-1",
+          "Sony ILCE-7M4",
+          "Sony ILCE-7M4",
+          "auto",
+          "sony_a7m4",
+          "1",
+          "0"
+        ]
+      ],
+      "source": "fe4f058f4816dd7de3d2e1d4183e55e1a2f8fe75bcea21378089f4c33fc288b6"
+    },
+    "A1-off": {
+      "applied": 0,
+      "base": "88b03d204358890d370bd292c218bcc580cb740642e8b403a2606a6b23a8eebf",
+      "calibration": "f7807a87000e6dedfbf8542179189986229ffb0600159161ce5443115c75a8a5",
+      "linear": "5d25a8089570100fc28cad6a29b2cbb37a18c2549878d421010a37e6b1254c3c",
+      "matrix": "e5548e918c2804591968b46cfa2352b173a6990556ad109859a561dc6a90df11",
+      "node": 2,
+      "node_input": "5d25a8089570100fc28cad6a29b2cbb37a18c2549878d421010a37e6b1254c3c",
+      "preview": "473253fa67069e7e3f6b32d2d66679b0f7665f5fa972037f381f94e460e73ea8",
+      "route": [
+        [
+          "open",
+          "1",
+          "1",
+          "Sony ILCE-7M4",
+          "Sony ILCE-7M4",
+          "off",
+          "",
+          "1",
+          "1"
+        ],
+        [
+          "promote",
+          "1",
+          "-1",
+          "Sony ILCE-7M4",
+          "Sony ILCE-7M4",
+          "off",
+          "",
+          "1",
+          "0"
+        ]
+      ],
+      "source": "fe4f058f4816dd7de3d2e1d4183e55e1a2f8fe75bcea21378089f4c33fc288b6"
+    },
+    "A1-sony_a7m4": {
+      "applied": 1,
+      "base": "88b03d204358890d370bd292c218bcc580cb740642e8b403a2606a6b23a8eebf",
+      "calibration": "f7807a87000e6dedfbf8542179189986229ffb0600159161ce5443115c75a8a5",
+      "linear": "5d25a8089570100fc28cad6a29b2cbb37a18c2549878d421010a37e6b1254c3c",
+      "matrix": "ab154aeb9cf28ff3d3ed2d1ad62da69f7eb3736adbac8e325df425bd75b37642",
+      "node": 2,
+      "node_input": "5d25a8089570100fc28cad6a29b2cbb37a18c2549878d421010a37e6b1254c3c",
+      "preview": "4dc0561b3a04b39805eea0ef413d34aa21fb1a299b07a1e4b16bd43088c1de0d",
+      "route": [
+        [
+          "open",
+          "1",
+          "1",
+          "Sony ILCE-7M4",
+          "Sony ILCE-7M4",
+          "sony_a7m4",
+          "sony_a7m4",
+          "1",
+          "1"
+        ],
+        [
+          "promote",
+          "1",
+          "-1",
+          "Sony ILCE-7M4",
+          "Sony ILCE-7M4",
+          "sony_a7m4",
+          "sony_a7m4",
+          "1",
+          "0"
+        ]
+      ],
+      "source": "fe4f058f4816dd7de3d2e1d4183e55e1a2f8fe75bcea21378089f4c33fc288b6"
+    },
+    "A2-auto": {
+      "applied": 0,
+      "base": "88b03d204358890d370bd292c218bcc580cb740642e8b403a2606a6b23a8eebf",
+      "calibration": "f7807a87000e6dedfbf8542179189986229ffb0600159161ce5443115c75a8a5",
+      "linear": "5d25a8089570100fc28cad6a29b2cbb37a18c2549878d421010a37e6b1254c3c",
+      "matrix": "e5548e918c2804591968b46cfa2352b173a6990556ad109859a561dc6a90df11",
+      "node": 2,
+      "node_input": "5d25a8089570100fc28cad6a29b2cbb37a18c2549878d421010a37e6b1254c3c",
+      "preview": "473253fa67069e7e3f6b32d2d66679b0f7665f5fa972037f381f94e460e73ea8",
+      "route": [
+        [
+          "open",
+          "1",
+          "1",
+          "Sony ILCE-7M4",
+          "Sony ILCE-7M4",
+          "auto",
+          "sony_a7m4",
+          "1",
+          "1"
+        ],
+        [
+          "rebalance",
+          "1",
+          "-1",
+          "Sony ILCE-7M4",
+          "Sony ILCE-7M4",
+          "auto",
+          "sony_a7m4",
+          "1",
+          "1"
+        ],
+        [
+          "open",
+          "2",
+          "0",
+          "",
+          "",
+          "auto",
+          "",
+          "1",
+          "0"
+        ]
+      ],
+      "source": "fe4f058f4816dd7de3d2e1d4183e55e1a2f8fe75bcea21378089f4c33fc288b6"
+    },
+    "A2-off": {
+      "applied": 0,
+      "base": "88b03d204358890d370bd292c218bcc580cb740642e8b403a2606a6b23a8eebf",
+      "calibration": "f7807a87000e6dedfbf8542179189986229ffb0600159161ce5443115c75a8a5",
+      "linear": "5d25a8089570100fc28cad6a29b2cbb37a18c2549878d421010a37e6b1254c3c",
+      "matrix": "e5548e918c2804591968b46cfa2352b173a6990556ad109859a561dc6a90df11",
+      "node": 2,
+      "node_input": "5d25a8089570100fc28cad6a29b2cbb37a18c2549878d421010a37e6b1254c3c",
+      "preview": "473253fa67069e7e3f6b32d2d66679b0f7665f5fa972037f381f94e460e73ea8",
+      "route": [
+        [
+          "open",
+          "1",
+          "1",
+          "Sony ILCE-7M4",
+          "Sony ILCE-7M4",
+          "off",
+          "",
+          "1",
+          "1"
+        ],
+        [
+          "rebalance",
+          "1",
+          "-1",
+          "Sony ILCE-7M4",
+          "Sony ILCE-7M4",
+          "off",
+          "",
+          "1",
+          "1"
+        ],
+        [
+          "open",
+          "2",
+          "0",
+          "",
+          "",
+          "off",
+          "",
+          "1",
+          "0"
+        ]
+      ],
+      "source": "fe4f058f4816dd7de3d2e1d4183e55e1a2f8fe75bcea21378089f4c33fc288b6"
+    },
+    "A2-sony_a7m4": {
+      "applied": 1,
+      "base": "88b03d204358890d370bd292c218bcc580cb740642e8b403a2606a6b23a8eebf",
+      "calibration": "f7807a87000e6dedfbf8542179189986229ffb0600159161ce5443115c75a8a5",
+      "linear": "5d25a8089570100fc28cad6a29b2cbb37a18c2549878d421010a37e6b1254c3c",
+      "matrix": "ab154aeb9cf28ff3d3ed2d1ad62da69f7eb3736adbac8e325df425bd75b37642",
+      "node": 2,
+      "node_input": "5d25a8089570100fc28cad6a29b2cbb37a18c2549878d421010a37e6b1254c3c",
+      "preview": "4dc0561b3a04b39805eea0ef413d34aa21fb1a299b07a1e4b16bd43088c1de0d",
+      "route": [
+        [
+          "open",
+          "1",
+          "1",
+          "Sony ILCE-7M4",
+          "Sony ILCE-7M4",
+          "sony_a7m4",
+          "sony_a7m4",
+          "1",
+          "1"
+        ],
+        [
+          "rebalance",
+          "1",
+          "-1",
+          "Sony ILCE-7M4",
+          "Sony ILCE-7M4",
+          "sony_a7m4",
+          "sony_a7m4",
+          "1",
+          "1"
+        ],
+        [
+          "open",
+          "2",
+          "0",
+          "",
+          "",
+          "sony_a7m4",
+          "sony_a7m4",
+          "1",
+          "0"
+        ]
+      ],
+      "source": "fe4f058f4816dd7de3d2e1d4183e55e1a2f8fe75bcea21378089f4c33fc288b6"
+    },
+    "repeat-auto": {
+      "applied": 1,
+      "base": "88b03d204358890d370bd292c218bcc580cb740642e8b403a2606a6b23a8eebf",
+      "calibration": "f7807a87000e6dedfbf8542179189986229ffb0600159161ce5443115c75a8a5",
+      "linear": "5d25a8089570100fc28cad6a29b2cbb37a18c2549878d421010a37e6b1254c3c",
+      "matrix": "ab154aeb9cf28ff3d3ed2d1ad62da69f7eb3736adbac8e325df425bd75b37642",
+      "node": 2,
+      "node_input": "5d25a8089570100fc28cad6a29b2cbb37a18c2549878d421010a37e6b1254c3c",
+      "preview": "4dc0561b3a04b39805eea0ef413d34aa21fb1a299b07a1e4b16bd43088c1de0d",
+      "route": [
+        [
+          "open",
+          "1",
+          "1",
+          "Sony ILCE-7M4",
+          "Sony ILCE-7M4",
+          "auto",
+          "sony_a7m4",
+          "1",
+          "0"
+        ]
+      ],
+      "source": "fe4f058f4816dd7de3d2e1d4183e55e1a2f8fe75bcea21378089f4c33fc288b6"
+    }
+  }
+}
