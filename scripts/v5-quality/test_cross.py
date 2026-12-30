@@ -1,0 +1,220 @@
+"""Synthetic, offline cold endpoints. No photos, product subprocess, GPU or gate."""
+
+from contextlib import ExitStack
+import io
+import json
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+import tifffile
+
+import cell
+import cross_cell as c
+import cross_review as review
+from test_replay import rows
+
+ICC = b" " * 36 + b"acsp" + b" " * 88
+ONE = 1065353216
+# Independent order from the six frozen rows. Two pixels, one exactly at 514.
+TARGET = "VFVFVVFFFVVF"
+MODE = [None] * 4 + ["off", "off", "on", "on", "on", "off", None, None]
+IMAGES = {key: np.array([[[1, 2, 3], [4, 5, 6 + delta]]], "<u2")
+          for key, delta in (("V", 0), ("F", 514))}
+
+
+class Fake:
+    def __init__(self, cmd, env, i, fault):
+        self.i, self.env, self.fault = i, env, fault
+        self.resources = cmd[-1]
+        self.outputs = 0
+        self.p = SimpleNamespace(pid=i + 1, poll=lambda: 0, kill=lambda: None,
+                                 stdout=io.BytesIO(), wait=lambda timeout: int(fault == "exit"))
+        self.early = {}
+        self.stderr = ["open session 3514x2344 gpu-bayer unpack "]
+        if env.get("R05_ARM") != MODE[i] or ("R05_SEED" in env) != (i == 2):
+            raise AssertionError("arm")
+        if any(k.startswith("RAW01") or (i < 2 and k.startswith("R05_")) for k in env):
+            raise AssertionError("inherited")
+
+    def call(self, method, args):
+        def result(**kw):
+            return {"ok": True, "result": kw}, b""
+
+        if method == "hello":
+            return result(backend=dict(available=True, api="vulkan", render_core="native-vulkan",
+                                       device_name="card", math_mode="test"),
+                          resources_dir=self.resources, process_versions=[1],
+                          methods=["render_view", "export_frame", "get_params"])
+        if method == "open":
+            self.params = args["params"]
+            return result(kind="raw", session="session", params=self.params, width=2, height=1,
+                          full_resolution=False, timings_ms={"prefetch_hit": False}, process_version=1,
+                          metadata={"orientation": 1, "model": "ILCE-7M4"})
+        if method == "get_params":
+            return result(params=self.params)
+        if method in ("close", "shutdown"):
+            return result()
+        i = self.i
+        export = i % 2
+        self.outputs += 1
+        seq = self.outputs
+        if (method != ("export_frame" if export else "render_view")
+                or args["generation"] != i * 2 + seq or args["process_version"] != 1):
+            raise AssertionError("request")
+        cached = (seq == 2 and self.fault != "recompute") or self.fault == "cold"
+        cam = TARGET[i] == "F"
+        rgb = IMAGES[TARGET[i]].copy()
+        if self.fault == "one_code" and seq == 2:
+            rgb[0, 0, 0] += 1
+        if self.fault == "wrong_direction":
+            rgb = IMAGES["V" if cam else "F"]
+        if i >= 2:
+            probe = dict(tag=self.env["R05_TAG"], seq=seq, arm=MODE[i] or "native",
+                         export=export, w=2, h=1, channels=4 - export, bits=16,
+                         cached=int(cached), origin=1 if cached else seq,
+                         kernel="spk_minilab", table=c.TABLE, side=65,
+                         variant="spk_minilab", matrix_variant="spk_cctf_decode_matmul3",
+                         decode_variant="", pack_variant="spk_view_pack",
+                         cam_variant="spk_cam16ucs_compress" if cam else "",
+                         matrix=[ONE] * 9, src=1, dst=0, cam=int(cam), shoulder=0,
+                         k=[ONE] * 12 + [0, ONE, 1086324736, 0] + [ONE] * 6 if cam else [],
+                         cam_table="f" * 16 if cam else "", linear="equal")
+            if i == 2 and seq == 1:
+                probe["linear"] = "seed"
+                Path(self.env["R05_REFERENCE"]).write_bytes(bytes(24))
+            if isinstance(self.fault, dict) and seq == 2:
+                probe.update(self.fault)
+            with Path(self.env["R05_RECEIPT"]).open("a") as f:
+                print(json.dumps(probe), file=f)
+        info = dict(print_cached=cached, generation=args["generation"] + int(self.fault == "generation"),
+                    timings_ms={"source": {}} if self.fault == "redecode" else {})
+        if export:
+            path = Path(args["path"])
+            tifffile.imwrite(path, rgb, photometric="rgb", extratags=[(34675, 7, len(ICC), ICC, False)])
+            return result(**info, path=str(path), width=2, height=1, color_space="sRGB",
+                          bytes=path.stat().st_size, content_sha256=c.digest(path))
+        image = dict(width=2, height=1, source_width=2, source_height=1, color_space="sRGB",
+                     format="rgba16", geometry={}, row_bytes=16)
+        rgba = np.full((1, 2, 4), 65535, "<u2")
+        rgba[:, :, :3] = rgb
+        return result(**info, tier="full", image=image, process_version=1)[0], rgba.tobytes()
+
+
+class Cold(unittest.TestCase):
+    def setUp(self):
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        for module in (c, review, cell):
+            stack.enter_context(patch.object(module, "SIZE", (2, 1)))
+        stack.enter_context(patch.dict(os.environ, RAW01D_ARM="on", R05_ARM="on", R05_SEED="1"))
+        stack.enter_context(patch.object(cell, "stage"))
+        self.root = Path(stack.enter_context(TemporaryDirectory())).resolve()
+        (self.root / "io").mkdir()
+        (self.root / "io/sRGB.icc").write_bytes(ICC)
+
+    def simulate(self, batch, fault=None, index=3):
+        out = self.root / batch
+        out.mkdir()
+        cfg = SimpleNamespace(out=out, resources=self.root, host="fake", source="synthetic")
+        manifest = dict(batch=batch, start=1, product=c.PRODUCT, device="card, 1, uuid")
+        c.save(out / "manifest.json", manifest)
+        now = 1
+        for n in (1, 2):
+            tag = f"{batch}_idle{n}"
+            with (out / (tag + ".jsonl")).open("w") as log:
+                for j in range(61):
+                    row = dict(rows()[0], tag=tag, seq=j + 1, ts_mono_s=now + 1.5 + j / 2,
+                               gap_s=.5, elapsed_s=.5 + j / 2, complete=j == 60)
+                    print(json.dumps(row), file=log)
+            now += 31.5
+        state, pids, pairs = {}, set(), []
+        for i in range(12):
+            desc = c.describe(manifest, i)
+            here = out / desc["tag"]
+            here.mkdir()
+            c.save(here / "expected.json", state)
+            with (here / "samples.jsonl").open("w") as log:
+                for r in rows(now + 4):
+                    print(json.dumps(dict(r, tag=desc["tag"])), file=log)
+            now += 7.25
+            with TemporaryDirectory(dir=here) as tmp:
+                def host(cmd, env):
+                    return Fake(cmd, env, i, fault if index == i else None)
+
+                result = c.run(cfg, manifest, desc, state.copy(), Path(tmp), host)
+            result.update(started=now - 1.75, seconds=.25)
+            c.save(here / "result.json", result)
+            review.verify_process(out, manifest, i, state, pids)
+            if i % 2:
+                pairs.append(review.pair(out, manifest, i))
+        c.save(out / "complete.json", dict(end=now + 1, manifest=c.signature(manifest),
+                                          pairs=pairs, processes=12))
+        return out
+
+    def test_all_and_recompute(self):
+        for name in ("normal", "recompute"):
+            results = review.review(self.simulate(name, name))
+            self.assertEqual([r["peak"] for r in results], [514, 514, 0, 0, 514, 514])
+
+    def test_stop(self):
+        for i, fault in enumerate(("exit", "generation", "cold", "redecode", "one_code",
+                                   {"tag": "foreign"}, {"seq": 1}, {"origin": 2},
+                                   {"matrix": [0] * 9}, {"cam": 0}, {"k": [ONE] * 22},
+                                   {"shoulder": 1}, {"table": "0" * 16}, {"linear": "seed"},
+                                   {"variant": "spk_minilab_image_linear"}, {"cam_variant": ""})):
+            with self.subTest(fault=fault), self.assertRaises(cell.Stop):
+                self.simulate(str(i), fault)
+        with self.assertRaisesRegex(cell.Stop, "endpoint_changed"):
+            self.simulate("reverse", "wrong_direction", 8)
+
+    def test_reject_permissive_json(self):
+        for line in ('{"seq":1,"seq":2}', '[1e5000]', '[NaN]', '[Infinity]'):
+            with self.assertRaises(ValueError):
+                c.decode(line)
+        self.assertFalse(review.aligned({"generation": True}, {"generation": 1}))
+        path = self.root / "broken"
+        path.write_text('{"seq":1}')
+        with self.assertRaises(cell.Stop):
+            c.readings(path)
+
+    def test_other_batch_same_shape_and_same_pixels(self):
+        root = self.simulate("a")
+        other = self.simulate("b")
+        (root / "a_04/result.json").write_bytes((other / "b_04/result.json").read_bytes())
+        with self.assertRaisesRegex(cell.Stop, "process"):
+            review.review(root)
+
+    def test_stop_sample_and_threshold(self):
+        # No gate, timer or monitor here. Replay the short prefix including the failed point.
+        for n, load in ((1, 50), (2, 40)):
+            tag = f"example_idle{n}"
+            prefix = [dict(rows()[0], seq=j, tag=tag, ts_mono_s=2 + j / 2,
+                           gap_s=.5, elapsed_s=j / 2, complete=False) for j in range(1, 7)]
+            prefix[-1].update(cpu_load_pct=load, breach_flags=["cpu_load_breach"])
+            with self.assertRaisesRegex(cell.Stop, f"idle_{n}_sample_6_cpu_load_breach"):
+                review.window(prefix, 1, None, tag)
+            prefix[-1].update(cpu_load_pct=39)
+            with self.assertRaisesRegex(cell.Stop, "idle_sequence"):
+                review.window(prefix, 1, None, tag)
+
+    def test_changed_linear_and_idle(self):
+        root = self.simulate("changed")
+        (root / "linear.bin").write_bytes(bytes(23) + b"\x80")
+        with self.assertRaises(cell.Stop):
+            review.review(root)
+        idle = review.readings(root / "changed_idle1.jsonl")
+        with self.assertRaises(ValueError):
+            review.window([dict(idle[0], cpu_load_pct=False), *idle[1:]], 1, None, "changed_idle1")
+        for key, value in (("cpu_load_pct", 40), ("gpu_load_pct", 40), ("vram_used_mib", 2876),
+                           ("physical_mib", 16384), ("temp_c", 85), ("on_ac", False)):
+            with self.subTest(key=key), self.assertRaises(cell.Stop):
+                review.window([dict(idle[0], **{key: value}), *idle[1:]], 1, None, "changed_idle1")
+
+
+if __name__ == "__main__":
+    unittest.main()
