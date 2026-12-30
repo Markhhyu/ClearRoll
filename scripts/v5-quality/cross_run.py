@@ -13,12 +13,13 @@ import threading
 import time
 
 from cell import Stop, check, digest
-from cross_cell import PLAN, PRODUCT, describe, load, save, signature
-from cross_review import QUALITY, monitor, pair, readings, verify_process, window
+from cross_cell import PLAN, PRODUCT, TRACKED, describe, load, save, signature
+from cross_review import monitor, pair, readings, verify_process, window
 from guarded import (BUDGET_MIB, HERE, TOOLS, QualityWatch, alone, attach_private_job,
                      owns_gate, with_memory)
 from print_study import SHA
-from resource_watch import Stop as GuardStop
+from resource_watch import Stop as GuardStop, sample_gpu
+from vram_meter import Accounts, ISNET, Scope, cuda, process_key
 
 
 class Guard(with_memory(QualityWatch)):
@@ -45,6 +46,24 @@ class Guard(with_memory(QualityWatch)):
         return super()._record(stage, flags, tag=self.tag, **fields)
 
 
+class Study(Guard):
+    """The existing quality watch owns the clock. PDH follows the same GPU read."""
+
+    def __init__(self, folder, tag, active, total, accounts, desc=None):
+        super().__init__(folder / "samples.jsonl", tag, active, total)
+        self.scope = Scope(accounts, folder)
+        self.read = lambda: self.scope.read(sample_gpu)
+        self.desc = desc
+
+    def _record(self, stage, flags, **fields):
+        if "vram_used_mib" in fields:
+            fields["accounts"] = self.scope.row
+            if self.desc is not None:
+                fields["binding"] = signature([self.desc, self.scope.accounts.luid,
+                                               self.scope.worker, self.scope.target])
+        return super()._record(stage, flags, **fields)
+
+
 def observe(args, tag, previous, capacity):
     path = args.out / (tag + ".jsonl")
     check(alone(args.job, args.active), "occupancy")
@@ -64,6 +83,8 @@ def identity(args):
              "host_smoke": digest(args.product / "engine/tests/host_smoke.py"),
              "cache": digest(args.cache)}
     check(files["plain"] != files["probe"], "same_host")
+    for name in ("state/tools/meter.py", "decay/diagnostics/observe.py"):
+        files[name] = digest(ISNET / name)
     for key, folder, pattern in (("assets", args.resources, "**/*"), ("capture", HERE, "*.py"),
                                  ("watch", TOOLS / "raw01_monitor", "*.py"),
                                  ("probe_tools", TOOLS / "raw01d_probe", "*.py")):
@@ -91,12 +112,16 @@ def launch(args, desc, capacity, previous, frozen):
     for key in ("product", "out", "source", "resources"):
         cmd.extend(("--" + key, str(getattr(args, key))))
 
+    scans = []
+
     def empty():
-        return alone(args.job, args.active)
+        clear = alone(args.job, args.active)
+        scans.append([time.monotonic(), clear])
+        return clear
 
     time.sleep(3)
     clear = empty()
-    with Guard(here / "samples.jsonl", desc["tag"], args.active, capacity) as watch, \
+    with Study(here, desc["tag"], args.active, capacity, args.accounts, desc) as watch, \
             (here / "worker.log").open("xb") as log:
         rows = watch.admit(BUDGET_MIB, exclusive=owns_gate(args.active), clear=clear)
         deadline = rows[-1]["ts_mono_s"] + 119
@@ -104,16 +129,21 @@ def launch(args, desc, capacity, previous, frozen):
                                 stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                                 creationflags=subprocess.CREATE_NO_WINDOW)
         try:
+            watch.scope.worker = dict(pid=proc.pid, birth=process_key(proc._handle))
+            save(here / "worker.json", watch.scope.worker)
             watch.follow(proc, lambda: marker.read_text(encoding="ascii"), deadline - watch.clock())
         finally:
             if proc.poll() is None:
                 proc.kill()
                 proc.wait(timeout=2)
-        watch.drain(empty)
-        # Separate the last two process scans with a fresh sample at the final ceiling.
-        check(watch.tick("drain")["vram_used_mib"] <= watch.idle_peak + 128, "residual")
-        watch.finish(empty)
-    return monitor(here, previous, capacity, desc, observe_cpu=True)
+        try:
+            watch.drain(empty)
+            # Separate the last two process scans with a fresh sample at the final ceiling.
+            check(watch.tick("drain")["vram_used_mib"] <= watch.idle_peak + 128, "residual")
+            watch.finish(empty)
+        finally:
+            save(here / "scans.json", scans)
+    return monitor(here, previous, capacity, desc, observe_cpu=True, luid=args.accounts.luid)
 
 
 def device():
@@ -125,11 +155,22 @@ def device():
 
 
 def campaign(args, start):
+    card = device()
+    _, _, luid = cuda(card)
+    args.accounts = Accounts(luid)
+    try:
+        capture(args, start, card, luid)
+    finally:
+        args.accounts.close()
+
+
+def capture(args, start, card, luid):
     owner = load(args.active)
     manifest = dict(batch=secrets.token_hex(12), run=owner["run"], start=start, product=PRODUCT,
-                    admission=QUALITY, acquired_utc=owner["started"], gate_pid=owner["pid"],
-                    files=identity(args), device=device())
+                    admission=TRACKED, acquired_utc=owner["started"], gate_pid=owner["pid"],
+                    files=identity(args), device=card, luid=luid)
     save(args.out / "manifest.json", manifest)
+    print("manifest frozen", flush=True)
     previous, capacity = start, None
     for n in (1, 2):
         print("idle", n, flush=True)
@@ -137,11 +178,12 @@ def campaign(args, start):
     frozen, pids, pairs = {}, set(), []
     for i, (step, side, _) in enumerate(PLAN):
         print(step, side, flush=True)
-        check(identity(args) == manifest["files"] and device() == manifest["device"], "before")
+        check(identity(args) == manifest["files"] and device() == card
+              and cuda(card)[2] == luid, "before")
         check(time.monotonic() + 150 < start + 1800, "time_reserve")
         desc = describe(manifest, i)
         previous, capacity = launch(args, desc, capacity, previous, frozen)
-        check(identity(args) == manifest["files"] and device() == manifest["device"]
+        check(identity(args) == manifest["files"] and device() == card and cuda(card)[2] == luid
               and load(args.out / "manifest.json") == manifest, "after")
         verify_process(args.out, manifest, i, frozen, pids)
         if i % 2:

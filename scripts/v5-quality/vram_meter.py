@@ -7,7 +7,7 @@ import time
 from uuid import UUID
 
 from cell import check
-from cross_cell import load
+from cross_cell import load, save
 
 ISNET = Path(__file__).resolve().parents[1] / "inference-study/isnet"
 sys.path.insert(0, str(ISNET / "state/tools"))
@@ -26,6 +26,13 @@ def process_key(handle):
     check(c.windll.kernel32.GetProcessTimes(c.c_void_p(int(handle)),
           *(c.byref(times, n * 8) for n in range(4))), "process_clock")
     return times[0]
+
+
+def identify(here, proc):
+    target = dict(pid=proc.pid, birth=process_key(proc._handle), ready=time.monotonic())
+    save(here / "target.tmp", target)
+    (here / "target.tmp").rename(here / "target.json")
+    return target
 
 
 def cuda(device):

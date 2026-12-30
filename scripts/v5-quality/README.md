@@ -43,7 +43,7 @@ python -B scripts/v5-quality/cpu_review.py $lab
 
 ## 50D + 2383 分端冷开
 
-本项对应[预先冻结的顺序](../../docs/imaging-next/R05-REVIEW.md#next)和[两次独立的交叉记录](../../docs/imaging-next/R05-CROSS.md)。以下命令在研究树根目录运行，需 Python 3.11 以上、NumPy 和 tifffile。第一条只用合成夹具。第二条只读一批本地回执，若采到像素，会访问该批私有的 RGB 和线性参考文件。两条都不读取相机原片或启动产品宿主。
+本项对应[预先冻结的顺序](../../docs/imaging-next/R05-REVIEW.md#next)和[三次独立的交叉记录](../../docs/imaging-next/R05-CROSS.md)。以下命令在研究树根目录运行，需 Python 3.11 以上、NumPy 和 tifffile。第一条只用合成夹具。第二条只读一批本地回执，若采到像素，会访问该批私有的 RGB 和线性参考文件。两条都不读取相机原片或启动产品宿主。
 
 ~~~powershell
 python -B -m unittest discover -s scripts/v5-quality -p 'test_cross*.py'
@@ -51,8 +51,11 @@ python -B scripts/v5-quality/cross_review.py $batchDirectory
 ~~~
 
 - #507 的原目录没有 `admission`，应退出 2，提示 `rejected idle_1_sample_6_cpu_load_breach`。冻结的采集提交原报 `rejected idle_sequence`。原六格、历史交叉和任何计时任务均不套用新规则。
-- 新批清单使用 `admission=quality_only_cpu_observed_v1`。两段空载和各端连续五点仍要求 CPU 数值有效，0 至 100% 均记录。GPU 仍须低于 40%。每点标记 `quality_only` 且禁止计时结论。持续负载或竞争另核可比性。所有旧保护继续生效，退出后在两次回落和末点之间增加一次显存复核，检查私有 Job 只余守护。新批启动前还须有超过 8 GiB 可用磁盘。
+- 第二批清单使用 `admission=quality_only_cpu_observed_v1`。两段空载和各端连续五点仍要求 CPU 数值有效，0 至 100% 均记录。GPU 仍须低于 40%。每点标记 `quality_only` 且禁止计时结论。持续负载或竞争另核可比性。所有旧保护继续生效，退出后在两次回落和末点之间增加一次显存复核，检查私有 Job 只余守护。启动前还须有超过 8 GiB 可用磁盘。
 - 第二批在首个预览进程排空时被拒。冻结版退出 2，提示 `rejected ValueError`。补充只读诊断后仍应退出 2，提示 `rejected process_1_drain_timeout idle_peak_mib=2331 limit_mib=2459 fresh=8 min_excess_mib=6 last_s=4.572866 stop_s=5.065735`。排除两条退出码确认后才数新点。终止标记不含遥测值。回放在保护失败处即停止，不能替代首端的单独核对。
+- [第三批](../../docs/imaging-next/R05-CROSS.md#tracked)使用 `admission=quality_only_process_vram_v2`。在第二批保护上增加[进程采样](vram_meter.py)与[回放核对](vram_trace.py)。清单记录同卡 LUID。每端以 `worker.json`、`target.json`、`scans.json` 绑定进程身份与退出扫描，监测行同时核对清单、端点和当时已知的进程。至少两个连续正读数须完整落在宿主在世时段内。原版和观察版均不补时、不额外分配测试缓冲。
+- 第三批冻结版退出 2，报 `rejected ValueError`。补充诊断后同一原目录仍退出 2，应见 `rejected process_1_drain_late limit_mib=2486 in_time=9 min_excess_mib=28 late_mib=2409 late_s=5.102867 host_peak_mib=496.738 tail_instances=0 adapter_drops_mib=58.515625,105.019531 matching_slots=1/45`。须保留原始锁回执、首端像素和清单，不需要原图。此诊断仅用于拒收。要求末点开始读取时已超时，之前所有新点均超线，锁以 2 释放且没有接续采集。
+- `matching_slots` 事后统计本端所有采样均有有效读数的匿名列。仅在末三点的两次适配器变化均为下降时，逐列比较未舍入差值。分子为两次均精确匹配的列数。不能据此识别具体应用或扣减整卡余量。
 - 测量锁的标准错误单独原样写到批次目录同级的 `measure.log`，标准输出另存。完整批回放用清单中的启动时间、进程和任务名核对取得及释放，要求退出 0 且总占锁不超过 1800 秒。失败批另核测量锁和退出原因。不得改写旧回执、拼批或把未采集计为零差。另核输入许可、构建、资源和现场占用。
 
 ### 重建与证据归属

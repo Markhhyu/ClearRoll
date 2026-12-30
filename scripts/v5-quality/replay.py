@@ -29,14 +29,17 @@ def near(x, expected):
     return abs(number(x) - expected) < 1e-6
 
 
-def samples(rows, previous, capacity, *, observe_cpu=False):
+def _series(rows, previous, capacity, *, observe_cpu, timed_out):
+    """Check the recorded fields. A timed-out sample has no final confirmation."""
     peak = 0
     exited = None
     for i, r in enumerate(rows):
-        last = i == len(rows) - 1
+        terminal = i == len(rows) - 1
+        last = terminal and not timed_out
         idle = i < 5
         require(type(r["seq"]) is int and r["seq"] == i + 1, "sequence")
-        require(r["breach_flags"] == [], "monitor_stop")
+        require(r["breach_flags"] == (["drain_time"] if terminal and timed_out else []),
+                "monitor_stop")
         now, gap, elapsed = map(number, (r["ts_mono_s"], r["gap_s"], r["elapsed_s"]))
         if not i:
             zero = now - gap
@@ -86,6 +89,19 @@ def samples(rows, previous, capacity, *, observe_cpu=False):
             if exited is not None:
                 require(r["stage"] == "drain" and (code is not None) == (i <= exited + 1), "exit_order")
     require(exited is not None and len(rows) >= exited + 5, "missing_drain")
+    return previous, capacity, peak, exited
+
+
+def timed_out_series(rows, previous, capacity):
+    """For rejection diagnostics only. Require a real reading at or after five seconds."""
+    now, _, peak, exited = _series(rows, previous, capacity, observe_cpu=True, timed_out=True)
+    require(now - rows[exited]["ts_mono_s"] >= 5, "early_timeout")
+    return peak, exited
+
+
+def samples(rows, previous, capacity, *, observe_cpu=False):
+    previous, capacity, peak, _ = _series(rows, previous, capacity, observe_cpu=observe_cpu,
+                                         timed_out=False)
     require(all(r["vram_used_mib"] <= peak + 128 for r in rows[-3:]), "residual")
     return previous, capacity
 

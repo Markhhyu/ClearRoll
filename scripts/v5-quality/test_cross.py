@@ -119,7 +119,8 @@ class Cold(unittest.TestCase):
         (self.root / "io").mkdir()
         (self.root / "io/sRGB.icc").write_bytes(ICC)
 
-    def simulate(self, batch, fault=None, index=3, *, quality=False):
+    def simulate(self, batch, fault=None, index=3, *, quality=False, tracked=False, late=False):
+        quality = quality or tracked
         out = self.root / batch
         out.mkdir()
         cfg = SimpleNamespace(out=out, resources=self.root, host="fake", source="synthetic")
@@ -130,7 +131,11 @@ class Cold(unittest.TestCase):
             events = [dict(event="acquired", run="test", kind="measure", pid=123,
                            started=manifest["acquired_utc"]),
                       dict(event="released", run="test", exit=0, time="2026-12-30T06:03:00+00:00")]
+            if late:
+                events[-1]["exit"] = 2
             (out.parent / "measure.log").write_text("".join(json.dumps(r) + "\n" for r in events))
+        if tracked:
+            manifest.update(admission="quality_only_process_vram_v2", luid=71)
         c.save(out / "manifest.json", manifest)
         now = 1
         for n in (1, 2):
@@ -156,8 +161,9 @@ class Cold(unittest.TestCase):
                     for j, r in enumerate(trace, 1):
                         r.update(seq=j, idle_cpu_limit_pct=None, cpu_load_pct=40 if j == 2 else 10,
                                  ts_mono_s=now + 4 + j / 4, elapsed_s=j / 4)
-                for r in trace:
-                    print(json.dumps(dict(r, tag=desc["tag"])), file=log)
+                if not tracked:
+                    for r in trace:
+                        print(json.dumps(dict(r, tag=desc["tag"])), file=log)
             now += 7.25
             with TemporaryDirectory(dir=here) as tmp:
                 def host(cmd, env):
@@ -165,13 +171,133 @@ class Cold(unittest.TestCase):
 
                 result = c.run(cfg, manifest, desc, state.copy(), Path(tmp), host)
             result.update(started=now - 1.75, seconds=.25)
+            if tracked:
+                result.update(started=now - 1.95, seconds=.77)
+                if late:
+                    trace = trace[:10]
+                    first = trace[8]["ts_mono_s"]
+                    for j in range(10):
+                        used = 2551 if j == 9 else 2656
+                        when = first + .5 + j * .52
+                        trace.append(dict(trace[-1], seq=11+j, ts_mono_s=when,
+                                          gap_s=.52 if j else .25, elapsed_s=2.75+j*.52,
+                                          exit_code=None, vram_used_mib=used,
+                                          vram_pct=used*100/8188,
+                                          breach_flags=["drain_time"] if j == 9 else []))
+                self.tracked_fixture(here, desc, result, trace)
             c.save(here / "result.json", result)
+            if late:
+                return out
             review.verify_process(out, manifest, i, state, pids)
             if i % 2:
                 pairs.append(review.pair(out, manifest, i))
         c.save(out / "complete.json", dict(end=now + 1, manifest=c.signature(manifest),
                                           pairs=pairs, processes=12))
         return out
+
+    def tracked_fixture(self, here, desc, result, trace):
+        target = dict(pid=result["pid"], birth=456, ready=result["started"]+.01)
+        worker = dict(pid=9999, birth=123)
+        c.save(here / "worker.json", worker)
+        c.save(here / "target.json", target)
+        scans = [[trace[0]["ts_mono_s"]-.3, True]]
+        scans.extend([r["ts_mono_s"]+.01, True] for r in trace[10:-1])
+        c.save(here / "scans.json", scans)
+        with (here / "samples.jsonl").open("w") as log:
+            for i, r in enumerate(trace):
+                t = r["ts_mono_s"]
+                live = 5 <= i < 8
+                role = dict(known=i >= 5, before=live, after=live, dedicated=None, shared=None)
+                host = dict(role, dedicated=900, shared=10) if live else role
+                a = dict(start=t-.12, pdh=t-.04, end=t-.03, adapter=2480, target=host,
+                         worker=role, other={"0": 32})
+                keys = [worker, target] if i >= 5 else [None, None]
+                print(json.dumps(dict(r, tag=desc["tag"], accounts=a,
+                                      binding=c.signature([desc, 71, *keys]))), file=log)
+
+    def test_tracked_crossover(self):
+        out = self.simulate("tracked", tracked=True)
+        self.assertEqual([r["peak"] for r in review.review(out)], [514, 514, 0, 0, 514, 514])
+        for name, field, value, reason in (
+                ("tracked_01/target", "pid", 9999, "process_keys"),
+                ("tracked_00/target", "birth", 999, "process_binding"),
+                ("tracked_00/worker", "birth", 456, "process_binding"),
+                ("manifest", "luid", 72, "process_binding"),
+                ("manifest", "admission", review.QUALITY, "device_binding")):
+            path = out / (name + ".json")
+            old = path.read_bytes()
+            path.write_text(json.dumps(dict(c.load(path), **{field: value})))
+            with self.subTest(name=name, field=field), self.assertRaisesRegex(cell.Stop, reason):
+                review.review(out)
+            path.write_bytes(old)
+
+        log = out / "tracked_00/samples.jsonl"
+        old = log.read_bytes()
+        for mode in ("single", "gap", "cross_exit", "missing", "overrun", "stale", "no_binding"):
+            trace = c.readings(log)
+            for j in ([5, 7] if mode == "single" else [6]):
+                a = trace[j]["accounts"]
+                if mode in ("single", "gap"):
+                    a["target"].update(dedicated=None, shared=None)
+                    a["worker"].update(dedicated=999, shared=10)
+                elif mode == "cross_exit":
+                    a["target"]["after"] = False
+                elif mode == "missing":
+                    del trace[j]["accounts"]
+                elif mode == "overrun":
+                    a["end"] += 1
+                elif mode == "stale":
+                    trace[-1]["accounts"]["target"]["before"] = True
+                else:
+                    del trace[j]["binding"]
+            log.write_text("".join(json.dumps(r) + "\n" for r in trace))
+            with self.subTest(mode=mode), self.assertRaises((cell.Stop, KeyError)):
+                review.review(out)
+            log.write_bytes(old)
+
+    def test_tail_agreement_requires_both_decreases_in_one_continuous_slot(self):
+        trace = [dict(accounts=dict(adapter=a, other={"x": x, "y": y, "z": z}))
+                 for a, x, y, z in [(700, 70, 200, 170), (700, 100, 200, 170),
+                                     (650, 50, 100, 120), (630, 40, 80, 100)]]
+        self.assertEqual(review.tail_agreement(trace), (3, 1, (50, 20)))
+        for invalid in (None, True, -1, float("nan"), float("inf")):
+            trace[0]["accounts"]["other"]["z"] = invalid
+            with self.subTest(invalid=invalid), self.assertRaises((ValueError, cell.Stop)):
+                review.tail_agreement(trace)
+        del trace[0]["accounts"]["other"]["z"]
+        self.assertEqual(review.tail_agreement(trace), (2, 0, (50, 20)))
+        trace[-1]["accounts"]["adapter"] = 650
+        trace[-1]["accounts"]["other"]["x"] = 50
+        self.assertEqual(review.tail_agreement(trace), (2, 0, (50, 0)))
+
+    def test_real_sample_after_deadline_is_only_a_diagnosis(self):
+        out = self.simulate("late", tracked=True, late=True)
+        with self.assertRaisesRegex(cell.Stop, "drain_late limit_mib=2628 in_time=9 "
+                                    "min_excess_mib=28 late_mib=2551 late_s=5.180000"):
+            review.review(out)
+        log = out / "late_00/samples.jsonl"
+        old = log.read_bytes()
+        for mode in ("early", "mixed", "extra", "card", "clock", "process", "forged_pass"):
+            trace = c.readings(log)
+            if mode == "early":
+                trace[-1]["accounts"]["start"] -= .12
+            elif mode == "mixed":
+                trace[-2].update(vram_used_mib=2628, vram_pct=2628*100/8188)
+            elif mode == "extra":
+                trace[-1]["breach_flags"].append("stale")
+            elif mode == "card":
+                trace[-1]["vram_total_mib"] += 1
+            elif mode == "clock":
+                trace[-1]["gap_s"] += .01
+            elif mode == "process":
+                trace[-1]["accounts"]["target"]["after"] = True
+            else:
+                trace[-1].update(breach_flags=[], complete=True, ceiling_mib=2628)
+            log.write_text("".join(json.dumps(r) + "\n" for r in trace))
+            with self.subTest(mode=mode), self.assertRaises((cell.Stop, ValueError)) as raised:
+                review.review(out)
+            self.assertNotIn("process_1_drain_late", str(raised.exception))
+            log.write_bytes(old)
 
     def test_all_and_recompute(self):
         for name in ("normal", "recompute"):

@@ -9,9 +9,10 @@ import sys
 import numpy as np
 
 from cell import SIZE, Stop, check, compare, digest
-from cross_cell import (PLAN, PRODUCT, check_reference, describe, frame_path, load,
+from cross_cell import (PLAN, PRODUCT, TRACKED, check_reference, describe, frame_path, load,
                         probe_rows, readings, signature, verify_probe)
-from replay import number, samples
+from replay import number, samples, timed_out_series
+from vram_trace import alive, recovery_points, tail_agreement, verify_accounts, verify_lifetimes
 
 QUALITY = "quality_only_cpu_observed_v1"
 
@@ -124,7 +125,7 @@ def reject_drain(rows, desc):
                f"last_s={fresh[-1]['ts_mono_s'] - start:.6f} stop_s={elapsed:.6f}")
 
 
-def monitor(folder, previous, capacity, desc, *, observe_cpu=False):
+def monitor(folder, previous, capacity, desc, *, observe_cpu=False, luid=None):
     rows = readings(folder / "samples.jsonl")
     try:
         now, total = samples(rows, previous, capacity, observe_cpu=observe_cpu)
@@ -139,6 +140,11 @@ def monitor(folder, previous, capacity, desc, *, observe_cpu=False):
               and rows[-4]["exit_code"] is None, "drain_confirmation")
     exit_point = next(r for r in rows if r["exit_code"] is not None)
     host = load(folder / "result.json")
+    if luid is not None:
+        verify_accounts(rows, load(folder / "scans.json"), desc, luid,
+                        load(folder / "worker.json"), load(folder / "target.json"), host)
+    else:
+        check(all("binding" not in r and "accounts" not in r for r in rows), "admission")
     check(rows[4]["ts_mono_s"] <= number(host["started"])
           and host["started"] + number(host["seconds"]) <= exit_point["ts_mono_s"], "host_window")
     check(rows[0]["ts_mono_s"] - rows[0]["gap_s"] - previous >= 3
@@ -148,18 +154,59 @@ def monitor(folder, previous, capacity, desc, *, observe_cpu=False):
     return now, total
 
 
-def verify_lock(events, manifest, end):
+def verify_lock(events, manifest, end, *, expected_exit=0):
     check(len(events) == 2, "lock_count")
     first, last = events
     check(first["event"] == "acquired" and first["kind"] == "measure"
           and first["run"] == last["run"] == manifest["run"]
           and first["started"] == manifest["acquired_utc"]
           and type(first["pid"]) is int and first["pid"] == manifest["gate_pid"]
-          and last["event"] == "released" and type(last["exit"]) is int and last["exit"] == 0,
+          and last["event"] == "released" and type(last["exit"]) is int
+          and last["exit"] == expected_exit,
           "lock_identity")
     held = (datetime.fromisoformat(last["time"]) -
             datetime.fromisoformat(first["started"])).total_seconds()
     check(0 < end - manifest["start"] <= held + .05 and 0 < held <= 1800, "lock_duration")
+
+
+def reject_late(out, manifest, i, rows, previous, capacity, frozen, pids):
+    """A real GPU reading arrived too late. Never promote it to a successful drain."""
+    d = describe(manifest, i)
+    folder = out / d["tag"]
+    peak, exited = timed_out_series(rows, previous, capacity)
+    check(not (out / "complete.json").exists() and
+          all(not (out / describe(manifest, j)["tag"]).exists() for j in range(i+1, len(PLAN))),
+          "after_stop")
+    verify_lock(readings(out.parent / "measure.log"), manifest, rows[-1]["ts_mono_s"],
+                expected_exit=2)
+    host = verify_process(out, manifest, i, frozen, pids)
+    scans = load(folder / "scans.json")
+    first, fresh, _ = recovery_points(rows, scans)
+    check(all(r["tag"] == d["tag"] for r in rows)
+          and rows[0]["ts_mono_s"] - rows[0]["gap_s"] >= previous + 3
+          and rows[4]["ts_mono_s"] <= host["started"]
+          and host["started"] + host["seconds"] <= first == rows[exited]["ts_mono_s"]
+          and first - rows[4]["ts_mono_s"] < 119, "timeout_window")
+    verify_lifetimes(rows, d, manifest["luid"], load(folder / "worker.json"),
+                     load(folder / "target.json"), host)
+    limit = peak + 128
+    timely = fresh[:-1]
+    late = fresh[-1]
+    check(all(clear for _, clear in scans)
+          and all(not r["accounts"][k]["after"] for k in ("target", "worker") for r in fresh)
+          and timely[-1]["ts_mono_s"] - first < 5 <= late["accounts"]["start"] - first
+          and all(r["vram_used_mib"] > limit for r in timely)
+          and late["vram_used_mib"] <= limit, "late_return_unconfirmed")
+    host_peak = max(r["accounts"]["target"]["dedicated"] for r in rows
+                    if alive(r, "target") and r["accounts"]["target"]["dedicated"] is not None)
+    tail = sum(r["accounts"]["target"]["dedicated"] is not None for r in fresh)
+    excess = min(r["vram_used_mib"] for r in timely) - limit
+    slots, matches, drops = tail_agreement(rows)
+    raise Stop(f"process_{i+1}_drain_late limit_mib={limit:g} in_time={len(timely)} "
+               f"min_excess_mib={excess:g} late_mib={late['vram_used_mib']:g} "
+               f"late_s={late['ts_mono_s']-first:.6f} host_peak_mib={host_peak:.3f} "
+               f"tail_instances={tail} adapter_drops_mib={drops[0]:.6f},{drops[1]:.6f} "
+               f"matching_slots={matches}/{slots}")
 
 
 def review(out):
@@ -167,7 +214,11 @@ def review(out):
     check(manifest["product"] == PRODUCT, "product")
     # The original campaign had no policy key. Never infer policy from CPU values.
     observe_cpu = "admission" in manifest
-    check(not observe_cpu or manifest["admission"] == QUALITY, "admission")
+    check(not observe_cpu or manifest["admission"] in (QUALITY, TRACKED), "admission")
+    tracked = manifest.get("admission") == TRACKED
+    luid = manifest.get("luid")
+    check((tracked and type(luid) is int and luid > 0) or
+          (not tracked and "luid" not in manifest), "device_binding")
     start = previous = manifest["start"]
     capacity = None
     for n in (1, 2):
@@ -179,7 +230,11 @@ def review(out):
         d = describe(manifest, i)
         folder = out / d["tag"]
         check(load(folder / "expected.json") == frozen, "prior")
-        previous, capacity = monitor(folder, previous, capacity, d, observe_cpu=observe_cpu)
+        if tracked:
+            rows = readings(folder / "samples.jsonl")
+            if rows[-1]["breach_flags"] == ["drain_time"]:
+                reject_late(out, manifest, i, rows, previous, capacity, frozen, pids)
+        previous, capacity = monitor(folder, previous, capacity, d, observe_cpu=observe_cpu, luid=luid)
         verify_process(out, manifest, i, frozen, pids)
         if i % 2:
             pairs.append(pair(out, manifest, i))

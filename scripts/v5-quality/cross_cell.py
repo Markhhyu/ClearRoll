@@ -19,6 +19,7 @@ from cell import (DECODE, SIZE, Stop, check, digest, isolated, open_cell, pixels
 from replay import number, unique
 
 PRODUCT = "1340567bb2bf1bd35ad4178f71be42344105ffc3"
+TRACKED = "quality_only_process_vram_v2"
 # One process per column, two consecutive generations within the column.
 ROWS = (("plain", None, None), ("observe", None, None), ("display", "off", "off"),
         ("delivery", "on", "on"), ("reverse", "on", "off"), ("restore", None, None))
@@ -247,9 +248,17 @@ def main():
           and os.getenv("RAW01_STAGE") == str(here / "stage"), "worker_identity")
     sys.path.insert(0, str(args.product / "engine/tests"))
     from host_smoke import Host
+    from vram_meter import identify
+
+    check(manifest["admission"] == TRACKED, "worker_protocol")
+
+    class Traced(Host):
+        def __init__(self, *argv, **kwargs):
+            super().__init__(*argv, **kwargs)
+            identify(here, self.p)
 
     with tempfile.TemporaryDirectory(dir=here) as directory:
-        result = run(args, manifest, desc, load(here / "expected.json"), Path(directory), Host)
+        result = run(args, manifest, desc, load(here / "expected.json"), Path(directory), Traced)
     save(here / "result.json", result)
 
 
