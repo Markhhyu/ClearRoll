@@ -86,6 +86,10 @@ def read_three(call, source, sid, params, temp, icc, gen):
 
 
 def run(lab, out, i, temp, host_type):
+    session(lab, out, i, temp, host_type, ORDER[i])
+
+
+def session(lab, out, i, temp, host_type, arm):
     folder = out / str(i)
     source, assets = lab / "synthetic.dng", lab / "resources"
     manifest = load(out / "manifest.json")
@@ -93,8 +97,8 @@ def run(lab, out, i, temp, host_type):
     check(icc[36:40] == b"acsp" and digest(source) == manifest["files"]["input"], "inputs")
     env = {k: v for k, v in isolated(temp).items()
            if not k.upper().startswith(("RAW01", "RAW02", "R05_", "ORCA_"))}
-    pulse = Pulse() if ORDER[i] == "C" else None
-    record = dict(index=i, arm=ORDER[i], manifest=signature(manifest), frames=[])
+    pulse = Pulse() if arm == "C" else None
+    record = dict(index=i, arm=arm, manifest=signature(manifest), frames=[])
     started = time.monotonic()
     host = host_type([str(lab / "bin/clearroll-host.exe"), "--resources", str(assets)], env=env)
     timer = threading.Timer(max(0, started + 88 - time.monotonic()), host.p.kill)

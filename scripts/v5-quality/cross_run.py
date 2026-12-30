@@ -67,7 +67,11 @@ class Study(Guard):
 def observe(args, tag, previous, capacity):
     path = args.out / (tag + ".jsonl")
     check(alone(args.job, args.active), "occupancy")
-    with Guard(path, tag, args.active, capacity) as watch:
+    return idle_window(Guard(path, tag, args.active, capacity), path, tag, previous, capacity)
+
+
+def idle_window(guard, path, tag, previous, capacity):
+    with guard as watch:
         first = watch.tick("idle", budget_mib=BUDGET_MIB)["ts_mono_s"]
         while True:
             time.sleep(.4)
@@ -112,6 +116,12 @@ def launch(args, desc, capacity, previous, frozen):
     for key in ("product", "out", "source", "resources"):
         cmd.extend(("--" + key, str(getattr(args, key))))
 
+    guarded_process(args, here, desc, capacity, cmd, marker)
+    return monitor(here, previous, capacity, desc, observe_cpu=True, luid=args.accounts.luid)
+
+
+def guarded_process(args, here, desc, capacity, cmd, marker, watch_type=Study):
+    """One full tracked admission, worker and drain. No warning or restart path."""
     scans = []
 
     def empty():
@@ -121,7 +131,7 @@ def launch(args, desc, capacity, previous, frozen):
 
     time.sleep(3)
     clear = empty()
-    with Study(here, desc["tag"], args.active, capacity, args.accounts, desc) as watch, \
+    with watch_type(here, desc["tag"], args.active, capacity, args.accounts, desc) as watch, \
             (here / "worker.log").open("xb") as log:
         rows = watch.admit(BUDGET_MIB, exclusive=owns_gate(args.active), clear=clear)
         deadline = rows[-1]["ts_mono_s"] + 119
@@ -143,7 +153,6 @@ def launch(args, desc, capacity, previous, frozen):
             watch.finish(empty)
         finally:
             save(here / "scans.json", scans)
-    return monitor(here, previous, capacity, desc, observe_cpu=True, luid=args.accounts.luid)
 
 
 def device():
