@@ -23,6 +23,7 @@ import { baseName, dirName, joinPath, platform } from '../platform';
 import { catalogForRecipe, prepareSessionForRecipe } from './recipePrep';
 import { type ExportRecipe, extensionOf, hostFormat, resolveTarget, stem, stockToken } from './recipes';
 import { ExportTargets, verifyExport, type UnconfirmedExport } from './exportDelivery';
+import { captureSource, sourceKey, verifySource } from './exportSource';
 export { ExportTargets } from './exportDelivery';
 
 function normalizeFrameStocks(sidecar: Sidecar, catalog: StockCatalog): FilmParams {
@@ -35,6 +36,9 @@ function normalizeFrameStocks(sidecar: Sidecar, catalog: StockCatalog): FilmPara
 export interface FrameToExport {
   variant?: { id: string; name: string };
   path: string;
+  /** Private to native delivery. Proof-only captures do not need these. */
+  sourceKey?: string;
+  pairKey?: string;
   session?: string;
   processVersion?: number;
   noFilm: boolean;
@@ -140,6 +144,7 @@ export async function captureExportFrames(
   }
   const frozenGate = structuredClone(gate);
   const target = output && structuredClone(output);
+  const bindSource = target && platform().kind === 'tauri';
   // Capture preferences before the first sidecar read: changing settings
   // while metadata loads must not give untouched frames different defaults.
   const defaults = { ...newPhotoDefaults };
@@ -170,10 +175,12 @@ export async function captureExportFrames(
     let pairInputs: string[] | null | undefined = pairPath ? null : undefined;
     try {
       const active = path === current?.path ? current : null;
+      const fileKey = bindSource ? await captureSource(path, active) : undefined;
       // Reserve both originals even if the first probe, sidecar or process
       // check fails. The open pair may have unsaved changes.
       const pair = pairPath ? active?.pair ?? decodePair(await platform().pairLoad(path)) : null;
       if (pair) pairInputs = [pair.left, pair.right].flatMap(hole => hole ? [hole.path] : []);
+      const pairKey = bindSource && pairInputs?.length === 2 ? await sourceKey(pairInputs) : undefined;
       const saved = active ? null : await platform().sidecarLoad(path);
       const sidecar = active?.sidecar ?? structuredClone(saved == null
         ? isPairPath(path) ? newSidecar() : newPhotoSidecar(catalog, defaults)
@@ -208,7 +215,7 @@ export async function captureExportFrames(
         const params = resolvePairParams(normalizeFrameStocks(sidecar, frameCatalog), pair,
           shots.left?.metadata ?? null, shots.right?.metadata ?? null, frameCatalog);
         const captionMeta = shots.left?.metadata ?? shots.right?.metadata ?? null;
-        result.push({ path, frame: structuredClone({ path, variant, session: active?.session, params, processVersion,
+        result.push({ path, frame: structuredClone({ path, variant, sourceKey: fileKey, pairKey, session: active?.session, params, processVersion,
           adjustments: sidecar.adjustments, ...snapshotGeometry(sidecar, params, frozenGate), packs: sidecar.packs,
           decode: sidecar.decode, gate: frozenGate, native, pair: pairSnapshotFor(pair, params),
           dateTaken: shots.left?.metadata?.datetime_original ?? shots.right?.metadata?.datetime_original,
@@ -230,7 +237,7 @@ export async function captureExportFrames(
       params = resolveFilmEdgeParams(params, geometry, active?.metadata ?? info?.metadata ?? null, frameCatalog, native);
       const captionMeta = active?.metadata ?? info?.metadata ?? null;
       result.push({ path, frame: structuredClone({
-        path, variant, session: active?.session, params, processVersion, adjustments: sidecar.adjustments,
+        path, variant, sourceKey: fileKey, session: active?.session, params, processVersion, adjustments: sidecar.adjustments,
         ...snapshotGeometry({ ...sidecar, geometry }, params, frozenGate), packs: sidecar.packs,
         decode: sidecar.decode, gate: frozenGate, native,
         dateTaken: active?.dateTaken ?? info?.metadata.datetime_original,
@@ -477,6 +484,12 @@ export async function exportFrame(
           return { kind: 'failed', message: t('exporter.unknownPairInputs', { path: target.path }) };
         }
         if (cancelled()) return { kind: 'cancelled' };
+        // Revalidate inside the writer queue and on every suffix retry,
+        // after all waits for destination names, before any write request.
+        if (platform().kind === 'tauri') {
+          await verifySource(f);
+          if (cancelled()) return { kind: 'cancelled' };
+        }
         const job = { session: session ?? '', progressId: `export-${Date.now()}-${++exportSerial}` };
         control.active?.(job);
         const result = await verifyExport(target, () => transport.request(r.format === 'di' ? 'export_cineon' : 'export_frame', {

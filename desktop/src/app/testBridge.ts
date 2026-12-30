@@ -1137,6 +1137,7 @@ export async function initTestBridge(): Promise<ClearRollTestBridge | null> {
         settings,
         instantCaptionSettings(),
         { development: settings.instantDevelopment, gloss: settings.instantGloss, paper },
+        { format: recipe.format, processVersions: s.hello?.process_versions ?? legacyProcessVersions },
       );
       const item = captured[0];
       if (!item || 'error' in item) {
@@ -1198,6 +1199,7 @@ export async function initTestBridge(): Promise<ClearRollTestBridge | null> {
           settings,
           instantCaptionSettings(),
           { development: settings.instantDevelopment, gloss: settings.instantGloss, paper },
+          { format: recipe.format, processVersions: s.hello?.process_versions ?? legacyProcessVersions },
         );
         const targets = new ExportTargets(prepared);
         const { results, workers } = await runBatch({
