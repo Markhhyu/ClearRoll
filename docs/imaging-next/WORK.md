@@ -9,6 +9,7 @@
 - **手调与印相。** [#494](https://github.com/Markhhyu/ClearRoll/pull/494) 在 Windows 调试桌面用一张公开 A7 IV 实拍和两张合成输入，分别核 PV1、PV2 下单张采用 A、隐藏 B、只比 C 和重开。C 的曝光基准、旧补偿、成片曝光和色温均保留。从六格到单张采用再退出的两版完整流程只在全合成输入上跑通。未开放新整组写入。
 - **宿主稳定性。** [#485](https://github.com/Markhhyu/ClearRoll/pull/485) 的 Windows MinGW 附加 DNG 序列在进入导出对照前退出。[#493](https://github.com/Markhhyu/ClearRoll/pull/493) 已弃用的前台方案曾在打开第二张时退出。[#494](https://github.com/Markhhyu/ClearRoll/pull/494) 补查 #493 基线时，PV2 混合输入有一次后台中断，发生在进入同步预览前。三次观察分开登记，未证明同因。[#495](https://github.com/Markhhyu/ClearRoll/pull/495) 此时仍在评审，提示与失效处理不能证明宿主已稳定。后续按[产品风险记录](https://github.com/Markhhyu/ClearRoll/blob/main/docs/ledger/QUALITY.md#host-exits)核对适用路径，不另派同题研究。
 - **独立研究。** 先按[同帧画质](REVISION-5.md#quality)核对授权、设备预算和参考变换。余量不足或缺可靠对照时保留阻断。若分歧能由预期输出变换解释则结束，否则只定位首个可重复差异。此项仍待准入。
+- **规划同步提醒试行。** [提交前和 CI](../VERIFY-CHECKLIST.md#plan-sync)核对研究改动是否更新本表或[看板](BOARD.md)。历史回放中 [#480](https://github.com/Markhhyu/ClearRoll/pull/480) 仅有专项记录，触发提醒。[#447](https://github.com/Markhhyu/ClearRoll/pull/447) 同步了两处，不提醒。对照[产品 Q-10](https://github.com/Markhhyu/ClearRoll/blob/main/docs/ledger/QUALITY.md)，按实际 PR 复盘漏报和额外成本。只提醒，不改变实验准入与签收。
 
 接手时查[是否需要研究](REVISION-5.md#intake)。沿用原编号，核对在途工作和实际授权。原记录补产品决定、失败对照、构建与复核入口、累计投入、结论范围及重启条件。下文保留历史派单、[候选前置](#v1-conditions)和[逐路线签收](#route-signoff)。
 
