@@ -346,9 +346,18 @@ For the current photo use `live_grade` with `{"autoPortrait":{"style":"fresh","a
 This also works with reference/personal grades. For batch preview add
 `paths` (1–24 visible photo paths per request) and omit the global grade.
 The result contains per-photo measurements, skipped reasons and a contact
-sheet of the first six pairs. Apply the token with `live_apply`, optionally
-narrowing to previewed paths. Pass its undo token to `live_undo`. Check
-changed/restored counts and skipped reasons on both calls.
+sheet of the first six successful pairs in `previews` order. Compare each
+pair before confirming. A token identifies the plan, not who reviewed it.
+
+With more than six successful measurements, `live_apply` requires explicit
+`paths` drawn only from those six pairs. Omitting the list or including even
+one unseen photo rejects the entire request and consumes the token. Request a
+fresh `live_grade` for the remaining photos. With six or fewer successful pairs,
+omitting `paths` applies all of them. Use an explicit list for a subset.
+This restriction concerns live portrait previews. It does not change standalone
+direct edits. Check changed/restored counts and skipped reasons. Each
+following apply can replace the previous undo token. To revert, pass the
+latest undo token to `live_undo`.
 
 ## Build and validation
 

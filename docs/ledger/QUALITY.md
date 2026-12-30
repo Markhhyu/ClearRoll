@@ -23,18 +23,24 @@
 
 | 编号 | 目标 | 状态 | 证据 | 下一步与通过条件 |
 | --- | --- | --- | --- | --- |
-| Q-01 | P0 批量人像切页后保留排除项 | 静态风险，待复现 | [切页重挂](../../desktop/src/panels/RightRail.tsx#L55) · [全局预览与组件勾选](../../desktop/src/panels/rail/grade/PortraitBatchPanel.tsx#L13) | A、B 完成预览，取消 B，切页再返回，参数不变。核对清单与应用实参。应保留排除或强制重审，B 无写入。关联 P-21。 |
-| Q-02 | P0 人像保存后的读回失败 | 静态风险，待复现 | [提交后再次读取](../../desktop/src-tauri/src/workspace.rs#L151-L157) · [失败分支](../../desktop/src/state/portraitBatch.ts#L128-L138) | 写入与撤销分别注入落盘成功、随后读取失败。逐张对账，未知不得报跳过或自动重试。验证新手改不受影响。关联 P-10、P-28。 |
-| Q-03 | 批量人像应用、撤销时停止 | 接口缺口，影响待核 | [仅扫描有停止控制器](../../desktop/src/panels/rail/grade/PortraitBatchPanel.tsx#L45) · [逐行循环](../../desktop/src/state/portraitBatch.ts#L118) | 对照用户取消与撤权。停止后不启动下一张，区分已写、未写、未知，重开只撤销本次成功且未改者。[#445](https://github.com/Markhhyu/ClearRoll/pull/445) 的撤权覆盖不能代替主动停止。 |
+| Q-01 | P0 批量人像切页后保留排除项 | 面板与开发桌面通过[切页复核](../product/PHOTO-WORKFLOW-5.md#portrait-scope) | [切页重挂](../../desktop/src/panels/RightRail.tsx#L55) · [面板测试](../../desktop/src/panels/rail/grade/PortraitBatchPanel.test.tsx) | [A、B 预览与撤销](../product/PHOTO-WORKFLOW-5.md#portrait-scope)。真机另核排除行无写入、全跳过保留上笔撤销、后续手改不被撤回。关联 P-21、P-28。 |
+| Q-02 | P0 人像保存后的读回失败 | [桌面实写丢回执](../product/PHOTO-WORKFLOW-5.md#portrait-scope)与合成注入已复现，原生异常分类待核 | [写后读回](../../desktop/src-tauri/src/workspace.rs#L151-L157) · [失败分支](../../desktop/src/state/portraitBatch.ts#L128-L138) · [确认数与撤销范围](../../desktop/src/panels/rail/grade/PortraitBatchPanel.test.tsx) | 写入、撤销均须在原生隔离库区分提交前拒绝与落盘后失败。核对文件、重开与新手改。未知不得自动重试，仍需修正底层跳过分类。关联 P-10、P-28。 |
+| Q-03 | 批量人像应用、撤销时停止 | 合成面板确认缺主动停止 | [仅扫描有停止控制器](../../desktop/src/panels/rail/grade/PortraitBatchPanel.tsx#L48) · [逐行循环](../../desktop/src/state/portraitBatch.ts#L118) | 对照主动停止与撤权。停止后不启动下一张，区分已写、未写、未知，重开只撤销本次成功且未改者。[#445](https://github.com/Markhhyu/ClearRoll/pull/445) 的撤权覆盖不能代替主动停止。 |
 | Q-04 | 导出队列背压与逐项完成 | 断言缺口 | [分段队列](../../engine/host/export_pipeline.hpp#L50) · [现有测试](../../engine/tests/host_export_pipeline.cpp#L52) | 入口在类内未见深度上限，先核上层准入。阻塞下游再测各级峰值、每个任务仅完成一次、取消和排空。现有计数与并发峰值不能证明这些性质。 |
 | Q-05 | 并行测试是否误连旧前端 | 有历史反例 | [服务配置](../../desktop/playwright.config.ts#L36) · [记录](../VERIFY-CHECKLIST.md#L570) | 两工作树分别构建，核服务端口、目录与版本归属。已有服务来源不明即停，隔离 Storage 及后端。 |
 | Q-06 | 验收报告可追溯 | 编辑模式已核执行，构建来源仍需复核 | [#488](https://github.com/Markhhyu/ClearRoll/pull/488) [适用范围](../VERIFY-CHECKLIST.md#edit-regressions) · [统一脚本](../../scripts/agent-verify.mjs) · [模板](../../.github/PULL_REQUEST_TEMPLATE.md) | 编辑模式核实际宿主、回执、跳过和零用例。摘要不能证明已按当前提交重编。核对源码、构建、作业与脱敏报告，另验桌面和实拍。其他模式仍须逐项检查跳过原因。 |
 | Q-07 | 产品路径改动后的组合回归 | 多项交叉 | [#441](https://github.com/Markhhyu/ClearRoll/pull/441) [#456](https://github.com/Markhhyu/ClearRoll/pull/456) [#460](https://github.com/Markhhyu/ClearRoll/pull/460) [#461](https://github.com/Markhhyu/ClearRoll/pull/461) [#462](https://github.com/Markhhyu/ClearRoll/pull/462) [#466](https://github.com/Markhhyu/ClearRoll/pull/466) · [比较与写入](../product/PHOTO-WORKFLOW-4.md#single) | 分开测服务端生成、客户端接收、桌面回信、撤权、无变化、换图和手改。先锁定组合提交，检查每个入口的计划失效与重新比较。 |
 | Q-08 | 同名导出、回执及登记 | 内容核对已修，回执边界待验 | [#485](https://github.com/Markhhyu/ClearRoll/pull/485) [#467](https://github.com/Markhhyu/ClearRoll/pull/467) · [#440](https://github.com/Markhhyu/ClearRoll/pull/440) [#453](https://github.com/Markhhyu/ClearRoll/pull/453) [#463](https://github.com/Markhhyu/ClearRoll/pull/463) [#465](https://github.com/Markhhyu/ClearRoll/pull/465) · P-12、P-13 | 任务开始后才出现同名目标，再模拟写成但回执缺失、字节数不明及登记冲突。先核原路径再决定，文件数、版本、配方、登记逐一相符。 |
 
-### 为什么优先复现前两项
+### 批量确认与写后核对
 
-批量预览保存在模块级状态，排除列表在组件内。切页重新挂载时，如预览键仍相同，清单可能扩大。另一路径先保存或移除记录，再次读取才返回修订号。[读取](../../desktop/src-tauri/src/files.rs#L241)可报错，前端收到拒绝会加入跳过列表，撤销清单则只收成功返回的行。[#490](https://github.com/Markhhyu/ClearRoll/pull/490) 增加来源及旧记录核验，未证明写成后读回失败可以安全重试。另见 [#464](https://github.com/Markhhyu/ClearRoll/pull/464) 对批次释放回执的处理。它发生在拿到逐行修订之后，不能据此关闭 Q-02。两处都需要在隔离环境核对操作前后清单、磁盘和重开结果。优先用合成数据，涉及交互的最终结论还需按项目规则核对真实桌面。
+原版面板保留了预览，却在切页重挂后丢失排除项。候选把两者放在同一份会话状态里。另一个入口的[实时人像清单测试](../../desktop/src/app/desktopControl-portrait-scope.test.ts)核对七份报告与六对图像的差别。两组均使用合成候选，无法证明人脸测量、真人审阅或原生文件恢复。
+
+**Q-02 异常对照。** 隔离目录实写合成 JSON，运行前端应用与撤销逻辑，以替身模拟原生交换、修订和异常。写前拒绝与写成后返回同一冲突错误都报零张确认。A、B、C 各写一次，仅 B 写后读回失败，实际写三张，确认两张。手改 C 后撤销只恢复 A，B 保留未确认的改动，C 未被覆盖。另一组两张均恢复，读回失败一张，只确认一张。未在 Rust 存储层注入，不能据此确认真机异常后的恢复能力。
+
+面板显示确认数、未确认时的核对提示和当前可撤销路径。上次确认写成 A、本次 B 未收到修订时，撤销仅涉及 A，须另核 B。底层仍把读回错误列作跳过。[#464](https://github.com/Markhhyu/ClearRoll/pull/464) 处理拿到修订后的锁释放异常，[#466](https://github.com/Markhhyu/ClearRoll/pull/466) 处理实时工具全跳过后的旧撤销，均不覆盖写后读回。
+
+**Q-03 操作边界。** 合成扫描在 A 后取消，未启动 B。模拟实时工具在 B 撤权，未启动 C。面板在应用与撤销各自首行等待期间均无停止按钮，释放首行后继续第二行。保留[扫描及撤权回归](../../desktop/src/state/portraitBatch.test.ts)，后续另核主动停止与跨进程恢复。
 
 ## 结构与修改频率
 
