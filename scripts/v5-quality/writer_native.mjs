@@ -1,52 +1,17 @@
 // Called by writer_native.py with a new, private directory of synthetic images.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
-import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { createInterface } from 'node:readline';
 import { loadProduct } from './print_style.mjs';
 import { seed, versions } from './batch_fixture.mjs';
-import { digest, project } from './batch_store.mjs';
+import { client } from './writer_client.mjs';
+import { project } from './batch_store.mjs';
 import { compete, exposure } from './writer_trial.mjs';
 import { openWriters } from './writer_store.mjs';
 import { queueTrial } from './writer_queue.mjs';
 
 const base = process.argv[2];
 const api = await loadProduct(base, { persistence: true });
-const exe = join(base, 'target/debug/workspace-check' + (process.platform === 'win32' ? '.exe' : ''));
-
-function client(dir) {
-  const proc = spawn(exe, [], { cwd: dir, timeout: 32000, windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'] });
-  const exit = once(proc, 'exit');
-  const lines = createInterface({ input: proc.stdout, crlfDelay: Infinity })[Symbol.asyncIterator]();
-  async function answer() {
-    const line = await lines.next();
-    assert.ok(!line.done);
-    return JSON.parse(line.value);
-  }
-  const ready = answer().then(r => assert.ok(r.ready));
-  async function call(op, id, raw) {
-    await ready;
-    proc.stdin.write(JSON.stringify({ op, id, raw }) + '\n');
-    const reply = await answer();
-    if (reply.error) throw Error(reply.error);
-    return reply.ok;
-  }
-  function snapshot(id, { raw, token }) {
-    const photo = digest([String(statSync(join(dir, id + '.png'), { bigint: true }).ino), id]);
-    if (!raw) return { raw, photo, receipt: 'missing', token };
-    const stat = statSync(token.key, { bigint: true });
-    const receipt = digest([String(stat.ino), String(stat.mtimeNs), digest(raw)]);
-    assert.deepEqual(raw, JSON.parse(readFileSync(token.key, 'utf8')));
-    return { raw, photo, receipt, token };
-  }
-  return {
-    call, read: async id => snapshot(id, await call('read', id)),
-    commit: async (id, raw, prior) => snapshot(id, await call('write', id, { ...raw, _spkRevision: prior.token })),
-    async close() { proc.stdin.end(); assert.deepEqual(await exit, [0, null]); },
-  };
-}
 
 async function competition(dir, test, io, rival) {
   const initial = {};

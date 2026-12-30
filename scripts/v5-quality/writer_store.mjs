@@ -46,7 +46,12 @@ export function openWriters(dir, initial) {
     });
   }
   function history(id) {
-    return sql.prepare('SELECT value FROM history WHERE id=? ORDER BY rev').all(id).map(x => JSON.parse(x.value));
+    return sql.prepare('SELECT op, rev, value FROM history WHERE id=? ORDER BY rev').all(id).map(x => {
+      const event = JSON.parse(x.value);
+      assert.equal(event.op, x.op);
+      assert.equal(event.rev, x.rev);
+      return event;
+    });
   }
   // Registration happens on edit, before the debounce interval. The serial
   // expresses edit order, not timestamp, completion order or content identity.
@@ -67,7 +72,8 @@ export function openWriters(dir, initial) {
       }
       row.serial = req.serial;
       row.protected = true;
-      row.draft = { owner: req.owner, request: digest(req), raw: req.next };
+      // Keep the exact request field order for the existing JSON digest.
+      row.draft = { owner: req.owner, request: digest(req), raw: req.next, header: { ...req, next: null } };
       put(req.id, row);
       return 'registered';
     });
@@ -75,13 +81,14 @@ export function openWriters(dir, initial) {
   function matches(row, req) {
     return req.photo === row.photo && req.base === row.rev && req.before === digest(row.raw);
   }
-  function submit(req, policy = 'owner') {
+  function submit(req, policy = 'owner', expectedHead) {
     assert.ok(['owner', 'revision'].includes(policy) && ['B', 'C'].includes(req.id));
     assert.ok(['auto', 'editor', 'batch', 'undo'].includes(req.actor));
     return transaction(() => {
       const known = sql.prepare('SELECT value FROM history WHERE op=?').get(req.op);
       if (known) return JSON.parse(known.value).request === digest(req) ? 'duplicate' : 'changed';
       const row = get(req.id);
+      if (expectedHead && expectedHead !== digest([row, history(req.id)])) return 'stale';
       if (!matches(row, req)) return 'stale';
       if (row.pending) return 'unpublished';
       if (req.actor === 'batch' && req.source !== digest(get('A'))) return 'source';
@@ -99,6 +106,7 @@ export function openWriters(dir, initial) {
         }
       }
       const event = { actor: req.actor, op: req.op, owner: req.owner, request: digest(req), pre: row.raw,
+        header: { ...req, next: null },
         rev: row.rev + 1, after: digest(req.next) };
       row.raw = req.next;
       row.rev = event.rev;
@@ -111,13 +119,14 @@ export function openWriters(dir, initial) {
   }
   // Keep competing publishers out from validation to acknowledgment. The
   // adapter must also compare the native snapshot under the workspace lease.
-  async function publish(req, io) {
+  async function publish(req, io, expectedHead) {
     begin();
     try {
       const row = get(req.id);
       const last = history(req.id).at(-1);
       let result = 'obsolete';
-      if (row.pending?.op === req.op && row.pending.rev === row.rev &&
+      if ((!expectedHead || expectedHead === digest([row, history(req.id)])) &&
+          row.pending?.op === req.op && row.pending.rev === row.rev &&
           last?.request === digest(req) && row.rev === req.base + 1 &&
           last.after === digest(row.raw)) {
         const disk = await io.read(req.id);

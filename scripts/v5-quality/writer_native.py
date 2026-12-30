@@ -26,7 +26,7 @@ sha2 = "0.11"
 """
 
 
-def run(scratch):
+def build(scratch):
     if not scratch.is_absolute():
         raise ValueError("Supply an existing absolute scratch directory outside the repo")
     scratch = scratch.resolve(strict=True)
@@ -75,14 +75,21 @@ def run(scratch):
     if not deps or not deps <= packages(lock):
         raise ValueError("Dependency drift")
     cargo("clippy", "--locked", "-j", "2", "--", "-D", "clippy::correctness")
+    cargo("test", "--locked", "-j", "2")
     cargo("build", "--locked", "-j", "2")
     for i, name in enumerate("ABC"):
         Image.new("RGB", (64, 48), (i * 50, 120, 90)).save(base / (name + ".png"))
-    subprocess.run(["node", str(HERE / "writer_native.mjs"), str(base)], cwd=REPO,
-                   env=env, check=True, timeout=120)
+    return base, env
+
+
+def run(scratch, recovery=False):
+    base, env = build(scratch)
+    script = "recovery_native.mjs" if recovery else "writer_native.mjs"
+    subprocess.run(["node", str(HERE / script), str(base)], cwd=REPO,
+                   env=env, check=True, timeout=240)
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        raise SystemExit("Supply a local scratch directory")
-    run(Path(sys.argv[1]))
+    if len(sys.argv) != 2 and not (len(sys.argv) == 3 and sys.argv[2] == "--recovery"):
+        raise SystemExit("Supply a local scratch directory and optionally --recovery")
+    run(Path(sys.argv[1]), len(sys.argv) == 3)

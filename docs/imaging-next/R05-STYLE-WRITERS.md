@@ -4,6 +4,8 @@
 
 2026-12-30 · [第五版](REVISION-5.md#quality) · [台账](WORK.md#r05-offline) · [复验命令](../../scripts/v5-quality/README.md#style-writers)。接续 [#521](https://github.com/Markhhyu/ClearRoll/pull/521) 合入研究线 `ff08b4be` 的[三张用例](R05-STYLE-BATCH.md#decision)，固定产品 `4f6d289d`。只在隔离副本检验存储候选。未改产品、打包、迁移旧作或开放 P-29。
 
+**后续。** [#522](https://github.com/Markhhyu/ClearRoll/pull/522) 已合入研究线 `8a763c00`。[保存回执与冷重开](R05-STYLE-QUEUE.md)沿用本轮反例，补验旧成功迟到、同值外改和未决草稿。下文保留当时的队列结果。
+
 <a id="race"></a>
 
 ## 谁有权提交
