@@ -1,0 +1,124 @@
+name: Imaging research white host
+
+on:
+  pull_request:
+    types: [opened, synchronize]
+    branches: [research/imaging-next]
+    paths:
+      - 'engine/tools/imaging_next/white_host/**'
+      - 'engine/tools/imaging_next/white_key/**'
+      - '.github/workflows/imaging-white-host.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  admission:
+    name: White host experiment admission
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.allow.outputs.run }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - id: allow
+        name: Require a deliberate batch and disallow reruns
+        run: |
+          set -euo pipefail
+          marker="$(git log -1 --format='%(trailers:key=Research-Run,valueonly)' HEAD)"
+          if [[ "$GITHUB_RUN_ATTEMPT" == 1 && "$marker" == white-host-v1 ]]; then
+            echo 'run=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'run=false' >> "$GITHUB_OUTPUT"
+            echo 'No new measurement. Refer to the separately identified batch.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  measure:
+    name: White host PV1 (Linux software Vulkan)
+    needs: admission
+    if: needs.admission.outputs.run == 'true' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      RESEARCH_HEAD: ${{ github.event.pull_request.head.sha }}
+      TOOLCHAIN: engine/tools/imaging_next/toolchain
+      STUDY: engine/tools/imaging_next/white_host
+      UV_PYTHON_DOWNLOADS: never
+      UV_PYTHON: 3.13.18
+      GIT_LFS_SKIP_SMUDGE: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '2'
+      LP_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: research
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: 824f5f5e1537ef818a9e60650aadca6e0f5cb97d
+          path: reference
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13.18'
+      - name: Install locked Python environment and isolate lavapipe
+        working-directory: research
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build nasm \
+            glslang-tools libvulkan1 mesa-vulkan-drivers vulkan-tools python3 pkg-config
+          python -m pip install --only-binary=:all: --require-hashes -r "$TOOLCHAIN/uv-requirements.txt"
+          uv sync --locked --no-build --project "$TOOLCHAIN"
+          icd=(/usr/share/vulkan/icd.d/lvp_icd*.json)
+          [[ "${#icd[@]}" == 1 && -f "${icd[0]}" ]]
+          root="$RUNNER_TEMP/white-host-v1"
+          mkdir -m 700 "$root" "$root/evidence" "$root/home" "$root/xdg" "$root/tmp"
+          {
+            echo "VK_DRIVER_FILES=${icd[0]}"
+            echo "VK_ICD_FILENAMES=${icd[0]}"
+            echo "XDG_RUNTIME_DIR=$root/xdg"
+          } >> "$GITHUB_ENV"
+          {
+            dpkg-query -W mesa-vulkan-drivers libvulkan1 vulkan-tools
+            g++ --version
+            cmake --version
+            ninja --version
+            glslangValidator --version
+            /usr/bin/python3 -I -S -B -c 'import ctypes,hashlib,sys; assert hasattr(hashlib,"file_digest"); print(sys.version)'
+            "$TOOLCHAIN/.venv/bin/python" -c 'import sys,numpy,tifffile; print(sys.version,numpy.__version__,tifffile.__version__)'
+          } > "$root/evidence/versions.txt"
+      - name: Verify controls and compare two CTest builds of fixed M
+        timeout-minutes: 45
+        working-directory: research
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/white-host-v1"
+          export HOME="$root/home" TMPDIR="$root/tmp" PATH="$PWD/$TOOLCHAIN/.venv/bin:$PATH"
+          python -B engine/tests/imaging_next/white_host/test_white_host.py
+          python -B "$STUDY/prepare.py"
+      - name: Capture one bounded serial batch
+        timeout-minutes: 32
+        working-directory: research
+        env:
+          SPEKTRAFILM_VULKAN_STRICT_LIMITS: '1'
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/white-host-v1"
+          export HOME="$root/home" TMPDIR="$root/tmp"
+          timeout --kill-after=5s 1810s "$TOOLCHAIN/.venv/bin/python" -B "$STUDY/run.py"
+      - name: Preserve public synthetic evidence including a stopped batch
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: white-host-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/white-host-v1/evidence/
+          retention-days: 14
+          if-no-files-found: warn
