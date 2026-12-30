@@ -3,6 +3,8 @@
 
 ## 第五版 · R-05 同帧交叉实验与离线复核
 
+**2026-12-30 · [第二批实拍在预览退出后停批](R05-CROSS.md#quality-run)。** [#508](https://github.com/Markhhyu/ClearRoll/pull/508) 已合入研究线 `dd511225`。主控从[冻结版本 71209b0b](https://github.com/Markhhyu/ClearRoll/commit/71209b0b46e7af0278f0f5925bf30eba7863707a)执行，产品 `1340567b`。单点 CPU 仅记录，两段空载各有 2 点达到原门槛，其他保护通过。原版预览 2 次读回逐字节相等。入场峰 2331 MiB，退出后 8 个新点最低 2465 MiB，未在 5 秒内取得连续两点不超过 2459 MiB 的证据。独立复核同意拒收。1/12 个冷进程，2/24 次请求，73.73 秒后已释放测量锁，累计约 222 秒。未启动文件端或观察版。没有实测输出归因、撤回、PV2 或完整六格。[只读回放](../../scripts/v5-quality/README.md#cross)保留两批不同的拒收原因，54 项离线测试通过。
+
 **2026-12-30 · [CPU 短峰对照](R05-CPU.md)完成。** [#507](https://github.com/Markhhyu/ClearRoll/pull/507) 已合入 `ba0f75f8`。主控在[冻结提交 90c50f29](https://github.com/Markhhyu/ClearRoll/commit/90c50f29f2787ad16bd768f9e6142d2075c30711)完成一次独立的合成 DNG 画质实验，未用实拍。两段空载 134 点有 1 点达到旧 CPU 门槛。入场和首次预览请求各两次干预均命中，六个冷宿主共 36 份输出按同端比较零差，12 份 ICC 一致。占锁 120.67 秒并回收，含旧批累计约 148 秒。独立复核 CPU-01、CPU-02 已关闭，[离线回放](../../scripts/v5-quality/README.md#cpu)两项对照均有效。最长采样间隔 0.99023 秒。保留 1 秒监测硬线。未验证持续负载、性能或相机画质。
 
 **2026-12-30 · 交叉实验停批。** [#506](https://github.com/Markhhyu/ClearRoll/pull/506) 已合入研究线 `1a16afda`。在产品 `1340567b` 的独立副本上，研究主控完成原版及 [观察版](https://github.com/Markhhyu/ClearRoll/commit/b75f9d8e6b3deb58811834caa5740700b2d2f03a) 构建，冻结[采集器](https://github.com/Markhhyu/ClearRoll/commit/71e47428b37175d5d70eec07076dcb2b7f224d7b)。独立复核 C-01 至 C-03 已关闭。首段空载第 6 点 CPU 50.00%，上限要求低于 40%，未进入第二段。占锁 3.23 秒并释放，0/12 个冷宿主、0/24 次请求。独立复核停批有效。[本轮证据与重启条件](R05-CROSS.md)及[只读回放](../../scripts/v5-quality/README.md#cross)保留，未签收 50D + 2383 归因、撤回、PV2 或完整六格。
@@ -17,7 +19,7 @@
 | [B · 换印片和首笔](R05-PRINT.md) | 两线六份资源一致。50D 配 2383 有专用表，2393 无此配对。中性滤色和色相处理也可能变化。首笔要把整图换底与同底局部作用分开 | #503 没有实际分派记录。不能凭表项、缓存或印片名确认路径、排材料优劣或决定更换模型 |
 | [C · 独立复核通过](R05-REVIEW.md#review) | A `5d635098`，B `70647646` 退回 B-01，原作者 `ed718ee0` 区分原始样本与拟合显影曲线后通过复验。[离线复验](../../scripts/v5-quality/README.md)与[下一轮分端冷开设计](R05-REVIEW.md#next) | 新增设备投入为零。PV2 原批未开图，半幅、原生全幅与印相扩批继续暂停，均未签收 |
 
-**下一责任人。** 研究负责人停止同条件短峰复测。单点 CPU 记录建议仅用于描述画质批负载。旧停批原样保留，原因未归到任何会话。若仍需区分上游与出口，先单独复核交叉实验的画质准入和回收保护并取得新预算。原守护尚未改动。产品仍按 [P-44 与单张验收](https://github.com/Markhhyu/ClearRoll/blob/1340567bb2bf1bd35ad4178f71be42344105ffc3/docs/product/PHOTO-WORKFLOW-5.md#single)保留默认和精细打样。跨线待同步，由产品负责人取得现行修订的可比结果后回填 [R-05 与 P-44](https://github.com/Markhhyu/ClearRoll/blob/main/docs/ledger/RESEARCH.md#v5-order)，并将复验结论交回本条。本轮无新实拍证据，产品台账由产品线承接，避免与在途桌面开发重叠。
+**下一责任人。** 研究负责人暂停同条件开图与短峰复测。全卡显存缺少进程归属，不认定泄漏或后台干扰，不上调回收门槛。取得可区分的回收证据或独立设备条件后，按[重启要求](R05-CROSS.md#何时重启)另核预算。产品仍按 [P-44 与单张验收](https://github.com/Markhhyu/ClearRoll/blob/1340567bb2bf1bd35ad4178f71be42344105ffc3/docs/product/PHOTO-WORKFLOW-5.md#single)保留默认和精细打样。此次只有单端预览，不能替产品签收。跨线待同步，由产品负责人取得现行修订的可比结果后回填 [R-05 与 P-44](https://github.com/Markhhyu/ClearRoll/blob/main/docs/ledger/RESEARCH.md#v5-order)，并将复验结论交回本条。产品台账由产品线承接，避免与在途桌面开发重叠。
 
 <a id="product-feedback"></a>
 

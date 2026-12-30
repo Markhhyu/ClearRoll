@@ -1,5 +1,6 @@
 """Run one six-cell Windows half-size check under the shared measurement lock."""
 import argparse
+import ctypes
 import hashlib
 import json
 import os
@@ -23,6 +24,16 @@ CELLS = [(pv, style) for pv in (1, 2) for style in ("none", "2383", "2393")]
 
 class Monitor(with_memory(QualityWatch)):
     idle_cpu_limit = 40
+
+
+def alone(job, active):
+    """The guard must be the only remaining process in its private Windows job."""
+    if not owns_gate(active) or not clear_of_known_jobs():
+        return False
+    accounting = ctypes.create_string_buffer(48)
+    if not ctypes.windll.kernel32.QueryInformationJobObject(job, 1, accounting, 48, None):
+        raise OSError("private_job")
+    return ctypes.c_uint32.from_buffer(accounting, 40).value == 1
 
 
 def one(args, pv, style):
