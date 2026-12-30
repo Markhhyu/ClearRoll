@@ -152,6 +152,39 @@ export function openWriters(dir, initial) {
       throw error;
     }
   }
+  // Alternative for the exit study. The native lease spans all file I/O.
+  // The existing pending operation fences commits while editors can still
+  // register drafts. Never write back the stale row read before the await.
+  async function publishLeased(req, io) {
+    assert.equal(req.id, 'B');
+    const eligible = row => row.photo === req.photo && row.pending?.op === req.op &&
+      row.pending.rev === row.rev && row.rev === req.base + 1 &&
+      history(req.id).at(-1)?.request === digest(req) && digest(row.raw) === digest(req.next);
+    await io.call('take', req.id);
+    try {
+      const prior = transaction(() => {
+        const row = get(req.id);
+        return eligible(row) ? row : null;
+      });
+      if (!prior) return 'obsolete';
+      const disk = await io.read(req.id);
+      if (disk.photo !== prior.photo || disk.receipt !== prior.receipt ||
+          digest(disk.raw) !== req.before) return 'review';
+      const saved = await io.commit(req.id, prior.raw, disk);
+      const observed = await io.read(req.id);
+      if (saved.photo !== prior.photo || observed.photo !== prior.photo ||
+          saved.receipt === prior.receipt || saved.receipt !== observed.receipt ||
+          digest(saved.raw) !== digest(prior.raw) || digest(observed.raw) !== digest(prior.raw)) return 'review';
+      return transaction(() => {
+        const current = get(req.id);
+        if (!eligible(current) || current.receipt !== prior.receipt) return 'review';
+        put(req.id, { ...current, pending: null, receipt: saved.receipt });
+        return 'published';
+      });
+    } finally {
+      await io.call('release', req.id);
+    }
+  }
   function check() {
     assert.equal(sql.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
     for (const id of ['A', 'B', 'C']) {
@@ -164,7 +197,7 @@ export function openWriters(dir, initial) {
       if (row.pending) assert.deepEqual(row.pending, { rev: row.rev, op: events.at(-1).op });
     }
   }
-  return { get, history, register, submit, publish, check,
+  return { get, history, register, submit, publish, publishLeased, check,
     hold: begin, release: abort, close: () => sql.close() };
 }
 

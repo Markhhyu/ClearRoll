@@ -38,7 +38,7 @@ export function client(dir) {
     return { raw, photo, receipt, token };
   }
   return {
-    call, read: async id => snapshot(id, await call('read', id)),
+    call, pid: proc.pid, read: async id => snapshot(id, await call('read', id)),
     commit: async (id, raw, prior) => snapshot(id, await call('write', id, { ...raw, _spkRevision: prior.token })),
     async close() { proc.stdin.end(); assert.deepEqual(await exit, [0, null]); },
   };

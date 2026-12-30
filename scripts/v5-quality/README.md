@@ -113,6 +113,20 @@ python -B -m unittest discover -s scripts/v5-quality -p 'test_*_study.py' -v
 
 [A](../../docs/imaging-next/R05-OUTPUT.md) 穷举整数降位，用两个虚构像素检验交叉对照。[B](../../docs/imaging-next/R05-PRINT.md) 读取固定版本的材料目录，用合成状态检查换片和首笔的比较条件。两者都不接收现场采集数据。实拍要另核帧归属、实际分派、误差与撤回，见 [C](../../docs/imaging-next/R05-REVIEW.md)。
 
+<a id="style-exit"></a>
+
+### 持锁时编辑与退出
+
+沿用[争写验证环境](#style-writers)的原生构建依赖，在独立本机测试窗口、研究根目录运行。传入仓库外已有的空临时目录 `$Scratch`，程序只用新生成的合成图。无需启动用户应用。
+
+~~~powershell
+python -B scripts/v5-quality/writer_native.py $Scratch --exit
+~~~
+
+- [调度和重开](exit_native.mjs)为每组启动独立进程，仅在预定屏障强停自己的 5 个实验子进程，并等待文件客户端退出。预期末行 `TOTAL 11 cases including 5 forced exits`。失败停批，换新目录整批重跑。
+- [编辑与关窗](exit_live.mjs)提取固定产品关窗回调，使用测试事件和上轮候选队列。核对两次关闭请求、写锁、草稿可见性、文件和重开。首次重开应为 3 个 clean、3 个 publish、4 个 review、1 个 restore。splitBefore 单独确认补写、再确认新草稿，到第 2 代。late 首次误放行，guard 首次阻止、再次保存到第 3 代。逐组预期见[结果表](../../docs/imaging-next/R05-STYLE-EXIT.md#storage)。
+- 以上命令不启动图形桌面。桌面层另按[固定版本复核步骤](../../docs/imaging-next/R05-STYLE-EXIT.md#replay)使用隔离构建、测试桥、真实宿主和工作区租约。实际文件、私有路径与原始日志留在本机。
+
 <a id="style-queue"></a>
 
 ### 保存回执和草稿重开

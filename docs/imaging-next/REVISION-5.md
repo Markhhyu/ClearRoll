@@ -29,7 +29,7 @@
 | 编辑被拒 | 六项状态残留，下一笔失败 | [产品回归](#handoff)已有针对性验证，独立于性能替换 |
 | 同构图的预览和导出 | 固定种子和局部笔画，翻转、同尺寸平移的连续编辑与冷开分别有 955,528、481,924 个 TIFF16 像素不同 | [#484](https://github.com/Markhhyu/ClearRoll/pull/484) 实拍两种构图的 live 和 TIFF16 对比冷开四项差异归零。[#486](https://github.com/Markhhyu/ClearRoll/pull/486) 另修超扫首帧与切档。[#487](https://github.com/Markhhyu/ClearRoll/pull/487)、[#489](https://github.com/Markhhyu/ClearRoll/pull/489) 补旧作取景、撤销和裁剪草稿保护。保留同档比较、重复、撤回与取消用例 |
 | 交付内容与路径 | 同路径换掉 JPEG 后，安装版重开仍保留原草稿和本地发布关联。[受控中断](../../scripts/decision-study/recovery/README.md)在三个构造情形中复现错认 | [#485](https://github.com/Markhhyu/ClearRoll/pull/485) 按内容核对关联项目的成片。待登记凭据只在进程内保存。中断后未知项须核对，不能推断已支持跨进程自动补登、断电恢复或正式组写 |
-| 组内手调 | [内存对照](../../scripts/decision-study/group/README.md)中，改回原值时按数值比较仍覆盖 1/2，显式跟随为 0/2 | [#490](https://github.com/Markhhyu/ClearRoll/pull/490) 保护旧作只读预览，[#492](https://github.com/Markhhyu/ClearRoll/pull/492) 绑定定调时的保存修订，[#494](https://github.com/Markhhyu/ClearRoll/pull/494) 加入[印相风格只读差异](https://github.com/Markhhyu/ClearRoll/blob/f61935cdc31f29ecd624aa44f25d4b7a1991b729/docs/PHOTO-FLOW.md)。[三张隔离验证](R05-STYLE-BATCH.md)已测手改、撤销和中断。[多入口争写](R05-STYLE-WRITERS.md)已复现队列误报。[回执与草稿](R05-STYLE-QUEUE.md)已验受控候选。产品持锁时连续编辑及退出、长期跟随另验 |
+| 组内手调 | [内存对照](../../scripts/decision-study/group/README.md)中，改回原值时按数值比较仍覆盖 1/2，显式跟随为 0/2 | [#490](https://github.com/Markhhyu/ClearRoll/pull/490) 保护旧作只读预览，[#492](https://github.com/Markhhyu/ClearRoll/pull/492) 绑定定调时的保存修订，[#494](https://github.com/Markhhyu/ClearRoll/pull/494) 加入[印相风格只读差异](https://github.com/Markhhyu/ClearRoll/blob/f61935cdc31f29ecd624aa44f25d4b7a1991b729/docs/PHOTO-FLOW.md)。[三张隔离验证](R05-STYLE-BATCH.md)已测手改、撤销和中断。[多入口争写](R05-STYLE-WRITERS.md)已复现队列误报。[回执与草稿](R05-STYLE-QUEUE.md)已验受控候选。[持锁退出](R05-STYLE-EXIT.md)已复现关窗漏存。产品修复、草稿接入和长期跟随另验 |
 | 整组试片 | 浏览器固定任务从 7 次点击降至 5 次，单图面积剩 43% | [#491](https://github.com/Markhhyu/ClearRoll/pull/491) 保护单张采用，[#493](https://github.com/Markhhyu/ClearRoll/pull/493) 合入[三张只读试印](https://github.com/Markhhyu/ClearRoll/blob/f61935cdc31f29ecd624aa44f25d4b7a1991b729/docs/FILM-TRIAL-MATRIX.md)。桌面脚本用一张公开实拍、两张合成图。不同光线的人像、肤色判断和真人误选率仍未验，不与浏览器点击数合并 |
 | 曝光与旧作 | 安装版滑杆方向正确，同为 0 EV 的两种基准与旧补偿组合却有 1,567,855 个 TIFF16 像素不同 | 现行路径分别读回，停止扩扫配方。若重新设计参数，先说明预期差异并复验实际成片。旧作兼容暂缓 |
 | 完整并行解包 | 同布局三张留出图的两档预览、TIFF16 像素与 ICC 共 18/18 项一致 | [仅保留限定候选](#j641)，未覆盖的格式沿用原生路径。停止截尾和本机线程数微调 |
@@ -42,7 +42,7 @@
 | --- | --- | --- |
 | 1 · R-05 同帧对照 | [PV1 半幅 50D + 2383](R05-CROSS.md#quiet) 已解释普通预览差异，[P-44](R05-CROSS.md#p44)已核桌面打样与文件。其他条件仍核 R-10 资源与样片许可。交出最后一致和首次稳定分歧的阶段，或说明预期变换、未见稳定分歧或不可比的条件 | [P-44 单张画质](https://github.com/Markhhyu/ClearRoll/blob/main/docs/product/PHOTO-WORKFLOW-5.md#single)限定可评价的范围。证据不足时不据此改默认曝光、色彩或自动配光 |
 | 2 · 哪一段值得改 | 按[首差位置](#quality)只比较有关的 RAW、胶片与印相、显示或导出。[换片与复用](R05-PRINT-AB.md)已核中灰与请求，[单张真机](R05-STYLE-PROOF.md)已核非零目标的打样与导出，并覆盖[片边和 EDR](R05-STYLE-EDGE.md)。区分材料身份与实际命中的表、曝光字段与生效值、近似反馈与精确帧。只在真实等待影响使用时评估[调度和画布](#desktop) | [P-17、P-24](https://github.com/Markhhyu/ClearRoll/blob/main/docs/product/PHOTO-WORKFLOW-5.md#trials) 可继续只读试片。确定实际印相、预览与文件一致的范围后，再把这些效果用作 P-29 的跟随规则。不能凭参数名相同承诺成片相同 |
-| 3 · 是否值得回迁 | 记录保留基线、交产品修错、评估替换或因缺证暂停的理由。新成像候选另过[逐路线签收](WORK.md#route-signoff)和[采用条件](WORK.md#v1-conditions) | 产品验证当前修订的单张与三张效果。P-26 至 P-28 的[存储和中断恢复](https://github.com/Markhhyu/ClearRoll/blob/main/docs/product/PHOTO-WORKFLOW-5.md#recovery)已有[三张候选对照](R05-STYLE-BATCH.md#matrix)，已验[并发提交](R05-STYLE-WRITERS.md#race)和[队列、草稿重开](R05-STYLE-QUEUE.md#restart)的受控候选。产品并行复验持锁时编辑与退出、恢复提示和七张范围。两边证据齐备且获准后才扩大批量套用，之后再验 100 选 24 |
+| 3 · 是否值得回迁 | 记录保留基线、交产品修错、评估替换或因缺证暂停的理由。新成像候选另过[逐路线签收](WORK.md#route-signoff)和[采用条件](WORK.md#v1-conditions) | 产品验证当前修订的单张与三张效果。P-26 至 P-28 的[存储和中断恢复](https://github.com/Markhhyu/ClearRoll/blob/main/docs/product/PHOTO-WORKFLOW-5.md#recovery)已有[三张候选对照](R05-STYLE-BATCH.md#matrix)，已验[并发提交](R05-STYLE-WRITERS.md#race)和[队列、草稿重开](R05-STYLE-QUEUE.md#restart)的受控候选。[桌面退出](R05-STYLE-EXIT.md#desktop)已见迟到编辑丢失。产品先修关窗，再验草稿接入、恢复提示和七张范围。两边证据齐备且获准后才扩大批量套用，之后再验 100 选 24 |
 
 按[产品规划](https://github.com/Markhhyu/ClearRoll/blob/main/docs/product/ROADMAP-5.md)估算前两阶段工作量，研究与成像验证 50%、可靠性与基础架构 30%、摄影流程与体验 20%。双周按实际阻断调整，不追加设备或实验预算。结论足以支持保留现状就结束，未得到新模型也能推进已验证的产品范围。
 
@@ -94,7 +94,9 @@
 
 **[编辑器、自动保存和批量操作](R05-STYLE-WRITERS.md)要分别确认草稿、正式版本和旁车。** [#521](https://github.com/Markhhyu/ClearRoll/pull/521) 合入后，三进程对照已排除整份替换和只核保存代次。SQLite 候选在编辑时登记草稿，提交时核归属和新旧。文件层保住最新手调，旧保存映射为外部冲突后仍会留下错误的待保存状态。原版反例继续保留。
 
-**[队列认领与重开](R05-STYLE-QUEUE.md#decision)按具体操作和文件身份验收。** [#522](https://github.com/Markhhyu/ClearRoll/pull/522) 合入后，临时候选能跳过自己已经确认的后续写入，拒绝同值外改和错绑回执。重开先只读，补写旧旁车与提交新草稿分开确认。P-26、P-28 接手时先核发布持锁期间的连续编辑、立即退出及重开，再评估实际接入。P-27 计入草稿和历史留存成本。P-29 继续只读。新接入路径或新反例出现时才重开相应用例。
+**[队列认领与重开](R05-STYLE-QUEUE.md#decision)按具体操作和文件身份验收。** [#522](https://github.com/Markhhyu/ClearRoll/pull/522) 合入后，临时候选能跳过自己已经确认的后续写入，拒绝同值外改和错绑回执。重开先只读，补写旧旁车与提交新草稿分开确认。原队列反例继续作为验收对照。
+
+**[关窗与中断恢复](R05-STYLE-EXIT.md#decision)分开验收。** [#523](https://github.com/Markhhyu/ClearRoll/pull/523) 合入后，实测持锁时连续编辑再正常退出能保存，保存结束回调中的新编辑却能被漏掉。P-26、P-28 先修关窗放行前的待写复查，验普通关闭、失败拒关和重试。异常退出只保护完成登记的草稿。原生租约内分段使用 SQLite 写事务已通过受控对照，产品另验登记延迟、冲突提示和重开。P-27 计入草稿与历史成本。P-29 保持只读。新接入或新反例出现时再重开对应项。
 
 **[C · 首笔与整图底色](R05-PRINT-AB.md#c)暂不启动真机。** 原单例已分出查表转光学与同底色加笔。当前保留自动切换。出现新的可复现困扰，或确需在提前固定光学与保留查表底色间选择时，先补活动零图和实笔的上传、绑定、采样证明，再独立核输入、资源和预算。原扩展作废，不拼批。
 
