@@ -2,7 +2,7 @@
 
 [产品与架构总规划](ROADMAP-5.md) · [原有比较与确认反例](PHOTO-WORKFLOW-4.md#single) · [同步预览与恢复设计](../BATCH-UNDO-PREVIEW.md)
 
-下列为候选的交付判据。[已有实测](https://github.com/Markhhyu/ClearRoll/blob/0c6a503970112ce47ad566fb434d2c257ecc9fd5/docs/imaging-next/DECISION-STUDY.md)用于确认原版反例。候选须按实际提交重新验收。区分合成、浏览器、真实宿主、真实桌面、实拍与人评。首项按[拒绝后再编辑](#rejected-edit)执行。产品缺陷可在获准隔离环境单独验证。整组功能先只读，到恢复阶段才在获准副本按三张、七张、小组、100 选 24 扩大范围，均不开放正式组写。
+下列用例用于交付和持续回归。[已有实测](https://github.com/Markhhyu/ClearRoll/blob/0c6a503970112ce47ad566fb434d2c257ecc9fd5/docs/imaging-next/DECISION-STUDY.md)用于确认原版反例。候选须按实际提交重新验收。区分合成、浏览器、真实宿主、真实桌面、实拍与人评。接手先看[当前交付与缺口](../ledger/DELIVERY.md#v5)，对已修问题只复核受影响路径。产品缺陷可在获准隔离环境单独验证。整组功能先只读，到恢复阶段才在获准副本按三张、七张、小组、100 选 24 扩大范围，均不开放正式组写。
 
 <a id="single"></a>
 
@@ -18,6 +18,8 @@
 <a id="geometry"></a>
 
 ### 单独验收构图与笔画
+
+**已合入。** [#484](https://github.com/Markhhyu/ClearRoll/pull/484) 覆盖翻转、平移、重复与切回。[宿主回归](../../engine/tests/host_print_geometry.py)和获准 RAW 对照分列，四组同目标结果已归零。运行中取消与人为延迟交付在该 PR 分别验证，不能推及超扫路径或物理屏幕闪烁。[#486](https://github.com/Markhhyu/ClearRoll/pull/486) 补网格驻留，[#487](https://github.com/Markhhyu/ClearRoll/pull/487) 和 [#489](https://github.com/Markhhyu/ClearRoll/pull/489) 分别保护旧作取景与裁剪草稿。下列用例继续保留。
 
 固定 PV2、50D + 2393、种子和偏心 +1.5 EV 光学笔画，关闭颗粒与超扫。按[几何对照](https://github.com/Markhhyu/ClearRoll/blob/0c6a503970112ce47ad566fb434d2c257ecc9fd5/scripts/decision-study/proof/README.md)分别执行水平翻转、同尺寸平移。每个目标比较新进程直达与同会话先渲染原构图再切换的结果。预览和全尺寸 TIFF16 各自比较解码后的 RGB，四组差异像素均须为零。重复与切回须一致，有笔和无笔必须有差别，以免漏画也通过。保留命中、网格上传和独立进程记录，另核换片、撤销、迟到帧与冷开超扫，不能拿四组通过代替后者。
 
@@ -53,7 +55,9 @@
 
 ### 参数被拒绝后，下一笔有效编辑仍应正常
 
-**首项从这里接手。** 对照[引擎参数更新](../../engine/src/pipeline/engine.cpp#L3273-L3348)和[宿主编辑及帧快照](../../engine/host/session_handlers.cpp#L1694-L1770)。[现有 C API 测试](../../engine/tests/gpu_vulkan_scene_latitude.cpp#L90-L93)检查非法枚举，未覆盖写入后构建失败。按[构建清单](../VERIFY-CHECKLIST.md)在本任务构建目录编译并运行 CTest，用 `ctest --test-dir build/windows -R '^spk_vulkan_scene_latitude_api$' --output-on-failure --no-tests=error` 单查旧保护项，非默认目录换成实际路径。核对实际执行且未跳过。新增交叉转折点回归须另有失败记录。
+**已合入 [#483](https://github.com/Markhhyu/ClearRoll/pull/483)。** 对照[引擎参数更新](../../engine/src/pipeline/engine.cpp)和[宿主编辑及帧快照](../../engine/host/session_handlers.cpp)。修复前只测非法枚举，漏掉单字段合法但组合构建失败的情形。[C API 回归](../../engine/tests/gpu_vulkan_scene_latitude.cpp#L90-L135)已补交叉转折点，[宿主回归](../../engine/tests/host_rejected_edit.py)覆盖下一笔、切档和帧快照。Windows 调试桌面已用合成 DNG 和隔离实拍核对撤销、保存、重开和 TIFF，安装包另验。
+
+按[构建清单](../VERIFY-CHECKLIST.md#edit-regressions)编译后执行 `ctest --test-dir build/windows -R '^(spk_vulkan_scene_latitude_api|spk_host_rejected_edit_workflow)$' --output-on-failure --no-tests=error`，替换为实际构建目录。核对两项都实际执行，宿主的三个子项都有结果。单独运行 C API 不能证明宿主保留了几何。
 
 两个独立会话使用相同构建、同一合成输入，选 50D + 2383，保护高光自动测光，基准 0.25 EV、旧补偿 0，关闭颗粒、光晕和眩光，固定随机过程。记录有效配方、读回、处理版本和初始图，先确认两边一致。A 收到错误请求，B 是干净对照。
 
@@ -63,7 +67,7 @@
 4. 另起一对会话复测拒绝后立即渲染、再同步切换预览档和精细档的结果。始终在同档、同尺寸内比较，避免换档重建掩盖原故障。先验证会话，再用获准副本核保存、重开、撤销及导出。
 5. 原版和撤回版按各自基线复现，单项修复须消除故障。未复现先查实际版本、输入和拒绝原因。产品无须引入研究开关。[实验分支对照](https://github.com/Markhhyu/ClearRoll/blob/fd62bad322865588d1dca42601a8b9dc08ee21e4/docs/imaging-next/LINEAR-HOST.md#L130-L132)关闭实验时下一笔仍被拒绝，P 和 X 却误入手动捷径并产生错图。如候选包含该路径，须分开验两态并核实际命中。
 
-**另验帧快照。** 在新的 A、B 对照中，仅 A 通过[带胶片的 render_view](../../engine/host/main.cpp#L573-L597) 同时传入非法组合、变更的输出色域与 `source_geometry.flipH`。确认因交叉而拒绝，后续请求不重传几何。比对原输出空间、引擎参数与[宿主保留的几何](../../engine/host/mask_handlers.cpp#L42-L51)，可用非对称蒙版和恒等视图检查实际位置。只查 `get_params` 可能遗漏宿主状态。这是代码推导的保护用例，尚无实测结论。
+**另验帧快照。** 在新的 A、B 对照中，仅 A 通过[带胶片的 render_view](../../engine/host/main.cpp#L573-L597) 同时传入非法组合、变更的输出色域与 `source_geometry.flipH`。确认因交叉而拒绝，后续请求不重传几何。比对原输出空间、引擎参数与[宿主保留的几何](../../engine/host/mask_handlers.cpp#L42-L51)，可用非对称蒙版和恒等视图检查实际位置。只查 `get_params` 可能遗漏宿主状态。[快照用例](../../engine/tests/host_rejected_edit.py#L108-L143)在真实 Vulkan 宿主上用合成输入复核。[修复记录](https://github.com/Markhhyu/ClearRoll/commit/d210b20bcd74c90f50fdd360f8161388473768bd)显示仅改引擎仍会泄漏错误几何，宿主也须在成功后提交。
 
 **怎样读已有探针。** 研究线 [运行说明](https://github.com/Markhhyu/ClearRoll/blob/0c6a503970112ce47ad566fb434d2c257ecc9fd5/scripts/decision-study/proof/README.md)与 [probe.py](https://github.com/Markhhyu/ClearRoll/blob/0c6a503970112ce47ad566fb434d2c257ecc9fd5/scripts/decision-study/proof/probe.py) 固定 Windows 4.1.0 原生 Vulkan 宿主，须在对应研究版本运行。整套还会渲染几何并写临时 TIFF，先核设备、输入及输出授权。其他构建先核对协议和版本，不能删除版本检查冒充同一构建。
 
@@ -95,7 +99,9 @@
 
 ### 整组试片的第一份演示
 
-桌面入口和复验见[三张试印](../FILM-TRIAL-MATRIX.md)。先看整组，再在同一行核对细节。保留单张方式。已验证的显示和操作范围、尚需实拍人评的部分分别记录。
+**已合入 [#493](https://github.com/Markhhyu/ClearRoll/pull/493)。** [三张试印](../FILM-TRIAL-MATRIX.md)先看整组，再逐行放大核对。[#491](https://github.com/Markhhyu/ClearRoll/pull/491) 保护单张采用，[#492](https://github.com/Markhhyu/ClearRoll/pull/492) 绑定定调时的保存修订。三张六格只读，采用和撤销走原有单张入口。
+
+Windows 实机脚本用一张公开实拍和两张合成输入，固定任务的点击从 26 次减到 13 次，部分原尺寸放大等待增加。另见[混合输入中断](../ledger/QUALITY.md#host-exits)。以下不同光线的三张人像、真人误选与肤色判断仍待验证，不能用合成输入或既有点击数签收。
 
 [六张 JPEG 的浏览器对照](https://github.com/Markhhyu/ClearRoll/blob/0c6a503970112ce47ad566fb434d2c257ecc9fd5/docs/imaging-next/DECISION-STUDY.md)中，三张并排让指定选择从 7 次点击减至 5 次，纠错从 12 次减至 8 次，单图可见面积降到逐张的 43%。先用整组初选和单张全幅核对，保留现有单张方式。不能把点击数换算成真人用时或断言更容易判断肤色。
 
@@ -118,11 +124,13 @@ A 和 C 均用手动测光。负片曝光基准、旧补偿、成片曝光和相
 
 当前[复制分组](../../desktop/src/shared/params.generated.ts)把放相亮度与负片曝光放在一起，[单测](../../desktop/src/shared/clipboard.test.ts)明确只复制胶片相纸时保留目标亮度。保留普通复制行为。对照默认同步、仅胶片相纸、再加曝光、逐字段风格四种结果。检查生效值和底层配方，隐式连带改变应列出并要求重新选择。拒绝静默切换工艺。
 
-**基线复核**　对产品 `40974fa7` 的 [applyClip](../../desktop/src/shared/clipboard.ts) 做内存对照，仅用占位函数替代界面翻译。按上面 A、C 的数值，用内置材料，分别为 PV1、PV2 枚举 13 个复制组的全部非空子集。每版 8,191 种中，4,096 种能带入 2393，2,048 种能同时带入 +0.75 挡，**0 种**还能保持 C 的两项负片曝光、成片曝光及色温。仅测试分组表达能力，未执行桌面保存。候选须能精确表达这一次操作，另验材料版本、未选字段和重开。
+**基线复核**　对产品 `40974fa7` 的 [applyClip](../../desktop/src/shared/clipboard.ts) 做内存对照，仅用占位函数替代界面翻译。按上面 A、C 的数值，用内置材料，分别为 PV1、PV2 枚举 13 个复制组的全部非空子集。每版 8,191 种中，4,096 种能带入 2393，2,048 种能同时带入 +0.75 挡，**0 种**还能保持 C 的两项负片曝光、成片曝光及色温。仅测试分组表达能力，未执行桌面保存。此分组限制仍保留。
+
+**已合入 [#494](https://github.com/Markhhyu/ClearRoll/pull/494)。** [印相风格](../PHOTO-FLOW.md#只比较印相风格)在内存比较负片、印片、两份材料来源和绝对放相亮度。PV1、PV2 的桌面验证均确认单张采用 A 后，隐藏 B 只比 C，C 的四项调整与保存修订保持不变。从六格开始到重开的两版完整对照使用全合成输入。只读比较没有赋予组写权限，逐字段跟随、持久化例外和条件撤销仍须按[恢复用例](#recovery)另验。
 
 - [真实滑块](../../desktop/src/state/filmActions.ts)调整曝光基准，并保留旧补偿。2393 的构造对照中，基准与旧补偿取 (0, 0) 和 (−0.5, +0.5) 时都显示 0 EV，TIFF16 仍有 1,567,855 个像素不同。禁止合并两字段，另用来源明确的旧作验迁移与重开。
 - 手调后回到原值仍是独立调整。C 的曲线从 0.55 手调到 0.31 再改回 0.55，再次同步不能覆盖。显式恢复跟随后才允许更新，另测保存重开、撤销及重复操作。合成内存结果不证明跨会话安全。
-- 从空编辑记录读取 C 后，同路径替换为另一张无编辑的照片。写前必须发现来源变化。读取旧旁车、改名记录和无记录目标时，比较[现有加载](../../desktop/src-tauri/src/files.rs)与候选纯查询。预览不得写、移走或删除旧记录，迁移应单独执行。
+- 从空编辑记录读取 C 后，同路径替换为另一张无编辑的照片。写前必须发现来源变化。读取旧旁车、改名记录和无记录目标时，按 [#490](https://github.com/Markhhyu/ClearRoll/pull/490) 分开验证[明确打开](../../desktop/src-tauri/src/files.rs)与只读查询。预览不得写、移走或删除旧记录，迁移应单独执行。
 - 拖动裁框或旋转，停顿超过当前 500 ms 防抖窗口，分开试取消、确认、换片、异常退出再开。对照[几何操作](../../desktop/src/state/geometry.ts)与[保存时机](../../desktop/src/state/sidecarPersistence.ts)。取消不得改变正式修订，确认只提交一次。可恢复草稿须独立标识。
 
 <a id="recovery"></a>
@@ -135,7 +143,7 @@ A 和 C 均用手动测光。负片曝光基准、旧补偿、成片曝光和相
 
 在隔离项目从修订 A 导出 JPEG，记录内容依据、项目、草稿和本地发布标记。关闭应用，同路径替换成不同内容 B，重启并检查历史记录与所有展示入口。另做同长度替换、原件未变、旧记录缺少内容依据三组对照。历史记录保留 A，不能把 B 显示成 A 已审或已发布的成片，冲突与未知须明确呈现，禁止自动覆盖或重复写入。核对[桌面登记](../../desktop/src/export/projectExports.ts)和[原生存储](../../desktop/src-tauri/src/catalog_db/projects.rs)，再对照逐张、队列和自动化路径。
 
-[受控中断用例](https://github.com/Markhhyu/ClearRoll/blob/0c6a503970112ce47ad566fb434d2c257ecc9fd5/scripts/decision-study/recovery/README.md)只证明部分产品函数和磁盘 SQLite 的行为。候选另验实际写入与登记之间中断、两次重开和重复提交。结果未知只核对，证据充分时仅补缺失登记。核对本地标记不需要连接发布平台。
+[受控中断用例](https://github.com/Markhhyu/ClearRoll/blob/0c6a503970112ce47ad566fb434d2c257ecc9fd5/scripts/decision-study/recovery/README.md)只证明部分产品函数和磁盘 SQLite 的行为。[#485](https://github.com/Markhhyu/ClearRoll/pull/485) 已用隔离合成项目另验写成后登记前中断、两次重开及重复提交。未验证跨进程自动补登。结果未知只核对，证据充分时仅补缺失登记。核对本地标记不需要连接发布平台。
 
 **P-13 的判断依据。** [宿主](../../engine/host/export_handlers.cpp)在提交临时文件前读取最终编码字节，包括回填的头和元数据。拼图取保存的 JPEG 字节。新项目输出的 `contentSha256` 与位置、修订分开，沿用项目 JSON，无数据库迁移。缺证的旧记录只能作为历史，不用当前位置的内容补证。[桌面登记](../../desktop/src/state/library.ts)先核本进程实际写成的回执，再登记、读回。最近 4096 份回执在内存保留至多两小时，失效或进程退出后，不能仅凭路径补登记。文件与 SQLite 分别提交，写成结果未知时先核对，禁止自动重写。
 

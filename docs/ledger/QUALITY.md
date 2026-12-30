@@ -4,22 +4,36 @@
 
 代码抽查和规模统计固定在 [af74e93d](https://github.com/Markhhyu/ClearRoll/tree/af74e93d3f453565ee05bae02a3161218c322cb5)。后续提交见交付表。下列 P0 表示应先复现或排除，状态为「待复现」的项目不能当作已有用户事故。本次没有运行写入故障实验。
 
+<a id="host-exits"></a>
+
+## 宿主退出与试印中断
+
+截至产品 [f61935cd](https://github.com/Markhhyu/ClearRoll/tree/f61935cdc31f29ecd624aa44f25d4b7a1991b729)，以下是独立观察，均未定位根因。保留失败时的构建、输入类型与操作顺序，不把后台中断直接判成进程退出，也不合并计算发生率。
+
+| 证据 | 观察与处理 | 哪些条件仍未验证 |
+| --- | --- | --- |
+| [#485](https://github.com/Markhhyu/ClearRoll/pull/485) · Windows MinGW 附加序列 | 合成 DNG、PNG 和半格切换。增加调用编号后原版和候选均在导出对照前的第 39 次请求 `preview_image` 退出，代码 `0xc0000374`。缩短序列未复现 | 保留完整序列与宿主版本，区分首次退出的位置与后续对照。不能凭 P-13 交付验证通过或短序列正常关闭此项 |
+| [#493](https://github.com/Markhhyu/ClearRoll/pull/493) · 已弃用的前台方案 | 前台宿主另开会话，第二张打开时曾意外退出。改为独占空闲后台进程并与批量任务互斥 | 隔离只保护前台。其他路径再现时核对进程角色、最后一条请求和退出状态，不为重测恢复旧方案 |
+| [#494](https://github.com/Markhhyu/ClearRoll/pull/494) · 三张试印 | 补查 #493 基线时，混合输入 PV2 曾在进入印相同步预览前出现一次后台中断。Windows 调试版 PV1、PV2 在公开 A7 IV 样本加两张合成图上另验单张采用 A、隐藏 B、只比 C，重开后 C 的四项均保留 | 从六格、单张采用到退出的完整流程只在全合成输入上两版走通。混合输入稳定性仍缺证据。分开核后台占用、启动失败、在途失败与迟到结果，不能用提示语或模拟故障验收真实中断 |
+
+**另查 P-07。** [试印计时预跑](../FILM-TRIAL-MATRIX.md)混用相机与合成图元数据时，只切图也会重算片幅、边框和日期参数并更新版本。该预跑已剔除。以元数据匹配与错配、只切图与打开六格分别对照，核对配方和修订，区分必要适配与意外保存。该现象不能归因于六格写入。
+
 ## 先查可能改变用户照片的路径
 
 | 编号 | 目标 | 状态 | 证据 | 下一步与通过条件 |
 | --- | --- | --- | --- | --- |
 | Q-01 | P0 批量人像切页后保留排除项 | 静态风险，待复现 | [切页重挂](../../desktop/src/panels/RightRail.tsx#L55) · [全局预览与组件勾选](../../desktop/src/panels/rail/grade/PortraitBatchPanel.tsx#L13) | A、B 完成预览，取消 B，切页再返回，参数不变。核对清单与应用实参。应保留排除或强制重审，B 无写入。关联 P-21。 |
-| Q-02 | P0 人像保存后的读回失败 | 静态风险，待复现 | [提交后再次读取](../../desktop/src-tauri/src/workspace.rs#L92) · [失败分支](../../desktop/src/state/portraitBatch.ts#L125) | 写入与撤销分别注入落盘成功、随后读取失败。逐张对账，未知不得报跳过或自动重试。验证新手改不受影响。关联 P-10、P-28。 |
+| Q-02 | P0 人像保存后的读回失败 | 静态风险，待复现 | [提交后再次读取](../../desktop/src-tauri/src/workspace.rs#L151-L157) · [失败分支](../../desktop/src/state/portraitBatch.ts#L128-L138) | 写入与撤销分别注入落盘成功、随后读取失败。逐张对账，未知不得报跳过或自动重试。验证新手改不受影响。关联 P-10、P-28。 |
 | Q-03 | 批量人像应用、撤销时停止 | 接口缺口，影响待核 | [仅扫描有停止控制器](../../desktop/src/panels/rail/grade/PortraitBatchPanel.tsx#L45) · [逐行循环](../../desktop/src/state/portraitBatch.ts#L118) | 对照用户取消与撤权。停止后不启动下一张，区分已写、未写、未知，重开只撤销本次成功且未改者。[#445](https://github.com/Markhhyu/ClearRoll/pull/445) 的撤权覆盖不能代替主动停止。 |
 | Q-04 | 导出队列背压与逐项完成 | 断言缺口 | [分段队列](../../engine/host/export_pipeline.hpp#L50) · [现有测试](../../engine/tests/host_export_pipeline.cpp#L52) | 入口在类内未见深度上限，先核上层准入。阻塞下游再测各级峰值、每个任务仅完成一次、取消和排空。现有计数与并发峰值不能证明这些性质。 |
 | Q-05 | 并行测试是否误连旧前端 | 有历史反例 | [服务配置](../../desktop/playwright.config.ts#L36) · [记录](../VERIFY-CHECKLIST.md#L570) | 两工作树分别构建，核服务端口、目录与版本归属。已有服务来源不明即停，隔离 Storage 及后端。 |
-| Q-06 | 验收报告可追溯 | 报告缺少版本绑定 | [统一脚本](../../scripts/agent-verify.mjs#L575) · [模板](../../.github/PULL_REQUEST_TEMPLATE.md) | 未传原生程序时会跳过真机，其他项可正常退出。关联任务、源码 SHA、构建、实际作业与脱敏报告。必测缺项保留待验，缺来源不复用。 |
+| Q-06 | 验收报告可追溯 | 编辑模式已核执行，构建来源仍需复核 | [#488](https://github.com/Markhhyu/ClearRoll/pull/488) [适用范围](../VERIFY-CHECKLIST.md#edit-regressions) · [统一脚本](../../scripts/agent-verify.mjs) · [模板](../../.github/PULL_REQUEST_TEMPLATE.md) | 编辑模式核实际宿主、回执、跳过和零用例。摘要不能证明已按当前提交重编。核对源码、构建、作业与脱敏报告，另验桌面和实拍。其他模式仍须逐项检查跳过原因。 |
 | Q-07 | 产品路径改动后的组合回归 | 多项交叉 | [#441](https://github.com/Markhhyu/ClearRoll/pull/441) [#456](https://github.com/Markhhyu/ClearRoll/pull/456) [#460](https://github.com/Markhhyu/ClearRoll/pull/460) [#461](https://github.com/Markhhyu/ClearRoll/pull/461) [#462](https://github.com/Markhhyu/ClearRoll/pull/462) [#466](https://github.com/Markhhyu/ClearRoll/pull/466) · [比较与写入](../product/PHOTO-WORKFLOW-4.md#single) | 分开测服务端生成、客户端接收、桌面回信、撤权、无变化、换图和手改。先锁定组合提交，检查每个入口的计划失效与重新比较。 |
-| Q-08 | 同名导出、回执及登记 | 需要联合验收 | [#440](https://github.com/Markhhyu/ClearRoll/pull/440) [#453](https://github.com/Markhhyu/ClearRoll/pull/453) [#463](https://github.com/Markhhyu/ClearRoll/pull/463) [#465](https://github.com/Markhhyu/ClearRoll/pull/465) · P-12、P-13 | 任务开始后才出现同名目标，再模拟写成但回执缺失、字节数不明及登记冲突。先核原路径再决定，文件数、版本、配方、登记逐一相符。 |
+| Q-08 | 同名导出、回执及登记 | 内容核对已修，回执边界待验 | [#485](https://github.com/Markhhyu/ClearRoll/pull/485) [#467](https://github.com/Markhhyu/ClearRoll/pull/467) · [#440](https://github.com/Markhhyu/ClearRoll/pull/440) [#453](https://github.com/Markhhyu/ClearRoll/pull/453) [#463](https://github.com/Markhhyu/ClearRoll/pull/463) [#465](https://github.com/Markhhyu/ClearRoll/pull/465) · P-12、P-13 | 任务开始后才出现同名目标，再模拟写成但回执缺失、字节数不明及登记冲突。先核原路径再决定，文件数、版本、配方、登记逐一相符。 |
 
 ### 为什么优先复现前两项
 
-批量预览保存在模块级状态，排除列表在组件内。切页重新挂载时，如预览键仍相同，清单可能扩大。另一路径先保存或移除记录，再次读取才返回修订号。[读取](../../desktop/src-tauri/src/files.rs#L241)可报错，前端收到拒绝会加入跳过列表，撤销清单则只收成功返回的行。另见 [#464](https://github.com/Markhhyu/ClearRoll/pull/464) 对批次释放回执的处理。它发生在拿到逐行修订之后，不能据此关闭 Q-02。两处都需要在隔离环境核对操作前后清单、磁盘和重开结果。优先用合成数据，涉及交互的最终结论还需按项目规则核对真实桌面。
+批量预览保存在模块级状态，排除列表在组件内。切页重新挂载时，如预览键仍相同，清单可能扩大。另一路径先保存或移除记录，再次读取才返回修订号。[读取](../../desktop/src-tauri/src/files.rs#L241)可报错，前端收到拒绝会加入跳过列表，撤销清单则只收成功返回的行。[#490](https://github.com/Markhhyu/ClearRoll/pull/490) 增加来源及旧记录核验，未证明写成后读回失败可以安全重试。另见 [#464](https://github.com/Markhhyu/ClearRoll/pull/464) 对批次释放回执的处理。它发生在拿到逐行修订之后，不能据此关闭 Q-02。两处都需要在隔离环境核对操作前后清单、磁盘和重开结果。优先用合成数据，涉及交互的最终结论还需按项目规则核对真实桌面。
 
 ## 结构与修改频率
 

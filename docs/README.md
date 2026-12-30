@@ -23,7 +23,7 @@
 
 ## 二、架构与协议契约（Active Specs）
 
-**项目进度**　[统一项目台账](ledger/README.md) · [产品待办](ledger/PRODUCT.md) · [成像研究](ledger/RESEARCH.md) · [架构遗留](ledger/LEGACY.md) · [质量与验收](ledger/QUALITY.md) · [分支与 PR](ledger/DELIVERY.md)
+**项目进度**　[第五版交付与缺口](ledger/DELIVERY.md#v5) · [统一项目台账](ledger/README.md) · [产品待办](ledger/PRODUCT.md) · [成像研究](ledger/RESEARCH.md) · [架构遗留](ledger/LEGACY.md) · [质量与验收](ledger/QUALITY.md)
 
 **产品开发**　[第五版产品与架构总规划](product/ROADMAP-5.md) · [摄影任务与验收](product/PHOTO-WORKFLOW-5.md) · [实时巡片与并发编辑保护](product/LIVE-DRAFT-GUARD.md) · [CLI / MCP 命令](../desktop/AGENTS-CLI.md)
 
