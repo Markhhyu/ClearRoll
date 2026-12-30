@@ -9,9 +9,10 @@ import sys
 import numpy as np
 
 from cell import SIZE, Stop, check, compare, digest
-from cross_cell import (PLAN, PRODUCT, check_reference, describe, frame_path, load,
+from cross_cell import (PLAN, PRODUCT, TRACKED, check_reference, describe, frame_path, load,
                         probe_rows, readings, signature, verify_probe)
 from replay import number, samples
+from vram_trace import verify_accounts
 
 QUALITY = "quality_only_cpu_observed_v1"
 
@@ -124,7 +125,7 @@ def reject_drain(rows, desc):
                f"last_s={fresh[-1]['ts_mono_s'] - start:.6f} stop_s={elapsed:.6f}")
 
 
-def monitor(folder, previous, capacity, desc, *, observe_cpu=False):
+def monitor(folder, previous, capacity, desc, *, observe_cpu=False, luid=None):
     rows = readings(folder / "samples.jsonl")
     try:
         now, total = samples(rows, previous, capacity, observe_cpu=observe_cpu)
@@ -139,6 +140,11 @@ def monitor(folder, previous, capacity, desc, *, observe_cpu=False):
               and rows[-4]["exit_code"] is None, "drain_confirmation")
     exit_point = next(r for r in rows if r["exit_code"] is not None)
     host = load(folder / "result.json")
+    if luid is not None:
+        verify_accounts(rows, load(folder / "scans.json"), desc, luid,
+                        load(folder / "worker.json"), load(folder / "target.json"), host)
+    else:
+        check(all("binding" not in r and "accounts" not in r for r in rows), "admission")
     check(rows[4]["ts_mono_s"] <= number(host["started"])
           and host["started"] + number(host["seconds"]) <= exit_point["ts_mono_s"], "host_window")
     check(rows[0]["ts_mono_s"] - rows[0]["gap_s"] - previous >= 3
@@ -167,7 +173,11 @@ def review(out):
     check(manifest["product"] == PRODUCT, "product")
     # The original campaign had no policy key. Never infer policy from CPU values.
     observe_cpu = "admission" in manifest
-    check(not observe_cpu or manifest["admission"] == QUALITY, "admission")
+    check(not observe_cpu or manifest["admission"] in (QUALITY, TRACKED), "admission")
+    tracked = manifest.get("admission") == TRACKED
+    luid = manifest.get("luid")
+    check((tracked and type(luid) is int and luid > 0) or
+          (not tracked and "luid" not in manifest), "device_binding")
     start = previous = manifest["start"]
     capacity = None
     for n in (1, 2):
@@ -179,7 +189,7 @@ def review(out):
         d = describe(manifest, i)
         folder = out / d["tag"]
         check(load(folder / "expected.json") == frozen, "prior")
-        previous, capacity = monitor(folder, previous, capacity, d, observe_cpu=observe_cpu)
+        previous, capacity = monitor(folder, previous, capacity, d, observe_cpu=observe_cpu, luid=luid)
         verify_process(out, manifest, i, frozen, pids)
         if i % 2:
             pairs.append(pair(out, manifest, i))

@@ -10,18 +10,11 @@ from types import SimpleNamespace
 
 from cell import Stop, check, isolated, stage
 from cross_cell import describe, load, run, save, signature
-from vram_meter import MIB, cuda, process_key
+from vram_meter import MIB, cuda, identify
 
 ORDER = "CABBA"
 ALLOC_MIB = 256
 DURATION = 2.5
-
-
-def identify(here, proc):
-    target = dict(pid=proc.pid, birth=process_key(proc._handle), ready=time.monotonic())
-    save(here / "target.tmp", target)
-    (here / "target.tmp").rename(here / "target.json")
-    return target
 
 
 def blank(here, tmp):

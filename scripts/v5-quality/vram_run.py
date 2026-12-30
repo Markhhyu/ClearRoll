@@ -12,10 +12,9 @@ import time
 
 from cell import Stop, check, digest
 from cross_cell import PRODUCT, describe, load, save, signature
-from cross_run import Guard, GuardStop, device, observe
+from cross_run import GuardStop, Study, device, observe
 from guarded import BUDGET_MIB, HERE, TOOLS, alone, attach_private_job, owns_gate
-from resource_watch import sample_gpu
-from vram_meter import Accounts, ISNET, Scope, cuda, process_key
+from vram_meter import Accounts, ISNET, cuda, process_key
 from vram_trial import ORDER
 from vram_review import verify
 
@@ -44,18 +43,6 @@ def inputs(lab, source, prior):
     return dict(files=files, anchor=frames[0]["pixels"], recipe=frames[0]["recipe"],
                 math=prior_view["math"],
                 device=x["device"], product=PRODUCT)
-
-
-class Study(Guard):
-    def __init__(self, folder, tag, active, total, accounts):
-        super().__init__(folder / "samples.jsonl", tag, active, total)
-        self.scope = Scope(accounts, folder)
-        self.read = lambda: self.scope.read(sample_gpu)
-
-    def _record(self, stage, flags, **fields):
-        if "vram_used_mib" in fields:
-            fields["accounts"] = self.scope.row
-        return super()._record(stage, flags, **fields)
 
 
 def one(a, top, accounts, index, capacity, previous):
