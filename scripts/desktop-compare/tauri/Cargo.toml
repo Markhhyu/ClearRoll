@@ -1,0 +1,18 @@
+[package]
+name = "crbench-tauri"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[build-dependencies]
+tauri-build = "=2.8.1"
+
+[dependencies]
+tauri = { version = "=2.13.1", features = ["custom-protocol"] }
+log = "0.4"
+webview2-com = "=0.39.1"
+windows-core = "=0.62.2"
+
+[profile.release]
+opt-level = 2
+debug = false

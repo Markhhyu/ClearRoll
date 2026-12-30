@@ -1,0 +1,14 @@
+{
+  "productName": "CRBench",
+  "version": "0.1.0",
+  "identifier": "org.clearroll.bench",
+  "build": { "frontendDist": "web" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [{
+      "title": "CRBench-tauri", "decorations": false, "resizable": false,
+      "alwaysOnTop": true, "width": 960, "height": 640, "visible": false
+    }]
+  },
+  "bundle": { "active": false, "icon": ["../../../desktop/src-tauri/icons/icon.ico"] }
+}

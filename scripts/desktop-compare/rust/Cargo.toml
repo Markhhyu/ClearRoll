@@ -1,0 +1,18 @@
+[package]
+name = "crbench-rust"
+edition = "2024"
+version = "0.1.0"
+publish = false
+license = "GPL-3.0-or-later"
+
+[dependencies]
+pollster = "0.4"
+wgpu = { version = "31", default-features = false, features = ["std", "vulkan", "wgsl"] }
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11"] }
+
+[dev-dependencies]
+naga = { version = "31", features = ["wgsl-in", "spv-out"] }
+
+[profile.release]
+opt-level = 2
+debug = false
