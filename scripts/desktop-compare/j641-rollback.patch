@@ -1,0 +1,25 @@
+diff --git a/engine/src/pipeline/engine.cpp b/engine/src/pipeline/engine.cpp
+--- a/engine/src/pipeline/engine.cpp
++++ b/engine/src/pipeline/engine.cpp
+@@ -3425,3 +3425,3 @@
+     Params fresh;
+-    Params& next = (stock_change || process_change) ? fresh : session->params;
++    Params& next = rebuild ? fresh : session->params;
+     if (stock_change) {
+@@ -3475,6 +3475,9 @@
+                                       delta.has("film_format_mm");
+-        apply_delta(session->params, delta);
++        // An individually valid delta can still fail during pipeline build.
++        // Publish the new parameters only after the pipeline is ready.
++        if (rebuild) fresh = session->params;
++        apply_delta(next, delta);
+         // The one field whose meaning is a preset rather than a number: no
+         // digest runs on this path, so the preset is re-read here.
+-        if (refresh_halation) apply_halation_preset(session->params);
++        if (refresh_halation) apply_halation_preset(next);
+     }
+@@ -3489,3 +3492,3 @@
+         if (!pipeline->build(next, error)) { g_error = error; return SPK_ERR_USER; }
+-        if (stock_change || process_change) session->params = std::move(fresh);
++        session->params = std::move(fresh);
+         session->pipeline = std::move(pipeline);

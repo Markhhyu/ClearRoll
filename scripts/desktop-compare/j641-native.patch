@@ -1,0 +1,1068 @@
+diff --git a/engine/CMakeLists.txt b/engine/CMakeLists.txt
+--- a/engine/CMakeLists.txt
++++ b/engine/CMakeLists.txt
+@@ -214,6 +214,7 @@ if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+             spk_overscan_canvas spk_overscan_add_mask spk_overscan_film_present spk_overscan_light
+             spk_mask_reduce spk_mask_epilogue
+             spk_negative_hue spk_minilab
++            spk_spectral_epilogue_j641 spk_minilab_j641 spk_minilab_j641_image spk_minilab_j641_image_linear
+             spk_lens_tca spk_lens_loca_share spk_lens_loca_mix spk_lens_down2 spk_lens_line
+             spk_lens_vignette spk_lens_warp
+             spk_pyr_down_h spk_pyr_down_v spk_pyr_up_acc
+@@ -221,6 +222,7 @@ if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+             spk_bayer_guide_seed spk_bayer_guide_reduce spk_bayer_guide_init spk_bayer_guide_relax
+             spk_bayer_rcd_direction spk_bayer_rcd_green spk_bayer_rcd_opposite
+             spk_bayer_rcd_finish spk_bayer_rcd_rgb_strip spk_bayer_chroma_denoise spk_bayer_chroma_defringe
++            spk_upsample_ev spk_upsample_ev_image
+             spk_upsample_expose spk_log_curves spk_print_expose_develop
+             spk_di_fused spk_xyz_to_rgb_cam16 spk_edr_cctf spk_cctf_decode_matmul3
+             spk_scanner_backend spk_retouch_blend
+@@ -260,7 +262,16 @@ if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+                     list(APPEND shader_flags -DSPK_LUT_LINEAR=1)
+                 endif()
+             endif()
+-            set(shader "${SPEKTRALAB_VULKAN_SOURCE_DIR}/${shader_name}.comp")
++            if(shader_name MATCHES "^(spk_spectral_epilogue|spk_minilab)_j641$")
++                set(shader_name "${CMAKE_MATCH_1}")
++                list(APPEND shader_flags -DSPK_J641=1)
++            endif()
++            set(shader_source "${shader_name}")
++            if(shader_name STREQUAL "spk_upsample_ev")
++                set(shader_source "spk_upsample_expose")
++                list(APPEND shader_flags -DSPK_EV_CACHE=1)
++            endif()
++            set(shader "${SPEKTRALAB_VULKAN_SOURCE_DIR}/${shader_source}.comp")
+             set(spirv "${vulkan_shader_dir}/${kernel}.spv")
+             add_custom_command(OUTPUT "${spirv}"
+                 COMMAND "${CMAKE_COMMAND}" -E make_directory "${vulkan_shader_dir}"
+diff --git a/engine/cmake/VulkanPushBindings.cmake b/engine/cmake/VulkanPushBindings.cmake
+--- a/engine/cmake/VulkanPushBindings.cmake
++++ b/engine/cmake/VulkanPushBindings.cmake
+@@ -78,6 +78,7 @@ set(SPK_PUSH_spk_take_rgb 1:2)
+ set(SPK_PUSH_spk_tc_b 2:1)
+ set(SPK_PUSH_spk_to_rgba16 1:3)
+ set(SPK_PUSH_spk_upsample_expose 3:1 4:2)
++set(SPK_PUSH_spk_upsample_ev 3:1 4:3)
+ set(SPK_PUSH_spk_view_cam16 1:9 2:9 4:22 5:4)
+ set(SPK_COMPACT_spk_view_cam16 4:22 5:4)
+ set(SPK_PUSH_spk_view_geometry 1:7 2:6)
+diff --git a/engine/src/gpu/vulkan_gpu.cpp b/engine/src/gpu/vulkan_gpu.cpp
+--- a/engine/src/gpu/vulkan_gpu.cpp
++++ b/engine/src/gpu/vulkan_gpu.cpp
+@@ -195,6 +195,10 @@ constexpr KernelSpec kKernels[] = {
+     {"spk_minilab", 13, kWorkgroup},
+     {"spk_minilab_image", 13, kWorkgroup, 9},
+     {"spk_minilab_image_linear", 13, kWorkgroup, 9},
++    {"spk_spectral_epilogue_j641", 7, kWorkgroup},
++    {"spk_minilab_j641", 13, kWorkgroup},
++    {"spk_minilab_j641_image", 13, kWorkgroup, 9},
++    {"spk_minilab_j641_image_linear", 13, kWorkgroup, 9},
+     // The taking lens's aberrations.
+     {"spk_lens_tca", 4, kWorkgroup},
+     {"spk_lens_loca_share", 4, kWorkgroup},
+@@ -212,6 +216,8 @@ constexpr KernelSpec kKernels[] = {
+     // P2-1: fused pointwise kernels.
+     {"spk_upsample_expose", 6, kWorkgroup},
+     {"spk_upsample_expose_image", 6, kWorkgroup, 2},
++    {"spk_upsample_ev", 7, kWorkgroup},
++    {"spk_upsample_ev_image", 7, kWorkgroup, 2},
+     {"spk_log_curves", 8, kWorkgroup},
+     {"spk_print_expose_develop", 10, kWorkgroup},
+     {"spk_di_fused", 10, kWorkgroup},
+@@ -340,6 +346,8 @@ public:
+     explicit VulkanGpu(std::string shader_dir) : shader_dir_(std::move(shader_dir)) {
+         const char* timing = std::getenv("SPEKTRAFILM_TRANSFER_TIMINGS");
+         transfer_timings_ = timing && *timing && std::strcmp(timing, "0") != 0;
++        const char* j641_trace = std::getenv("CLEARROLL_J641_GPU_TRACE");
++        j641_trace_ = j641_trace && std::strcmp(j641_trace, "1") == 0;
+         // Batched dispatch is the default: inline constants stream through a
+         // persistently mapped arena (`inline_arena_`) and compatible buffers are
+         // reused within the open command buffer behind execution/memory
+@@ -1061,7 +1069,9 @@ public:
+         }
+         if (spec->image_binding >= 0) {
+             const auto* lut = args[spec->image_binding].buffer;
+-            if (lut && lut->linear_lut) spec = find_kernel("spk_minilab_image_linear");
++            if (lut && lut->linear_lut)
++                spec = find_kernel(std::strcmp(kernel, "spk_minilab_j641_image") == 0
++                                   ? "spk_minilab_j641_image_linear" : "spk_minilab_image_linear");
+         }
+         if (spec->bindings > kMaxBindings) {
+             error = std::string(kernel) + ": binding count exceeds static limit";
+@@ -1199,6 +1209,9 @@ public:
+             vkCmdPushConstants(batch_cb_, pipeline->layout, VK_SHADER_STAGE_COMPUTE_BIT,
+                                0, push->bytes, push_data.data());
+         vkCmdDispatch(batch_cb_, uint32_t(groups_x), uint32_t(groups_y), 1);
++        if (j641_trace_ && std::strstr(variant, "_j641") &&
++            (std::strstr(variant, "spk_minilab") || std::strstr(variant, "spk_spectral_epilogue")))
++            std::fprintf(stderr, "J641 gpu dispatch %s pixels=%zu\n", variant, n_threads);
+         note_batch_write(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+         ++batch_dispatches_;
+         batch_pixel_work_ += n_threads;
+@@ -2759,6 +2772,7 @@ private:
+     std::array<TransferSlot, 2> transfer_slots_{};
+     size_t staging_chunk_bytes_ = kMaxStagingBytes;
+     bool transfer_timings_ = false;
++    bool j641_trace_ = false;
+     // First VK_ERROR_DEVICE_LOST seen, latched: rendering work is refused from
+     // here until the device is recreated. Mutable state guarded by its own
+     // mutex, so a check outside the dispatch lock still sees the diagnosis.
+diff --git a/engine/src/io/raw_decoder.cpp b/engine/src/io/raw_decoder.cpp
+--- a/engine/src/io/raw_decoder.cpp
++++ b/engine/src/io/raw_decoder.cpp
+@@ -1,3 +1,8 @@
++#ifdef _WIN32
++#define LIBRAW_LIBRARY_BUILD
++#endif
++#include <atomic>
++#include <vector>
+ #include "raw_decoder.hpp"
+ #include "raw_headroom.hpp"
+ #include "raw_camera.hpp"
+@@ -19,6 +24,14 @@
+ #include <thread>
+ #include <utility>
+
++#ifdef _WIN32
++#ifndef NOMINMAX
++#define NOMINMAX
++#endif
++#include <windows.h>
++#include <wincrypt.h>
++#endif
++
+ namespace spk::io {
+
+ #if SPEKTRALAB_RAW_OPENMP && !defined(LIBRAW_USE_OPENMP)
+@@ -331,7 +344,328 @@ void collect_clipped_pixels(LibRaw& raw, DecodedRaw& decoded, bool half_size) {
+     }
+ }
+
+-class CompatibleLibRaw final : public detail::CameraLibRaw {
++#ifdef _WIN32
++// J641 prepared-input control. Use a private, local directory and immutable
++// inputs, with one process at a time. Neither paths nor digests go to stderr.
++using RawDigest = std::array<BYTE, 32>;
++
++struct RawHash {
++    HCRYPTPROV provider = 0;
++    HCRYPTHASH hash = 0;
++
++    RawHash() {
++        if (CryptAcquireContextW(&provider, nullptr, nullptr, PROV_RSA_AES,
++                                 CRYPT_VERIFYCONTEXT | CRYPT_SILENT))
++            CryptCreateHash(provider, CALG_SHA_256, 0, 0, &hash);
++    }
++    RawHash(const RawHash&) = delete;
++    ~RawHash() {
++        if (hash) CryptDestroyHash(hash);
++        if (provider) CryptReleaseContext(provider, 0);
++    }
++    bool update(const void* data, DWORD count) const {
++        return hash && CryptHashData(hash, static_cast<const BYTE*>(data), count, 0);
++    }
++    bool finish(RawDigest& result) const {
++        DWORD count = sizeof(result);
++        return hash && CryptGetHashParam(hash, HP_HASHVAL, result.data(), &count, 0)
++            && count == sizeof(result);
++    }
++};
++
++struct RawFile {
++    HANDLE handle;
++    ~RawFile() { if (handle != INVALID_HANDLE_VALUE) CloseHandle(handle); }
++    bool read(void* data, DWORD size) const {
++        DWORD count = 0;
++        return ReadFile(handle, data, size, &count, nullptr) && count == size;
++    }
++    bool write(const void* data, DWORD size) const {
++        DWORD count = 0;
++        return WriteFile(handle, data, size, &count, nullptr) && count == size;
++    }
++};
++#endif
++
++class SensorLibRaw : public detail::CameraLibRaw {
++public:
++    int unpack_sensor(const std::filesystem::path& source) {
++#ifdef _WIN32
++        const char* mode = std::getenv("CLEARROLL_J641_RAW");
++        if (mode && (!std::strcmp(mode, "active") || !std::strcmp(mode, "parallel"))) {
++            const auto start = Clock::now();
++            unsigned stop = 0;
++            const auto workers = std::min(8u, raw_worker_limit());
++            const int code = tiles(!std::strcmp(mode, "active"), stop, workers);
++            std::fprintf(stderr, "J641 tile code=%d rows=%u workers=%u ms=%.3f\n",
++                         code, stop, workers, elapsed_ms(start));
++            return code ? unpack() : LIBRAW_SUCCESS;
++        }
++        const bool store = mode && !std::strcmp(mode, "store");
++        if (store || (mode && !std::strcmp(mode, "load"))) {
++            const auto start = Clock::now();
++            // Never repeat an unsuccessful native unpack or turn it into a hit.
++            const int status = store ? unpack() : LIBRAW_SUCCESS;
++            double source_ms = 0;
++            DWORD bytes = 0;
++            int code = 4;
++            if (status == LIBRAW_SUCCESS && !error_count()) {
++                try {
++                    code = prepared_sensor(source, store, source_ms, bytes);
++                } catch (...) {
++                    // Bad cache path, I/O error or allocation failure.
++                }
++            }
++            std::fprintf(stderr, "J641 raw %s code=%d ms=%.3f source_ms=%.3f bytes=%lu\n",
++                         code ? "miss" : store ? "store" : "hit", code, elapsed_ms(start),
++                         source_ms, static_cast<unsigned long>(bytes));
++            if (store || !code) return status;
++        }
++#else
++        (void)source;
++#endif
++        return unpack();
++    }
++
++#ifdef _WIN32
++private:
++    int prepared_sensor(const std::filesystem::path& source, bool store,
++                        double& source_ms, DWORD& bytes) {
++        namespace fs = std::filesystem;
++        const auto& id = imgdata.idata;
++        auto& s = imgdata.sizes;
++        auto& plane = imgdata.rawdata;
++        const auto& p = imgdata.rawparams;
++        const auto* decoder = unpack_function_name();
++        // Only the pinned Sony readers whose output here is a plain 16-bit
++        // Bayer grid. No SDK, alternate shot, custom camera or special flags.
++        if (LibRaw::versionNumber() != LIBRAW_MAKE_VERSION(0, 22, 3) ||
++            id.maker_index != LIBRAW_CAMERAMAKER_Sony || id.raw_count != 1 ||
++            id.colors != 3 || id.dng_version || id.filters <= 1000 || !decoder ||
++            p.shot_select || p.specials || p.custom_camera_strings ||
++            !s.raw_width || !s.raw_height || s.left_margin + s.width > s.raw_width ||
++            s.top_margin + s.height > s.raw_height ||
++            (s.raw_pitch && s.raw_pitch != s.raw_width * 2u) ||
++            (std::strcmp(decoder, "sony_arw6_load_raw()") &&
++             std::strcmp(decoder, "unpacked_load_raw()") &&
++             (std::strcmp(decoder, "sony_ljpeg_load_raw()") ||
++              (s.raw_height & 1) || (s.raw_width & 1)) &&
++             (std::strcmp(decoder, "sony_arw2_load_raw()") ||
++              s.raw_height != s.height || (s.raw_width % 32)))) return 5;
++        const auto pitch = 2u * s.raw_width;
++        const auto allocation = std::uint64_t(pitch) * (s.raw_height + 8u);
++        if (allocation > 256ull * 1024 * 1024 ||
++            allocation > std::uint64_t(p.max_raw_memory_mb) * 1024 * 1024 ||
++            (store ? (!plane.raw_image || plane.raw_image != plane.raw_alloc ||
++                      s.raw_pitch != pitch) : (plane.raw_alloc || imgdata.image))) return 5;
++        bytes = pitch * s.raw_height;
++
++        const wchar_t* setting = _wgetenv(L"CLEARROLL_J641_DIR");
++        if (!setting || !*setting) return 4;
++        const fs::path dir(setting);
++        if (!dir.is_absolute() || dir.root_name().native().size() != 2 ||
++            GetDriveTypeW(dir.root_path().c_str()) != DRIVE_FIXED ||
++            !fs::is_directory(dir) || (GetFileAttributesW(dir.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT) ||
++            fs::equivalent(dir, fs::absolute(source).parent_path())) return 4;
++
++        // Hash the very same stream that supplied the metadata. Restore the
++        // offset even on failure, so normal unpack remains available on miss.
++        const auto start = Clock::now();
++        RawHash identity;
++        constexpr char revision[] = "J641-bayer-v1/LibRaw-0.22.3-ARW6";
++        const std::uint32_t options[] = {
++            static_cast<std::uint32_t>(LibRaw::capabilities()), p.options, p.shot_select,
++            p.specials, p.max_raw_memory_mb, static_cast<std::uint32_t>(p.use_rawspeed),
++            static_cast<std::uint32_t>(p.use_dngsdk), static_cast<std::uint32_t>(p.sony_arw2_posterization_thr),
++            s.raw_width, s.raw_height, s.width, s.height, s.left_margin, s.top_margin,
++            id.filters, static_cast<std::uint32_t>(imgdata.params.half_size)
++        };
++        auto* stream = libraw_internal_data.internal_data.input;
++        if (!stream || !identity.update(revision, sizeof(revision)) ||
++            !identity.update(options, sizeof(options)) ||
++            !identity.update(decoder, static_cast<DWORD>(std::strlen(decoder) + 1))) return 4;
++        const auto saved = stream->tell();
++        auto left = stream->size();
++        if (saved < 0 || left <= 0 || left > 1024ll * 1024 * 1024) return 4;
++        constexpr int block = 1024 * 1024;
++        auto buffer = std::make_unique<BYTE[]>(block);
++        if (stream->seek(0, SEEK_SET)) return 4;
++        while (left > 0) {
++            const int n = left > block ? block : static_cast<int>(left);
++            if (stream->read(buffer.get(), 1, n) != n || !identity.update(buffer.get(), n)) break;
++            left -= n;
++        }
++        RawDigest key{};
++        if (stream->seek(saved, SEEK_SET) || left || !identity.finish(key)) return 4;
++        source_ms = elapsed_ms(start);
++
++        std::string name;
++        for (auto v : key) {
++            constexpr char hex[] = "0123456789abcdef";
++            name += hex[v >> 4];
++            name += hex[v & 15];
++        }
++        const auto path = dir / (name + ".j641bayer");
++        RawHash payload;
++        if (!payload.update(key.data(), sizeof(key))) return 4;
++        RawDigest digest{};
++        if (store) {
++            // Bounded, exclusive publication in this run's isolated directory.
++            unsigned files = 0;
++            for (const auto& entry : fs::directory_iterator(dir))
++                if (entry.path().extension() == ".j641bayer" && ++files >= 16) return 6;
++            if (!payload.update(plane.raw_image, bytes) || !payload.finish(digest)) return 6;
++            RawFile output{CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
++                                       FILE_ATTRIBUTE_NORMAL, nullptr)};
++            return output.handle != INVALID_HANDLE_VALUE &&
++                output.write(digest.data(), sizeof(digest)) && output.write(plane.raw_image, bytes) &&
++                FlushFileBuffers(output.handle) ? 0 : 6;
++        }
++
++        RawFile input{CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
++                                  OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr)};
++        if (input.handle == INVALID_HANDLE_VALUE) return 1;
++        LARGE_INTEGER length{};
++        RawDigest expected{};
++        if (!GetFileSizeEx(input.handle, &length) || length.QuadPart != bytes + 32ll ||
++            !input.read(expected.data(), sizeof(expected))) return 2;
++        // Allocate and release through LibRaw's own memory manager. Do not
++        // change its state until the entire key-bound payload has verified.
++        void* data = malloc(static_cast<std::size_t>(allocation));
++        if (!data) return 4;
++        if (!input.read(data, bytes) || !payload.update(data, bytes) ||
++            !payload.finish(digest) || digest != expected) {
++            free(data);
++            return 3;
++        }
++        accept(data, pitch);
++        return 0;
++    }
++
++    // J641: a deliberately narrow, read-only probe for prevalidated ARW copies.
++    // New streams share immutable compressed bytes, never stateful JPEG readers.
++    struct Tile { unsigned start, count, x, y, pairs; };
++    bool read_tile(const unsigned char* bytes, const Tile& t, unsigned short* output) {
++        LibRaw_buffer_datastream input(bytes + t.start, t.count);
++        auto& stream = libraw_internal_data.internal_data.input;
++        stream = &input;
++        jhead h{};
++        bool ok = false;
++        try {
++            if (ljpeg_start(&h, 0) && h.algo == 0xc3 && h.clrs == 4 &&
++                h.wide == 256 && h.high == 256 && !h.sraw && h.row && h.restart > 0) {
++                for (unsigned r = 0; r < t.pairs; ++r) {
++                    const auto* src = ljpeg_row(static_cast<int>(r), &h);
++                    auto* a = output + (t.y + 2 * r) * 7168u + t.x;
++                    auto* b = a + 7168u;
++                    for (unsigned i = 0; i < 256; ++i) {
++                        a[2*i] = src[4*i];
++                        a[2*i+1] = src[4*i+1];
++                        b[2*i] = src[4*i+2];
++                        b[2*i+1] = src[4*i+3];
++                    }
++                }
++                ok = !error_count();
++            }
++        } catch (...) { ok = false; }
++        stream = nullptr;
++        ljpeg_end(&h);
++        return ok;
++    }
++
++    int tiles(bool active, unsigned& stop, unsigned workers) {
++        const auto& u = libraw_internal_data.unpacker_data;
++        auto& s = imgdata.sizes;
++        auto& p = imgdata.rawdata;
++        const auto& id = imgdata.idata;
++        const auto* dec = unpack_function_name();
++        if (!dec || std::strcmp(dec, "sony_ljpeg_load_raw()") || id.raw_count != 1 ||
++            id.maker_index != LIBRAW_CAMERAMAKER_Sony || id.dng_version || id.colors != 3 ||
++            id.filters <= 1000 || u.tiff_bps != 14 || u.tiff_samples != 1 ||
++            s.raw_width != 7168 || s.raw_height != 5120 || s.width != 7028 || s.height != 4688 ||
++            s.height + s.top_margin > s.raw_height || s.width + s.left_margin > s.raw_width ||
++            (s.raw_pitch && s.raw_pitch != 14336) || p.raw_alloc || imgdata.image ||
++            imgdata.rawparams.shot_select || imgdata.rawparams.specials ||
++            imgdata.rawparams.max_raw_memory_mb < 256 ||
++            u.order != 0x4949 || u.tile_width != 512 || u.tile_length != 512) return 1;
++        stop = active ? (unsigned(s.top_margin + s.height) + 1) & ~1u : 5120u;
++        if (active && stop >= 5120u) return 2;
++        for (const auto& m : s.mask)
++            if (m[2] > static_cast<int>(stop) && m[2] > m[0] && m[3] > m[1]) return 3;
++        auto* src = libraw_internal_data.internal_data.input;
++        const auto len = src->size(), pos = src->tell();
++        if (pos < 0 || len < 1024 || len > 128*1024*1024 || u.data_offset < 0 ||
++            u.data_size < 0 || u.data_offset > len - 560 || u.data_size > len - 560) return 4;
++        std::unique_ptr<unsigned char[]> bytes(new (std::nothrow) unsigned char[static_cast<size_t>(len)]);
++        if (!bytes) return 7;
++        if (src->seek(0, SEEK_SET)) return 5;
++        const auto got = src->read(bytes.get(), 1, static_cast<size_t>(len));
++        if (src->seek(pos, SEEK_SET) || got != len) return 5;
++        Tile grid[140]{};
++        for (unsigned i = 0; i < 140; ++i) {
++            Tile& t = grid[i];
++            std::memcpy(&t.start, bytes.get() + u.data_offset + 4*i, 4);
++            std::memcpy(&t.count, bytes.get() + u.data_size + 4*i, 4);
++            t.x = (i%14)*512;
++            t.y = (i/14)*512;
++            t.pairs = std::min(512u, stop - t.y)/2;
++            if (t.count < 16 || t.count > len || t.start > len - t.count ||
++                bytes[t.start] != 255 || bytes[t.start+1] != 216) return 6;
++            // Logical tile order need not match physical file order.
++            for (unsigned j = 0; j < i; ++j)
++                if (grid[j].start < t.start + t.count &&
++                    t.start < grid[j].start + grid[j].count) return 9;
++        }
++        unsigned short* data = nullptr;
++        try { data = static_cast<unsigned short*>(malloc(14336u * (5120u + 8))); }
++        catch (...) { return 7; }
++        if (!data) return 7;
++        // Unused rows are never read as scene values or serialized.
++        std::memset(data + 7168u*stop, 0, 14336u*(5128u-stop));
++        std::atomic_uint index{0};
++        std::atomic_bool failed{false};
++        try {
++            std::vector<std::jthread> pool;
++            for (unsigned i = 0; i < workers; ++i) pool.emplace_back([&]() {
++                try {
++                    auto worker = std::make_unique<SensorLibRaw>();
++                    while (!failed.load()) {
++                        const auto k = index.fetch_add(1);
++                        if (k >= 140) break;
++                        if (!worker->read_tile(bytes.get(), grid[k], data)) failed = true;
++                    }
++                } catch (...) { failed = true; }
++            });
++        } catch (...) { failed = true; }
++        if (failed || index < 140) { free(data); return 8; }
++        accept(data, 14336u);
++        return 0;
++    }
++
++    void accept(void* data, unsigned pitch) {
++        auto& plane = imgdata.rawdata;
++        auto& s = imgdata.sizes;
++        const auto& id = imgdata.idata;
++        // Mirror the 0.22.3 native Bayer tail. Recompute masked black levels
++        // from the sensor. No pointers or metadata are deserialized from disk.
++        plane.raw_alloc = data;
++        plane.raw_image = static_cast<unsigned short*>(data);
++        s.raw_pitch = pitch;
++        crop_masked_pixels();
++        auto& color = imgdata.color;
++        const auto common = *std::min_element(color.cblack, color.cblack + 4);
++        for (unsigned c = 0; c < 4; ++c) color.cblack[c] -= common;
++        color.black += common;
++        plane.color = color;
++        plane.sizes = s;
++        plane.iparams = id;
++        plane.ioparams = libraw_internal_data.internal_output_params;
++        imgdata.progress_flags |= LIBRAW_PROGRESS_LOAD_RAW;
++    }
++#endif
++};
++
++class CompatibleLibRaw final : public SensorLibRaw {
+ public:
+     CompatibleLibRaw() = default;
+     std::array<float, 12> matrix{};
+@@ -416,7 +750,7 @@ protected:
+     }
+ };
+
+-class HeadroomLibRaw final : public detail::CameraLibRaw {
++class HeadroomLibRaw final : public SensorLibRaw {
+ public:
+     HeadroomLibRaw() = default;
+
+@@ -596,7 +930,7 @@ bool decode_raw_compatible(const std::filesystem::path& source, const std::array
+         if (!supported_compression(*raw, error)) return false;
+
+         start = Clock::now();
+-        const int unpack_status = raw->unpack();
++        const int unpack_status = raw->unpack_sensor(source);
+         decoded.timings.unpack_ms = elapsed_ms(start);
+         if (!libraw_ok(unpack_status, "RAW unpack", error)) return false;
+         if (raw->error_count() != 0) {
+@@ -784,7 +1118,7 @@ bool decode_raw_headroom(const std::filesystem::path& source, const std::array<f
+         if (!supported_compression(*raw, error)) return false;
+
+         start = Clock::now();
+-        const int unpack_status = raw->unpack();
++        const int unpack_status = raw->unpack_sensor(source);
+         decoded.timings.unpack_ms = elapsed_ms(start);
+         if (!libraw_ok(unpack_status, "RAW unpack", error)) return false;
+         if (raw->error_count() != 0) {
+@@ -861,7 +1195,7 @@ bool unpack_bayer_raw(const std::filesystem::path& source,
+             error = "RAW open: source path is empty";
+             return false;
+         }
+-        auto raw = std::make_unique<detail::CameraLibRaw>();
++        auto raw = std::make_unique<SensorLibRaw>();
+         // LibRaw can trim odd sensor dimensions during open_file in half-size
+         // mode. The GPU owns the downsample and may later promote this exact
+         // upload, so always unpack the untrimmed native Bayer grid here.
+@@ -882,7 +1216,7 @@ bool unpack_bayer_raw(const std::filesystem::path& source,
+         if (!supported_compression(*raw, error)) return false;
+
+         start = Clock::now();
+-        const int unpack_status = raw->unpack();
++        const int unpack_status = raw->unpack_sensor(source);
+         const double unpack_ms = elapsed_ms(start);
+         if (!libraw_ok(unpack_status, "RAW unpack", error)) return false;
+         if (raw->error_count() != 0) {
+diff --git a/engine/src/pipeline/engine.cpp b/engine/src/pipeline/engine.cpp
+--- a/engine/src/pipeline/engine.cpp
++++ b/engine/src/pipeline/engine.cpp
+@@ -321,6 +321,7 @@ struct spk_session {
+         uint32_t image_long_edge = 0;
+         Image negative;   // Tap.CMY_FILM
+         bool has_negative = false;
++        FilmEvReuse film_ev;
+         // The version determines the cached sample domain and representation.
+         // View edits reuse the finished print without redrawing film grain.
+         Image view_print;
+@@ -1721,12 +1722,12 @@ struct MemoryEstimateTrace {
+ };
+
+ bool run_film_for(spk_session* session, const Image& source, Image& negative,
+-                  Progress* progress, std::string& error) {
++                  Progress* progress, std::string& error, FilmEvReuse* ev) {
+     MemoryEstimateTrace trace(session, "film", "miss", source, 5);
+     if (session->params.settings.striped) {
+         return trace.success = session->pipeline->run_film_striped(source, negative, progress, error);
+     }
+-    return trace.success = session->pipeline->run_film(source, negative, progress, error);
++    return trace.success = session->pipeline->run_film(source, negative, progress, error, ev);
+ }
+
+ bool run_print_for(spk_session* session, const Image& negative, Image& rgb,
+@@ -1768,7 +1769,7 @@ bool film_source_at_tier(spk_session* session, const Tier& tier, Image& out, std
+ }
+
+ bool negative_for(spk_session* session, const Tier& tier, Progress* progress, Image& out,
+-                  std::string& error, bool transient = false) {
++                  std::string& error, bool transient = false, FilmEvReuse* ev = nullptr) {
+     const auto negative_started = std::chrono::steady_clock::now();
+     auto negative_stamp = [&](const char* what) {
+         if (!std::getenv("SPEKTRAFILM_NODE_TIMINGS")) return;
+@@ -1800,7 +1801,7 @@ bool negative_for(spk_session* session, const Tier& tier, Progress* progress, Im
+         camera.auto_exposure ? std::optional<double>(session->meter.evs.of(camera.auto_exposure_method))
+                              : std::nullopt);
+     Image negative;
+-    if (!run_film_for(session, source, negative, progress, error)) return false;
++    if (!run_film_for(session, source, negative, progress, error, ev)) return false;
+     negative_stamp("film");
+     state.applied_ev = session->pipeline->last_auto_exposure_ev();
+     session->pipeline->overscan_frame(state.overscan_frame_w, state.overscan_frame_h);
+@@ -2120,6 +2121,7 @@ bool spk::view::suspend(spk_session* session, std::string& error) {
+ #endif
+         for (auto& [name, tier] : session->tiers) {
+             tier.image.buf.reset(); tier.negative.buf.reset(); tier.view_print.buf.reset();
++            tier.film_ev = {}; // disposable device cache, never spill it to disk
+         }
+         session->residency = std::move(snapshot);
+         return true;
+@@ -2518,7 +2520,10 @@ bool spk::view::render(spk_session* session, const Request& request, Result& res
+                            std::getenv("SPEKTRAFILM_NODE_TIMINGS") != nullptr);
+     session->progress.memory_pressure_critical = gpu->take_critical_pressure();
+     if (session->progress.memory_pressure_critical)
+-        for (auto& kv : session->tiers) kv.second.view_print = Image{};
++        for (auto& kv : session->tiers) {
++            kv.second.view_print = Image{};
++            kv.second.film_ev = {};
++        }
+     auto started = std::chrono::steady_clock::now();
+     // Coarse first-frame budget: the node timings cover kernels only, and the
+     // CPU-side stage setup between them is what a fresh session pays once.
+@@ -2573,7 +2578,32 @@ bool spk::view::render(spk_session* session, const Request& request, Result& res
+             (!p.film_render.grain.active || p.settings.film_seed > 0 || p.settings.grain_sampler == "exact") &&
+             !(glare.active && glare.percent * glare.amount > 0.0);
+         const auto film_started = std::chrono::steady_clock::now();
+-        if (!negative_for(session, *tier, &session->progress, negative, error, transient)) return false;
++        // J641: the tier owns the entry across manual EV edits. Move it out
++        // before recording so a failed or cancelled film cannot publish a
++        // partially updated table. Other tiers and non-view callers never use it.
++        const bool use_ev = working_linear && request.tier == "live" &&
++            !p.camera.auto_exposure && !p.settings.striped && !state.has_negative &&
++            !request.export_intent && !request.proof_long_edge && !request.capture_linear_print &&
++            !request.sample_linear_print && !session->progress.memory_pressure_critical &&
++            p527_enabled("CLEARROLL_J641_EV");
++        FilmEvReuse candidate;
++        if (use_ev) candidate = std::move(state.film_ev);
++        if (!negative_for(session, *tier, &session->progress, negative, error, transient,
++                          use_ev ? &candidate : nullptr)) return false;
++        if (candidate.data) {
++            // negative_for already flushed. Only a separate diagnostic run
++            // counts pixel hits, with a single four-byte read after that fence.
++            if (candidate.diagnostic) {
++                uint32_t total = 0;
++                if (!gpu->read(candidate.data.get(), candidate.count_offset(), &total,
++                               sizeof(total), error)) return false;
++                std::fprintf(stderr, "J641 ev pixels %u/%u\n", total - candidate.hits,
++                             candidate.w * candidate.h);
++                candidate.hits = total;
++            }
++            std::fputs(candidate.reused ? "J641 ev hit\n" : "J641 ev seed\n", stderr);
++            state.film_ev = std::move(candidate);
++        }
+         const auto print_started = std::chrono::steady_clock::now();
+         result.film_ms = std::chrono::duration<double, std::milli>(print_started - film_started).count();
+         view_stamp("negative");
+@@ -3477,6 +3507,10 @@ spk_status spk_set_params(spk_session* session, const char* params_delta_json, c
+         session->tiers["live"] = spk_session::TierState{};
+     }
+
++    // Only A610's solitary manual baseline edit preserves the interpolation
++    // LUT and every other recipe input. Source replacement clears the tiers.
++    if (!live_ev)
++        for (auto& kv : session->tiers) kv.second.film_ev = {};
+     if (shoot || (stock_change && delta.has("film_stock"))) {
+         for (auto& kv : session->tiers) {
+             if (kv.second.has_negative) {
+diff --git a/engine/src/pipeline/pipeline.cpp b/engine/src/pipeline/pipeline.cpp
+--- a/engine/src/pipeline/pipeline.cpp
++++ b/engine/src/pipeline/pipeline.cpp
+@@ -908,16 +908,22 @@ bool Pipeline::matmul3(const Image& x, const gpu::BufferRef& m, Image& out, std:
+
+ bool Pipeline::spectral(const Image& cmy, const gpu::BufferRef& chd, const gpu::BufferRef& base,
+                         const gpu::BufferRef& ixs, const double gain[3], const double offset[3],
+-                        bool log_out, size_t n_lambda, Image& out, std::string& error) {
++                        bool log_out, size_t n_lambda, Image& out, std::string& error,
++                        bool j641_scan) {
+     if (!alloc_like(cmy, out, error)) return false;
+     const float ep[6] = {float(gain[0]), float(gain[1]), float(gain[2]),
+                          float(offset[0]), float(offset[1]), float(offset[2])};
+-    gpu::BufferRef ep_buf = gpu_->upload(ep, sizeof ep, error);
+-    if (!ep_buf) return false;
++    // The staged scan can pass its six floats through the dispatch arena,
++    // avoiding a separate device copy while retaining the same SSBO layout.
++    gpu::BufferRef ep_buf;
++    if (!j641_scan) {
++        ep_buf = gpu_->upload(ep, sizeof ep, error);
++        if (!ep_buf) return false;
++    }
+     const uint32_t meta[3] = {uint32_t(cmy.pixels()), uint32_t(n_lambda), log_out ? 0u : 1u};
+-    return gpu_->dispatch("spk_spectral_epilogue",
++    return gpu_->dispatch(j641_scan ? "spk_spectral_epilogue_j641" : "spk_spectral_epilogue",
+                           {gpu::Arg::buf(cmy.buf), gpu::Arg::buf(chd), gpu::Arg::buf(base),
+-                           gpu::Arg::buf(ixs), gpu::Arg::buf(ep_buf),
++                           gpu::Arg::buf(ixs), j641_scan ? gpu::Arg::inline_bytes(ep, 6) : gpu::Arg::buf(ep_buf),
+                            gpu::Arg::inline_bytes(meta, 3), gpu::Arg::buf(out.buf)},
+                           cmy.pixels(), error);
+ }
+@@ -1369,6 +1375,42 @@ bool Pipeline::node_upsample_expose(const Image& in, Image& out, std::string& er
+     if (!alloc_like(in, out, error)) return false;
+     // Exposure compensation is scalar before per-pixel irradiance reciprocity.
+     const float gain = float(std::pow(2.0, params_.camera.exposure_compensation_ev));
++    // J641: five words per pixel plus one counter, capped below Vulkan's
++    // guaranteed 128 MiB storage range. Allocation failure can fall back to
++    // the original dispatch. Failure after dispatch must fail the frame.
++    if (film_ev_ && in.w <= 2400 && in.h <= 2400) {
++        auto& ev = *film_ev_;
++        if (!ev.data || ev.w != in.w || ev.h != in.h) {
++            ev = {};
++            ev.w = in.w;
++            ev.h = in.h;
++            std::string allocation_error;
++            ev.data = gpu_->alloc_persistent(ev.count_offset() + sizeof(uint32_t), allocation_error);
++            if (!ev.data && gpu_->device_lost()) {
++                error = allocation_error;
++                return false;
++            }
++        } else {
++            ev.reused = true;
++        }
++        if (ev.data) {
++            const char* diagnostic = std::getenv("CLEARROLL_J641_EV_COUNT");
++            ev.diagnostic = ev.reused && diagnostic && std::strcmp(diagnostic, "1") == 0;
++            const uint32_t mode = ev.diagnostic ? 2u : ev.reused ? 1u : 0u;
++            const uint32_t info[] = {uint32_t(baked_.tc_lut_side), uint32_t(in.pixels()), mode};
++            const char* cached = gpu_->is_sampled_lut(baked_.tc_lut.get())
++                ? "spk_upsample_ev_image" : "spk_upsample_ev";
++            if (!gpu_->dispatch(cached,
++                                {gpu::Arg::buf(in.buf), gpu::Arg::buf(baked_.tc_b_matrix),
++                                 gpu::Arg::buf(baked_.tc_lut), gpu::Arg::inline_bytes(&gain, 1),
++                                 gpu::Arg::inline_bytes(info, 3), gpu::Arg::buf(out.buf),
++                                 gpu::Arg::buf(ev.data)}, in.pixels(), error)) return false;
++            if (progress_) progress_->fired += 1;
++            return true;
++        }
++    } else if (film_ev_) {
++        *film_ev_ = {};
++    }
+     const uint32_t meta[2] = {uint32_t(baked_.tc_lut_side), uint32_t(in.pixels())};
+     const char* kernel = gpu_->is_sampled_lut(baked_.tc_lut.get()) ? "spk_upsample_expose_image" : "spk_upsample_expose";
+     if (!gpu_->dispatch(kernel,
+@@ -3040,7 +3082,7 @@ bool Pipeline::node_scan_spectral(const Image& in, Image& out, std::string& erro
+     // `10 ** log10(max(v, 0) + 1e-10)` -- the reference's round trip, with the
+     // log and the exponent cancelled rather than evaluated.
+     return spectral(in, baked_.scan_chd, baked_.scan_base, baked_.scan_ixs, gain, offset,
+-                    /*log_out=*/false, kNumWavelengths, out, error);
++                    /*log_out=*/false, kNumWavelengths, out, error, j641_print_);
+ }
+
+ // RFC-028. The negative read in printing density with the base removed per
+@@ -3886,6 +3928,7 @@ bool Pipeline::film_scale_and_expose(Chain in, Chain& out, std::string& error) {
+     } else
+ #endif
+     {
++        if (film_ev_) *film_ev_ = {};
+         SPK_NODE(advance_if_ok(node_upsample(cur, next, error), cur, next));
+         SPK_NODE(advance_if_ok(node_exposure(cur, next, error), cur, next));
+     }
+@@ -4086,6 +4129,7 @@ bool Pipeline::print_spectral(Chain in, Chain& out, std::string& error) {
+         }
+     }
+     SPK_NODE(advance_if_ok(node_scan_spectral(cur, next, error), cur, next));
++    if (j641_print_) std::fputs("J641 gpu hit\n", stderr);
+     if (negative_hue_active_) {
+         SPK_NODE(advance_if_ok(node_negative_hue(negative, cur, next, error), cur, next));
+     }
+@@ -4269,7 +4313,10 @@ bool Pipeline::node_minilab(const Image& in, Image& out, std::string& error) {
+     const uint32_t meta[4] = {uint32_t(in.pixels()), nl, uint32_t(di_.curve.k), minilab_side_};
+     float ep[6] = {1, 1, 1, 0, 0, 0};
+     if (!minilab_enlarger(ep, error)) return false;
+-    const char* kernel = gpu_->is_sampled_lut(minilab_table_.get()) ? "spk_minilab_image" : "spk_minilab";
++    const bool sampled = gpu_->is_sampled_lut(minilab_table_.get());
++    const char* kernel = j641_print_
++        ? (sampled ? "spk_minilab_j641_image" : "spk_minilab_j641")
++        : (sampled ? "spk_minilab_image" : "spk_minilab");
+     return gpu_->dispatch(kernel,
+                           {gpu::Arg::buf(in.buf), gpu::Arg::buf(baked_.di_chd),
+                            gpu::Arg::buf(baked_.di_zero_base), gpu::Arg::buf(baked_.di_ixs),
+@@ -4436,8 +4483,14 @@ std::vector<StripSpan> Pipeline::strip_plan(uint32_t plane_h) const {
+     return plan;
+ }
+
+-bool Pipeline::run_film(const Image& in, Image& out, Progress* progress, std::string& error) {
++bool Pipeline::run_film(const Image& in, Image& out, Progress* progress, std::string& error,
++                        FilmEvReuse* ev) {
+     if (!built_) { error = "pipeline was not built"; return false; }
++    struct ResetEv {
++        FilmEvReuse*& slot;
++        ~ResetEv() { slot = nullptr; }
++    } reset_ev{film_ev_};
++    film_ev_ = ev;
+     progress_ = progress;
+     if (progress_) { progress_->total_nodes = node_count_; progress_->fired = 0; }
+     last_ae_ev_.reset();
+@@ -4686,6 +4739,13 @@ bool Pipeline::run_film_striped(const Image& in, Image& out, Progress* progress,
+
+ bool Pipeline::print_prefix(const Image& negative, bool striped, PrintOutput output, std::string& error,
+                             bool live_view) {
++    // Both shader variants stage the full 81-row profile. The minilab's
++    // shared search axis holds the current -14..14 stop wedge at 0.05 EV.
++    const char* j641 = std::getenv("CLEARROLL_J641_GPU");
++    j641_print_ = j641 && std::strcmp(j641, "1") == 0 && live_view && !striped &&
++        output == PrintOutput::WorkingLinear && !params_.camera.auto_exposure &&
++        minilab_active_ && !dodge_burn_active_ && kNumWavelengths == 81 &&
++        di_.curve.k >= 2 && di_.curve.k <= 561;
+     const bool eligible = enable_print_reuse_ && live_view && !striped &&
+         output == PrintOutput::WorkingLinear && !params_.camera.auto_exposure;
+     const bool hit = eligible && print_reuse_.pending;
+diff --git a/engine/src/pipeline/pipeline.hpp b/engine/src/pipeline/pipeline.hpp
+--- a/engine/src/pipeline/pipeline.hpp
++++ b/engine/src/pipeline/pipeline.hpp
+@@ -327,6 +327,15 @@ enum class PrintOutput {
+     WorkingLinear,
+ };
+
++// J641: one device-local interpolation cache for a single live tier. Move it
++// out of the tier while recording; publish only after the film flush succeeds.
++struct FilmEvReuse {
++    gpu::BufferRef data;
++    uint32_t w = 0, h = 0, hits = 0;
++    bool reused = false, diagnostic = false;
++    size_t count_offset() const { return size_t(w) * h * 5 * sizeof(uint32_t); }
++};
++
+ class Pipeline {
+ public:
+     Pipeline(gpu::Gpu* gpu, const Colour* colour, const Blob* blob, SetupCache* cache)
+@@ -375,7 +384,8 @@ public:
+                           std::string& error);
+
+     // `Tap.RGB_IN` -> `Tap.CMY_FILM`. `out` is the developed negative.
+-    bool run_film(const Image& in, Image& out, Progress* progress, std::string& error);
++    bool run_film(const Image& in, Image& out, Progress* progress, std::string& error,
++                  FilmEvReuse* ev = nullptr);
+     // `Tap.CMY_FILM` -> `Tap.RGB_OUT`.
+     bool run_print(const Image& cmy, Image& out, Progress* progress, std::string& error,
+                    PrintOutput output = PrintOutput::Configured, bool live_view = false);
+@@ -655,6 +665,7 @@ public:
+
+ private:
+     struct Timer;
++    FilmEvReuse* film_ev_ = nullptr; // borrowed only for this unstriped film run
+
+     // The meter's sample: the frame strided down, read back, and turned into
+     // luminance by the auto-exposure Y row. Shared so the three legacy meters
+@@ -856,7 +867,8 @@ private:
+     bool matmul3(const Image& x, const gpu::BufferRef& m, Image& out, std::string& error);
+     bool spectral(const Image& cmy, const gpu::BufferRef& chd, const gpu::BufferRef& base,
+                   const gpu::BufferRef& ixs, const double gain[3], const double offset[3],
+-                  bool log_out, size_t n_lambda, Image& out, std::string& error);
++                  bool log_out, size_t n_lambda, Image& out, std::string& error,
++                  bool j641_scan = false);
+     bool lognormal_field(uint32_t h, uint32_t w, double mean, double std, uint32_t seed,
+                          uint32_t stream0, bool per_channel, Image& out, std::string& error);
+     bool device_max(const Image& img, double& out, std::string& error);
+@@ -1007,6 +1019,7 @@ private:
+     bool minilab_enlarger(float ep[6], std::string& error);
+
+     // print side, per run
++    bool j641_print_ = false;
+     gpu::BufferRef print_chd_, print_base_, print_ixs_;
+     double print_gain_[3] = {1, 1, 1};
+     double print_offset_[3] = {0, 0, 0};
+diff --git a/engine/src/shaders/vulkan/spk_minilab.comp b/engine/src/shaders/vulkan/spk_minilab.comp
+--- a/engine/src/shaders/vulkan/spk_minilab.comp
++++ b/engine/src/shaders/vulkan/spk_minilab.comp
+@@ -1,4 +1,7 @@
+ #version 450
++#ifdef SPK_J641
++#extension GL_GOOGLE_include_directive : require
++#endif
+
+ // spk_minilab.comp -- the pair-specific minilab print (core/minilab.hpp, ported
+ // from the macOS 2.x line). Port of src/shaders/minilab.metal: the recovered
+@@ -24,6 +27,17 @@ layout(set = 0, binding = 10, std430) readonly buffer Lo { float value[]; } lo_d
+ layout(set = 0, binding = 11, std430) readonly buffer InvSpan { float value[]; } inv_span_data;
+ layout(set = 0, binding = 12, std430) writeonly buffer Output { float value[]; } output_data;
+
++#ifdef SPK_J641
++#define J641_CHD chd_data
++#define J641_IXS ixs_data
++#include "spk_j641_spectral.glsl"
++// 9,324 shared bytes in total, including both spectral arrays.
++shared float j641_x[3 * 561];
++#define CURVE_X j641_x
++#else
++#define CURVE_X x_axis.value
++#endif
++
+ // vulkan_gpu.cpp folds a dispatch past maxComputeWorkGroupCount[0] (65535 on
+ // lavapipe and Intel) into rows of workgroups; this is the 1D index it means.
+ uint spk_global_index() {
+@@ -34,18 +48,18 @@ uint spk_global_index() {
+ // spk_common.h (identical to spk_curves.comp). The baked x/y tables are
+ // interleaved (K,3).
+ float interpolate(uint count, uint channel, float value) {
+-    float x0 = x_axis.value[channel];
+-    float x_last = x_axis.value[(count - 1u) * 3u + channel];
++    float x0 = CURVE_X[channel];
++    float x_last = CURVE_X[(count - 1u) * 3u + channel];
+     if (value <= x0) return y_axis.value[channel];
+     if (value >= x_last) return y_axis.value[(count - 1u) * 3u + channel];
+     uint lo = 0u, hi = count;
+     while (lo < hi) {
+         uint mid = lo + ((hi - lo) >> 1u);
+-        if (x_axis.value[mid * 3u + channel] <= value) lo = mid + 1u;
++        if (CURVE_X[mid * 3u + channel] <= value) lo = mid + 1u;
+         else hi = mid;
+     }
+     uint low = lo - 1u;
+-    float fraction = (value - x_axis.value[low * 3u + channel]) *
++    float fraction = (value - CURVE_X[low * 3u + channel]) *
+                      inverse_steps.value[low * 3u + channel];
+     float y0 = y_axis.value[low * 3u + channel];
+     float y1 = y_axis.value[(low + 1u) * 3u + channel];
+@@ -61,11 +75,21 @@ void main() {
+     uint nl = meta_data.value[1];
+     uint K = meta_data.value[2];
+     uint S = meta_data.value[3];
++#ifdef SPK_J641
++    j641_stage_spectrum();
++    for (uint j = gl_LocalInvocationIndex; j < 3u * K; j += gl_WorkGroupSize.x)
++        j641_x[j] = x_axis.value[j];
++    barrier();  // partial workgroups participate before the pixel bounds check
++#endif
+     if (i >= n) return;
+
+     float c0 = cmy_data.value[3u * i];
+     float c1 = cmy_data.value[3u * i + 1u];
+     float c2 = cmy_data.value[3u * i + 2u];
++#ifdef SPK_J641
++    vec3 sum = j641_integrate(c0, c1, c2);
++    float a0 = sum.x, a1 = sum.y, a2 = sum.z;
++#else
+     float a0 = 0.0, a1 = 0.0, a2 = 0.0;
+     for (uint l = 0u; l < nl; ++l) {
+         float d = c0 * chd_data.value[3u * l] + c1 * chd_data.value[3u * l + 1u]
+@@ -75,6 +99,7 @@ void main() {
+         a1 += t * ixs_data.value[3u * l + 1u];
+         a2 += t * ixs_data.value[3u * l + 2u];
+     }
++#endif
+     // The epilogue: v = a * gain + offset; log10 of the positive (the DI reading).
+     float v0 = log10v(max(a0 * ep_data.value[0] + ep_data.value[3], 0.0) + 1e-10);
+     float v1 = log10v(max(a1 * ep_data.value[1] + ep_data.value[4], 0.0) + 1e-10);
+diff --git a/engine/src/shaders/vulkan/spk_spectral_epilogue.comp b/engine/src/shaders/vulkan/spk_spectral_epilogue.comp
+--- a/engine/src/shaders/vulkan/spk_spectral_epilogue.comp
++++ b/engine/src/shaders/vulkan/spk_spectral_epilogue.comp
+@@ -1,4 +1,7 @@
+ #version 450
++#ifdef SPK_J641
++#extension GL_GOOGLE_include_directive : require
++#endif
+
+ // Fused spectral integral and the three-channel epilogue from nodes.metal.
+ // Keeping the wavelength reduction in registers avoids a spectral image plane.
+@@ -11,6 +14,12 @@ layout(set = 0, binding = 4, std430) readonly buffer Epilogue { float value[]; }
+ layout(set = 0, binding = 5, std430) readonly buffer Meta { uint value[]; } meta;
+ layout(set = 0, binding = 6, std430) writeonly buffer Output { float value[]; } output_data;
+
++#ifdef SPK_J641
++#define J641_CHD characteristic
++#define J641_IXS integral_data
++#include "spk_j641_spectral.glsl"
++#endif
++
+ // vulkan_gpu.cpp folds a dispatch past maxComputeWorkGroupCount[0] (65535 on
+ // lavapipe and Intel) into rows of workgroups; this is the 1D index it means.
+ uint spk_global_index() {
+@@ -18,11 +27,18 @@ uint spk_global_index() {
+ }
+
+ void main() {
++#ifdef SPK_J641
++    j641_stage_spectrum();
++    barrier();
++#endif
+     uint pixel = spk_global_index();
+     if (pixel >= meta.value[0]) return;
+     float c0 = input_data.value[3u * pixel];
+     float c1 = input_data.value[3u * pixel + 1u];
+     float c2 = input_data.value[3u * pixel + 2u];
++#ifdef SPK_J641
++    vec3 accumulated = j641_integrate(c0, c1, c2);
++#else
+     vec3 accumulated = vec3(0.0);
+     for (uint wavelength = 0u; wavelength < meta.value[1]; ++wavelength) {
+         float density = c0 * characteristic.value[3u * wavelength]
+@@ -34,6 +50,7 @@ void main() {
+         accumulated.y += transmission * integral_data.value[3u * wavelength + 1u];
+         accumulated.z += transmission * integral_data.value[3u * wavelength + 2u];
+     }
++#endif
+     for (uint channel = 0u; channel < 3u; ++channel) {
+         float value = max(accumulated[channel] * epilogue.value[channel]
+                           + epilogue.value[3u + channel], 0.0) + 1e-10;
+diff --git a/engine/src/shaders/vulkan/spk_upsample_expose.comp b/engine/src/shaders/vulkan/spk_upsample_expose.comp
+--- a/engine/src/shaders/vulkan/spk_upsample_expose.comp
++++ b/engine/src/shaders/vulkan/spk_upsample_expose.comp
+@@ -12,6 +12,11 @@ layout(set = 0, binding = 2, std430) readonly buffer Lut { float value[]; } lut_
+ layout(set = 0, binding = 3, std430) readonly buffer Scale { float value[]; } scale_data;
+ layout(set = 0, binding = 4, std430) readonly buffer Meta { uint value[]; } meta;
+ layout(set = 0, binding = 5, std430) writeonly buffer Output { float value[]; } output_data;
++#ifdef SPK_EV_CACHE
++// Two coordinate words and three interpolated response words per pixel.
++// The last word counts actual matches only during a separate diagnostic run.
++layout(set = 0, binding = 6, std430) buffer FilmCache { uint words[]; } ev_data;
++#endif
+
+ // vulkan_gpu.cpp folds a dispatch past maxComputeWorkGroupCount[0] (65535 on
+ // lavapipe and Intel) into rows of workgroups; this is the 1D index it means.
+@@ -74,6 +79,29 @@ void main() {
+     float scale = float(length - 1u);
+     float x = tc_x * scale;
+     float y = tc_y * scale;
++#ifdef SPK_EV_CACHE
++    vec3 accumulated = vec3(0.0);
++    // A manual gain before the XYZ transform can change the rounded tc even
++    // for a neutral scalar. Compare the exact inputs to base_frac on device.
++    // Each invocation owns its entry; seed never reads uninitialised storage.
++    uint count = meta.value[1];
++    uint mode = meta.value[2];
++    uint key = 2u * i;
++    uint response = 2u * count + 3u * i;
++    bool hit = false;
++    if (mode != 0u) {
++        hit = ev_data.words[key] == floatBitsToUint(x) &&
++              ev_data.words[key + 1u] == floatBitsToUint(y);
++    } else if (i == 0u) {
++        ev_data.words[5u * count] = 0u;
++    }
++    if (hit) {
++        accumulated = uintBitsToFloat(uvec3(ev_data.words[response],
++                                            ev_data.words[response + 1u],
++                                            ev_data.words[response + 2u]));
++        if (mode == 2u) atomicAdd(ev_data.words[5u * count], 1u);
++    } else {
++#endif
+     int xbase, ybase;
+     float xf, yf;
+     base_frac(x, int(length), xbase, xf);
+@@ -82,7 +110,9 @@ void main() {
+                            mitchell(xf - 1.0), mitchell(xf - 2.0));
+     float wy[4] = float[4](mitchell(yf + 1.0), mitchell(yf),
+                            mitchell(yf - 1.0), mitchell(yf - 2.0));
++#ifndef SPK_EV_CACHE
+     vec3 accumulated = vec3(0.0);
++#endif
+     float weight_sum = 0.0;
+     for (int a = 0; a < 4; ++a) {
+         int xi = safe_index(xbase - 1 + a, int(length));
+@@ -101,6 +131,14 @@ void main() {
+         }
+     }
+     if (weight_sum != 0.0) accumulated /= weight_sum;
++#ifdef SPK_EV_CACHE
++        ev_data.words[key] = floatBitsToUint(x);
++        ev_data.words[key + 1u] = floatBitsToUint(y);
++        ev_data.words[response] = floatBitsToUint(accumulated.x);
++        ev_data.words[response + 1u] = floatBitsToUint(accumulated.y);
++        ev_data.words[response + 2u] = floatBitsToUint(accumulated.z);
++    }
++#endif
+     precise vec3 upsampled = accumulated * b_val;
+     float gain = scale_data.value[0];
+     output_data.value[3u * i] = upsampled.x * gain;
+diff --git a/engine/src/shaders/vulkan/spk_j641_spectral.glsl b/engine/src/shaders/vulkan/spk_j641_spectral.glsl
+new file mode 100644
+index 00000000..9208b17a
+--- /dev/null
++++ b/engine/src/shaders/vulkan/spk_j641_spectral.glsl
+@@ -0,0 +1,43 @@
++// Each 256-pixel workgroup reads the original three FP32 tables once.
++// Keep all 81 wavelengths, including zero-weight rows, in grid order.
++shared vec4 j641_density[81];
++shared vec4 j641_weight[81];
++
++void j641_stage_spectrum() {
++    uint l = gl_LocalInvocationIndex;
++    if (l < 81u) {
++        uint j = 3u * l;
++        j641_density[l] = vec4(J641_CHD.value[j], J641_CHD.value[j + 1u],
++                               J641_CHD.value[j + 2u], base_data.value[l]);
++        j641_weight[l] = vec4(J641_IXS.value[j], J641_IXS.value[j + 1u],
++                              J641_IXS.value[j + 2u], 0.0);
++    }
++    // The caller also stages any curve data before its workgroup barrier.
++}
++
++void j641_step(uint l, float c0, float c1, float c2, inout vec3 acc) {
++    vec4 d = j641_density[l];
++    vec4 w = j641_weight[l];
++    float density = c0 * d.x + c1 * d.y + c2 * d.z + d.w;
++    float transmission = exp2(-density * 3.321928094887362);
++    acc.x += transmission * w.x;
++    acc.y += transmission * w.y;
++    acc.z += transmission * w.z;
++}
++
++vec3 j641_integrate(float c0, float c1, float c2) {
++    vec3 acc = vec3(0.0);
++    // Expose independent density calculations without splitting the sum.
++    for (uint l = 0u; l < 81u; l += 9u) {
++        j641_step(l,      c0, c1, c2, acc);
++        j641_step(l + 1u, c0, c1, c2, acc);
++        j641_step(l + 2u, c0, c1, c2, acc);
++        j641_step(l + 3u, c0, c1, c2, acc);
++        j641_step(l + 4u, c0, c1, c2, acc);
++        j641_step(l + 5u, c0, c1, c2, acc);
++        j641_step(l + 6u, c0, c1, c2, acc);
++        j641_step(l + 7u, c0, c1, c2, acc);
++        j641_step(l + 8u, c0, c1, c2, acc);
++    }
++    return acc;
++}

@@ -1,0 +1,229 @@
+diff --git a/engine/src/pipeline/engine.cpp b/engine/src/pipeline/engine.cpp
+index 806c6ae7..9ed3f64f 100644
+--- a/engine/src/pipeline/engine.cpp
++++ b/engine/src/pipeline/engine.cpp
+@@ -619,13 +619,37 @@ struct spk_engine {
+
+ namespace {
+
++// P527 switches are independent. Leave non-Vulkan backends unchanged.
++bool p527_enabled(const char* key) {
++#if defined(SPK_VULKAN_BACKEND)
++    const char* flag = std::getenv(key);
++    return flag && std::strcmp(flag, "1") == 0;
++#else
++    (void)key;
++    return false;
++#endif
++}
++
++struct P527Timer {
++    using Clock = std::chrono::steady_clock;
++    bool enabled = p527_enabled("CLEARROLL_P527_TRACE");
++    Clock::time_point last = enabled ? Clock::now() : Clock::time_point{};
++    double split() {
++        if (!enabled) return 0;
++        const auto start = last;
++        last = Clock::now();
++        return std::chrono::duration<double, std::milli>(last - start).count();
++    }
++};
++
+ // The tier downscale: `utils/preview.resize_for_preview` on device, i.e.
+ // skimage's anti-aliased `resize(order=1)` with its exact parameters -- a
+ // separable Gaussian prefilter with sigma = max(0, (factor - 1) / 2) per axis,
+ // truncate 4.0, ndimage 'mirror' edges, then bilinear at (i + 0.5) * factor -
+ // 0.5. It is a port and not a different downscale: its output feeds the film
+ // simulation.
+-bool downscale(gpu::Gpu* gpu, const Image& src, uint32_t max_size, Image& out, std::string& error) {
++bool downscale(gpu::Gpu* gpu, const Image& src, uint32_t max_size, Image& out,
++               std::string& error, bool persistent_output = false) {
+     const uint32_t longest = std::max(src.h, src.w);
+     if (max_size == 0 || longest <= max_size) { out = src; return true; }
+     const double scale = double(max_size) / double(longest);
+@@ -674,7 +698,8 @@ bool downscale(gpu::Gpu* gpu, const Image& src, uint32_t max_size, Image& out, s
+         cur = next;
+     }
+     out.h = oh; out.w = ow; out.c = 3;
+-    out.buf = gpu->alloc(out.bytes(), error);
++    out.buf = persistent_output ? gpu->alloc_persistent(out.bytes(), error)
++                                : gpu->alloc(out.bytes(), error);
+     if (!out.buf) return false;
+     const uint32_t meta[4] = {cur.h, cur.w, oh, ow};
+     return gpu->dispatch("spk_zoom_bilinear_mirror",
+@@ -984,6 +1009,14 @@ bool dispatch_bayer_rcd(gpu::Gpu* gpu, const spk_session::BayerState& bayer,
+     const uint32_t chroma_halo = defringe ? 2u : uint32_t(bayer.chroma_mode != view::BayerChromaMode::Off);
+     const uint32_t halo = 6 + chroma_halo;
+     const auto w = bayer.src_w, h = bayer.src_h;
++    P527Timer timer;
++    // At most six dispatches per strip, each no taller than the recovered
++    // mosaic. Bound work even for unusually wide sensors. The backend can
++    // still submit sooner at node barriers or individual dispatches.
++    const uint64_t strip_work = uint64_t(w) * (rows_per_strip + 2 * (halo + 4)) * 6;
++    const uint32_t group = p527_enabled("CLEARROLL_P527_BATCH") && strip_work
++        ? uint32_t(std::clamp<uint64_t>(96'000'000ull / strip_work, 1, 4)) : 1u;
++    uint32_t strips = 0, flushes = 0;
+     gpu::BufferRef color_strip;
+     if (chroma_halo != 0) {
+         color_strip = gpu->alloc(size_t(w) * std::min(h, rows_per_strip + 2 * chroma_halo) *
+@@ -1014,6 +1047,7 @@ bool dispatch_bayer_rcd(gpu::Gpu* gpu, const spk_session::BayerState& bayer,
+         if (!recovered) return false;
+     }
+
++    const double setup_ms = timer.split();
+     for (uint32_t start = 0; start < h; start += rows_per_strip) {
+         const uint32_t end = std::min(start + rows_per_strip, h);
+         const uint32_t scratch_start = start > halo ? start - halo : 0;
+@@ -1064,7 +1098,18 @@ bool dispatch_bayer_rcd(gpu::Gpu* gpu, const spk_session::BayerState& bayer,
+         } else if (!pass("spk_bayer_rcd_finish", 0, {dir, g, opp, gpu::Arg::buf(rgb.buf)})) {
+             return false;
+         }
+-        if (!gpu->flush(error)) return false;
++        // Same sensor rows, halo, scratch buffers and kernel order. Vulkan
++        // tracks both scratch reuse and RGB writes across dispatches. Always
++        // finish the final (possibly short) group before publishing source.
++        ++strips;
++        if (end == h || strips % group == 0) {
++            ++flushes;
++            if (!gpu->flush(error)) return false;
++        } else if (!gpu->node_barrier(error)) return false;
++    }
++    if (timer.enabled) {
++        std::fprintf(stderr, "P527 rcd group=%u strips=%u flushes=%u setup_ms=%.3f work_ms=%.3f\n",
++                     group, strips, flushes, setup_ms, timer.split());
+     }
+     return true;
+ }
+@@ -1120,6 +1165,7 @@ bool dispatch_bayer_demosaic(gpu::Gpu* gpu, const spk_session::BayerState& bayer
+ spk_session* open_frame(spk_engine* engine, const FrameIn& frame, const char* params_delta_json,
+                         char** out_json) {
+     g_error.clear();
++    P527Timer timer;
+     if (frame.channels != 3 && frame.channels != 4) {
+         g_error = "input image must have 3 or 4 channels";
+         return nullptr;
+@@ -1183,6 +1229,7 @@ spk_session* open_frame(spk_engine* engine, const FrameIn& frame, const char* pa
+         // hold the session list across.
+         if (trim && engine->gpu) engine->gpu->trim_pool(0);
+     }
++    const double trim_ms = timer.split();
+
+     Json delta = Json::object();
+     bool product_defaults = false;
+@@ -1270,6 +1317,8 @@ spk_session* open_frame(spk_engine* engine, const FrameIn& frame, const char* pa
+     apply_stock_grain_calibration(session->params);
+     apply_stock_grain_structure(session->params);
+
++    const double params_ms = timer.split();
++    double upload_ms = 0;
+     // Uploaded as handed over, alpha and all; `spk_take_rgb` drops the fourth
+     // channel on device below. Stripping it on the host would be a full-frame
+     // CPU pass -- 543 MB of loads and stores at 45 MP.
+@@ -1321,6 +1370,7 @@ spk_session* open_frame(spk_engine* engine, const FrameIn& frame, const char* pa
+                 bs.process_version = bi.process_version;
+                 bs.chroma_mode = bi.chroma_mode;
+                 bs.clipped_pixels = session->clipped_pixels;
++                upload_ms = timer.split();
+                 if (!dispatch_bayer_demosaic(engine->gpu, bs, bi.scale, bi.exposure_restore,
+                                              bi.headroom, bi.process_version,
+                                              session->source, upload_error)) {
+@@ -1368,10 +1418,12 @@ spk_session* open_frame(spk_engine* engine, const FrameIn& frame, const char* pa
+         engine->gpu->end_frame();
+         if (!session->source.buf) { g_error = upload_error; return nullptr; }
+     }
++    const double source_ms = timer.split();
+
+     session->pipeline = std::make_unique<Pipeline>(engine->gpu, &engine->colour, &engine->blob,
+                                                   &engine->setup_cache);
+     if (!session->pipeline->build(session->params, error)) { g_error = error; return nullptr; }
++    const double build_ms = timer.split();
+
+     Json meta = Json::object();
+     meta.set("width", Json(double(frame.width)));
+@@ -1403,6 +1455,13 @@ spk_session* open_frame(spk_engine* engine, const FrameIn& frame, const char* pa
+         std::lock_guard<std::mutex> guard(engine->lock);
+         engine->sessions.push_back(raw);
+     }
++    if (timer.enabled) {
++        std::fprintf(stderr, "P527 open bayer=%d trim_ms=%.3f params_ms=%.3f upload_ms=%.3f "
++                     "demosaic_ms=%.3f build_ms=%.3f reply_ms=%.3f\n",
++                     int(frame.bayer != nullptr), trim_ms, params_ms,
++                     frame.bayer ? upload_ms : source_ms, frame.bayer ? source_ms : 0.,
++                     build_ms, timer.split());
++    }
+     return raw;
+ }
+
+@@ -1484,7 +1543,8 @@ bool rebuild_retouched_source_locked(spk_session* session, std::string& error) {
+ // tier and nothing else; the preview tier is needed only if the user zooms
+ // past 100 %, and building both eagerly put two full-resolution anti-aliased
+ // downscales of a 45 MP frame inside every open.
+-bool tier_image(spk_session* session, const Tier& tier, Image& out, std::string& error) {
++bool tier_image(spk_session* session, const Tier& tier, Image& out, std::string& error,
++                int* fresh_path = nullptr) {
+     const uint32_t edge = tier_long_edge(session->params, tier);
+     spk_session::TierState& state = session->tiers[tier.name];
+     if (state.image.valid() && state.image_long_edge == edge) { out = state.image; return true; }
+@@ -1493,11 +1553,19 @@ bool tier_image(spk_session* session, const Tier& tier, Image& out, std::string&
+     const Image& full = (!session->retouch_patches.empty() && session->retouched_source.valid())
+         ? session->retouched_source : session->source;
+     Image scaled;
+-    if (!downscale(gpu, full, edge, scaled, error)) return false;
++    const bool direct = p527_enabled("CLEARROLL_P527_TIER");
++    if (!downscale(gpu, full, edge, scaled, error, direct)) return false;
+     if (scaled.buf.get() == full.buf.get()) {
+         // At or below the tier: share the source itself. It is already
+         // persistent, and another copy of a 45 MP frame is 543 MB.
+         state.image = full;
++        if (fresh_path) *fresh_path = 0;
++    } else if (direct) {
++        // Only the final bilinear destination is persistent. Keep the same
++        // flush and publish it only after successful device completion.
++        if (!gpu->flush(error)) return false;
++        state.image = std::move(scaled);
++        if (fresh_path) *fresh_path = 2;
+     } else {
+         // The downscale ran in the frame arena; copy the result into a
+         // persistent buffer, because a tier image outlives the render that
+@@ -1509,6 +1577,7 @@ bool tier_image(spk_session* session, const Tier& tier, Image& out, std::string&
+         if (!kept.buf || !gpu->copy(kept.buf.get(), 0, scaled.buf.get(), 0,
+                                     scaled.bytes(), error)) return false;
+         state.image = kept;
++        if (fresh_path) *fresh_path = 1;
+     }
+     state.image_long_edge = edge;
+     out = state.image;
+@@ -2461,7 +2530,10 @@ bool spk::view::render(spk_session* session, const Request& request, Result& res
+     };
+     // tier_image may replace the tier state if preview_long_edge changed.
+     Image source;
+-    if (!tier_image(session, *tier, source, error)) return false;
++    int fresh_path = -1;
++    if (!tier_image(session, *tier, source, error, &fresh_path)) return false;
++    const bool trace_fresh = fresh_path >= 0 && p527_enabled("CLEARROLL_P527_TRACE");
++    const auto tier_done = trace_fresh ? std::chrono::steady_clock::now() : view_started;
+     view_stamp("tier_image");
+     auto& state = session->tiers[tier->name];
+     uint32_t full_w = 0, full_h = 0;
+@@ -2561,6 +2633,7 @@ bool spk::view::render(spk_session* session, const Request& request, Result& res
+         session->progress.auto_exposure_ev = state.applied_ev;
+     }
+     view_stamp("print_total");
++    const auto print_done = trace_fresh ? std::chrono::steady_clock::now() : tier_done;
+     result.print_ms = std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-started).count();
+     if (request.sample_linear_print) {
+         // Layer 2's white-balance eyedropper. The viewport already asked for
+@@ -2750,5 +2823,13 @@ bool spk::view::render(spk_session* session, const Request& request, Result& res
+     result.print_stage_ms += pair_print_ms; result.view_ms += pair_post_ms;
+     result.source_width = full_w; result.source_height = full_h;
+     session->progress.done = true;
++    if (trace_fresh) {
++        using Ms = std::chrono::duration<double, std::milli>;
++        std::fprintf(stderr, "P527 view live=%d path=%d tier_ms=%.3f process_ms=%.3f output_ms=%.3f "
++                     "film_ms=%.3f read_ms=%.3f\n", int(request.tier == "live"), fresh_path,
++                     Ms(tier_done - view_started).count(), Ms(print_done - tier_done).count(),
++                     Ms(std::chrono::steady_clock::now() - print_done).count(),
++                     result.film_ms, result.readback_ms);
++    }
+     return true;
+ }

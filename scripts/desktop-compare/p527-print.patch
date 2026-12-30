@@ -1,0 +1,153 @@
+diff --git a/engine/src/pipeline/engine.cpp b/engine/src/pipeline/engine.cpp
+index 806c6ae7..4a1bf357 100644
+--- a/engine/src/pipeline/engine.cpp
++++ b/engine/src/pipeline/engine.cpp
+@@ -1663,5 +1663,5 @@ bool run_film_for(spk_session* session, const Image& source, Image& negative,
+ bool run_print_for(spk_session* session, const Image& negative, Image& rgb,
+                    Progress* progress, std::string& error,
+-                   PrintOutput output = PrintOutput::Configured) {
++                   PrintOutput output = PrintOutput::Configured, bool live_view = false) {
+     // Conservative cross-size model: IIR glare can still need four RGB planes;
+     // consuming the default FIR field lowers that path to three. Pool
+@@ -1672,5 +1672,5 @@ bool run_print_for(spk_session* session, const Image& negative, Image& rgb,
+         return trace.success = session->pipeline->run_print_striped(negative, rgb, progress, error, output);
+     }
+-    return trace.success = session->pipeline->run_print(negative, rgb, progress, error, output);
++    return trace.success = session->pipeline->run_print(negative, rgb, progress, error, output, live_view);
+ }
+
+@@ -2529,5 +2529,8 @@ bool spk::view::render(spk_session* session, const Request& request, Result& res
+         } else if (!session->pipeline->set_overscan_frame(state.overscan_frame_w, state.overscan_frame_h, error) ||
+                    !run_print_for(session, negative, rgb, &session->progress, error,
+-                                  working_linear ? PrintOutput::WorkingLinear : PrintOutput::Configured)) return false;
++                                  working_linear ? PrintOutput::WorkingLinear : PrintOutput::Configured,
++                                  working_linear && request.tier == "live" && !request.export_intent &&
++                                  !request.proof_long_edge && !request.capture_linear_print &&
++                                  !request.sample_linear_print)) return false;
+         const auto pack_started = std::chrono::steady_clock::now();
+         result.print_stage_ms = std::chrono::duration<double, std::milli>(pack_started - print_started).count();
+diff --git a/engine/src/pipeline/pipeline.cpp b/engine/src/pipeline/pipeline.cpp
+index c8956d12..b537cd29 100644
+--- a/engine/src/pipeline/pipeline.cpp
++++ b/engine/src/pipeline/pipeline.cpp
+@@ -181,4 +181,7 @@ bool Pipeline::alloc_like(const Image& img, Image& out, std::string& error) {
+
+ bool Pipeline::build(const Params& params, std::string& error) {
++    print_reuse_ = {};
++    const char* reuse = std::getenv("CLEARROLL_P527_PRINT");
++    enable_print_reuse_ = reuse && std::strcmp(reuse, "1") == 0;
+     params_ = params;
+     // Reset before any early return: a session that switches to a stock with
+@@ -4207,4 +4210,9 @@ bool Pipeline::minilab_enlarger(float ep[6], std::string& error) {
+         en.preflash_exposure <= 0.0)
+         return true;
++    if (print_reuse_.minilab_ready) {
++        std::copy_n(print_reuse_.ep, 6, ep);
++        std::fputs("P527 minilab constants\n", stderr);
++        return true;
++    }
+     Params rest = params_;
+     rest.enlarger.print_exposure = 1.0;
+@@ -4244,4 +4252,8 @@ bool Pipeline::minilab_enlarger(float ep[6], std::string& error) {
+         ep[3 + c] = float(pe * at.offset[c] / ref * a_mid[c]);
+     }
++    if (print_reuse_.ready) {
++        std::copy_n(ep, 6, print_reuse_.ep);
++        print_reuse_.minilab_ready = true;
++    }
+     return true;
+ }
+@@ -4672,5 +4684,13 @@ bool Pipeline::run_film_striped(const Image& in, Image& out, Progress* progress,
+ }
+
+-bool Pipeline::print_prefix(const Image& negative, bool striped, PrintOutput output, std::string& error) {
++bool Pipeline::print_prefix(const Image& negative, bool striped, PrintOutput output, std::string& error,
++                            bool live_view) {
++    const bool eligible = enable_print_reuse_ && live_view && !striped &&
++        output == PrintOutput::WorkingLinear && !params_.camera.auto_exposure;
++    const bool hit = eligible && print_reuse_.pending;
++    // All other prints may replace the constants. Invalidate before any
++    // fallible refresh so that a partial update can never become a hit.
++    if (!hit) print_reuse_ = {};
++    print_reuse_.pending = false;
+     if (output == PrintOutput::WorkingLinear && di_active_) {
+         error = "the encoded Digital Intermediate cannot be returned as linear RGB";
+@@ -4690,5 +4710,12 @@ bool Pipeline::print_prefix(const Image& negative, bool striped, PrintOutput out
+     // because `print_exposure` and the two filter shifts are live-mutable: the
+     // service writes them straight onto this pipeline between renders.
+-    if (!params_.io.scan_film && !di_active_ && !refresh_print_constants(error)) return false;
++    if (!params_.io.scan_film && !di_active_) {
++        if (hit) {
++            std::fputs("P527 print constants\n", stderr);
++        } else {
++            if (!refresh_print_constants(error)) return false;
++            print_reuse_.ready = eligible;
++        }
++    }
+     // WP-3E: with a map active, a catalogued pair's print takes the physical
+     // enlarger chain (`print_spectral`) instead of its table. That chain needs
+@@ -4732,5 +4759,5 @@ bool Pipeline::print_segment(const Image& cmy, Image& out, PrintOutput output, s
+
+ bool Pipeline::run_print(const Image& cmy, Image& out, Progress* progress, std::string& error,
+-                         PrintOutput output) {
++                         PrintOutput output, bool live_view) {
+     if (!built_) { error = "pipeline was not built"; return false; }
+     progress_ = progress;
+@@ -4742,5 +4769,5 @@ bool Pipeline::run_print(const Image& cmy, Image& out, Progress* progress, std::
+         return false;
+     }
+-    if (!print_prefix(cmy, false, output, error)) { progress_ = nullptr; return false; }
++    if (!print_prefix(cmy, false, output, error, live_view)) { progress_ = nullptr; return false; }
+     if (!prepare_contrast_mask(cmy, error)) { progress_ = nullptr; return false; }
+     // WP-3E: the map is attached per print, not at `build`, so the nodes it
+diff --git a/engine/src/pipeline/pipeline.hpp b/engine/src/pipeline/pipeline.hpp
+index b72c8654..a45edc39 100644
+--- a/engine/src/pipeline/pipeline.hpp
++++ b/engine/src/pipeline/pipeline.hpp
+@@ -379,5 +379,5 @@ public:
+     // `Tap.CMY_FILM` -> `Tap.RGB_OUT`.
+     bool run_print(const Image& cmy, Image& out, Progress* progress, std::string& error,
+-                   PrintOutput output = PrintOutput::Configured);
++                   PrintOutput output = PrintOutput::Configured, bool live_view = false);
+
+     // The reference's per-input meter: what `preprocess.auto_exposure` does
+@@ -602,5 +602,8 @@ public:
+     // side re-derives its cheap constants every run, exactly as the reference
+     // does, because the service mutates them between renders.
+-    void apply_live_delta(const Json& delta) { apply_delta(params_, delta); }
++    void apply_live_delta(const Json& delta) {
++        print_reuse_ = {};
++        apply_delta(params_, delta);
++    }
+
+     // A610: manual exposure is read at execution time. Keep the same progress
+@@ -608,5 +611,8 @@ public:
+     void apply_manual_ev_delta(const Json& delta) {
+         const bool before = params_.camera.exposure_baseline_ev != 0;
+-        apply_live_delta(delta);
++        // Only A610's sole manual baseline change leaves every enlarger
++        // input untouched. Exposure compensation is a different parameter.
++        apply_delta(params_, delta);
++        print_reuse_.pending = print_reuse_.ready;
+         const bool after = params_.camera.exposure_baseline_ev != 0;
+         node_count_ += int(after) - int(before);
+@@ -683,5 +689,6 @@ private:
+     /// is dimension-preserving from end to end -- so the strips cut the
+     /// negative's own rows.
+-    bool print_prefix(const Image& negative, bool striped, PrintOutput output, std::string& error);
++    bool print_prefix(const Image& negative, bool striped, PrintOutput output, std::string& error,
++                      bool live_view = false);
+     bool print_segment(const Image& cmy, Image& out, PrintOutput output, std::string& error);
+
+@@ -954,4 +961,11 @@ private:
+     Mat3 tc_b_host_;
+     PrintConstants print_constants_;
++    // P527 keeps the existing persistent buffers and their exact host values.
++    // No images, exposure draws or tier cache entries belong to this record.
++    struct PrintReuse {
++        bool ready = false, pending = false, minilab_ready = false;
++        float ep[6]{};
++    } print_reuse_;
++    bool enable_print_reuse_ = false;
+     Cam16Setup cam16_;
+     Mat3 rgb_to_xyz_ae_;          // the auto-exposure meter's luminance row
