@@ -13,6 +13,7 @@ pub mod framing;
 pub mod host;
 pub mod pairs;
 pub mod pool;
+mod trial;
 pub mod shm_ring;
 pub mod frame_cache;
 pub mod agent_files;
@@ -74,6 +75,7 @@ fn reply_bytes(
 ) -> Response {
     match reply {
         Ok((header, payload)) => {
+            catalog_db::projects::pending::from_host(method, params, &header, payload.len());
             if header["ok"] == json!(true) && payload.len() >= frame_transport::PROTOCOL_THRESHOLD_BYTES {
                 let retain = payload.len() <= frame_cache::MAX_IMAGE && should_retain_frame_for_cache(method, params, &header);
                 let id = frames.insert_with_policy(payload, retain);
@@ -177,6 +179,15 @@ fn list_images(dir: String) -> Result<Vec<files::Entry>, String> {
 #[tauri::command]
 fn expand_paths(paths: Vec<String>) -> Vec<files::Entry> {
     files::expand(&paths)
+}
+
+#[tauri::command]
+async fn sidecar_preview(app: AppHandle, image: String, snapshot: Option<bool>) -> Result<Option<Value>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let _lease = state.workspace.enter()?;
+        state.workspace.preview(&state.sidecars, std::path::Path::new(&image), snapshot == Some(true))
+    }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -752,6 +763,7 @@ pub fn run() {
                     let host = Arc::clone(&state.host);
                     let pool = Arc::clone(&state.pool);
                     tauri::async_runtime::block_on(async move {
+                        pool.end_trial(None).await;
                         pool.shutdown().await;
                         host.shutdown().await;
                     });
@@ -775,6 +787,9 @@ pub fn run() {
             pool_restart,
             pool_request,
             pool_shutdown,
+            trial::trial_begin,
+            trial::trial_request,
+            trial::trial_end,
             diagnostics::diagnostics_get,
             diagnostics::diagnostics_set,
             diagnostics::diagnostics_clear_logs,
@@ -782,6 +797,7 @@ pub fn run() {
             list_images,
             expand_paths,
             rename_image,
+            sidecar_preview,
             sidecar_load,
             sidecar_save,
             portrait_swap,
@@ -802,6 +818,8 @@ pub fn run() {
             catalog::catalog_thumb_clear,
             catalog_db::catalog_db_load,
             catalog_db::projects::catalog_agent_revision,
+            catalog_db::projects::catalog_output_status,
+            catalog_db::projects::pending::catalog_pending_output_status,
             catalog_db::catalog_db_save,
             catalog_db::catalog_db_upsert_entries,
             catalog_db::catalog_db_delete_entries,
@@ -837,6 +855,7 @@ pub fn run() {
             agent_changes,
             live::desktop_take,
             live::desktop_check_access,
+            live::desktop_review_sources,
             live::desktop_reply,
             agent_files::agent_access_get,
             agent_files::agent_access_set,

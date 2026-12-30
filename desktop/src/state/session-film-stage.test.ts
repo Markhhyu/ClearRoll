@@ -835,6 +835,42 @@ describe('curated film look transitions', () => {
     expect(applyClip({ ...clip, groups: ['exposure'] }, target).curatedLookId).toBe(airy);
   });
 
+  it.each(['personal', 'packed'])('rejects a %s preset without changing the grade, pack, history or disk', async (id) => {
+    const { applyPreset, presetsStore } = await import('./presets');
+    const previous = { id: 'org.example.look', version: '1.0.0' };
+    const before = { ...current(), packs: { preset: previous } };
+    session.sessionStore.setState({ sidecar: before });
+    const params = { ...before.params, autoExposure: false, sceneLatitude: { ...before.params.sceneLatitude,
+      active: true, highlightRoom: 1, shadowRoom: 1, highlightKnee: 0, shadowKnee: 1 } };
+    const patch = { name: 'Look', createdAt: 0, params, adjustments: { ...before.adjustments, contrast: 17 } };
+    const pack = id === 'packed' ? { ...previous, version: '2.0.0' } : undefined;
+    presetsStore.setState({ presets: [{ ...patch, id, pack }] });
+    expect(applyPreset(id)).toBe(false);
+    expect(session.sessionStore.getState().latitude.refusal?.code).toBe('knees_cross');
+    expect(current()).toBe(before);
+    expect(session.sessionStore.getState().undo).toHaveLength(0);
+    expect(await session.flushSave()).toBe(true);
+    expect(fake.save).not.toHaveBeenCalled();
+    expect(fake.setParams).not.toHaveBeenCalled();
+  });
+
+  it('accepts a grade-only preset and pins a pack with identical values', async () => {
+    const { applyPreset, presetsStore } = await import('./presets');
+    const before = current();
+    const pack = { id: 'org.example.look', version: '1.0.0' };
+    const patch = { name: 'Look', createdAt: 0, params: before.params, adjustments: { ...before.adjustments, contrast: 17 } };
+    presetsStore.setState({ presets: [{ ...patch, id: 'grade' }, { ...patch, id: 'packed', pack }] });
+    expect(applyPreset('grade')).toBe(true);
+    expect(current().params).toBe(before.params);
+    const grade = current().adjustments;
+    expect(grade.contrast).toBe(17);
+    expect(applyPreset('packed')).toBe(true);
+    expect(current().adjustments).toBe(grade);
+    expect(current().packs?.preset).toEqual(pack);
+    expect(await session.flushSave()).toBe(true);
+    expect(decodeSidecar(fake.save.mock.calls.at(-1)?.[1])).toMatchObject({ adjustments: { contrast: 17 }, packs: { preset: pack } });
+  });
+
   it('does not carry a curated reset into a personal preset on the same stock', async () => {
     const { applyBuiltinPreset, applyPreset, presetsStore } = await import('./presets');
     applyBuiltinPreset(airy);

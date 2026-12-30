@@ -8,6 +8,7 @@
 #include <iterator>
 #include <limits>
 
+#include "export_digest.hpp"
 #include "export_pipeline.hpp"
 #include "host_context.hpp"
 #include "instant_caption.hpp"
@@ -414,6 +415,7 @@ Json finish_export_write(HostContext& host, ExportRendered& job, bool pipelined)
     const auto encode_start = Clock::now();
     progress_event_id(job.session_id, prep.progress, 0.8, "encode");
     bool destination_exists = false;
+    ExportDigest digest;
     const bool ok = write_file_atomic(prep.path, [&](std::FILE* file, std::string& why) {
         cancel_check();
         bool encoded = false;
@@ -436,12 +438,13 @@ Json finish_export_write(HostContext& host, ExportRendered& job, bool pipelined)
         else encoded = encode_tiff_file(file, v.pixels.data(),
             v.width, v.height, prep.format == "tiff16" ? 16 : 8, icc, prep.tiff_options, why, &exif);
         cancel_check(); // cancellation during compression never commits a partial file
-        return encoded;
+        if (!encoded || !digest_export(file, digest, why)) return false;
+        cancel_check();
+        return true;
     }, prep.overwrite, error, &destination_exists);
     if (!ok) throw HostError{destination_exists ? "destination_exists" : "io_error", error};
-    const auto bytes = fs::file_size(prep.path, ec);
-    if (ec) throw HostError{"io_error", "cannot stat written file: " + path_utf8(prep.path)};
-    Json r = written(prep.path, v.width, v.height, size_t(bytes), prep.req.target_space);
+    Json r = written(prep.path, v.width, v.height, digest.bytes, prep.req.target_space);
+    r.set("content_sha256", str(digest.sha256));
     auto timings = view_timings(v, ms_since(job.started));
     note_local_timings(timings, export_local);
     timings.set("encode_write", number(ms_since(encode_start)));

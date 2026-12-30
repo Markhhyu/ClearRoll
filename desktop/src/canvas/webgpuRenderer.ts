@@ -1009,12 +1009,13 @@ export class WebGPURenderer implements CanvasRenderer {
     this.device.queue.writeBuffer(this.uniformBuffer, 0, data);
   }
 
-  draw(s: DrawState): void {
-    if (this.destroyed || this.deviceLost) return;
+  draw(s: DrawState): boolean {
+    if (this.destroyed || this.deviceLost) return false;
     this.writeStateUniforms(s, false);
     const enc = this.device.createCommandEncoder();
     this.encodeCanvas(enc, s, this.ensureBindGroup());
     this.device.queue.submit([enc.finish()]);
+    return s.compare === 2 ? this.hasOriginal : this.hasImage;
   }
 
   private canDisplayExtended(space: DisplaySpace): boolean {

@@ -24,10 +24,12 @@ const hostFake = vi.hoisted(() => ({
 const packFake = vi.hoisted(() => ({ profileRoots: vi.fn() }));
 
 vi.mock('../ports/host', () => ({ hostPort: () => hostFake }));
+vi.mock('../ports/exportHost', () => ({ exportHostPort: () => hostFake }));
 vi.mock('../ports/packs', () => ({ packPort: () => packFake }));
-vi.mock('../image/colorSpace', () => ({ paintOutput: vi.fn() }));
+vi.mock('../image/colorSpace', () => ({ paintOutput: vi.fn(() => true) }));
 
 import { FilmTrials } from './FilmTrials';
+import { clearPreparedSession } from '../export/recipePrep';
 import { sessionStore } from '../state/session';
 
 const catalog = new StockCatalog([
@@ -49,9 +51,25 @@ const retouchOp: RetouchOp = {
 let root: Root;
 let container: HTMLDivElement;
 
+const trialButton = (name: string) =>
+  document.querySelector<HTMLButtonElement>('[data-testid="film-trials-' + name + '"]')!;
+async function replaceHost() {
+  const hello = { ...sessionStore.getState().hello! };
+  await act(async () => sessionStore.setState({ hello, hostState: { phase: 'ready', hello } }));
+}
+
+function usePrintPack(proof = false) {
+  const { sidecar, hello: original } = sessionStore.getState();
+  const hello = { ...original!, methods: proof ? ['render_proof'] : original!.methods };
+  sessionStore.setState({ sidecar: { ...sidecar, packs: { print: { id: 'test-paper', version: '1' } } },
+    hello, hostState: { phase: 'ready', hello } });
+  packFake.profileRoots.mockResolvedValue(['paper-root']);
+}
+
 describe('FilmTrials', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    clearPreparedSession(hostFake, 'trial-session-1');
     (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
     container = document.createElement('div');
     document.body.appendChild(container);
@@ -113,6 +131,67 @@ describe('FilmTrials', () => {
     container.remove();
   });
 
+  it('sends per-frame roots and reinstalls brush strokes on a new host with the same session id', async () => {
+    usePrintPack();
+    await act(async () => root.render(<FilmTrials />));
+    await act(async () => trialButton('trigger').click());
+    expect(hostFake.retouchSync).toHaveBeenCalledOnce();
+    expect(hostFake.setProfileRoots).not.toHaveBeenCalled();
+    expect(hostFake.renderView.mock.calls[0]![2].profile_roots).toEqual(['paper-root']);
+    await replaceHost();
+    await act(async () => trialButton('cancel').click());
+    expect(hostFake.close).not.toHaveBeenCalled();
+    hostFake.renderView.mockClear();
+    hostFake.retouchSync.mockClear();
+    packFake.profileRoots.mockResolvedValue(['new-root']);
+    await act(async () => trialButton('trigger').click());
+    expect(hostFake.renderView).toHaveBeenCalled();
+    expect(hostFake.retouchSync).toHaveBeenCalledOnce();
+    expect(hostFake.setProfileRoots).not.toHaveBeenCalled();
+    expect(hostFake.renderView.mock.calls[0]![2].profile_roots).toEqual(['new-root']);
+    expect(hostFake.retouchSync.mock.invocationCallOrder[0]).toBeLessThan(hostFake.renderView.mock.invocationCallOrder[0]!);
+  });
+
+  it('isolates a late retouch acknowledgment from the next host with the same handle', async () => {
+    let done!: () => void;
+    hostFake.retouchSync.mockImplementationOnce(() => new Promise<void>(resolve => { done = resolve; }));
+    await act(async () => root.render(<FilmTrials />));
+    await act(async () => trialButton('trigger').click());
+    expect(hostFake.retouchSync).toHaveBeenCalledOnce();
+    await replaceHost();
+    await act(async () => trialButton('cancel').click());
+    await act(async () => done());
+    expect(hostFake.renderView).not.toHaveBeenCalled();
+    expect(hostFake.close).not.toHaveBeenCalled();
+    await act(async () => trialButton('trigger').click());
+    expect(hostFake.retouchSync).toHaveBeenCalledTimes(2);
+    expect(hostFake.renderView).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['live', 'proof', 'closed'])('drops old %s requests after losing ownership during preparation', async path => {
+    usePrintPack(path === 'proof');
+    let resume!: () => void;
+    const pending = new Promise<void>(resolve => { resume = resolve; });
+    packFake.profileRoots.mockReturnValueOnce(pending.then(() => ['paper-root']));
+    await act(async () => root.render(<FilmTrials />));
+    await act(async () => trialButton('trigger').click());
+    expect(packFake.profileRoots).toHaveBeenCalledOnce();
+    if (path === 'closed') await act(async () => trialButton('cancel').click());
+    else await replaceHost();
+    await act(async () => resume());
+    expect(hostFake.setProfileRoots).not.toHaveBeenCalled();
+    expect(hostFake.retouchSync).not.toHaveBeenCalled();
+    expect(hostFake.renderView).not.toHaveBeenCalled();
+    expect(hostFake.renderProof).not.toHaveBeenCalled();
+    if (path === 'closed') {
+      expect(hostFake.close).toHaveBeenCalledExactlyOnceWith('trial-session-1');
+    } else {
+      expect(hostFake.cancel).not.toHaveBeenCalled();
+      expect(hostFake.close).not.toHaveBeenCalled();
+      expect(trialButton('apply').disabled).toBe(true);
+    }
+  });
+
   it('syncs retouch ops onto the trial session before the fast renderView path and does not re-sync redundantly across stocks', async () => {
     const order: string[] = [];
     hostFake.retouchSync.mockImplementation(async () => {
@@ -155,5 +234,6 @@ describe('FilmTrials', () => {
     );
     expect(order[0]).toBe('retouchSync');
     expect(order.slice(1)).toEqual(['renderView', 'renderView']);
+    expect(hostFake.renderView.mock.calls.map(([, , opts]) => opts.profile_roots)).toEqual([[], []]);
   });
 });

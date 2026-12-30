@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { Checkbox, NumberField, PillMenu, ScrubSlider, Section, ToggleRow, signed } from '../../../controls/controls';
 import { isChinese, t } from '../../../i18n';
@@ -7,8 +7,9 @@ import {
   cameraExposureBaseline,
   cameraExposureTotal,
   setCameraMetering,
-  setCameraExposureTotal,
+  beginCameraExposureGesture,
   resetCameraExposure,
+  resetCameraSection,
   pairFocus,
   shownDecode as selectedDecode,
   updatePair,
@@ -74,9 +75,10 @@ import { CHANNEL_LABEL } from '../curveChannels';
 export function NegativeTab() {
   return (
     <>
-      <LatitudeSection />
+      {/* Measurements and optional advice arrive after the first preview.
+          Keep them below Camera so a pending click stays on its control. */}
       <CameraSection />
-      <ScenePlacementSection />
+      <LatitudeControls />
       <DecodeCurveSection />
       <LensSection />
       <RetouchSection />
@@ -85,6 +87,7 @@ export function NegativeTab() {
 }
 
 function CameraSection() {
+  const exposureGesture = useRef<((total: number) => void) | null>(null);
   const tool = useSession((s) => s.tool);
   const pickerReady = useSession(() => canPickNeutral());
   const slice = useSession(useShallow((s) => ({
@@ -126,7 +129,7 @@ function CameraSection() {
       id="camera"
       title={t('sectionCamera')}
       help={t('negativeTab.solveSuggestsAMeteringExposureEvAnd')}
-      onReset={() => { resetCameraExposure(); setParams((q) => ({ ...q, cameraSsfProfile: 'off' })); }}
+      onReset={resetCameraSection}
       resetHelp={t('helpResetFilmExposure')}
       menu={[
         { label: t('helpResetFilmExposure'), onSelect: resetCameraExposure },
@@ -157,7 +160,9 @@ function CameraSection() {
         reason={t('negativeTab.waitingForThisPhotographSExposureReading')}
         snap={1 / 3}
         format={signed(1)}
-        onChange={setCameraExposureTotal}
+        onBeginGesture={() => { exposureGesture.current = beginCameraExposureGesture(); }}
+        onChange={v => exposureGesture.current?.(v)}
+        onCommit={() => { exposureGesture.current = null; }}
         testId="film-exposure"
       />
       {p.autoExposure && <div className="caption num" data-testid="automatic-exposure">
@@ -284,9 +289,12 @@ function useWhiteBalance() {
   return { mode: modeOf(decode), shown: shownDecode(decode, asShot), boxes: boxesOf(decode, asShot), asShot, reason };
 }
 
-function ScenePlacementSection() {
+function LatitudeControls() {
   const s = useSession(useShallow((st) => ({
     params: st.sidecar.params,
+    decode: st.sidecar.decode,
+    geometry: st.sidecar.geometry,
+    pair: st.pair,
     noFilm: st.sidecar.noFilm,
     latitude: st.latitude,
     gateSceneLatitude: st.gate.sceneLatitude,
@@ -313,10 +321,13 @@ function ScenePlacementSection() {
     </div>;
   };
   return (
-    <Section id="scenePlacement" title={t('sectionScenePlacement')} unsupported={unsupported} onReset={resetScenePlacement} resetHelp={t('helpResetPlacement')} resetEnabled={s.gateSceneLatitude && (sl.active || sl.highlightPullBack > 0 || sl.shadowPullBack > 0)}>
-      {reason && !unsupported && <p className="caption">{reason}</p>}
-      {row('highlight')}{row('shadow')}
-    </Section>
+    <>
+      <LatitudeSection unavailable={reason} />
+      <Section id="scenePlacement" title={t('sectionScenePlacement')} unsupported={unsupported} onReset={resetScenePlacement} resetHelp={t('helpResetPlacement')} resetEnabled={s.gateSceneLatitude && (sl.active || sl.highlightPullBack > 0 || sl.shadowPullBack > 0)}>
+        {reason && !unsupported && <p className="caption">{reason}</p>}
+        {row('highlight')}{row('shadow')}
+      </Section>
+    </>
   );
 }
 

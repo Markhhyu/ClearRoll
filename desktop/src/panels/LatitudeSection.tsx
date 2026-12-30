@@ -2,10 +2,10 @@
 // Extracted from RightRail.tsx to keep plot geometry, tick selection, and
 // layout logic modular and independently unit-testable.
 
-import { useId } from 'react';
+import { memo, useId } from 'react';
 import type { LatitudeReply } from '@shared/latitude';
 import { Section } from '../controls/controls';
-import { t } from '../i18n';
+import { t, useI18n } from '../i18n';
 import { placeScene, useSession } from '../state/session';
 
 const PLOT_W = 276;
@@ -125,7 +125,10 @@ function buildCurvePaths(
   return { stroke, area };
 }
 
-export function LatitudeSection() {
+// Keep the last plot readable while the placement controls await a fresh
+// measurement. Repeated exposure changes need not rebuild the same SVG.
+export const LatitudeSection = memo(function LatitudeSection({ unavailable }: { unavailable: string | null }) {
+  const { t } = useI18n();
   const noFilm = useSession((s) => s.sidecar.noFilm);
   const film = useSession((s) => s.sidecar.params.filmStock);
   const paper = useSession((s) => s.sidecar.params.printStock);
@@ -145,6 +148,8 @@ export function LatitudeSection() {
           type="button"
           className="btn latitude-suggest"
           data-testid="apply-suggested-placement"
+          disabled={unavailable !== null}
+          title={unavailable ?? undefined}
           onClick={() => {
             if (reply.suggested.highlight_pull_back > 0) placeScene('highlight', reply.suggested.highlight_pull_back);
             if (reply.suggested.shadow_pull_back > 0) placeScene('shadow', reply.suggested.shadow_pull_back);
@@ -156,7 +161,7 @@ export function LatitudeSection() {
       )}
     </Section>
   );
-}
+});
 
 export function LatitudePlot({ reply }: { reply: LatitudeReply | null }) {
   const uid = useId().replace(/:/g, '');

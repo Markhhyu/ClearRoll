@@ -20,6 +20,8 @@ export interface StyleSource extends PinnedPhoto {
   recipe: Sidecar;
   baseline: string;
   draft: boolean;
+  /** Read-only observation of this draft's own save, never a write token. */
+  draftReceipt?: Readonly<{ stamp?: string }>;
 }
 
 interface PhotoFlow {
@@ -116,7 +118,8 @@ export function referenceImage(frame: DisplayRender): PreviewPixels {
   return { width: w, height: h, colorSpace, data: data === frame.data ? data.slice() : data };
 }
 
-export function pinPhoto(path: string, frame: DisplayRender, recipe: Sidecar, roll: Roll, source: boolean, baseline: string, draft: boolean) {
+export function pinPhoto(path: string, frame: DisplayRender, recipe: Sidecar, roll: Roll, source: boolean, baseline: string,
+                         draft: boolean, draftReceipt?: StyleSource['draftReceipt']) {
   const photo = { path, image: referenceImage(frame) };
   if (!source) {
     flowStore.setState({ reference: photo });
@@ -127,7 +130,7 @@ export function pinPhoto(path: string, frame: DisplayRender, recipe: Sidecar, ro
   const order = previous.source ? previous.roll : roll.frames.map(f => f.path);
   const allowed = new Set([...(previous.source ? previous.group : members), path]);
   flowStore.setState({
-    source: { ...photo, recipe: structuredClone(recipe), baseline, draft },
+    source: { ...photo, recipe: structuredClone(recipe), baseline, draft, draftReceipt },
     roll: order,
     group: !previous.source && members.length < 2 ? order : order.filter(p => allowed.has(p)),
     members,

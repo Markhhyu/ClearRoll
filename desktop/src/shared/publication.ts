@@ -1,3 +1,5 @@
+import { pathKey } from './outputIdentity';
+
 export const CHANNELS = ['rednote', 'douyin', 'wechat', 'instagram', 'zhihu'] as const;
 export type Channel = typeof CHANNELS[number];
 export const MOODS = ['light', 'fun', 'quiet'] as const;
@@ -18,7 +20,7 @@ type FileRef = PostDraft['media'][number];
 
 export function availableMedia<T extends FileRef>(outputs: T[]): T[] {
   const byPath = new Map<string, T>();
-  for (const o of outputs) if (!byPath.has(o.path.toLowerCase())) byPath.set(o.path.toLowerCase(), o);
+  for (const o of outputs) if (!byPath.has(pathKey(o.path))) byPath.set(pathKey(o.path), o);
   return [...byPath.values()];
 }
 

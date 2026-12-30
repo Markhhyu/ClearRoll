@@ -1,13 +1,13 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { OpenResult, ViewportROI } from '@shared/protocol';
+import type { OpenResult } from '@shared/protocol';
 import { decodeWire, isRawPath } from '@shared/whiteBalance';
 import { pairSnapshotFor } from '@shared/pair';
 import { stockRecipe } from '@shared/filmLook';
-import { clamp, fullDelta, jsonEqual } from '@shared/params';
+import { clamp, fullDelta } from '@shared/params';
 import { legacyProcessVersions, renderProcessVersion, type Sidecar } from '@shared/sidecar';
-import { captureExportFrames, renderProof, type ExportJob, type FrameToExport } from '../export/exporter';
-import { clearPreparedSession, prepareSessionForRecipe } from '../export/recipePrep';
+import { captureExportFrames, renderProof, type ExportJob } from '../export/exporter';
+import { clearPreparedSession } from '../export/recipePrep';
 import { instantCaptionSettings } from '../export/captionSettings';
 import { DEFAULT_RECIPES } from '../export/recipes';
 import { hostPort } from '../ports/host';
@@ -16,6 +16,7 @@ import { canEditPhotoVariants, selectFilmStock, sessionStore, setParams, undoBou
 import { settingsStore } from '../state/settings';
 import { TrialComparison, TrialImage, type TrialDetail } from './TrialComparison';
 import { renderTrialPair, trialPair, type TrialSample as Sample } from './trialDetail';
+import { canInspect, sameTrialHost, SAMPLE_EDGE, trialPreparation, trialRenderer } from './trialSession';
 
 type TrialMode = 'film' | 'paper' | 'strip';
 
@@ -67,29 +68,7 @@ function paperChangeNotice({ mode, base, candidate }: ReturnType<typeof startPag
   return t('filmTrials.paperChanged', { original: original.name, replacement: replacement.name });
 }
 
-function sameTrialSource(opened: Sidecar, live: Sidecar) {
-  if (opened === live) return true;
-  // A pending autosave can acknowledge the same draft while the sheet is
-  // open. Never copy its old revision back into the editor on Apply.
-  if (opened.params !== live.params || opened.raw === live.raw) return false;
-  const withoutReceipt = (sc: Sidecar) => ({ ...sc, raw: { ...sc.raw, _spkRevision: undefined } });
-  return jsonEqual(withoutReceipt(opened), withoutReceipt(live));
-}
-
-function sameTrialHost(source: SessionState, live: SessionState) {
-  return source.hello === live.hello && (source.hostState === live.hostState ||
-    (live.hostState.phase === 'ready' && live.hostState.hello === source.hello));
-}
-
-function canInspect(source: SessionState, live: SessionState) {
-  return sameTrialHost(source, live) && live.engineSession === source.engineSession && live.selection === source.selection &&
-    live.pair === source.pair && live.displaySpace === source.displaySpace && live.catalog === source.catalog &&
-    !live.externalEditConflict && !live.retouchBusy && !live.subjectDetecting && !live.batchExporting && !live.exportOpen &&
-    !live.developing && !live.redecoding && !live.nativeSizePending && sameTrialSource(source.sidecar, live.sidecar);
-}
-
 const PAGE_SIZE = 4;
-const SAMPLE_EDGE = 800;
 
 function exposureLabel(stops: number) {
   return `${stops > 0 ? '+' : ''}${Number(stops.toFixed(2))} EV`;
@@ -97,6 +76,7 @@ function exposureLabel(stops: number) {
 
 function TrialSheet({ close }: { close: () => void }) {
   const [source] = useState(() => sessionStore.getState());
+  const sameHost = useSession(s => sameTrialHost(source, s));
   const [page, setPage] = useState(() => startPage(source, 'film'));
   const { mode, candidate } = page;
   // Bypass, curated looks, pairs and non-printing modes need their own
@@ -104,7 +84,7 @@ function TrialSheet({ close }: { close: () => void }) {
   const continuous = !source.pair && !source.sidecar.curatedLookId && canComparePaper(source.sidecar, source.catalog);
   const paperAvailable = canComparePaper(continuous ? candidate : source.sidecar, source.catalog);
   function changeMode(next: TrialMode) {
-    if (mode === next) return;
+    if (mode === next || !sameTrialHost(source, sessionStore.getState())) return;
     setPage(continuous ? { ...page, mode: next, base: candidate } : startPage(source, next));
   }
   return <Dialog.Portal>
@@ -112,15 +92,15 @@ function TrialSheet({ close }: { close: () => void }) {
     <Dialog.Content className="dialog trial-sheet" data-testid="film-trials-dialog" aria-describedby={undefined} onKeyDown={(e) => e.stopPropagation()}>
       <Dialog.Title>{t('filmTrials.filmContactSheet')}</Dialog.Title>
       <div className="trial-tools" role="group" aria-label={t('filmTrials.compareMaterial')}>
-        <button type="button" className="btn" aria-pressed={mode === 'film'} onClick={() => changeMode('film')}>
+        <button type="button" className="btn" aria-pressed={mode === 'film'} disabled={!sameHost} onClick={() => changeMode('film')}>
           {t('filmTrials.compareFilms')}
         </button>
-        <button type="button" className="btn" aria-pressed={mode === 'paper'} disabled={!paperAvailable}
+        <button type="button" className="btn" aria-pressed={mode === 'paper'} disabled={!sameHost || !paperAvailable}
           title={paperAvailable ? undefined : t('filmTrials.chooseANegativeFilmAndPaperTo')}
           onClick={() => changeMode('paper')}>
           {t('filmTrials.comparePapersLockFilm')}
         </button>
-        <button type="button" className="btn" aria-pressed={mode === 'strip'} disabled={!paperAvailable || !!source.pair}
+        <button type="button" className="btn" aria-pressed={mode === 'strip'} disabled={!sameHost || !paperAvailable || !!source.pair}
           title={t('filmTrials.compareEnlargerExposureOnOneNegativeWith')}
           onClick={() => changeMode('strip')}>
           {t('filmTrials.testStripLockMaterials')}
@@ -140,6 +120,7 @@ function TrialSamples({ trial, continuous, source, close, choose, pin }: {
   const { mode, base, pinned, candidate } = trial;
   const { sidecar, selection, catalog, gate, nativeSize, metadata, pair, pairInfo, hello } = source;
   const [opened, setOpened] = useState<OpenResult | null>(null);
+  const [preparation] = useState(trialPreparation);
   const trialSession = opened?.session;
   const jobs = useRef(Promise.resolve());
   const generation = useRef(0);
@@ -151,6 +132,7 @@ function TrialSamples({ trial, continuous, source, close, choose, pin }: {
     // Candidates must never share this handle with the editor.
     const params = { ...fullDelta(sidecar.params, gate, catalog), preview_long_edge: SAMPLE_EDGE };
     const opening = Promise.resolve().then(() => {
+      if (!sameTrialHost(source, sessionStore.getState())) throw Error(t('filmTrials.cancelled'));
       const version = renderProcessVersion(sidecar, hello?.process_versions ?? legacyProcessVersions);
       return pair ? hostPort().openPair(selection, params, pairSnapshotFor(pair, sidecar.params), version)
         : hostPort().open(selection, params, decodeWire(sidecar.decode, isRawPath(selection)), version);
@@ -162,13 +144,13 @@ function TrialSamples({ trial, continuous, source, close, choose, pin }: {
       closed = true;
       void opening.then(async ({ session }) => {
         await jobs.current;
+        clearPreparedSession(preparation, session);
         // A restarted host can reuse an old trial session's id.
         if (!sameTrialHost(source, sessionStore.getState())) return;
-        clearPreparedSession(hostPort(), session);
         return hostPort().close(session);
       }).catch(() => {});
     };
-  }, [selection, sidecar, gate, catalog, pair, hello, source]);
+  }, [selection, sidecar, gate, catalog, pair, hello, source, preparation]);
   const initial = trialId(mode, base);
   const [first] = useState(candidate);
   const [query, search] = useState('');
@@ -204,6 +186,11 @@ function TrialSamples({ trial, continuous, source, close, choose, pin }: {
   const visible = useMemo(() => (mode === 'strip' ? options : options.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE))
     .map(stock => ({ ...stock, recipe: recipes.get(stock.id)! })), [options, page, mode, recipes]);
   const a = samples.get(pinned), b = samples.get(candidate);
+  // A prefetched tile and a delivered frame say nothing about the two
+  // canvases the photographer is actually comparing, even for A === B.
+  const [paintedA, markA] = useState<Sample>();
+  const [paintedB, markB] = useState<Sample>();
+  const sameHost = useSession(s => sameTrialHost(source, s));
   const current = useSession(s => canInspect(source, s));
   const comparison = useMemo(() => current ? trialPair(hello, opened, a, b) : null, [current, hello, opened, a, b]);
   const shown = detail?.pair === comparison ? detail : null;
@@ -220,28 +207,12 @@ function TrialSamples({ trial, continuous, source, close, choose, pin }: {
       const live = sessionStore.getState();
       return !obsolete && (pending ? canInspect(source, live) : sameTrialHost(source, live) && !live.batchExporting);
     };
-    const render = async (frame: FrameToExport, region?: ViewportROI) => {
-      const progressId = 'film-trial-' + crypto.randomUUID();
-      job = { session: trialSession, progressId };
-      try {
-        const prepared = await prepareSessionForRecipe(hostPort(), trialSession, frame, {
-          catalog, methods: hello.methods, processVersions: hello.process_versions,
-          paramOverrides: { preview_long_edge: SAMPLE_EDGE }, progressId, applyProfileRoots: true,
-        });
-        if (!active()) throw Error(t('filmTrials.cancelled'));
-        return await hostPort().renderView(trialSession, region ? 'full' : 'live', {
-          adjustments: frame.adjustments, geometry: frame.geometry, source_geometry: prepared.sourceGeometry,
-          process_version: prepared.processVersion, params: prepared.params,
-          display, long_edge: region ? 0 : SAMPLE_EDGE, progress_id: progressId, generation: ++generation.current,
-          ...(region ? { viewport_roi: region, format: 'rgba8', cache_display_frame: false } : {}),
-        });
-      } finally { job = null; }
-    };
+    const render = trialRenderer(source, trialSession, preparation, generation, active, value => { job = value; });
     const fill = async (recipeSidecar: Sidecar): Promise<Sample> => {
       const [item] = await captureExportFrames([selection], {
         path: selection, session: trialSession, sidecar: structuredClone(recipeSidecar),
         native: nativeSize ?? undefined, metadata, pair, pairInfo,
-      }, catalog, gate, recalculate, () => obsolete, settingsStore.getState(),
+      }, catalog, gate, recalculate, () => !active(), settingsStore.getState(),
       instantCaptionSettings(),
       { development: settingsStore.getState().instantDevelopment, gloss: settingsStore.getState().instantGloss, paper: sidecar.border ?? settingsStore.getState().instantPaper });
       if (!active() || !item || 'error' in item) throw Error(item && 'error' in item ? item.error : t('filmTrials.cancelled'));
@@ -252,7 +223,7 @@ function TrialSamples({ trial, continuous, source, close, choose, pin }: {
       const recipe = { ...DEFAULT_RECIPES[0]!, colorSpace: display === 'display-p3' ? 'display-p3' as const : 'sRGB' as const, longEdge: SAMPLE_EDGE };
       const proof = await renderProof(recipe, item.frame, catalog, hello.methods, display, SAMPLE_EDGE, 1, {
         frameOptions: hello.frame_options, processVersions: hello.process_versions,
-        cancelled: () => obsolete, active: (value) => { job = value; },
+        cancelled: () => !active(), active: (value) => { job = value; },
       });
       if (!proof) throw Error(t('filmTrials.cancelled'));
       return proof;
@@ -282,7 +253,7 @@ function TrialSamples({ trial, continuous, source, close, choose, pin }: {
       obsolete = true;
       if (job && sameTrialHost(source, sessionStore.getState())) void hostPort().cancel(job.session, job.progressId).catch(() => {});
     };
-  }, [trialSession, pinned, candidate, visible, selection, hello, sidecar, catalog, gate, nativeSize, metadata, pair, pairInfo, source, pending]);
+  }, [trialSession, pinned, candidate, visible, selection, hello, sidecar, catalog, gate, nativeSize, metadata, pair, pairInfo, source, pending, preparation]);
 
   function label({ params }: Sidecar) {
     const film = catalog.stock(params.filmStock)?.name ?? params.filmStock;
@@ -292,10 +263,7 @@ function TrialSamples({ trial, continuous, source, close, choose, pin }: {
 
   function applyCandidate() {
     const current = sessionStore.getState();
-    if (!ready || current.selection !== selection || current.engineSession !== source.engineSession ||
-        !sameTrialSource(sidecar, current.sidecar) || current.catalog !== catalog || current.pair !== pair ||
-        current.batchExporting || current.developing || current.redecoding || current.externalEditConflict ||
-        (continuous && !canEditPhotoVariants(current))) {
+    if (!ready || !canInspect(source, current) || (continuous && !canEditPhotoVariants(current))) {
       setApplyError(t('filmTrials.thePhotographOrLockedMaterialChangedReopen'));
       return;
     }
@@ -310,13 +278,13 @@ function TrialSamples({ trial, continuous, source, close, choose, pin }: {
     close();
   }
 
-  const ready = !!b && !('error' in b);
+  const ready = sameHost && !pending && !!a && !!b && paintedA === a && paintedB === b;
   const searchLabel = mode === 'paper' ? t('filmTrials.searchPapers') : t('filmTrials.searchFilms');
   return <>
       {openError && <div role="alert">{openError}</div>}
       <TrialComparison pair={comparison} detail={shown} change={setDetail} panels={[
-        { label: label(pinned), sample: openError ? { error: openError } : a },
-        { label: label(candidate), sample: openError ? { error: openError } : b },
+        { label: label(pinned), sample: openError ? { error: openError } : a, painted: markA },
+        { label: label(candidate), sample: openError ? { error: openError } : b, painted: markB },
       ]}>
         {mode !== 'strip' && <>
           <input type="search" className="stock-search" aria-label={searchLabel} placeholder={`${searchLabel}…`}
@@ -333,9 +301,10 @@ function TrialSamples({ trial, continuous, source, close, choose, pin }: {
         </button>)}
       </div>
       <div role="status" data-testid="film-trials-paper-change">{paperChangeNotice(trial, catalog)}</div>
-      {applyError && <div role="alert">{applyError}</div>}
+      {(!sameHost || applyError) && <div role="alert">{applyError || t('filmTrials.thePhotographOrLockedMaterialChangedReopen')}</div>}
       <div className="dialog-actions">
-        <button className="btn" disabled={!ready || candidate === pinned} onClick={pin}>{t('filmTrials.pinBAsA')}</button>
+        <button className="btn" disabled={!ready || !current || candidate === pinned}
+          onClick={() => { if (ready && canInspect(source, sessionStore.getState())) pin(); }}>{t('filmTrials.pinBAsA')}</button>
         <Dialog.Close asChild><button className="btn" data-testid="film-trials-cancel">{t('canvas.cancel')}</button></Dialog.Close>
         <button className="btn primary" data-testid="film-trials-apply" disabled={!ready} onClick={applyCandidate}>{t('filmTrials.applyB')}</button>
       </div>
@@ -344,7 +313,9 @@ function TrialSamples({ trial, continuous, source, close, choose, pin }: {
 
 export function FilmTrials() {
   const [open, setOpen] = useState(false);
-  const ready = useSession((s) => !!s.selection && !!s.engineSession && !s.batchExporting && !s.developing && !s.redecoding && !!s.hello?.methods?.includes('render_proof'));
+  const ready = useSession((s) => !!s.selection && !!s.engineSession && !s.batchExporting && !s.developing &&
+    !s.redecoding && !s.nativeSizePending && !!s.hello?.methods?.includes('render_proof'));
+  useLayoutEffect(() => { if (!ready) setOpen(false); }, [ready]);
   return <Dialog.Root open={open && ready} onOpenChange={setOpen}>
     <Dialog.Trigger asChild><button className="btn trial-trigger" data-testid="film-trials-trigger" disabled={!ready}>{t('filmTrials.compareFilmsOnThisPhoto')}</button></Dialog.Trigger>
     {open && ready && <TrialSheet close={() => setOpen(false)} />}

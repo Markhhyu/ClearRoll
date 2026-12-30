@@ -319,9 +319,21 @@ describe('delivery protection', () => {
     expect(targets.has('\\\\?\\UNC\\server\\share\\..\\out\\B.jpg')).toBe(true);
   });
 
+  it('keeps the content digest on a complete receipt', async () => {
+    const digest = 'a'.repeat(64);
+    fake.request.mockResolvedValueOnce({
+      result: { path: 'D:/out/a.jpg', width: 8, height: 6, bytes: 123, content_sha256: digest },
+      payload: new Uint8Array(),
+    });
+    expect(await send()).toMatchObject({ kind: 'written', contentSha256: digest });
+  });
+
   it('treats a file receipt missing its required byte count as uncertain without retrying', async () => {
     const targets = new ExportTargets();
-    fake.request.mockResolvedValueOnce({ result: { path: 'D:/out/a.jpg', width: 8, height: 6 }, payload: new Uint8Array() });
+    fake.request.mockResolvedValueOnce({
+      result: { path: 'D:/out/a.jpg', width: 8, height: 6, content_sha256: 'a'.repeat(64) },
+      payload: new Uint8Array(),
+    });
     expect(await send(targets)).toMatchObject({ kind: 'unconfirmed', path: 'D:/out/a.jpg' });
     expect(await exportFrame({ ...output(), existing: 'skip' }, frame(), catalog, ['export_frame'], { targets }))
       .toMatchObject({ kind: 'skipped', reserved: true });

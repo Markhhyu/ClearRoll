@@ -203,6 +203,7 @@ export async function mcp<R>(
   input: unknown,
   call: (name: string, args: ToolArgs) => Promise<R>,
   image: (result: R) => Promise<unknown[]>,
+  blockComparison: (path: string) => void,
 ) {
   const message = input as { id?: unknown; jsonrpc?: string; method?: string; params?: Record<string, unknown> };
   if (!message || typeof message !== 'object' || Array.isArray(message)) {
@@ -232,6 +233,10 @@ export async function mcp<R>(
         const r = await call(p.name, a);
         return result({ content: await image(r), isError: false });
       } catch (e) {
+        // The stdio loop is serial. Invalidate before the next call, including
+        // failures before dispatch or while assembling the two image blocks.
+        const path = (p.arguments as { path?: unknown } | null)?.path;
+        if (p.name === 'compare_preview' && typeof path === 'string') blockComparison(path);
         const candidateDetails = (e as Error & { outcome?: Record<string, unknown>; details?: Record<string, unknown> }).outcome
           ?? (e as Error & { details?: Record<string, unknown> }).details;
         const details = candidateDetails && typeof candidateDetails === 'object' && !Array.isArray(candidateDetails)

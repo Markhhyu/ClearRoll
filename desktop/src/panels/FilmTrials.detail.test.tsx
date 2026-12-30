@@ -49,6 +49,16 @@ function delayed() {
 const full = () => host.renderView.mock.calls.filter(([, tier]) => tier === 'full');
 const button = (id: string) => document.querySelector<HTMLButtonElement>('[data-testid="film-trials-' + id + '"]')!;
 const press = (id: string) => act(async () => button(id).click());
+const tool = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('.trial-sheet button')]
+  .find(b => b.textContent === name)!;
+const pin = () => tool(t('filmTrials.pinBAsA'));
+const paint = (canvas: HTMLCanvasElement, pixels: ReturnType<typeof image>) => {
+  canvas.dataset.film = String(pixels.film);
+  canvas.dataset.tier = pixels.tier;
+  canvas.width = pixels.width;
+  canvas.height = pixels.height;
+  return true;
+};
 const click = (index: number, x: number, y: number) => act(async () => {
   views()[index]!.dispatchEvent(new MouseEvent('click', { clientX: x, clientY: y, bubbles: true }));
 });
@@ -63,13 +73,7 @@ beforeEach(async () => {
   host.renderView.mockImplementation(async (_session, _tier, opts) => image(opts));
   host.close.mockResolvedValue(undefined);
   host.cancel.mockResolvedValue(true);
-  host.paint.mockImplementation((canvas, pixels) => {
-    canvas.dataset.film = pixels.film;
-    canvas.dataset.tier = pixels.tier;
-    canvas.width = pixels.width;
-    canvas.height = pixels.height;
-    return true;
-  });
+  host.paint.mockImplementation(paint);
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
     const left = this.closest('figure')?.previousElementSibling ? 410 : 0;
     return this.tagName === 'CANVAS' ? new DOMRect(left + 100, 20, 200, 300) : new DOMRect(left, 20, 400, 300);
@@ -93,6 +97,130 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+it.each(['refused', 'throw'])('discards a previously visible B on a %s paint even if its grid tile succeeded', async fault => {
+  const { sidecar, undo, redo } = sessionStore.getState();
+  await press('trigger');
+  expect(button('apply').disabled).toBe(false);
+  expect(button('stock-' + other).querySelector('canvas')).not.toBeNull();
+  const old = views()[1]!;
+  host.paint.mockImplementation((canvas, pixels) => {
+    if (!canvas.closest('.trial-compare figure:last-child')) return paint(canvas, pixels);
+    if (fault === 'throw') throw Error('draw failed');
+    return false;
+  });
+  await press('stock-' + other);
+  expect(document.querySelector('.trial-compare figure:last-child .trial-error')?.textContent).toBeTruthy();
+  expect(old.isConnected).toBe(false);
+  expect(views()).toHaveLength(1);
+  expect(button('apply').disabled).toBe(true);
+  expect(pin().disabled).toBe(true);
+  await press('apply');
+  expect(sessionStore.getState().sidecar).toBe(sidecar);
+  expect(sessionStore.getState().undo).toBe(undo);
+  expect(sessionStore.getState().redo).toBe(redo);
+  expect(platform().sidecarSave).not.toHaveBeenCalled();
+  host.paint.mockImplementation(paint);
+  await press('stock-' + film);
+  await press('stock-' + other);
+  expect(button('apply').disabled).toBe(false);
+  expect(pin().disabled).toBe(false);
+  expect(views().map(c => c.dataset.film)).toEqual([film, other]);
+});
+
+it('revokes a lost live surface and restores both previews after a lost native surface', async () => {
+  await press('trigger');
+  await press('stock-' + other);
+  await press('detail');
+  expect(quality()).toContain('100%');
+  const old = views()[0]!;
+  await act(async () => { old.dispatchEvent(new Event('contextlost')); });
+  expect(views().map(c => c.dataset.tier)).toEqual(['live', 'live']);
+  expect(quality()).not.toContain('100%');
+  expect(button('apply').disabled).toBe(false);
+  await act(async () => { views()[1]!.dispatchEvent(new Event('contextlost')); });
+  expect(views().map(c => c.dataset.film)).toEqual([film]);
+  expect(button('apply').disabled).toBe(true);
+  expect(pin().disabled).toBe(true);
+  await press('stock-' + film);
+  expect(button('apply').disabled).toBe(false);
+  expect(views().map(c => c.dataset.film)).toEqual([film, film]);
+});
+
+it('requires a separate A paint for identical recipes, including after pinning B', async () => {
+  await press('trigger');
+  await press('stock-' + other);
+  host.paint.mockImplementation((canvas, pixels) =>
+    !canvas.closest('.trial-compare figure:first-child') && paint(canvas, pixels));
+  await act(async () => pin().click());
+  expect(views().map(c => c.dataset.film)).toEqual([other]);
+  expect(button('apply').disabled).toBe(true);
+  await press('stock-' + film);
+  expect(button('apply').disabled).toBe(true);
+  expect(pin().disabled).toBe(true);
+});
+
+it('keeps a failed A render from authorizing a successful B', async () => {
+  host.renderView.mockRejectedValueOnce(Error('no A'));
+  await press('trigger');
+  await press('stock-' + other);
+  expect(views().map(c => c.dataset.film)).toEqual([other]);
+  expect(button('apply').disabled).toBe(true);
+  expect(pin().disabled).toBe(true);
+});
+
+it('ignores failed thumbnails, but waits for B and never substitutes the earlier pair', async () => {
+  const late = delayed();
+  host.renderView.mockImplementationOnce(async (_id, _tier, opts) => image(opts)).mockReturnValueOnce(late.promise);
+  host.paint.mockImplementation((canvas, pixels) => !canvas.closest('.trial-grid') && paint(canvas, pixels));
+  await press('trigger');
+  expect(button('apply').disabled).toBe(false);
+  await press('stock-' + other);
+  expect(button('apply').disabled).toBe(true);
+  expect(pin().disabled).toBe(true);
+  expect(views().map(c => c.dataset.film)).toEqual([film]);
+  await press('stock-' + film);
+  await act(async () => late.resolve(image(host.renderView.mock.calls[1]![2])));
+  expect(views().map(c => c.dataset.film)).toEqual([film, film]);
+  expect(button('apply').disabled).toBe(false);
+  await press('stock-' + other);
+  expect(views().map(c => c.dataset.film)).toEqual([film, other]);
+  expect(button('apply').disabled).toBe(false);
+  expect(document.querySelectorAll('.trial-grid .trial-error')).toHaveLength(2);
+});
+
+it('requires reopening on host replacement even if both numeric handles are reused', async () => {
+  const { sidecar, undo } = sessionStore.getState();
+  await press('trigger');
+  await press('stock-' + other);
+  const next = hello();
+  await act(async () => sessionStore.setState({ hello: next, hostState: { phase: 'ready', hello: next } }));
+  expect(button('apply').disabled).toBe(true);
+  expect(pin().disabled).toBe(true);
+  expect(document.querySelector('[role=alert]')?.textContent).toContain(t('filmTrials.thePhotographOrLockedMaterialChangedReopen'));
+  await act(async () => tool(t('filmTrials.comparePapersLockFilm')).click());
+  await press('apply');
+  expect(host.open).toHaveBeenCalledOnce();
+  expect(sessionStore.getState().sidecar).toBe(sidecar);
+  expect(sessionStore.getState().undo).toBe(undo);
+  await press('cancel');
+  expect(host.cancel).not.toHaveBeenCalled();
+  expect(host.close).not.toHaveBeenCalled();
+  await press('trigger');
+  expect(host.open).toHaveBeenCalledTimes(2);
+  expect(button('apply').disabled).toBe(false);
+});
+
+it('retains the same host when runtime settings refresh just the editor hello', async () => {
+  await press('trigger');
+  await act(async () => sessionStore.setState({ hello: { ...sessionStore.getState().hello! } }));
+  await press('stock-' + other);
+  await press('detail');
+  expect(quality()).toContain('100%');
+  expect(button('apply').disabled).toBe(false);
+  await press('cancel');
+  expect(host.close).toHaveBeenCalledExactlyOnceWith('sheet');
+});
+
 it('renders the same cropped and turned native region of both recipes only after a click', async () => {
   const { sidecar, undo } = sessionStore.getState();
   await press('trigger');
@@ -108,7 +236,7 @@ it('renders the same cropped and turned native region of both recipes only after
   for (const [id, , opts] of full()) {
     expect(id).toBe('sheet');
     expect(opts).toMatchObject({ viewport_roi: region, long_edge: 0, cache_display_frame: false, display: 'display-p3',
-      geometry, source_geometry: GEOMETRY_DEFAULT, process_version: 1, format: 'rgba8' });
+      geometry, source_geometry: GEOMETRY_DEFAULT, process_version: 1, format: 'rgba8', profile_roots: [] });
   }
   expect(host.open).toHaveBeenCalledOnce();
   expect(views().map(c => c.dataset.tier)).toEqual(['full', 'full']);
@@ -137,6 +265,8 @@ it('keeps both live views until B arrives, discarding cancelled results before t
   expect(quality()).toContain(t('dialogs.preview'));
   expect(quality()).not.toContain('100%');
   expect(button('detail').textContent).toBe(t('canvas.cancel'));
+  expect(button('apply').disabled).toBe(true);
+  expect(pin().disabled).toBe(true);
   await press('stock-' + film);
   expect(host.cancel).toHaveBeenCalledExactlyOnceWith('sheet', b.progress_id);
   await press('detail');
@@ -184,11 +314,31 @@ it('restores both previews when either render or paint fails and retries the sam
   await press('detail');
   expect(views().map(c => c.dataset.tier)).toEqual(['live', 'live']);
   expect(quality()).not.toContain('100%');
+  expect(button('apply').disabled).toBe(false);
   await press('detail');
   expect(quality()).toContain('100%');
   expect(full()).toHaveLength(6);
   for (const [, , opts] of full()) expect(opts.viewport_roi).toEqual({ x: 200, y: 525, width: 600, height: 450 });
   expect(views().map(c => c.dataset.region)).toEqual(['200,525,600,450', '200,525,600,450']);
+});
+
+it.each(['fit', 'failed native paint'])('requires new preview paints after %s, even on the same pair', async exit => {
+  await press('trigger');
+  await press('stock-' + other);
+  host.paint.mockImplementation((canvas, pixels) => {
+    if (canvas.closest('.trial-compare figure:last-child') && (pixels.tier === 'live' || exit !== 'fit')) return false;
+    return paint(canvas, pixels);
+  });
+  await press('detail');
+  if (exit === 'fit') {
+    expect(quality()).toContain('100%');
+    expect(button('apply').disabled).toBe(false);
+    await press('detail');
+  }
+  expect(quality()).not.toContain('100%');
+  expect(views().map(c => c.dataset.tier)).toEqual(['live']);
+  expect(button('apply').disabled).toBe(true);
+  expect(pin().disabled).toBe(true);
 });
 
 it('does not fetch new details on hover, zoom or display scale changes', async () => {

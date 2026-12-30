@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { findSamples, type SampleChange } from '@shared/samples';
+import { findSamples, hasSampleTag, sampleTagKey, uniqueSampleTags, type SampleChange } from '@shared/samples';
 import type { CatalogEntry } from '@shared/catalog';
 import { isProject } from '@shared/creativeProject';
 import { t } from '../i18n';
@@ -52,7 +52,7 @@ export function SampleDesk({ initial }: { initial?: string }) {
   const current = Math.min(page, pages - 1);
   const visible = useMemo(() => rows.slice(current * batch, (current + 1) * batch), [rows, current]);
   const thumbs = usePreviews(visible);
-  const tags = [...new Set([...presets.map(p => t(`samples.${p}`)), ...all.flatMap(e => e.sample!.tags)])];
+  const tags = uniqueSampleTags([...presets.map(p => t(`samples.${p}`)), ...all.flatMap(e => e.sample!.tags)]);
   const keys = new Set(chosen);
   const selected = rows.filter(r => keys.has(r.path));
   const paths = selected.map(e => e.path);
@@ -99,7 +99,7 @@ export function SampleDesk({ initial }: { initial?: string }) {
       <select aria-label={t('samples.all')} data-testid="samples-filter" value={tag} onChange={e => { reset(); setTag(e.target.value); }}>
         <option value="">{t('samples.all')} · {all.length}</option>
         <option value="*">{t('samples.none')}</option>
-        {tags.map(x => <option key={x} value={x}>{x}</option>)}
+        {tags.map(x => <option key={sampleTagKey(x)} value={sampleTagKey(x)}>{x}</option>)}
       </select>
       <select aria-label={t('samples.filter')} data-testid="samples-project-filter" value={filter} onChange={e => {
         reset(); setFilter(e.target.value); if (e.target.value) setTarget(e.target.value);
@@ -127,8 +127,8 @@ export function SampleDesk({ initial }: { initial?: string }) {
         </div>
         <small>{t('samples.tip')}</small>
         <div className="sample-tags">{tags.map(x => {
-          const shared = !!selected.length && selected.every(e => e.sample!.tags.includes(x));
-          return <button key={x} disabled={disabled} data-testid="sample-tag" aria-pressed={shared}
+          const shared = !!selected.length && selected.every(e => hasSampleTag(e.sample!.tags, x));
+          return <button key={sampleTagKey(x)} disabled={disabled} data-testid="sample-tag" aria-pressed={shared}
             title={t(shared ? 'samples.removeTag' : 'samples.assign')}
             onClick={() => void apply({ action: shared ? 'untag' : 'tag', tag: x })}>{x}</button>;
         })}</div>

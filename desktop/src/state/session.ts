@@ -20,7 +20,6 @@ import {
   type FilmSide,
   ALL_FEATURES,
   FILM_FRAME_CUSTOM,
-  filmFormatMM,
   filmFrameNamed,
   normalizeStockPair,
 
@@ -28,17 +27,17 @@ import {
   clamp,
 } from '@shared/params';
 import { type Adjustments } from '@shared/adjustments';
-import { type Geometry, GEOMETRY_DEFAULT, outputSize, withLockedRatio } from '@shared/geometry';
+import { type Geometry, frameFilmFormat, GEOMETRY_DEFAULT, outputSize, withLockedRatio } from '@shared/geometry';
 import { instantFrameFamily, instantTargetRatio } from '@shared/instantFrame';
 import { wireRetouchOps } from '@shared/retouch';
-import { cachedDisplayDescriptor, previewEdge, previewParams, viewFormatFor, viewLongEdge } from './displayRecipe';
+import { cachedDisplayDescriptor, previewEdge, previewParams, singleGate, stateForView, viewFormatFor, viewLongEdge } from './displayRecipe';
 export { viewLongEdge } from './displayRecipe';
 import { createRetouchActions, RETOUCH_DRAFT_DEFAULT, RETOUCH_INITIAL, type RetouchState } from './retouch';
-import { canvasGeometryFor, edgeEffective, gateFramed, resolveFilmEdgeParams, sourceGeometryFor } from '@shared/filmEdge';
+import { canvasGeometryFor, edgeEffective, gateFramed, resolveFilmEdgeParams, sourceGeometryFor, stagedGateFramed } from '@shared/filmEdge';
 import { type HalfFramePair, type PairLayer, type PairPlacement, type PairSide, PAIR_SIDES,
   decodePair, encodePair, isPairPath, pairFilmFormat, pairRects, pairSnapshotFor, pairWithMeterReadings, resolvePairParams } from '@shared/pair';
 import {
-  type DecodeSettings, type InstantOverrides, type PackRef, type Sidecar, LINEAR_PROCESS_VERSION,
+  type DecodeSettings, type InstantOverrides, type PackRef, type Sidecar, DECODE_DEFAULT, LINEAR_PROCESS_VERSION,
   activatePhotoVariant, canSaveSidecar, capturePhotoSnapshot, copyPhotoVariant, decodeSidecar, encodeSidecar, hasUnsupportedProcessVersion, isFutureSchemaSidecar, isKnownProcessVersion,
   legacyProcessVersions, newSidecar, renderProcessVersion, restorePhotoSnapshot, sidecarProcessVersion,
 } from '@shared/sidecar';
@@ -59,6 +58,7 @@ import { type FileEntry, baseName, dirName, platform } from '../platform';
 import { forgetRecentFolder, instantAppearanceFor, rememberFolder, settingsStore, useSettings } from './settings';
 import { newPhotoSidecar } from '@shared/newPhotoDefaults';
 import { frameImages } from './frames';
+import { canConfirmPrint, commitPrint, isCurrentPrint, notePrintDrawn } from './printReview';
 import { makeThumbFromPrint, THUMB_EDGE } from '../image/thumbnail';
 import { thumbs } from './thumbs';
 import { frameOrder } from './frameOrder';
@@ -77,7 +77,7 @@ import { IMPORT_PREVIEW_LONG_EDGE, IMPORT_PREVIEW_MAX_BYTES, renderScheduler } f
 import { createFilmActions, type FilmActions } from './filmActions';
 import { CLIPBOARD_INITIAL, createClipboardActions, type ClipboardActions, type ClipboardState } from './clipboard';
 import { applyPagePatch, PAGES_INITIAL, type PagePatch, type PagesState } from './pages';
-import { createGeometryActions, type GeometryActions } from './geometry';
+import { changeCropGate, createGeometryActions, startCrop, stepCrop, toolGeometry, type CropDraft, type GeometryActions } from './geometry';
 import { createPairController, type PairController } from './pairController';
 import { createAdjustmentActions, type AdjustmentActions } from './adjustments';
 import { createMaskActions, hasDrawableMask, MASK_INITIAL, type MaskState } from './masks';
@@ -87,7 +87,7 @@ export { effectiveNoFilm };
 import { createHostLifecycle } from './hostLifecycle';
 import { FrameNavigation, elapsed } from './frameNavigation';
 import { createFrameOpenLifecycle, createReviewGuard, readFrameDraft } from './frameOpen';
-import { readEditSnapshot } from './editSnapshot';
+import { matchesPreviewRevision, readEditSnapshot, readPreviewSnapshot } from './editSnapshot';
 import { createAutoSolve } from './autoSolve';
 import { createLatitudeActions, LATITUDE_INITIAL, type LatitudeState } from './latitude';
 import type { BuiltinPreset } from '@shared/presets';
@@ -175,8 +175,8 @@ export interface SessionState extends ViewSliceState, ClipboardState, PagesState
   exposureReadings: { key: string; ev: number }[];
   // view
   tool: Tool;
-  /** Geometry when Crop was entered; Cancel restores it. */
-  cropSnapshot: Geometry | null;
+  /** In-memory composition and its private undo history. */
+  cropSnapshot: CropDraft | null;
   /** Crop ▸ Auto level requests, answered by the canvas (see AutoLevelStatus). */
   autoLevelRequest: number;
   autoLevelStatus: AutoLevelStatus;
@@ -334,7 +334,10 @@ const {
   clearMaskEditing,
   selectTool: () => setTool('select'),
   ensureFullEraseSource,
-  onRetouchApplied: () => sessionRuntime.clearSubjectCache(),
+  onRetouchApplied: () => {
+    appliedRetouch = get().sidecar.retouch;
+    sessionRuntime.clearSubjectCache();
+  },
   translateMessage: hostMessage,
 });
 export {
@@ -530,8 +533,9 @@ async function scheduleAdjacentPrefetch() {
   const gen = ++prefetchGeneration;
   const items: { path: string; decode?: object | null }[] = [];
   for (const p of uniquePaths) {
-    const raw = await platform().sidecarLoad(p).catch(() => null);
+    const raw = await platform().sidecarLoad(p).catch(() => undefined);
     if (gen !== prefetchGeneration || get().selection !== sel || get().batchExporting) return;
+    if (raw === undefined) continue; // Never decode a broken recipe with new-photo defaults.
     const sc = raw ? decodeSidecar(raw) : newSidecar();
     const decode = decodeWire(sc.decode, isRawPath(p));
     items.push(decode ? { path: p, decode } : { path: p });
@@ -589,9 +593,10 @@ let neutralPreviousOriginal: boolean | null = null;
 /** Record only the texture actually used by this draw, never the badge. */
 export function notePreviewDrawn(showingPrint = true, nativePrint = false, drawn = frameImages.print) {
   const image = showingPrint ? drawn : frameImages.original;
+  const s = get();
+  notePrintDrawn(showingPrint && !originalVisible(s) ? drawn : null);
   if (!image) return;
   if (showingPrint) finishRender(image, 'presented');
-  const s = get();
   if (navigation.active?.path !== s.selection) return;
   navigation.draw(image, nativePrint && showingPrint && !s.view.fit && s.view.zoom === 1
     && navigation.active.session === s.engineSession && !s.redecoding && (detailFor(frameImages.print)?.image === image || viewLongEdge(s) === 0));
@@ -614,6 +619,8 @@ function originalVisible(s: Pick<SessionState, 'showingOriginal' | 'comparing' |
 }
 
 let activeRetouchSync: { session: string; progressId: string } | null = null;
+// Undefined is an unpatched source. Null means replay is pending or failed.
+let appliedRetouch: Sidecar['retouch'] | null;
 function cancelActiveRetouchSync(): void {
   const prev = activeRetouchSync;
   if (!prev) return;
@@ -621,13 +628,16 @@ function cancelActiveRetouchSync(): void {
   void Promise.resolve(hostPort().cancel?.(prev.session, prev.progressId)).catch(() => {});
 }
 
-async function syncRetouchWithCancel(session: string, ops: Record<string, unknown>[]) {
+async function syncRetouchWithCancel(session: string, ops: Sidecar['retouch']) {
   cancelActiveRetouchSync();
   const progressId = `retouch-sync-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
   const token = { session, progressId };
   activeRetouchSync = token;
+  appliedRetouch = null;
   try {
-    return await hostPort().retouchSync?.(session, ops, progressId);
+    const result = await hostPort().retouchSync?.(session, wireRetouchOps(ops), progressId);
+    if (activeRetouchSync === token && result) appliedRetouch = ops;
+    return result;
   } finally {
     if (activeRetouchSync === token) activeRetouchSync = null;
   }
@@ -740,7 +750,7 @@ const renderSync: RenderSyncState = {
 };
 
 const sessionRuntime = createSessionRuntime({
-  get, set, sync: renderSync, hostViews, hostProcessVersions, viewLongEdge, viewFormatFor, previewEdge,
+  get, getForView: () => stateForView(get()), set, sync: renderSync, hostViews, hostProcessVersions, viewLongEdge, viewFormatFor, previewEdge,
   cameraDescriptor, cachedDisplayDescriptor, cacheDisplay, wireParams, resolveProfileRoots, reportStaleProfiles,
   foregroundWork, resumePreviewsWhenIdle, flushSave, resolveCurrentFilmEdge, adoptPairMeterReadings,
   refreshOriginal: () => {
@@ -749,15 +759,18 @@ const sessionRuntime = createSessionRuntime({
   },
   notePrintCommitted(sid, image) {
     navigation.engine(sid, image, image.ms, get().displaySpace, !get().nativeSizePending);
-    committedPrints.set(image, { sid, generation: renderScheduler.current });
+    commitPrint(image, sid, get().selection);
   },
   notePairExposure, noteError, refreshExposureReading, resolvePendingPlacement,
   upgradeDecode: () => { void redecodeNow('full-resolution'); },
   refreshThumb, scheduleLatitudeRefresh,
 });
 
-// A cached camera preview or an old render in flight must not become a reference.
-const committedPrints = new WeakMap<object, { sid: string; generation: number }>();
+export function canQuickExportCurrent(): boolean {
+  const s = get();
+  return !navigation.pending && !linearGradeActive() && !s.retouchBusy &&
+    effectiveNoFilm(s) === (!s.pair && s.sidecar.noFilm) && canConfirmPrint(s, sentDecode, appliedRetouch);
+}
 
 export function currentStyleBaseline() {
   const s = get();
@@ -767,14 +780,14 @@ export function currentStyleBaseline() {
 
 export function pinCurrentPhoto(source: boolean): boolean {
   const s = get(), frame = frameImages.print;
-  const owner = frame && committedPrints.get(frame);
   if (!s.selection || !canEditPhotoVariants(s) || s.tool !== 'select' || navigation.pending ||
-      !frame || !owner || owner.sid !== s.engineSession || owner.generation !== renderScheduler.current ||
+      !frame || !isCurrentPrint(frame, s) ||
       s.badge !== 'full' || renderScheduler.decodePending() || s.nativeSizePending ||
       s.exportOpen || s.softProof.enabled || s.stalePacks.length || s.lastError) return false;
   const baseline = currentStyleBaseline();
   if (baseline === null) return false;
-  pinPhoto(s.selection, frame, s.sidecar, s, source, baseline, hasPendingEdits());
+  pinPhoto(s.selection, frame, s.sidecar, s, source, baseline, hasPendingEdits(),
+    source ? sidecarPersistence.observePendingSave() : undefined);
   return true;
 }
 
@@ -835,7 +848,7 @@ export async function relinkPacks(): Promise<void> {
       }
     }
   }
-  if (JSON.stringify(packs) === JSON.stringify(s.sidecar.packs)) return;
+  if ((profileRelinked && s.cropSnapshot) || JSON.stringify(packs) === JSON.stringify(s.sidecar.packs)) return;
   set({ sidecar: { ...s.sidecar, packs } });
   scheduleSave();
   if (!await flushSave()) return;
@@ -1057,6 +1070,16 @@ export function flushSave(): Promise<boolean> {
   return sidecarPersistence.flushSave();
 }
 
+/** Ordinary navigation and clean shutdown have always kept the framing.
+ * An autosave, export or background flush must never accept a draft. */
+async function saveBeforeLeaving(expected = get().cropSnapshot): Promise<boolean> {
+  // Resolving a dropped file, folder or sidecar can outlive the crop that
+  // was visible when the user requested the switch.
+  if (get().cropSnapshot && get().cropSnapshot !== expected) return false;
+  if (get().tool === 'crop') applyCrop();
+  return await flushSave() && !get().cropSnapshot;
+}
+
 const journalPath = (path: string) => /^[a-z]:[\\/]/i.test(path) ? path.replaceAll('\\', '/').toLowerCase() : path.replaceAll('\\', '/');
 function currentHasExternalChange() {
   const s = get();
@@ -1121,9 +1144,10 @@ export async function reloadExternalEdits(): Promise<void> {
   if (activeWrite) await activeWrite;
   const s = get();
   if (!s.selection || s.batchExporting || s.developing || s.redecoding) return;
-  if (s.externalEditConflict && !await platform().confirm(t('session.reloadExternalEdits'),
+  if ((s.externalEditConflict || s.cropSnapshot) && !await platform().confirm(t('session.reloadExternalEdits'),
     t('session.reloadTheSavedVersionThisDiscardsThe'))) return;
-  if (get().selection !== s.selection || get().sidecar !== s.sidecar || get().pair !== s.pair) return;
+  if (get().selection !== s.selection || get().sidecar !== s.sidecar || get().pair !== s.pair || get().cropSnapshot !== s.cropSnapshot) return;
+  if (s.cropSnapshot) cancelCrop();
   sidecarPersistence.discardPendingWrites();
   await select(s.selection, { externalReload: true });
 }
@@ -1148,9 +1172,13 @@ function resolveCurrentFilmEdge() {
   const s = get();
   if (!s.nativeSize) return;
   let sc = s.sidecar;
-  if (!s.pair && edgeEffective(sc.params.filmEdge, s.gate)) {
-    const geometry = gateFramed(sc.geometry, sc.params.filmEdge, s.nativeSize);
-    if (!jsonEqual(geometry, sc.geometry)) sc = { ...sc, geometry, heldCrop: sc.heldCrop ?? sc.geometry };
+  if (singleGate(s)) {
+    // Only full dimensions can establish a new persistent crop. Keep the
+    // original available even if the user switches photos before promotion.
+    const fit = s.nativeSizePending ? stagedGateFramed : gateFramed;
+    const geometry = fit(sc.geometry, sc.params.filmEdge, s.nativeSize);
+    if (!jsonEqual(geometry, sc.geometry) && (!s.nativeSizePending || !sc.heldCrop))
+      sc = { ...sc, geometry: s.nativeSizePending ? sc.geometry : geometry, heldCrop: sc.heldCrop ?? sc.geometry };
   }
   const params = s.pair ? resolvePairParams(sc.params, s.pair, s.pairInfo?.left?.metadata ?? s.metadata, s.pairInfo?.right?.metadata ?? null, s.catalog)
     : resolveFilmEdgeParams(sc.params, sc.geometry, s.metadata, s.catalog, s.nativeSize);
@@ -1167,8 +1195,18 @@ function edgeTransition(sc: Sidecar, next: FilmParams): Sidecar {
     return { ...sc, params: { ...next, filmEdge: { ...next.filmEdge, format: '135_half', pair: true } }, geometry: GEOMETRY_DEFAULT, heldCrop: null };
   }
   if (!was && now) heldCrop = geometry;
-  if (was && !now) { geometry = heldCrop ?? { ...geometry, lockedRatio: null }; heldCrop = null; }
-  if (now && s.nativeSize && (!was || next.filmEdge.format !== sc.params.filmEdge.format)) geometry = gateFramed(geometry, next.filmEdge, s.nativeSize);
+  if (was && !now) {
+    geometry = heldCrop ?? { ...geometry, lockedRatio: null };
+    heldCrop = null;
+    if (s.nativeSize && !s.nativeSizePending)
+      next = { ...next, filmFormatMM: frameFilmFormat(next.filmSide, next.sideLengthMM, geometry, s.nativeSize,
+        settingsStore.getState().recalculateEffectsAfterCrop) };
+  }
+  if (was !== now || (now && next.filmEdge.format !== sc.params.filmEdge.format)) {
+    const fit = (g: Geometry) => s.nativeSize && !s.nativeSizePending ? gateFramed(g, next.filmEdge, s.nativeSize) : g;
+    if (now) geometry = fit(geometry);
+    if (s.cropSnapshot) set({ cropSnapshot: changeCropGate(s.cropSnapshot, geometry, was, now ? fit : null) });
+  }
   return { ...sc, params: next, geometry, heldCrop, state: sc.state === 'processed' ? 'stale' : sc.state };
 }
 
@@ -1176,9 +1214,10 @@ function randomSeed(max = 2147483647) { return (crypto.getRandomValues(new Uint3
 export function changeFilmBody() { filmActions().changeFilmBody(); }
 export function advanceFilm() { filmActions().advanceFilm(); }
 export function flipFilmGate() {
-  const s = get();
-  if (s.nativeSize && edgeEffective(s.sidecar.params.filmEdge, s.gate))
-    setGeometry((g) => gateFramed(g, s.sidecar.params.filmEdge, s.nativeSize!, (g.lockedRatio ?? 1) < 1));
+  const s = stateForView(get());
+  if (!s.nativeSize || !singleGate(s)) return;
+  const geometry = toolGeometry(s), { params } = s.sidecar;
+  setGeometry(() => gateFramed(geometry, params.filmEdge, s.nativeSize!, (geometry.lockedRatio ?? 1) < 1));
 }
 async function seedFilmEdge(path: string, gen: number, reviewIndex?: number) {
   if (get().sidecar.params.filmEdge.seeded) return;
@@ -1214,13 +1253,16 @@ function filmStageSidecar(sc: Sidecar): Sidecar {
   return params === sc.params ? sc : { ...sc, params, state: sc.state === 'processed' ? 'stale' : sc.state };
 }
 
-/** The single door for a Layer 1 edit. */
+/** Presets need the local acceptance result before applying the grade. */
+export function setParams(fn: (p: FilmParams) => FilmParams, source: 'preset'): boolean;
+export function setParams(fn: (p: FilmParams) => FilmParams): void;
 export function setParams(fn: (p: FilmParams) => FilmParams, source?: 'preset') {
-  filmActions().setParams(fn, source);
+  const accepted = filmActions().setParams(fn, source);
+  return source === 'preset' ? accepted : undefined;
 }
 
 export function selectFilmLook(preset: BuiltinPreset) {
-  filmActions().selectFilmLook(preset);
+  return filmActions().selectFilmLook(preset);
 }
 
 /** A stock pick starts its normal viewing stage: slides scan, negatives print.
@@ -1291,9 +1333,10 @@ export function fitInstantPrint() {
   if (!s.selection || !s.nativeSize || s.batchExporting || s.pair) return;
   const family = instantFrameFamily(s.sidecar.params.filmStock);
   if (!family) return;
-  const out = outputSize(s.sidecar.geometry, s.nativeSize);
+  const geometry = toolGeometry(s);
+  const out = outputSize(geometry, s.nativeSize);
   const target = instantTargetRatio(family, out.width, out.height);
-  const turns = ((s.sidecar.geometry.quarterTurns % 4) + 4) % 4;
+  const turns = ((geometry.quarterTurns % 4) + 4) % 4;
   // lockedRatio is the crop's pixel ratio; a quarter turn swaps the output.
   const sourceRatio = turns % 2 === 1 ? 1 / target : target;
   setGeometry((g) => withLockedRatio(g, sourceRatio, s.nativeSize!));
@@ -1422,9 +1465,13 @@ async function redecodeNow(reason: 'white-balance' | 'full-resolution' = 'white-
       status: '',
     });
     lastOriginalKey = null;
+    const beforeGate = get().sidecar;
+    const promotion = s.nativeSizePending && !get().pair;
+    if (promotion) resolveFullFormat();
     const cur = get();
     if (
       fullResolution
+      && (!promotion || (cur.sidecar === beforeGate && renderSync.sentParams?.filmFormatMM === cur.sidecar.params.filmFormatMM))
       && preGen === renderScheduler.current
       && !!frameImages.print
       && hostViews()
@@ -1479,6 +1526,12 @@ function isRawFrame(): boolean {
   return !!s.selection && isRawPath(s.selection);
 }
 
+export function beginGeometryGesture() {
+  const draft = get().cropSnapshot;
+  if (!draft) return beginGesture();
+  if (draft.coalescing) set({ cropSnapshot: { ...draft, coalescing: false } });
+}
+
 export function beginGesture() {
   // A new drag/key action is an undo boundary even when it follows a prior
   // gesture quickly; updates within this gesture still coalesce normally.
@@ -1518,6 +1571,7 @@ function restore(e: UndoEntry) {
     }),
   });
   if (noFilm !== s.sidecar.noFilm) discardModePreview();
+  if (e.nativeSizePending && !s.nativeSizePending && s.nativeSize && !e.pair) resolveFullFormat();
   for (const side of PAIR_SIDES) {
     const hole = e.pair?.[side];
     if (hole && !jsonEqual(hole.decode, s.pair?.[side]?.decode))
@@ -1528,7 +1582,7 @@ function restore(e: UndoEntry) {
   if (decodeMoved && !get().pair) scheduleRedecode();
   else if (retouchMoved && !get().pair && get().engineSession && hostPort().retouchSync) {
     renderScheduler.invalidate();
-    void syncRetouchWithCancel(get().engineSession!, wireRetouchOps(e.retouch))
+    void syncRetouchWithCancel(get().engineSession!, e.retouch)
       .then(() => requestPrint())
       .catch((err) => noteError(t('session.retouchSync'), err));
   } else void requestPrint();
@@ -1537,6 +1591,7 @@ function restore(e: UndoEntry) {
 function historySnapshot(): UndoEntry {
   const s = get();
   return { noFilm: s.sidecar.noFilm, processVersion: s.sidecar.processVersion, params: s.sidecar.params, adjustments: s.sidecar.adjustments,
+    ...(s.nativeSizePending ? { nativeSizePending: true } : {}),
     geometry: s.sidecar.geometry, heldCrop: s.sidecar.heldCrop, pair: s.pair, decode: s.sidecar.decode,
     placementNeedsFit: s.sidecar.placementNeedsFit,
     curatedLookId: s.sidecar.curatedLookId,
@@ -1544,11 +1599,20 @@ function historySnapshot(): UndoEntry {
     ...(s.sidecar.retouch?.length ? { retouch: s.sidecar.retouch } : {}) };
 }
 
+function stepCropHistory(direction: 'undo' | 'redo') {
+  const s = get();
+  if (!s.cropSnapshot) return false;
+  if (s.selection && !s.batchExporting) set({ cropSnapshot: stepCrop(s.cropSnapshot, direction) });
+  return true;
+}
+
 export function undo() {
+  if (stepCropHistory('undo')) return;
   historyActions().undo();
 }
 
 export function redo() {
+  if (stepCropHistory('redo')) return;
   historyActions().redo();
 }
 
@@ -1556,31 +1620,34 @@ export function redo() {
  * the present). Forward states move onto the redo stack in order, so a jump
  * and later Redo walk back through exactly the states this stack held. */
 export function historyJump(index: number) {
+  if (get().cropSnapshot) return;
   historyActions().historyJump(index);
 }
 
 // ------------------------------------------------------------ film format
 
-function aspectOf(): number {
-  const n = get().nativeSize;
-  if (!n) return 1.5;
-  const g = get().sidecar.geometry;
-  if (settingsStore.getState().recalculateEffectsAfterCrop) {
-    const o = outputSize(g, n);
-    return Math.max(o.width, o.height) / Math.min(o.width, o.height);
-  }
-  return Math.max(n.width, n.height) / Math.max(1, Math.min(n.width, n.height));
-}
-
-function cropScale(): number {
-  if (!settingsStore.getState().recalculateEffectsAfterCrop) return 1;
-  const c = get().sidecar.geometry.crop;
-  return 1 / Math.max(Math.max(c.width, c.height), 1e-3);
-}
-
 function derived(side: FilmSide, mm: number) {
-  if (get().pair) return pairFilmFormat({ ...get().sidecar.params, filmSide: side, sideLengthMM: mm }, get().pair!);
-  return filmFormatMM(side, mm, aspectOf(), cropScale());
+  const s = get();
+  if (s.pair) return pairFilmFormat({ ...s.sidecar.params, filmSide: side, sideLengthMM: mm }, s.pair);
+  return frameFilmFormat(side, mm, s.sidecar.geometry, s.nativeSize, settingsStore.getState().recalculateEffectsAfterCrop);
+}
+
+/** A gate can be turned off between the first print and full decode.
+ * Derive the final film size for the current crop even in that case. */
+function resolveFullFormat() {
+  if (singleGate(get())) {
+    resolveCurrentFilmEdge();
+    const { cropSnapshot: draft, sidecar, nativeSize } = get();
+    if (draft && nativeSize) {
+      // The draft and its undo entries were edited against the first RAW
+      // view. Fit them at full size without making any of them persistent.
+      const fit = (g: Geometry) => g === draft.base ? sidecar.geometry
+        : gateFramed(g, sidecar.params.filmEdge, nativeSize);
+      set({ cropSnapshot: { ...draft, base: sidecar.geometry, geometry: fit(draft.geometry),
+        undo: draft.undo.map(fit), redo: draft.redo.map(fit) } });
+    }
+  }
+  updateFilmFormat();
 }
 
 // -------------------------------------------------------------- half frames
@@ -1655,8 +1722,14 @@ export function setCameraMetering(method: AEMethod) {
 export function setCameraExposureTotal(total: number) {
   filmActions().setCameraExposureTotal(total);
 }
+export function beginCameraExposureGesture() {
+  return filmActions().beginCameraExposureGesture();
+}
 export function resetCameraExposure() {
   filmActions().resetCameraExposure();
+}
+export function resetCameraSection() {
+  filmActions().resetCameraExposure('section');
 }
 export function enlargerParams(s: SessionState): FilmParams {
   return filmEnlargerParams(s);
@@ -1726,7 +1799,7 @@ export async function removeFrames(paths: readonly string[]) {
     // The open frame's settings go to disk first. `flushSave` reports its
     // own failure and leaves the save pending; a frame whose settings are
     // not saved, or that sits on an external edit conflict, stays.
-    if (!await flushSave()) {
+    if (!await saveBeforeLeaving()) {
       const why = get().lastError;
       set({ status: why ? t('session.notRemoved', { why }) : t('session.notRemovedTheOpenPhotoHasUnsaved') });
       return;
@@ -1767,15 +1840,21 @@ export function removeSelectedFrames() {
   return removeFrames(targets);
 }
 
-export function recomputeFilmFormat() {
+function updateFilmFormat(): boolean {
+  if (get().nativeSizePending && !get().pair) return false;
   const p = get().sidecar.params;
   const mm = derived(p.filmSide, p.sideLengthMM);
   // Derived, not an edit: no undo step (the Mac writes it before the open).
   if (Math.abs(mm - p.filmFormatMM) > 0.001) {
     set({ sidecar: { ...get().sidecar, params: { ...get().sidecar.params, filmFormatMM: mm } } });
     scheduleDerivedSave();
-    void requestPrint();
+    return true;
   }
+  return false;
+}
+
+export function recomputeFilmFormat() {
+  if (updateFilmFormat()) void requestPrint();
 }
 
 export function setFilmFrame(id: string) {
@@ -1808,12 +1887,13 @@ export function setSideLengthMM(mm: number) {
 
 export async function openFolder(dir: string) {
   if (get().batchExporting) return;
+  const cropAtOpen = get().cropSnapshot;
   try {
     const files = await platform().listImages(dir);
     // An explicit folder open restores only that folder's pair recipes.
     // Single-file open below never scans the parent or revives an old roll.
     if (platform().pairList) files.push(...await platform().pairList(dir));
-    await setLibrary(dir, files);
+    await setLibrary(dir, files, { cropAtOpen });
     settingsStore.getState().set('lastFolder', dir);
     rememberFolder(dir);
     const first = get().frames[0];
@@ -1833,6 +1913,7 @@ export async function openFolder(dir: string) {
 /** One door for dropped, argv and dialog paths (`Session.dropped(files:)`). */
 export async function openPaths(paths: string[]) {
   if (get().batchExporting || !paths.length) return;
+  const cropAtOpen = get().cropSnapshot;
   try {
     let entries = await platform().expandPaths(paths);
     if (!entries.length) {
@@ -1872,7 +1953,7 @@ export async function openPaths(paths: string[]) {
       copiedPair = true;
       return imported;
     }));
-    await setLibrary(folder, entries);
+    await setLibrary(folder, entries, { cropAtOpen });
     // Every photo opened here becomes a catalog entry too, so the library shows
     // what has been opened before. Going through the tiny action registry avoids
     // a static module cycle or ineffective dynamic import of library.ts.
@@ -1893,12 +1974,13 @@ export async function openPaths(paths: string[]) {
 async function setLibrary(
   folder: string,
   files: FileEntry[],
-  options: { preserveActive?: boolean; picked?: string[]; review?: boolean } = {},
+  options: { preserveActive?: boolean; picked?: string[]; review?: boolean; cropAtOpen?: CropDraft | null },
 ) {
   foregroundWork();
   cancelAdjacentPrefetch();
   files = frameOrder.apply(folder, files);
-  if ((!options.review && !await flushSave()) || hasPendingEdits()) throw new Error(get().lastError ??
+  const saved = options.review || (options.preserveActive ? await flushSave() : await saveBeforeLeaving(options.cropAtOpen));
+  if (!saved || hasPendingEdits()) throw new Error(get().lastError ??
     t('session.theCurrentPhotoHasUnsavedSettings'));
   // Re-entering the same library page must not throw away thumbnails that are
   // already decoded: that made the strip visibly rebuild itself every time.
@@ -1975,15 +2057,16 @@ export async function openCollection(folder: string, files: FileEntry[], focusPa
       sidecarPersistence.documentContent(target) !== null
     ) {
       if (!await flushSave()) return;
-      const disk = await readEditSnapshot(target).catch(() => null);
+      const disk = await readPreviewSnapshot(target).catch(() => null);
       preserveActive =
         disk !== null &&
         get().selection === target &&
         Boolean(get().engineSession) &&
-        jsonEqual(disk.token, get().sidecar.raw._spkRevision) &&
+        matchesPreviewRevision(disk.token, get().sidecar.raw._spkRevision) &&
         sidecarContent(disk.raw) === sidecarPersistence.documentContent(target);
     }
     await setLibrary(folder, files, {
+      cropAtOpen: cur.cropSnapshot,
       preserveActive,
       picked: picked.includes(target) ? picked : undefined,
     });
@@ -2043,6 +2126,7 @@ async function closeEngineSession() {
   renderScheduler.bumpNeutral();
   neutralPreviousOriginal = null;
   sentDecode = null;
+  appliedRetouch = undefined;
   renderScheduler.invalidate();
   renderScheduler.clearFull();
   renderScheduler.clearZoomDetail();
@@ -2139,7 +2223,7 @@ export function canEditPhotoVariants(s: SessionState): boolean {
 export function createPhotoVariant(name: string): void {
   const s = get();
   const label = name.trim();
-  if (!label || !canEditPhotoVariants(s)) return;
+  if (!label || s.cropSnapshot || !canEditPhotoVariants(s)) return;
   set({ sidecar: copyPhotoVariant(s.sidecar, crypto.randomUUID(), label), undo: [], redo: [] });
   resetUndoCoalescing(-Infinity);
   scheduleSave();
@@ -2177,10 +2261,10 @@ export async function focusForReview(folder: string, files: FileEntry[], target:
   check();
   const active = get();
   if (active.selection === target && active.engineSession) {
-    const { raw, token } = await readEditSnapshot(target);
+    const { raw, token } = await readPreviewSnapshot(target);
     check();
     if (navigation.pending || sidecarContent(raw) !== sidecarPersistence.documentContent(target) ||
-        !jsonEqual(token, active.sidecar.raw._spkRevision)) {
+        !matchesPreviewRevision(token, active.sidecar.raw._spkRevision)) {
       throw new Error('Photo changed. Reload it before reviewing.');
     }
   }
@@ -2202,6 +2286,7 @@ export async function select(path: string, options: {
 } = {}): Promise<void> {
   const prior = get();
   const restoreDocument = options.variantId !== undefined || options.snapshotId !== undefined;
+  if (prior.cropSnapshot && (options.externalReload || restoreDocument)) return;
   if (!restoreDocument && !options.externalReload && path === prior.selection && prior.engineSession) {
     if (navigation.pending) {
       abandonDraft('superseded');
@@ -2245,14 +2330,15 @@ export async function select(path: string, options: {
   const { raw, loaded, pair, sources, pairDocument } = draft;
   // Read first while the old editor stays usable. An edit made during that
   // I/O wins; never close its engine or replace its snapshot with disk data.
-  if (options.externalReload && (get().selection !== prior.selection || get().sidecar !== prior.sidecar || get().pair !== prior.pair || sidecarPersistence.hasPendingWrites)) {
+  if (options.externalReload && (get().selection !== prior.selection || get().sidecar !== prior.sidecar || get().pair !== prior.pair ||
+      get().cropSnapshot !== prior.cropSnapshot || sidecarPersistence.hasPendingWrites)) {
     if (get().selection === prior.selection) sidecarPersistence.markExternalConflict();
     return;
   }
   // The old editor remains live while the next sidecar is read. Drain any
   // edits made during that read before committing the selection.
   if (options.review) options.review.check();
-  else if (!options.externalReload && (!await flushSave() || gen !== frameOpen.current || hasPendingEdits())) return;
+  else if (!options.externalReload && (!await saveBeforeLeaving(prior.cropSnapshot) || gen !== frameOpen.current || hasPendingEdits())) return;
   let sidecar = draft.sidecar;
   if (restoreDocument) {
     const current = get();
@@ -2614,6 +2700,7 @@ async function develop(path: string, gen: number) {
     const params = get().sidecar.params;
     const openingPair = get().pair ? pairSnapshotFor(get().pair!, params) : null;
     const decode = decodeWire(get().sidecar.decode, isRawPath(path));
+    let openedDecode = decode;
     // A half-size AI erase would be replayed on the full RAW and can
     // invalidate a subject prediction. Keep staged opening for other edits.
     const replay = !openingPair && get().hello?.methods?.includes('retouch_sync') && sidecar.retouch?.some(op => op.enabled);
@@ -2642,6 +2729,7 @@ async function develop(path: string, gen: number) {
         // A host without R2 refuses the decode key: open with the camera's own.
         if (!(decode && e instanceof HostCallError && e.code === 'unsupported')) throw e;
         r = await openSource(undefined);
+        openedDecode = decodeWire(DECODE_DEFAULT, isRawPath(path));
       }
     }
     if (!currentFrame(path, gen)) {
@@ -2658,7 +2746,7 @@ async function develop(path: string, gen: number) {
     if (replay) {
       const syncStarted = performance.now();
       try {
-        retouch = await syncRetouchWithCancel(r.session, wireRetouchOps(sidecar.retouch));
+        retouch = await syncRetouchWithCancel(r.session, sidecar.retouch);
       } catch (err) {
         replayError = err instanceof Error ? err : new Error(String(err));
       }
@@ -2673,7 +2761,7 @@ async function develop(path: string, gen: number) {
     if (openingPair) adoptPairMeterReadings(openingPair, r.pair_info, params.autoExposureMethod);
     if (staged && (r.full_resolution || r.timings_ms?.prefetch_hit)) staged = false;
     renderSync.pendingFullDecode = staged ? r.session : null;
-    sentDecode = staged ? null : JSON.stringify(decode);
+    sentDecode = staged ? null : JSON.stringify(openedDecode);
     set({
       engineSession: r.session,
       nativeSize: { width: r.width, height: r.height },
@@ -2872,13 +2960,19 @@ export function noteFitZoom(z: number) {
 }
 
 export function setTool(tool: Tool) {
+  if (get().batchExporting && (tool === 'crop' || get().tool === 'crop')) return;
   clearMaskEditing();
   if (tool === 'crop' && get().pair) { togglePairPlacing(); return; }
   if (tool === 'select' && get().pairPlacing) { togglePairPlacing(); return; }
   const previous = get().tool;
   const leavingRetouch = get().retouchActive;
-  if (tool === 'crop' && previous !== 'crop') set({ cropSnapshot: structuredClone(get().sidecar.geometry) });
-  if (previous === 'crop' && tool !== 'crop') set({ cropSnapshot: null });
+  if (tool === 'crop' && previous !== 'crop') set({ cropSnapshot: startCrop(get().sidecar.geometry) });
+  if (previous === 'crop' && tool !== 'crop') {
+    undoBoundary();
+    geometryActions().finishCrop();
+    undoBoundary();
+    set({ cropSnapshot: null, autoLevelStatus: { phase: 'idle' } });
+  }
   if (previous === 'neutral' && tool !== 'neutral') {
     renderScheduler.bumpNeutral();
     neutralPairSide = null;
@@ -3009,7 +3103,7 @@ export async function refreshPackCatalog() {
 
 export async function prepareWindowClose(): Promise<boolean> {
   cancelSolve();
-  if (await flushSave()) return true;
+  if (await saveBeforeLeaving()) return true;
   await platform().message(t('session.editsCouldNotBeSaved'), get().lastError ??
     t('session.yourEditsAreStillOpenTryClosing'), 'warning');
   return false;
@@ -3024,7 +3118,7 @@ export async function boot() {
   platform().onDrop((paths) => void openPaths(paths));
   const launch = await platform().takeLaunchPaths();
   if (launch.length) await openPaths(launch);
-  if (platform().kind === 'browser') window.addEventListener('beforeunload', () => void flushSave());
+  if (platform().kind === 'browser') window.addEventListener('beforeunload', () => void saveBeforeLeaving());
   if (platform().kind === 'tauri' && !agentPollTimer) {
     void pollAgentChanges();
     agentPollTimer = setInterval(() => void pollAgentChanges(), 2000);

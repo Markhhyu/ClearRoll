@@ -49,6 +49,10 @@
 .project-board article { margin-top: 12px; padding: 12px 0; border-top: 1px solid var(--border); }
 .project-versions { background: var(--ground); border-radius: 8px; }
 .project-versions > * { flex-shrink: 0; }
+.project-output-item { border-top: 1px solid var(--border); padding-top: 5px; }
+.project-output-item .project-line { margin: 2px 8px 6px; }
+.project-output-item [role="status"] { flex: 1 1 130px; }
+.project-output-item button:disabled { cursor: wait; }
 .project-versions img { max-height: 23vh; object-fit: contain; }
 .project-row {
   display: block;

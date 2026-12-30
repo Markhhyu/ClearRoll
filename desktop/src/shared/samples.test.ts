@@ -58,3 +58,14 @@ describe('plan interchange', () => {
     for (const value of [' ', 'a\0', 'x'.repeat(PLAN_LIMIT + 1)]) expect(() => parsePlan(value, '')).toThrow();
   });
 });
+
+it('finds one tag identity across case variants without changing the stored display spelling', () => {
+  let c = fixture();
+  c = updateSamples(c, [paths[0]!], { action: 'tag', tag: 'PortraitLight' });
+  c = updateSamples(c, [paths[1]!], { action: 'tag', tag: 'portraitlight' });
+  expect(findSamples(c.entries, ' PORTRAITLIGHT ')).toHaveLength(2);
+  expect(findSamples(c.entries, 'portraitlight').map(e => e.sample!.tags)).toEqual([
+    ['PortraitLight'], ['portraitlight'],
+  ]);
+  expect(findSamples(c.entries, '*')).toHaveLength(0);
+});

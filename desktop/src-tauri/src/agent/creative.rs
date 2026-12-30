@@ -81,6 +81,11 @@ pub(super) fn call(ws: &mut Workspace<'_>, name: &str, a: &Value) -> Result<Valu
             ws.photo = None;
         }
         result?;
+        if a["kind"] == "outputs" {
+            // The thumbnail request reads by name. Recheck the same project
+            // revision and content before handing the contact sheet out.
+            projects::call(ws.root, name, a).map_err(Failure::refused)?;
+        }
     }
     Ok(body)
 }
@@ -170,7 +175,7 @@ pub(super) fn track(
     if out["kind"] != "written"
         || !out["path"]
             .as_str()
-            .is_some_and(|s| Path::new(s).is_absolute() && Path::new(s).is_file())
+            .is_some_and(|s| Path::new(s).is_absolute())
         || ["width", "height"]
             .iter()
             .any(|k| out[k].as_u64().unwrap_or(0) == 0)
@@ -183,6 +188,7 @@ pub(super) fn track(
     projects::record(
         root,
         json!({"source":path.to_string_lossy().to_lowercase(),"path":out["path"],"width":out["width"],"height":out["height"],
+        "contentSha256":out["contentSha256"],
         "grade":{"id":id,"name":name,"film":film.then_some(&edit["params"]["filmStock"]),"paper":paper.then_some(&edit["params"]["printStock"])}}),
     )
 }

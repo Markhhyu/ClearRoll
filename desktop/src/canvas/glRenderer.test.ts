@@ -256,21 +256,21 @@ describe('GLRenderer context loss recovery', () => {
     };
 
     renderer.setImage({ width: 1, height: 1, data: new Uint8Array([100, 120, 140, 255]), colorSpace: 'sRGB' });
-    renderer.draw(drawState);
+    expect(renderer.draw(drawState)).toBe(true);
     expect(mock.gl.getError()).toBe(0);
 
     const lostEvt = mock.loseContext();
     expect(lostEvt.preventDefault).toHaveBeenCalledTimes(1);
     expect(onLost).toHaveBeenCalledTimes(1);
     const beforeLostDraws = mock.getDrawCalls();
-    renderer.draw(drawState);
+    expect(renderer.draw(drawState)).toBe(false);
     expect(mock.getDrawCalls()).toBe(beforeLostDraws);
 
     mock.restoreContext();
     expect(onRestored).toHaveBeenCalledTimes(1);
 
     renderer.setImage({ width: 1, height: 1, data: new Uint8Array([100, 120, 140, 255]), colorSpace: 'sRGB' });
-    renderer.draw(drawState);
+    expect(renderer.draw(drawState)).toBe(true);
     expect(mock.getDrawCalls()).toBe(beforeLostDraws + 1);
     expect(mock.gl.getError()).toBe(0);
     renderer.destroy();

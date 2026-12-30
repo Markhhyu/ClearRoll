@@ -3,7 +3,7 @@
 import type { DateBackSettings, FeatureGate, FilmEdgeSettings, FilmParams } from './params.ts';
 import type { FileMetadata } from './protocol.ts';
 import type { Stock, StockCatalog } from './stocks.ts';
-import { GEOMETRY_DEFAULT, constrained, isIdentity, outputSize, type Geometry, type Size } from './geometry.ts';
+import { GEOMETRY_DEFAULT, constrained, fitsLockedRatio, isIdentity, outputSize, straightened, type Geometry, type Size } from './geometry.ts';
 
 export const EDGE_FORMATS = [
   { id: '135', label: '135', long: 36, short: 24, gauge: '135' },
@@ -48,7 +48,27 @@ export function gateFramed(g: Geometry, edge: FilmEdgeSettings, size: Size, land
   if (!f || !(size.width > 0 && size.height > 0)) return g;
   const along = edge.pair ? 37 : f.long, across = edge.pair ? 24 : f.short;
   const horizontal = landscape ?? (g.crop.width * size.width >= g.crop.height * size.height);
-  return constrained({ ...g, lockedRatio: horizontal ? along / across : across / along }, size);
+  const lockedRatio = horizontal ? along / across : across / along;
+  if (fitsLockedRatio(g, size, lockedRatio)) return g;
+  // A tilt made on a rounded half-size preview can just miss the full
+  // boundary. Refit from the original straightening limit if it still fits
+  // this gate; fitting by area here would permanently shrink that limit.
+  if (g.angle && g.lockedRatio === lockedRatio && g.intendedSize) {
+    const tilted = straightened(g, g.angle, size);
+    if (fitsLockedRatio(tilted, size, lockedRatio)) return tilted;
+  }
+  return constrained({ ...g, lockedRatio }, size);
+}
+/** Native staged RAW dimensions are ceil(full / 2). Preserve a lock that
+ * fits a possible full size. A stale lock still needs a usable first view. */
+export function stagedGateFramed(g: Geometry, edge: FilmEdgeSettings, half: Size): Geometry {
+  const preview = gateFramed(g, edge, half);
+  if (preview === g || g.lockedRatio == null) return preview;
+  for (const [dx, dy] of [[1, 0], [0, 1], [1, 1]] as const) {
+    const full = { width: half.width * 2 - dx, height: half.height * 2 - dy };
+    if (gateFramed(g, edge, full) === g) return g;
+  }
+  return preview;
 }
 export function framingKey(g: Geometry): string {
   const c = g.crop;

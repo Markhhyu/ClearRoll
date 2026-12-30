@@ -36,6 +36,7 @@
 #include <sstream>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #if defined(_WIN32)
@@ -224,6 +225,14 @@ static void apply_product_defaults(Params& params, bool product_defaults) {
     params.enlarger.print_exposure_compensation = false;
 }
 
+// The grid is in visible-frame coordinates. The print bakes in the transform
+// from that frame to the tier's print plane, even if the grid bytes match.
+struct PrintMapGeometry {
+    uint32_t turns = 0, flips = 0;
+    std::array<float, 7> parameters{0.5f, 0.5f, 1.0f, 1.0f, 1.0f, 0.0f, 1.0f};
+    bool operator==(const PrintMapGeometry&) const = default;
+};
+
 struct spk_session {
     spk_engine* engine = nullptr;
     std::string session_id;
@@ -325,6 +334,7 @@ struct spk_session {
         // View edits reuse the finished print without redrawing film grain.
         Image view_print;
         view::ProcessVersion view_print_version = view::ProcessVersion::Encoded;
+        PrintMapGeometry view_print_geometry;
         // WP-3E: this tier's optical dodge/burn EV grid -- float32, one value
         // per visible-frame cell, owned per tier because a grid is rasterised
         // at the tier's print density. `map_hash` is the content hash of the
@@ -619,6 +629,16 @@ struct spk_engine {
 
 namespace {
 
+// Film Edge snaps its margins to the tier's pixels. Plan its raster using
+// exactly the same truncation as the downscale, before allocating any image.
+std::pair<uint32_t, uint32_t> downscale_dimensions(const Image& src, uint32_t max_size) {
+    const uint32_t longest = std::max(src.h, src.w);
+    if (max_size == 0 || longest <= max_size) return {src.w, src.h};
+    const double scale = double(max_size) / double(longest);
+    return {std::max(1u, uint32_t(double(src.w) * scale)),
+            std::max(1u, uint32_t(double(src.h) * scale))};
+}
+
 // The tier downscale: `utils/preview.resize_for_preview` on device, i.e.
 // skimage's anti-aliased `resize(order=1)` with its exact parameters -- a
 // separable Gaussian prefilter with sigma = max(0, (factor - 1) / 2) per axis,
@@ -626,11 +646,8 @@ namespace {
 // 0.5. It is a port and not a different downscale: its output feeds the film
 // simulation.
 bool downscale(gpu::Gpu* gpu, const Image& src, uint32_t max_size, Image& out, std::string& error) {
-    const uint32_t longest = std::max(src.h, src.w);
-    if (max_size == 0 || longest <= max_size) { out = src; return true; }
-    const double scale = double(max_size) / double(longest);
-    const uint32_t oh = std::max(1u, uint32_t(double(src.h) * scale));
-    const uint32_t ow = std::max(1u, uint32_t(double(src.w) * scale));
+    const auto [ow, oh] = downscale_dimensions(src, max_size);
+    if (ow == src.w && oh == src.h) { out = src; return true; }
     const double factors[2] = {double(src.h) / double(oh), double(src.w) / double(ow)};
 
     Image cur = src;
@@ -2348,41 +2365,22 @@ static bool pair_layers(spk_session* session, const Tier& tier, const Image& sou
     } catch(const std::exception& e){error=std::string("view: ")+e.what();return false;}
 }
 
-// WP-3E: attach this run's grid to the print pipeline. The grid is the visible
-// frame's; the print plane is `print_w x print_h`. `prepare_geometry` is the
-// very call `view::process` makes on that plane and that request, so the
-// inverse the node applies is the forward mapping the view resample will use
-// afterwards -- one definition of the geometry, not a second guess at it.
-// Without a map the pipeline's node is cleared, so a stale grid from an earlier
-// render cannot leak into this one.
-static bool attach_print_exposure_map(spk_session* session, const char* tier_name,
-                                      const Json& geometry, uint32_t print_w,
-                                      uint32_t print_h, std::string& error) {
-    spk_session::TierState& state = session->tiers[tier_name];
-    if (!state.print_exposure_map) {
-        session->pipeline->clear_print_exposure_map();
-        return true;
-    }
-    std::array<float, 7> parameters{0.5f, 0.5f, 1.0f, 1.0f, 1.0f, 0.0f, 1.0f};
-    uint32_t turns = 0, flips = 0;
+// Use the same transform as view::process for both lookup and dispatch.
+// Resizing the output alone leaves the normalised coordinates unchanged.
+static bool print_map_geometry(const Json& geometry, const Image& plane,
+                               PrintMapGeometry& mapping, std::string& error) {
     try {
         view::Request geometry_request;
         geometry_request.geometry = geometry;
-        const view::GeometryPlan plan = view::prepare_geometry(print_w, print_h, geometry_request);
-        // Only the crop/rotation/flip step changes normalised coordinates; a
-        // resolution step after it is a uniform scale of the same picture.
+        const auto plan = view::prepare_geometry(plane.w, plane.h, geometry_request);
         if (!plan.steps.empty()) {
-            turns = plan.steps.front().turns;
-            flips = plan.steps.front().flips;
-            parameters = plan.steps.front().parameters;
+            const auto& step = plan.steps.front();
+            mapping = {step.turns, step.flips, step.parameters};
         }
     } catch (const std::exception& e) {
         error = std::string("view: dodge/burn geometry: ") + e.what();
         return false;
     }
-    session->pipeline->set_print_exposure_map(state.print_exposure_map, state.map_gw,
-                                              state.map_gh, turns, flips, parameters.data(),
-                                              print_w, print_h);
     return true;
 }
 
@@ -2456,7 +2454,16 @@ bool spk::view::render(spk_session* session, const Request& request, Result& res
     else if (!session->pipeline->full_output_size(session->source.w, session->source.h, full_w, full_h, error)) return false;
     result.print_cached = !no_film && !request.cineon && state.view_print.valid() &&
                           state.view_print_version == request.process_version;
-    if (!no_film && !request.cineon && state.view_print_version != request.process_version)
+    const bool mapped = working_linear && state.print_exposure_map;
+    PrintMapGeometry mapping;
+    // The eyedropper reads the current print in source coordinates. It carries
+    // no geometry and must not replace that print with an identity view.
+    const bool check_mapping = result.print_cached && mapped && !request.sample_linear_print;
+    if (check_mapping) {
+        if (!print_map_geometry(request.geometry, state.view_print, mapping, error)) return false;
+        result.print_cached = mapping == state.view_print_geometry;
+    }
+    if (!no_film && !request.cineon && !result.print_cached)
         state.view_print = Image{};
     Image print;
     if (no_film && working_linear) {
@@ -2487,9 +2494,10 @@ bool spk::view::render(spk_session* session, const Request& request, Result& res
         // map (design §6.1); clearing it here makes that structural rather
         // than a promise from one caller, so a PV1 render cannot move a pixel
         // even if a map is still sitting in the session.
-        if (working_linear) {
-            if (!attach_print_exposure_map(session, tier->name, request.geometry,
-                                           negative.w, negative.h, error)) return false;
+        if (mapped) {
+            if (!check_mapping && !print_map_geometry(request.geometry, negative, mapping, error)) return false;
+            session->pipeline->set_print_exposure_map(state.print_exposure_map, state.map_gw,
+                state.map_gh, mapping.turns, mapping.flips, mapping.parameters.data(), negative.w, negative.h);
         } else {
             session->pipeline->clear_print_exposure_map();
         }
@@ -2527,6 +2535,7 @@ bool spk::view::render(spk_session* session, const Request& request, Result& res
         if (!request.cineon) {
             state.view_print = print;
             state.view_print_version = request.process_version;
+            state.view_print_geometry = mapping;
         }
         result.pack_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - pack_started).count();
         view_stamp("print_pack");
@@ -3279,7 +3288,9 @@ spk_status spk_set_params(spk_session* session, const char* params_delta_json, c
     const uint32_t live_edge_before = tier_long_edge(session->params, kTiers[0]);
 
     Params fresh;
-    Params& next = (stock_change || process_change) ? fresh : session->params;
+    // A combination of valid fields can still be rejected by Pipeline::build.
+    // Stage every rebuild, but keep live print edits on the in-place path.
+    Params& next = rebuild ? fresh : session->params;
     if (stock_change) {
         // A stock change rebuilds the parameter tree, because it needs a
         // profile load and a fresh digest. `settings` is carried across
@@ -3312,27 +3323,22 @@ spk_status spk_set_params(spk_session* session, const char* params_delta_json, c
         if (!digest(fresh, engine->neutral_filters, error)) { g_error = error; return SPK_ERR_USER; }
         apply_stock_grain_calibration(fresh);
         apply_stock_grain_structure(fresh);
-    } else if (process_change) {
-        // Keep all current edits; read the original emulsion so switching time
-        // or restoring the stock curve never compounds a previous process.
-        fresh = session->params;
-        std::string error;
-        if (!load_profile(engine->resources_dir, fresh.film_stock, fresh.film, error, &engine->profile_roots)) {
-            g_error = error; return SPK_ERR_USER;
+    } else {
+        if (rebuild) fresh = session->params;
+        if (process_change) {
+            // Start from the original emulsion, never compound a previous process.
+            std::string error;
+            if (!load_profile(engine->resources_dir, next.film_stock, next.film, error, &engine->profile_roots)) {
+                g_error = error; return SPK_ERR_USER;
+            }
         }
         const bool refresh_halation = delta.has("antihalation_removed") ||
                                       delta.has("halation_base_material") ||
                                       delta.has("film_format_mm");
-        apply_delta(fresh, delta);
-        if (refresh_halation) apply_halation_preset(fresh);
-    } else {
-        const bool refresh_halation = delta.has("antihalation_removed") ||
-                                      delta.has("halation_base_material") ||
-                                      delta.has("film_format_mm");
-        apply_delta(session->params, delta);
+        apply_delta(next, delta);
         // The one field whose meaning is a preset rather than a number: no
         // digest runs on this path, so the preset is re-read here.
-        if (refresh_halation) apply_halation_preset(session->params);
+        if (refresh_halation) apply_halation_preset(next);
     }
 
     if (stock_change || process_change)
@@ -3343,7 +3349,7 @@ spk_status spk_set_params(spk_session* session, const char* params_delta_json, c
         auto pipeline = std::make_unique<Pipeline>(engine->gpu, &engine->colour, &engine->blob,
                                                    &engine->setup_cache);
         if (!pipeline->build(next, error)) { g_error = error; return SPK_ERR_USER; }
-        if (stock_change || process_change) session->params = std::move(fresh);
+        session->params = std::move(fresh);
         session->pipeline = std::move(pipeline);
     } else {
         // The live path: written straight onto the pipeline's own copy, which
@@ -4257,6 +4263,22 @@ uint64_t print_exposure_map_hash(const float* ev, size_t count) {
     return hash;
 }
 }  // namespace
+
+bool spk::view::print_exposure_context(spk_session* session, const char* tier_name, bool need_canvas,
+                                       PrintExposureContext& out, std::string& error) {
+    out = {};
+    const Tier* tier = find_tier(tier_name);
+    if (!session || !tier) { error = "dodge/burn: invalid session or tier"; return false; }
+    std::lock_guard<std::mutex> guard(session->lock);
+    const auto it = session->tiers.find(tier->name);
+    out.map_resident = it != session->tiers.end() && it->second.print_exposure_map;
+    if (!need_canvas || !session->params.film_render.overscan.active) return true;
+    if (!session->pipeline) { error = "dodge/burn: missing pipeline"; return false; }
+    const auto [w, h] = downscale_dimensions(session->source, tier_long_edge(session->params, *tier));
+    // The complete canvas for this input shape, without changing the last
+    // rendered layout. Scaling a full-resolution border can be one row off.
+    return session->pipeline->full_output_size(w, h, out.canvas_w, out.canvas_h, error);
+}
 
 bool spk::view::set_print_exposure_map(spk_session* session, const char* tier_name,
                                        const float* ev, uint32_t gw, uint32_t gh,

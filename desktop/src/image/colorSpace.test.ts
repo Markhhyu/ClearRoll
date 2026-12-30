@@ -67,6 +67,12 @@ describe('preview gamut', () => {
     expect([canvas.width, canvas.height]).toEqual([1, 1]);
   });
 
+  it('refuses a silent no-op draw on a lost 2D context', () => {
+    mockImageData('supported');
+    const ctx = { putImageData: vi.fn(), isContextLost: () => true };
+    expect(paintOutput({ getContext: () => ctx } as unknown as HTMLCanvasElement, colour)).toBe(false);
+  });
+
   it('uses converted sRGB bytes when only legacy 2D canvas is available', () => {
     mockImageData('rejected');
     const putImageData = vi.fn();

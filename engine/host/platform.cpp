@@ -1,6 +1,7 @@
 #include "platform.hpp"
 
 #include <atomic>
+#include <cerrno>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -13,11 +14,12 @@
 #include <fcntl.h>
 #include <io.h>
 #include <process.h>
+#include <share.h>
+#include <sys/stat.h>
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <shellapi.h>
 #else
-#include <cerrno>
 #include <fcntl.h>
 #include <sys/stat.h>
 #ifdef __linux__
@@ -194,6 +196,26 @@ std::string source_file_revision(const std::filesystem::path& path) {
 #endif
 }
 
+// The encoder can seek and read back its own file. Never follow a pre-existing
+// partial name (including links), or reopen the destination for a receipt.
+static std::FILE* create_partial(const std::filesystem::path& partial) {
+#ifdef _WIN32
+    // Some Windows runtimes do not implement fopen's exclusive 'x' flag.
+    const int fd = _wsopen(partial.c_str(), _O_CREAT | _O_EXCL | _O_RDWR | _O_BINARY | _O_NOINHERIT,
+                           _SH_DENYRW, _S_IREAD | _S_IWRITE);
+    if (fd < 0) return nullptr;
+    std::FILE* file = _fdopen(fd, "w+b");
+    if (!file) {
+        _close(fd);
+        std::error_code ignored;
+        std::filesystem::remove(partial, ignored);
+    }
+    return file;
+#else
+    return std::fopen(partial.c_str(), "w+bx");
+#endif
+}
+
 bool write_file_atomic(const std::filesystem::path& path, const std::vector<uint8_t>& bytes,
                        bool overwrite, std::string& error, bool* destination_exists) {
     return write_file_atomic(path, [&](std::FILE* f, std::string&) {
@@ -219,10 +241,14 @@ bool write_file_atomic(const std::filesystem::path& path,
         error = "destination folder does not exist: " + path_utf8(dir);
         return false;
     }
-    const fs::path partial = dir / utf8_path("." + path_utf8(path.filename()) + ".partial-" +
-                                             std::to_string(process_id()) + "-" +
-                                             std::to_string(counter++));
-    std::FILE* f = open_file(partial, "wb");
+    const std::string prefix = "." + path_utf8(path.filename()) + ".partial-" + std::to_string(process_id()) + "-";
+    fs::path partial;
+    std::FILE* f = nullptr;
+    for (unsigned attempt = 0; attempt < 16; ++attempt) {
+        partial = dir / utf8_path(prefix + std::to_string(counter++));
+        f = create_partial(partial);
+        if (f || errno != EEXIST) break; // A previous process may have used the same PID.
+    }
     if (!f) { error = "cannot create " + path_utf8(partial); return false; }
     bool wrote = false;
     try { wrote = writer(f, error) && !std::ferror(f); }

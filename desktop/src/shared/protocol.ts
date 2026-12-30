@@ -563,6 +563,8 @@ export interface RenderProofResult {
 /** export_frame always returns metadata, never a pixel payload. */
 export interface ExportFrameResult {
   path: string; width: number; height: number; bytes: number; color_space: string;
+  /** SHA-256 of the final encoded file, lowercase hex. Older hosts may omit it. */
+  content_sha256?: string;
   print_cached: boolean;
   timings_ms: { print: number; post: number; readback: number; encode_write: number; total: number;
     local?: number; local_unpack?: number; local_linear?: number; local_mask?: number;

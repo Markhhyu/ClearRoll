@@ -3,25 +3,8 @@ import { platform } from '../platform';
 import type { ExportEndpoint } from '../ports/exportHost';
 import type { FrameToExport, PreparedExportFrame } from './exporter';
 
-// Lexical aliases only. The host's atomic no-replace is still authoritative.
-export function pathKey(path: string) {
-  const windows = /^(?:[a-z]:|[\\/]{2})/i.test(path);
-  const name = windows
-    ? path.replace(/\\/g, '/').toLowerCase().replace(/^\/\/\?\/unc\//, '//').replace(/^\/\/\?\//, '')
-    : path;
-  const root = name.match(/^(?:[a-z]:\/|\/\/|\/)/i)?.[0] ?? '';
-  const parts: string[] = [];
-  for (const part of name.slice(root.length).split('/')) {
-    if (!part || part === '.') continue;
-    if (part === '..') {
-      if (parts.length > (root === '//' ? 2 : 0) && parts.at(-1) !== '..') parts.pop();
-      else if (!root) parts.push(part);
-    } else {
-      parts.push(windows ? part.replace(/[. ]+$/, '') : part);
-    }
-  }
-  return root + parts.join('/');
-}
+import { hasDigest, pathKey } from '@shared/outputIdentity';
+export { pathKey };
 
 /** One batch owns these names. Never reuse a possibly written name on a later lane. */
 export class ExportTargets {
@@ -131,5 +114,7 @@ export async function verifyExport(target: Target, send: () => ReturnType<Export
       typeof width !== 'number' || !Number.isSafeInteger(width) || width <= 0 ||
       typeof height !== 'number' || !Number.isSafeInteger(height) || height <= 0)
     return checkTarget(target);
-  return { kind: 'confirmed', width, height, timings: timings_ms } as const;
+  const digest = reply.result.content_sha256;
+  return { kind: 'confirmed', width, height, timings: timings_ms,
+    ...(hasDigest(digest) && { contentSha256: digest }) } as const;
 }
