@@ -257,7 +257,8 @@ MCP returns images directly. The CLI returns a base64 PNG in `contactSheet`.
 3. Inspect source photos with `live_sheet` using up to 36 visible paths in
    reading order. A detail crop uses `size` as a percent of the short side
    and optional `centerX` and `centerY` percentages. For explicit overrides,
-   `live_mark` creates a new plan for listed paths, flag and/or rating.
+   `live_mark` creates a plan for changed flags and/or ratings on listed paths.
+   An entirely unchanged request returns a null token and does not write.
 4. `live_apply` takes the latest plan's token. A cull may specify a subset
    of suggested paths. The desktop checks each marked source and all
    members of each selected burst, including the keeper. If one has changed
@@ -277,8 +278,8 @@ MCP returns images directly. The CLI returns a base64 PNG in `contactSheet`.
    `{"exposure":-20,"temperature":6}` means −0.20 EV and +6 warmth.
    Applying updates the open editor's Layer 2 settings and saves through
    the standard sidecar flow. It preserves other controls and masks.
-6. Read back with `live_state`. `live_undo` accepts the last successful
-   apply's `undoToken` in the `token` field while the desktop is running.
+6. Read back with `live_state`. `live_undo` accepts the latest available
+   `undoToken` in the `token` field while the desktop is running.
    Keep the same photo open for grade undo. A later user change invalidates
    conflicting actions.
 
@@ -355,9 +356,14 @@ one unseen photo rejects the entire request and consumes the token. Request a
 fresh `live_grade` for the remaining photos. With six or fewer successful pairs,
 omitting `paths` applies all of them. Use an explicit list for a subset.
 This restriction concerns live portrait previews. It does not change standalone
-direct edits. Check changed/restored counts and skipped reasons. Each
-following apply can replace the previous undo token. To revert, pass the
-latest undo token to `live_undo`.
+direct edits.
+
+If at least one photo changes, `live_apply` returns a new `undoToken` for
+the changed photos only. If every photo is skipped, it returns
+`undoToken: null` and consumes the plan. Any previous undo token stays
+available in `live_state` under the same access grant. Pass that token to
+`live_undo` only to revert the earlier changes. Check changed and restored
+counts and skipped reasons on both calls.
 
 ## Build and validation
 
