@@ -113,6 +113,42 @@ python -B -m unittest discover -s scripts/v5-quality -p 'test_*_study.py' -v
 
 [A](../../docs/imaging-next/R05-OUTPUT.md) 穷举整数降位，用两个虚构像素检验交叉对照。[B](../../docs/imaging-next/R05-PRINT.md) 读取固定版本的材料目录，用合成状态检查换片和首笔的比较条件。两者都不接收现场采集数据。实拍要另核帧归属、实际分派、误差与撤回，见 [C](../../docs/imaging-next/R05-REVIEW.md)。
 
+<a id="print-ab"></a>
+
+### 换印片与跨照片复用
+
+从研究树根目录运行[本轮离线对照](../../docs/imaging-next/R05-PRINT-AB.md)。需要本地有产品 `4f6d289ddb7475e8c2ad298069ee879ba3e2f8db` 的 Git 对象和研究树的材料原件，`engine/src/core` 必须与固定树一致且无额外文件。实测 Python 3.15、g++ 16.2（C++20）、Node 26.15（原生 TypeScript 与 `registerHooks`）。按本机互斥规则执行，`$Lab` 为仓库外新建的本地独占目录绝对路径。以下环境变量仅用于本轮独立 PowerShell 进程。
+
+~~~powershell
+$env:TEMP = $env:TMP = $env:TMPDIR = $Lab
+python -B scripts/v5-quality/test_print_path.py -v
+python -B scripts/v5-quality/print_pairs.py
+node scripts/v5-quality/test_print_style.mjs $Lab
+~~~
+
+- [A](../../docs/imaging-next/R05-PRINT-PATH.md) 的 4 项源码检查后，`print_pairs.py` 编译 CPU 核心，做两次冷算、首尾复原和 9 项拒绝。随后在临时目录用实测印相常量跑合成记录器，预期 8 对有效、25 项控制反例和 120 项错绑被拒绝，另核六对回执及 72 项篡改。只算光学中灰用 `python -B scripts/v5-quality/print_head.py`。两个入口都自动清理各自的编译目录。探针只装入独立的源码副本。
+- [B](../../docs/imaging-next/R05-PRINT-STYLE.md) 将固定的产品函数提取到 `$Lab` 内新的 `print-style-*` 子目录。核两版各 5 个有效投影、13 个拒绝、9 个普通复制对照。该子目录仅作复验，随本任务清理。
+- 失败时保留报错，修复后在新目录整轮复验。以上入口均不读照片、不启动宿主或 GPU、不修改产品。独立复核和真机重启条件见[结论](../../docs/imaging-next/R05-PRINT-AB.md#review)。
+
+如需复验 A 的探针安装，另用以下命令生成源码副本。其中 `view_process.cpp` 供原隔离检查使用，不打补丁。仅含模拟值的回放、三个翻译单元的语法检查见 [A 的复验步骤](../../docs/imaging-next/R05-PRINT-PATH.md#离线结果和复验)。
+
+~~~powershell
+$copy = Join-Path $Lab 'print-src'
+$tar = Join-Path $Lab 'print-src.tar'
+if ((Test-Path -LiteralPath $tar) -or (Test-Path -LiteralPath $copy)) { throw 'Use a fresh directory' }
+New-Item -ItemType Directory -Path $copy | Out-Null
+git archive --format=tar --output="$tar" 4f6d289ddb7475e8c2ad298069ee879ba3e2f8db engine/src engine/include
+if ($LASTEXITCODE) { throw 'git archive' }
+tar -xf $tar -C $copy
+if ($LASTEXITCODE) { throw 'extract' }
+python -B scripts/v5-quality/print_path.py $copy
+if ($LASTEXITCODE) { throw 'install' }
+python -B scripts/v5-quality/print_path.py --verify $copy
+if ($LASTEXITCODE) { throw 'verify' }
+~~~
+
+以上命令不编译完整宿主。`print-src` 和 `print-src.tar` 为可再生成的副本，交集成人随本任务清理。
+
 ### 历史探针能否找到本次源码位置
 
 本地须已有研究和产品两个提交的 Git 对象。以下 PowerShell 命令仅在内存里检查 [RAW01C](../../engine/tests/imaging_next/raw01c_probe/instrument.py) 和 [RAW01D](../../engine/tests/imaging_next/raw01d_probe/film_probe.py) 的文本替换条件。先用原文，再故意改变变换调用点。两种探针在两个截点应各输出一次 `matched, drift rejected`。只支持复用定位方法，未编译或执行生成代码。
