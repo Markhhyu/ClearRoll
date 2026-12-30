@@ -2,6 +2,21 @@
 
 [研究规划](../../docs/imaging-next/REVISION-5.md#quality) · [原生全幅限制](../../docs/imaging-next/STAGE1-INPUT.md#31-预算严格余量与归属) · [配方基准](../../engine/tests/imaging_next/raw01d_probe/recipe.py)
 
+<a id="warning"></a>
+
+## 已知后台占用、异常驻留和累计增长
+
+[结论与判据](../../docs/imaging-next/R05-WARNING.md) · [采集](warning_run.py) · [离线核对](warning_review.py) · [模拟反例](test_warning.py)。在研究根目录、测试锁内执行，使用 Python 3.11 以上、NumPy 和 tifffile。第一项无设备依赖。第二项需本机同批的 `baseline.json`、`measure.log`、`resources/io/sRGB.icc` 及完整 `batch/`，只读合成图和记录。
+
+~~~powershell
+python -B -m unittest discover -s scripts/v5-quality -p 'test_warning.py'
+python -B scripts/v5-quality/warning_review.py $lab
+~~~
+
+- 历史准备沿用[合成实验的运行目录](#cpu)，用同一产品提交独立构建并核对资源。先由 [fixture](cpu_trial.py) 生成 `synthetic.dng`，备齐本次构建的 `runtime.json`，再在测试锁内运行 `python -B scripts/v5-quality/warning_run.py --lab $lab --prepare` 冻结清单。与 CPU 专项的准备入口不同，此处只冻结已有合成输入。
+- 已结束的单次测量仅由共享测量锁直接启动 `python -B scripts/v5-quality/warning_run.py --lab $lab --active $active`，外层锁的获取、释放两条 JSON 回执存为 `measure.log`，子进程进度另存。必须用全新目录，独立的 CUDA 上下文只由守护进程持有。采集程序复用原冷开、五点入场和排空，不读取实拍，不支持补组或解除保护。
+- 回放需同时核验采集版本与运行清单。退出成功表示三组完整、进程和受控分配可核对、像素一致。另看 `contrast.hit` 是否同时覆盖前 5 秒和 B 入场五点，`above/samples` 判断整个 30 秒窗，`card_restored` 只指 A2 入场峰是否回到 A1 峰加 128 MiB 内。缺组或保护失败时不得当作有效成功对照。[原三批与持有者回放](#split)独立保留。
+
 <a id="split"></a>
 
 ## 整卡余量与宿主回收分项复算

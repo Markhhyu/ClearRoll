@@ -3,6 +3,8 @@
 
 ## 第五版 · R-05 同帧交叉实验与离线复核
 
+**2026-12-30 · [相对回落超线告警专项完成](R05-WARNING.md)。** [#512](https://github.com/Markhhyu/ClearRoll/pull/512) 已合入研究线 [58baebb5](https://github.com/Markhhyu/ClearRoll/commit/58baebb5c5b18a007c3b474b006f181e7ffa1d38)。按[冻结版本](https://github.com/Markhhyu/ClearRoll/commit/9726ccc5a17d741d564583eaef511bc8fb583c25)执行一次 A1、B、A2 合成图真机对照。A1 按时通过后加入 160 MiB，30 秒观察窗 68 点及 B 独立五点均在旧线之上。B 入场仍余 330 MiB，三组均通过原回收，18 份输出与同端基准逐码相同。释放后持有者恢复，整卡入场峰仍比 A1 高 30 MiB。[复验入口](../../scripts/v5-quality/README.md#warning)含异常驻留、混合来源与连续增长反例。不能放行来源未明的超时，未验排空失败后的续跑。独占 130.33 秒，累计约 554 秒，已释放。正式停批规则与三次拒收均保留。
+
 **2026-12-30 · [整卡余量与宿主回收分项判读完成](R05-VRAM.md#split)。** [#511](https://github.com/Markhhyu/ClearRoll/pull/511) 已合入研究线 [e7846ea7](https://github.com/Markhhyu/ClearRoll/commit/e7846ea7b2d3672581e13412afefcaf97ee67cb5)。按[离线入口](../../scripts/v5-quality/README.md#split)复核三批交叉及已知分配、空白和实拍对照。第二、三批窗内读数对应的假设余量分别为 384–411、303–362 MiB，均未实际进入下一端。空白已退出且仍有 414 MiB 算术余量时，已知分配者还在。合成对照中，相对回落达标也可伴随新入场预算短缺或累计增长。独立复核支持分项记录。三批原拒收不变，无新开图或 GPU 测量，累计约 424 秒。未改在线准入，未证明超线后继续开图安全。
 
 **2026-12-30 · [第三批已接入进程监测，原版预览回收超时](R05-CROSS.md#tracked)。** [#510](https://github.com/Markhhyu/ClearRoll/pull/510) 已合入研究线 `0a1f0b28`。在产品 `1340567b` 的独立副本上按[冻结代码](https://github.com/Markhhyu/ClearRoll/commit/24ed69f66194804149207192575a42594ef5d700)从头执行。两段空载通过，1/12 个冷进程、2/24 次请求。预览首算与缓存复读逐码相同。宿主正常退出后未再看到对应计数，限时内 9 点均超出 2486 MiB，最少超 28 MiB。5.102867 秒才记录到 2409 MiB。末段有 1/45 条连续匿名记录与适配器两次降幅一致，无法认定具体应用。独立复核同意拒收。独占 74.64 秒，已释放，累计约 424 秒。未启动文件端或观察版。未验变换归因、撤回、PV2 或完整六格。[只读回放](../../scripts/v5-quality/README.md#cross)复现三次不同的拒收，显存专项仍通过。
@@ -25,7 +27,7 @@
 | [B · 换印片和首笔](R05-PRINT.md) | 两线六份资源一致。50D 配 2383 有专用表，2393 无此配对。中性滤色和色相处理也可能变化。首笔要把整图换底与同底局部作用分开 | #503 没有实际分派记录。不能凭表项、缓存或印片名确认路径、排材料优劣或决定更换模型 |
 | [C · 独立复核通过](R05-REVIEW.md#review) | A `5d635098`，B `70647646` 退回 B-01，原作者 `ed718ee0` 区分原始样本与拟合显影曲线后通过复验。[离线复验](../../scripts/v5-quality/README.md)与[下一轮分端冷开设计](R05-REVIEW.md#next) | 新增设备投入为零。PV2 原批未开图，半幅、原生全幅与印相扩批继续暂停，均未签收 |
 
-**下一责任人。** 研究负责人保留三批拒收和三项专项证据。后续按[分项判据](R05-VRAM.md#split)核对各端，暂停同条件开图。取得可核实的低干扰时段或独立设备，仍需判别输出差异并另获预算后，再按[重启条件](R05-CROSS.md#何时重启)从空载开始。产品仍按 [P-44 与单张验收](https://github.com/Markhhyu/ClearRoll/blob/1340567bb2bf1bd35ad4178f71be42344105ffc3/docs/product/PHOTO-WORKFLOW-5.md#single)保留默认和精细打样。现有实拍只覆盖单端预览，不能替产品签收。跨线待同步，由产品负责人取得现行修订的可比结果后回填 [R-05 与 P-44](https://github.com/Markhhyu/ClearRoll/blob/main/docs/ledger/RESEARCH.md#v5-order)，并将复验结论交回本条。产品台账由产品线承接，避免与在途桌面开发重叠。
+**下一责任人。** 研究负责人保留三批拒收和四项专项证据。后续按[分项判据](R05-VRAM.md#split)核对各端，同时保留整批首个入场峰与历次变化。暂停同条件开图。取得可核实的低干扰时段或独立设备，仍需判别输出差异并另获预算后，再按[重启条件](R05-CROSS.md#何时重启)从空载开始。产品仍按 [P-44 与单张验收](https://github.com/Markhhyu/ClearRoll/blob/1340567bb2bf1bd35ad4178f71be42344105ffc3/docs/product/PHOTO-WORKFLOW-5.md#single)保留默认和精细打样。现有实拍只覆盖单端预览，不能替产品签收。跨线待同步，由产品负责人取得现行修订的可比结果后回填 [R-05 与 P-44](https://github.com/Markhhyu/ClearRoll/blob/main/docs/ledger/RESEARCH.md#v5-order)，并将复验结论交回本条。产品台账由产品线承接，避免与在途桌面开发重叠。
 
 <a id="product-feedback"></a>
 
