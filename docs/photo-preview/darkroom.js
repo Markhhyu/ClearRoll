@@ -51,20 +51,24 @@ const fields = {
   shadows: ['阴影', 'Shadows', -100, 100, 1, 0],
 };
 const sections = {
-  negative: ['01　底片', '01　Negative', ['negative'], '进入胶片前，调整底片受光。', 'Set exposure before the film response.'],
-  print: ['02　印相', '02　Print', ['print'], '换印片后在这里调亮暗，保留底片曝光。', 'Balance a print without changing negative exposure.'],
-  basic: ['单张微调', 'Quick adjustments', ['output','temp','tint'], '成片曝光只调最终明暗，不改底片和放相设置。', 'Output EV adjusts the finish, leaving film and print settings intact.'],
+  basic: ['曝光与白平衡', 'Exposure and white balance', ['output','temp','tint']],
+  process: ['冲印调整', 'Film and print exposure', ['negative','print'], '底片曝光控制受光，放相亮度单独调整印片。', 'Set film exposure and print brightness independently.'],
   finish: ['明暗与色彩', 'Tone and color', ['contrast','highlights','shadows','saturation']],
   tone: ['明暗层次', 'Tonal range', ['output','contrast','highlights','shadows']],
   color: ['色彩平衡', 'Color balance', ['temp','tint','saturation']],
 };
-const groups = { basic: ['basic','finish'], tone: ['tone'], color: ['color'], lab: ['negative','print'] };
+const groups = { basic: ['basic','process','finish'], tone: ['tone','process'], color: ['color'] };
+// Mock preview cues. No production film data or color matching.
+const stocks = {
+  '50D': '', '250D': 'contrast(.96) saturate(1.08) ',
+  '200T': 'hue-rotate(6deg) saturate(.88) ', '500T': 'hue-rotate(-6deg) contrast(1.10) ',
+};
 const defaults = Object.fromEntries(Object.entries(fields).map(([key,f]) => [key,f[5]]));
 // Each third of the triptych is shown as three framings. IDs are stable across filters.
 const frames = Array.from({length:9}, (_,i) => ({
   id: i+1, panel: Math.floor(i/3), wide: [1,4,8].includes(i+1),
   factor: [1,1,1.45,1,1,1.4,1,1,1.35][i], picked: [2,5,7].includes(i+1),
-  values: {...defaults, paper:2383, ...(i===4 ? {temp:5700,negative:.15,contrast:6} : {})},
+  values: {...defaults, stock:'50D', paper:2383, ...(i===4 ? {temp:5700,negative:.15,contrast:6} : {})},
   undo: [], redo: [], detail: null,
 }));
 const frame = id => frames[id - 1];
@@ -74,34 +78,44 @@ let active = frame(5);
 let reference = {...frame(7)};
 let mode = 'edit', group = 'basic', view = 'single', candidate = null;
 let deliveryGroup = false;
-let layout = 'C', pinned = false, lastTool = 'basic';
-let movingControls = false;
+let pinned = false, lastTool = 'basic';
 let drag = null;
 const wide = matchMedia('(min-width: 1320px)');
 const scroll = new Map();
 
-// One set of controls moves between a dock and a tab. Never move it on a photo change.
+// Material pickers share one state. Numeric inputs never leave the adjustment rail.
 function positionTools() {
+  const layout = $('layouts').value;
   const dock = layout==='A' || (layout==='C' && (pinned || (wide.matches && view==='single')));
   const parent = dock ? $('left') : $('inline');
   if ($('lab').parentElement!==parent) {
-    const focused = $('lab').contains(document.activeElement) ? document.activeElement : null;
-    // Moving a focused field can fire blur synchronously. Retain the uncommitted text.
-    movingControls = true;
-    try { parent.append($('lab')); }
-    finally { movingControls = false; }
-    if (focused && !dock) group = 'lab';
+    const focused = document.activeElement.closest('#lab button,#pair button');
+    parent.append($('lab'));
+    (dock ? $('paperSlot') : $('compact')).append($('pair'));
+    if (focused && !dock && !$('pair').contains(focused)) group = 'lab';
     if (dock && group==='lab') group = lastTool;
     if (focused) queueMicrotask(() => focused.focus());
   }
   const editing = mode==='edit';
-  $('left').hidden = !dock || !editing;
+  const proofing = mode==='trial' && dock;
+  const infoParent = proofing ? $('left') : $('right');
+  if ($('info').parentElement!==infoParent) {
+    const focus = document.activeElement.closest('#info button');
+    if (proofing) $('left').append($('info'));
+    else $('locked').before($('info'));
+    if (focus) queueMicrotask(() => focus.focus());
+  }
+  $('left').hidden = !dock || !(editing || proofing);
+  $('tools').hidden = !editing && !proofing;
+  $('tools').inert = !editing;
+  $('locked').hidden = !proofing;
+  $('lab').hidden = !editing;
+  $('layouts').disabled = !editing;
   $('processTab').hidden = dock;
   $('controls').hidden = group==='lab';
   $('inline').hidden = group!=='lab';
   $('pin').hidden = layout!=='C' || !editing;
   pressed($('pin'),pinned);
-  for (const button of $('layouts').children) pressed(button,button.dataset.layout===layout);
   for (const button of $('tabs').children) pressed(button,button.dataset.group===group);
 }
 let dismissal;
@@ -119,7 +133,7 @@ function look(values) {
   const lift = 2**(output/2) * (1 + (highlights + shadows)/500);
   const curve = (paper === 2393 ? 1.12 : 1) + (contrast + highlights/2 - shadows/2)/170;
   const warmth = (temp-5500)/3000;
-  return 'brightness('+2**(negative/2)+') contrast('+(1+negative*.07)+') '+
+  return stocks[values.stock]+'brightness('+2**(negative/2)+') contrast('+(1+negative*.07)+') '+
     'brightness('+2**(print/2)+') contrast('+curve+') brightness('+lift+') saturate('+(1+saturation/100)+') sepia('+
     Math.max(warmth,0)*.55+') hue-rotate('+(warmth*12 + tint/4)+'deg)';
 }
@@ -149,7 +163,9 @@ function refreshEdits() {
   }
   $('undo').disabled = mode!=='edit' || !active.undo.length;
   $('redo').disabled = mode!=='edit' || !active.redo.length;
+  $('stockName').textContent = 'VISION3 '+active.values.stock;
   $('print').textContent = 'Kodak '+active.values.paper+text(' 印片',' print');
+  for (const button of $('stocks').children) pressed(button,button.dataset.stock===active.values.stock);
   if (mode==='edit') showProofs();
   for (const row of document.querySelectorAll('.param')) row.refresh();
 }
@@ -166,10 +182,10 @@ function historyStep(from, to) {
   active.values = active[from].pop();
   refreshEdits();
 }
-function controls(target='controls', page=lastTool) {
-  const container = $(target);
+function controls() {
+  const container = $('controls');
   container.replaceChildren();
-  for (const section of groups[page]) {
+  for (const section of groups[lastTool]) {
     const [zh,en,keys,hintZh,hintEn] = sections[section];
     const box = document.createElement('fieldset');
     box.innerHTML = '<h2>'+text(zh,en)+'</h2>';
@@ -241,7 +257,6 @@ function controls(target='controls', page=lastTool) {
       }
       num.oninput = clearError;
       num.onblur = () => {
-        if (movingControls) return;
         if (validate()) commit(key,num.valueAsNumber);
         else announce(text(name+' 未更新。',name+' unchanged. ')+warning.textContent);
         row.refresh();
@@ -295,7 +310,10 @@ function mark(pick) {
   if (!visible().includes(active)) select(visible()[index] ?? visible().at(-1));
   else render();
 }
-function navigate(next, paper=active.values.paper) {
+let proofReturn;
+function navigate(next, paper=active.values.paper, trigger=document.activeElement) {
+  const returning = mode==='trial' && next==='edit';
+  if (next==='trial') proofReturn = trigger;
   mode = next;
   candidate = next==='trial' ? paper : null;
   if (next==='delivery') deliveryGroup = false;
@@ -303,6 +321,13 @@ function navigate(next, paper=active.values.paper) {
   pressed($('focus'),false);
   $('info').scrollTop = 0;
   render();
+  if (next==='trial') $('paper'+candidate).focus();
+  if (returning) {
+    if (proofReturn?.isConnected && proofReturn!==document.body && proofReturn.getClientRects().length) {
+      proofReturn.focus();
+    } else $('try').focus();
+  }
+  if (next!=='trial') proofReturn = null;
 }
 function toggleView(which) {
   if (mode!=='edit') return;
@@ -351,7 +376,7 @@ function drawStage() {
       stage.append(p);
     }
     if (mode==='trial') {
-      for (const paper of [2383,2393]) pane(active,{...active.values,paper},'50D  /  '+paper);
+      for (const paper of [2383,2393]) pane(active,{...active.values,paper},active.values.stock+'  /  '+paper);
     } else if (mode==='delivery') {
       pane(active,active.values,text('当前示意图','Current preview')+' · '+no(active.id));
     } else {
@@ -393,7 +418,7 @@ function showInfo() {
     open.className = 'primary';
     open.onclick = () => navigate('edit');
   } else if (mode==='trial') {
-    add('h2',text('单张试印','Print comparison')+' · '+no(active.id));
+    add('h2',text('单张试印','Proof')+' · '+no(active.id)+'   /   '+active.values.stock);
     add('p',text('点击任一张可同时放大。仅替换当前片的印片，保留各项曝光和白平衡。','Click either photo to inspect both. Only the print stock changes. Exposure and white balance stay put.'));
     for (const paper of [2383,2393]) {
       option('paper'+paper,'Kodak '+paper+(paper===active.values.paper ? text(' · 当前',' · Current') : ''),
@@ -402,6 +427,7 @@ function showInfo() {
     const actions = add('footer','');
     add('button',text('取消','Cancel'),actions).onclick = () => navigate('edit');
     const accept = add('button',text('仅用在 ','Apply to ')+no(active.id),actions);
+    accept.id = 'applyPaper';
     accept.className = 'primary';
     accept.disabled = candidate===active.values.paper;
     accept.onclick = () => {
@@ -409,6 +435,7 @@ function showInfo() {
       navigate('edit');
       commit('paper',paper);
     };
+    add('small',text('← → 选择印片　回车采用　Esc 取消','← → Select print　Enter Apply　Esc Cancel')).className = 'keys';
   } else if (mode==='delivery') {
     add('h2',text('核对交付范围','Review delivery'));
     const list = deliveryGroup ? picked() : [active];
@@ -426,7 +453,7 @@ function showInfo() {
       const img = add('div','',row);
       img.className = 'mount';
       img.append(photo(f,f.values));
-      add('span',no(f.id)+'　50D / '+f.values.paper+'　'+text('成片','Output')+' '+f.values.output.toFixed(2)+' EV',row);
+      add('span',no(f.id)+'　'+f.values.stock+' / '+f.values.paper+'　'+text('成片','Output')+' '+f.values.output.toFixed(2)+' EV',row);
     }
     add('p',text('演示到此为止，不写文件。','Preview only. No files will be written.'));
     add('button',text('返回修图','Back to editing')).onclick = () => navigate('edit');
@@ -439,7 +466,7 @@ function showProofs() {
     if (!button) {
       button = document.createElement('button');
       button.id = 'proof'+paper;
-      button.onclick = () => navigate('trial',paper);
+      button.onclick = () => navigate('trial',paper,button);
       button.innerHTML = '<span class="mount"></span><span></span>';
       $('proofs').append(button);
     }
@@ -455,7 +482,6 @@ function render() {
   $('hold').hidden = !editing || view!=='reference';
   $('stage').classList.remove('peek');
   document.body.dataset.mode = mode;
-  $('tools').hidden = !editing;
   positionTools();
   $('info').hidden = editing;
   $('name').textContent = 'DSC_00'+no(active.id)+'.ARW';
@@ -488,6 +514,13 @@ function render() {
   refreshEdits();
 }
 
+for (const stock of Object.keys(stocks)) {
+  const button = document.createElement('button');
+  button.dataset.stock = stock;
+  button.innerHTML = '<strong aria-hidden="true">'+stock+'</strong><span>Kodak<small>VISION3 '+stock+'</small></span>';
+  button.onclick = () => commit('stock',stock);
+  $('stocks').append(button);
+}
 for (const id of ['source','ref']) {
   for (const f of frames) $(id).add(new Option(no(f.id),f.id));
 }
@@ -505,7 +538,7 @@ $('filter').onchange = () => { if (!visible().includes(active)) select(visible()
 $('pick').onclick = () => mark(!active.picked);
 $('library').onclick = () => navigate('library');
 $('edit').onclick = () => navigate('edit');
-$('try').onclick = () => navigate('trial');
+$('try').onclick = () => navigate('trial',active.values.paper,$('try'));
 $('deliver').onclick = () => navigate('delivery');
 $('settings').onclick = () => $('prefs').showModal();
 $('light').onchange = e => document.documentElement.classList.toggle('light', e.target.checked);
@@ -514,10 +547,7 @@ function changeLayout() {
   positionTools();
   $('frames').querySelector('[aria-current=true]').scrollIntoView({block:'nearest',inline:'nearest'});
 }
-for (const button of $('layouts').children) button.onclick = () => {
-  layout = button.dataset.layout;
-  changeLayout();
-};
+$('layouts').onchange = changeLayout;
 $('pin').onclick = () => { pinned = !pinned; changeLayout(); };
 wide.onchange = () => { if (!drag) changeLayout(); };
 $('scale').onchange = e => document.documentElement.style.setProperty('--unit',parseInt(e.target.value,10)/100);
@@ -525,7 +555,6 @@ $('language').onchange = e => {
   document.documentElement.lang = e.target.value;
   translate();
   controls();
-  controls('process','lab');
   render();
 };
 $('undo').onclick = () => historyStep('undo','redo');
@@ -596,6 +625,14 @@ document.addEventListener('keydown', e => {
     if (key==='z') (e.shiftKey ? $('redo') : $('undo')).click();
     else if (key==='b' && mode==='edit') $('focus').click();
     else return;
+  } else if (key==='t' && mode==='edit' && origin===active) {
+    if (!e.repeat) navigate('trial');
+  } else if (mode==='trial' && (key==='arrowleft' || key==='arrowright')) {
+    candidate = key==='arrowleft' ? 2383 : 2393;
+    showInfo();
+    $('paper'+candidate).focus();
+  } else if (mode==='trial' && key==='enter' && e.target===$('paper'+candidate)) {
+    if (!e.repeat) $('applyPaper').click();
   } else if (key==='arrowleft') step(-1,origin);
   else if (key==='arrowright') step(1,origin);
   else if (key==='p' || key==='u') {
@@ -619,5 +656,4 @@ document.addEventListener('keydown', e => {
 });
 translate();
 controls();
-controls('process','lab');
 render();

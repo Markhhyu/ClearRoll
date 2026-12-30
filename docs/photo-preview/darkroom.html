@@ -11,11 +11,11 @@
 <body>
   <header>
     <div class="brand"><svg viewBox="0 0 30 30" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M2 8a5 5 0 0 1 5-5h16a5 5 0 0 1 5 5v14a5 5 0 0 1-5 5H7a5 5 0 0 1-5-5zM5 8h20v14H5zM6 5v2h3V5zm5 0v2h3V5zm5 0v2h3V5zm5 0v2h3V5zM6 23v2h3v-2zm5 0v2h3v-2zm5 0v2h3v-2zm5 0v2h3v-2z"/><circle cx="15" cy="15" r="5" fill="currentColor"/></svg>ClearRoll</div>
-    <div id="layouts" role="group" aria-label="布局 / Layout">
-      <button data-layout="A" data-en="A  Dual">A　双栏</button>
-      <button data-layout="B" data-en="B  Single">B　单栏</button>
-      <button data-layout="C" data-en="C  Adaptive">C　自适应</button>
-    </div>
+    <select id="layouts" aria-label="工作区 / Workspace">
+      <option value="A" data-en="Dual workspace">双栏工作区</option>
+      <option value="B" data-en="Single workspace">单栏工作区</option>
+      <option value="C" data-en="Adaptive workspace">自适应工作区</option>
+    </select>
     <button id="pin" data-icon="pin" data-tip="固定冲印栏 / Pin film controls"></button>
     <nav>
       <button id="library" data-icon="grid" data-en="Cull">选片</button>
@@ -29,7 +29,7 @@
       <button id="deliver" class="primary" data-icon="export" data-en="Delivery">交付预览</button>
     </div>
   </header>
-  <section id="left" hidden aria-label="冲印 / Film and print"></section>
+  <section id="left" hidden aria-label="胶片与印片 / Film and print"></section>
   <main>
     <div class="toolbar">
       <span id="name" aria-live="polite"></span>
@@ -52,36 +52,42 @@
       <button id="next" data-icon="right" data-tip="下一张 / Next · →"></button>
     </div>
   </main>
-  <aside>
+  <aside id="right" aria-label="调整 / Adjustments">
     <div id="roles">
       <label><span data-icon="pin" data-en="Style">定调</span><select id="source"></select></label>
       <label><span data-icon="pair" data-en="Reference">参考</span><select id="ref"></select></label>
     </div>
     <div id="tools">
-      <div id="pair">
-        <div class="stock"><strong>50<span>D</span></strong><div>Kodak VISION3 50D<small id="print"></small></div></div>
-        <button id="try" data-icon="film" data-en="Proofs">试印</button>
-      </div>
+      <div id="compact"></div>
       <div id="tabs">
         <button data-group="basic" data-en="Basic">常用</button>
         <button data-group="tone" data-en="Tone">影调</button>
         <button data-group="color" data-en="Color">色彩</button>
-        <button id="processTab" data-group="lab" data-en="Film">冲印</button>
+        <button id="processTab" data-group="lab" data-en="Film">胶片</button>
       </div>
       <div id="controls"></div>
       <div id="inline">
         <section id="lab">
-          <h2 data-icon="film" data-en="Film and print">底片与印相</h2>
-          <div id="process"></div>
+          <h2 data-icon="film" data-en="Film and print">胶片与印片</h2>
+          <div id="films">
+            <h2 data-en="Negative film">负片</h2>
+            <div id="stocks" role="group" aria-label="负片 / Negative film"></div>
+          </div>
           <div id="prints">
-            <h2 data-en="Compare prints">试印对照</h2>
+            <div id="paperSlot">
+              <div id="pair">
+                <div><b id="stockName"></b><span id="print"></span></div>
+                <button id="try" aria-keyshortcuts="T"><span data-en="Proofs">试印</span><kbd>T</kbd></button>
+              </div>
+            </div>
             <div id="proofs"></div>
-            <small data-en="Preview first. Only Apply changes this photo.">点样片先比较，确认后只改当前片。</small>
+            <small data-en="Compare prints first. Apply to this photo only.">点样片对照，确认后仅改当前片。</small>
           </div>
         </section>
       </div>
     </div>
     <div id="info"></div>
+    <div id="locked" hidden data-en="Proofing · Adjustments locked">试印中 · 参数暂时锁定</div>
     <div id="note" data-en="Prototype · Simulated edits · Not saved">界面原型 · 模拟调色 · 不保存</div>
   </aside>
   <div id="notice" role="status" aria-live="polite"></div>
@@ -92,8 +98,9 @@
     <label><span data-en="Light controls">浅色工具栏</span><input type="checkbox" id="light"></label>
     <p data-en="← / →  Move between photos　 P / U  Pick / unpick">← / →　切换照片　　 P / U　入选 / 取消</p>
     <p data-en="Y  Before / after　 Ctrl B  Focus　 Esc  Return">Y　前后对比　　 Ctrl B　专注看图　　 Esc　返回</p>
+    <p data-en="T  Proofs　 ← / →  Choose print　 Enter  Apply　 Esc  Cancel">T　试印　　 ← / →　选择印片　　 回车　采用　　 Esc　取消</p>
     <p data-en="Click a photo for detail. Click an arrow to reset one value.">点击照片放大查看，点参数旁的回转箭头复位。</p>
-    <p data-en="C docks Film on wide single views. Pin it to keep it open.">C 在宽窗单图时展开冲印栏，点图钉可固定。</p>
+    <p data-en="Dual keeps film on the left and adjustments on the right. Adaptive can dock Film with the pin.">双栏左选胶片，右调参数。自适应时可用图钉固定左栏。</p>
     <p data-en="Switch the surround to mid-gray in the image toolbar.">画布右上角可切换中灰背景，工具主题不变。</p>
     <small data-en="A layout study with simulated edits. Reload to reset.">本页仅演示布局和操作，刷新后还原。调色效果为示意。</small>
   </dialog>

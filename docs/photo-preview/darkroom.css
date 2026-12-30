@@ -36,7 +36,7 @@ button[data-tip] { padding: 0; width: 2.25rem; }
 small, #note { font-size: .88rem; color: var(--quiet); }
 [hidden] { display: none !important; }
 i { width: 1px; height: 1.3rem; background: var(--line); margin: 0 .48rem; }
-header, nav, .brand, .end, .toolbar, #strip, #frames, #roles, #pair, .stock, #tabs, form, dialog label, #info footer {
+header, nav, .brand, .end, .toolbar, #strip, #frames, #roles, #pair, #tabs, form, dialog label, #info footer {
   display: flex; align-items: center;
 }
 header {
@@ -45,8 +45,7 @@ header {
 }
 .brand { font: 650 1.38rem "Segoe UI", sans-serif; gap: .55rem; letter-spacing: -.04em; }
 .brand svg { color: var(--accent); width: 2rem; height: 2rem; }
-#layouts { display: flex; gap: .15rem; margin-left: 1rem; font-size: .9rem; }
-#layouts button[aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--track); }
+#layouts { margin-left: .85rem; padding: 0 .6rem; border-color: var(--line); color: var(--quiet); font-size: .92rem; }
 #pin { margin-left: -.5rem; }
 #pin[aria-pressed=true] svg { fill: currentColor; }
 nav { position: absolute; left: 50%; transform: translateX(-50%); gap: .3rem; height: 100%; }
@@ -116,9 +115,29 @@ body:not(.focus):has(#left:not([hidden])) {
   grid-template-columns: clamp(220px,19rem,280px) minmax(0,1fr) max(310px,24rem);
 }
 #left { min-height: 0; overflow: auto; scrollbar-width: thin; background: var(--bar); border-right: 1px solid var(--line); }
-#lab > h2 { display: flex; align-items: center; gap: .6rem; padding: 1.1rem 1.2rem; border-bottom: 1px solid var(--line); }
+#lab > h2 { display: flex; align-items: center; gap: .6rem; padding: 0 1.2rem; height: calc(3.3rem + 1px); background: var(--bg); border-bottom: 1px solid var(--line); }
 #inline #lab > h2 { display: none; }
-#process h2 { color: var(--accent); }
+#films { padding: 1.1rem 1.2rem 1.3rem; }
+#stocks { display: grid; gap: .38rem; margin-top: .85rem; }
+#stocks button { text-align: left; padding: .58rem .6rem; gap: .85rem; justify-content: start; color: var(--ink); }
+#stocks button[aria-pressed=true] { box-shadow: inset 3px 0 var(--accent); }
+#stocks button[aria-pressed=true]::after { content: "✓"; margin-left: auto; color: var(--accent); }
+#stocks button span { font-size: .88rem; color: var(--quiet); }
+#stocks button small { margin: .12rem 0 0; color: var(--ink); font-weight: 600; font-size: .96rem; }
+#stocks strong {
+  --label: #f5bb62; --band: #af4e33;
+  display: grid; place-items: center; position: relative; width: 3.65rem; height: 3.25rem;
+  background: linear-gradient(var(--label) 76%,var(--band) 76%); color: #211d18;
+  border-radius: 4px; font: 750 1.12rem "Segoe UI",sans-serif; letter-spacing: -.03em;
+  padding-bottom: .36rem; box-shadow: inset 0 0 0 1px #0002;
+}
+#stocks strong::before {
+  content: ""; position: absolute; left: .25rem; top: .18rem; right: .25rem; height: .16rem;
+  background: repeating-linear-gradient(90deg,#2c2b2877 0 .22rem,transparent .22rem .43rem);
+}
+#stocks [data-stock="250D"] strong { --label: #eac17f; --band: #6c8269; }
+#stocks [data-stock="200T"] strong { --label: #bacdd5; --band: #537d94; }
+#stocks [data-stock="500T"] strong { --label: #c2bad6; --band: #715c89; }
 #prints { padding: 1.1rem 1.2rem; border-top: 1px solid var(--line); }
 #proofs { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .6rem; margin-top: .9rem; }
 #proofs button { display: grid; grid-template-columns: minmax(0,1fr); padding: .35rem; background: var(--well); }
@@ -139,17 +158,18 @@ aside {
 #roles span { color: var(--quiet); }
 #roles select { min-height: 2rem; }
 #tools, #info { flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin; }
-#pair { padding: 1.28rem 1.2rem; justify-content: space-between; gap: .55rem; }
-.stock { font-weight: 600; gap: .8rem; }
-.stock strong {
-  font: 700 1.22rem/1 "Segoe UI",sans-serif; background: linear-gradient(#edb356 72%,#ac5138 72%);
-  color: #251a10; display: flex; align-items: baseline; justify-content: center;
-  padding-top: .52rem; width: 3.05rem; height: 3.05rem; border-radius: 4px; letter-spacing: -.04em;
-}
-.stock strong span { font-size: .88rem; }
-.stock small { display: block; font-weight: 400; margin-top: .24rem; }
+#pair { justify-content: space-between; gap: .5rem; font-weight: 600; }
+#compact #pair { padding: 1rem 1.2rem 0; }
+#compact #print { display: block; color: var(--quiet); font-weight: 400; font-size: .9rem; margin-top: .25rem; }
+#left #stockName { display: none; }
+#left #info { padding: 1.2rem; }
+#left #info footer button { padding-inline: .35rem; }
+#tools[inert] { opacity: .68; }
+#locked { padding: .85rem; text-align: center; color: var(--accent); font-size: .9rem; }
 #try { border-color: var(--track); color: var(--ink); font-size: .92rem; }
-#tabs { margin: 0 1.2rem; padding: 3px; background: var(--well); border-radius: 6px; }
+#try kbd { color: var(--quiet); font: 500 .83rem "Segoe UI",sans-serif; }
+#info .keys { display: block; line-height: 1.6; margin-top: 1rem; }
+#tabs { margin: 1rem 1.2rem 0; padding: 3px; background: var(--well); border-radius: 6px; }
 #tabs button { flex: 1; min-height: 2rem; }
 #tabs button[aria-pressed=true] { color: var(--ink); font-weight: 550; box-shadow: inset 0 -2px var(--accent); }
 fieldset { padding: 1.1rem 1.2rem; margin: 0; border: 0; }
@@ -204,7 +224,13 @@ dialog select { min-width: 9rem; }
   main { grid-template-rows: 2.6rem minmax(0,1fr) 4.9rem; }
   #stage { padding: 6px; }
   .thumb { height: 3.8rem; }
-  #pair { padding-block: .75rem; }
+  #films { padding-block: .85rem; }
+  #stocks { gap: .2rem; margin-top: .42rem; }
+  #stocks button { padding-block: .3rem; }
+  #stocks strong { height: 2.7rem; }
+  #prints { padding-top: .8rem; }
+  #proofs .mount { height: 6.2rem; }
+  #proofs { margin-top: .6rem; }
   fieldset { padding-block: .7rem; }
   .param { margin-top: .32rem; }
 }
@@ -213,9 +239,6 @@ dialog select { min-width: 9rem; }
   header .end { margin: 0; }
   #layouts { margin: 0; }
   nav button { padding-inline: .75rem; }
-}
-@media(min-width: 951px) {
-  #pin[hidden] { display: inline-flex !important; visibility: hidden; }
 }
 @container (max-width: 760px) {
   .thumb { width: min(4rem,5vw); }
@@ -238,7 +261,7 @@ dialog select { min-width: 9rem; }
 }
 @media(max-width: 950px) {
   body { grid-template-columns: minmax(0,1fr) 21rem; }
-  #roles, #pair { padding-inline: .65rem; }
+  #roles, #compact #pair { padding-inline: .65rem; }
   #roles span svg, header small, .toolbar button:not([data-tip]) svg { display: none; }
   .toolbar { padding: 0 .3rem; gap: 0; }
 }
