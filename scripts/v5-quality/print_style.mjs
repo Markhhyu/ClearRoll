@@ -14,7 +14,7 @@ const modules = [
   'stocks', 'syncFieldDetails', 'whiteBalance',
 ];
 
-export async function loadProduct(directory) {
+export async function loadProduct(directory, { persistence = false } = {}) {
   if (!directory || !isAbsolute(directory)) throw Error('Supply a separate absolute scratch directory');
   const scratch = realpathSync(directory);
   if (scratch === repo || scratch.startsWith(repo + sep)) throw Error('Use a directory outside the repository');
@@ -34,6 +34,17 @@ export async function loadProduct(directory) {
   }
   const stocks = JSON.parse(extract('assets/FilmStocks/StockCatalog.json')).stocks;
   for (const name of modules) extract('desktop/src/shared/' + name + '.ts');
+  if (persistence) {
+    extract('desktop/src/shared/pair.ts');
+    for (const name of ['editorDocument', 'sidecarPersistence']) extract('desktop/src/state/' + name + '.ts');
+    // The study supplies one controlled transport. No window, localization or library index.
+    writeFileSync(join(root, 'adapter.mjs'), `
+      export const transport = {};
+      export const platform = () => transport;
+      export const notifyLibraryRecipeSaved = () => {};
+      export const t = key => key;
+    `, { flag: 'wx' });
+  }
   for (const lang of ['en', 'zh-Hans']) extract('assets/i18n/' + lang + '.json');
   writeFileSync(join(root, 'package.json'), '{"type":"module"}', { flag: 'wx' });
 
@@ -41,6 +52,12 @@ export async function loadProduct(directory) {
   // string is actually requested. The two JSON modules are unchanged.
   const hook = registerHooks({
     resolve(specifier, context, next) {
+      if (persistence && context.parentURL?.startsWith(pathToFileURL(join(root, 'desktop/src/state') + sep).href)) {
+        const local = file => ({ shortCircuit: true, url: pathToFileURL(join(root, file)).href });
+        if (specifier.startsWith('@shared/')) return local('desktop/src/shared/' + specifier.slice(8) + '.ts');
+        if (specifier === './editorDocument') return local('desktop/src/state/editorDocument.ts');
+        if (['../i18n', '../platform', '../app/libraryActions'].includes(specifier)) return local('adapter.mjs');
+      }
       if (specifier === '../i18n') return {
         shortCircuit: true, url: 'data:text/javascript,export function t(){throw Error("unexpected UI")}',
       };
@@ -54,6 +71,12 @@ export async function loadProduct(directory) {
     for (const name of ['printStyle', 'recipeProjection', 'photoScope', 'sidecar', 'clipboard',
       'stocks', 'params', 'filmEdge', 'whiteBalance', 'adjustments', 'batchUndoPreview']) {
       api[name] = await import(pathToFileURL(join(root, 'desktop/src/shared', name + '.ts')));
+    }
+    if (persistence) {
+      for (const key of ['editorDocument', 'sidecarPersistence']) {
+        api[key] = await import(pathToFileURL(join(root, 'desktop/src/state', key + '.ts')));
+      }
+      api.transport = (await import(pathToFileURL(join(root, 'adapter.mjs')))).transport;
     }
     return api;
   } finally {

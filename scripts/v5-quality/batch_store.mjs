@@ -9,7 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 export const targets = ['B', 'C'];
 export const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
-export function openStudy(dir, kind, create) {
+export function openStudy(dir, kind, create, timeout = 0) {
   assert.ok(['json', 'sqlite'].includes(kind));
   const file = join(dir, 'study.' + kind);
   assert.equal(existsSync(file), !create, 'never recreate missing history on recovery');
@@ -26,7 +26,7 @@ export function openStudy(dir, kind, create) {
       close() {},
     };
   }
-  const db = new DatabaseSync(file);
+  const db = new DatabaseSync(file, { timeout });
   db.exec('PRAGMA synchronous=FULL; PRAGMA journal_mode=DELETE;');
   if (create) db.exec(`
     CREATE TABLE operation (id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL);

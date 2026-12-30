@@ -4,6 +4,8 @@
 
 2026-12-30 · [第五版](REVISION-5.md#quality) · [台账](WORK.md#r05-offline) · [离线复验](../../scripts/v5-quality/README.md#style-batch)。接续 [#519](https://github.com/Markhhyu/ClearRoll/pull/519) 合入研究线 `1245a536` 的[单张结果](R05-STYLE-EDGE.md)。按[产品三张用例](https://github.com/Markhhyu/ClearRoll/blob/4f6d289ddb7475e8c2ad298069ee879ba3e2f8db/docs/product/PHOTO-WORKFLOW-5.md#L169-L175)比较[三种方案](https://github.com/Markhhyu/ClearRoll/blob/4f6d289ddb7475e8c2ad298069ee879ba3e2f8db/docs/product/ROADMAP-5.md#storage)。没有修改产品、开放组写、测试旧作品或发布。
 
+**后续。** [#521](https://github.com/Markhhyu/ClearRoll/pull/521) 已合入 `ff08b4be`。[多入口竞争](R05-STYLE-WRITERS.md)已补三进程、真实保存队列与原生文件对照。以下保留当时的单写者边界。
+
 <a id="scope"></a>
 
 ## 实际走到哪里
