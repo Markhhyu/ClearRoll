@@ -22,6 +22,7 @@ BLOBS = {
     "pipeline.cpp": "c8956d1206adfe242da11496ce08791df2313130",
     "pipeline.hpp": "136402bfaf3420606415d293c98d944e941cb41b",
     "view_process.cpp": "cb909796aca2fc6c5eeb62835b1b9395591da0e4",
+    "vulkan_gpu.cpp": "39acc462eb479943b607b08ad50214530592a42a",
 }
 INCLUDE = '#include "r05_cross.hpp"\n'
 HEADER = r'''#pragma once
@@ -66,6 +67,7 @@ inline std::string words(const float* data, size_t n) {
 struct Print {
     const void* buffer = nullptr;
     const char* kernel = nullptr;
+    const char* variant = nullptr;
     uint64_t table = 0;
     unsigned side = 0, origin = 0, w = 0, h = 0;
 };
@@ -81,6 +83,10 @@ struct Observation {
     const char* seed = std::getenv("R05_SEED");
     unsigned seq = 0;
     bool delivery = false, establish = false, linear = false, cam = false;
+    bool output = false, duplicate = false, fused = false;
+    const void* table_binding = nullptr;
+    const char *matrix_variant = nullptr, *decode_variant = nullptr;
+    const char *cam_variant = nullptr, *pack_variant = nullptr;
     unsigned src = 0, dst = 0, shoulder = 0;
     std::string matrix, k = "[]", cam_table;
 
@@ -102,6 +108,30 @@ struct Observation {
         return true;
     }
     ~Observation() { if (active == this) active = nullptr; }
+
+    // kernel is the caller's choice. variant is the actual selected Vulkan
+    // pipeline, including hardware LUT filtering and push-constant layout.
+    // The names have static storage. Commit only after the caller's flush.
+    template<class Args>
+    void recorded(const char* kernel, const char* variant, const Args& args) {
+        auto remember = [&](const char*& slot) {
+            if (slot) duplicate = true;
+            slot = variant;
+        };
+        if (!std::strcmp(kernel, "spk_minilab") || !std::strcmp(kernel, "spk_minilab_image")) {
+            remember(print.variant);
+            table_binding = args[9].buffer;
+        }
+        if (!output) return; // exclude earlier print-side CAM16 / matrix ops
+        if (!std::strcmp(kernel, "spk_cctf_decode")) remember(decode_variant);
+        if (!std::strcmp(kernel, "spk_cctf_decode_matmul3")) {
+            fused = true;
+            remember(matrix_variant);
+        }
+        if (!std::strcmp(kernel, "spk_matmul3")) remember(matrix_variant);
+        if (!std::strcmp(kernel, "spk_cam16ucs_compress")) remember(cam_variant);
+        if (!std::strcmp(kernel, "spk_view_pack")) remember(pack_variant);
+    }
 
     // All calls reach this point after the target matrix and before CAM16.
     // Reuse a 1 MiB host window. No full-frame auxiliary GPU allocation.
@@ -143,6 +173,8 @@ struct Observation {
     bool emit(bool exporting, bool cached, unsigned w, unsigned h,
               unsigned channels, unsigned bits, unsigned encoding) const {
         if (!linear || matrix.empty() || k.empty() || src != 1 || dst != 0 || encoding != dst ||
+            duplicate || !print.variant || !matrix_variant || !pack_variant ||
+            (fused == bool(decode_variant)) || cam != bool(cam_variant) ||
             delivery != cam || shoulder || !print.kernel || !print.buffer || print.side != 65 ||
             w != print.w || h != print.h || channels != (exporting ? 3u : 4u) || bits != 16 ||
             (cached ? (seq != 2 || print.origin != 1) : (print.origin != seq))) return false;
@@ -151,10 +183,13 @@ struct Observation {
         const bool ok = !std::fseek(file, 0, SEEK_END) && std::fprintf(file,
             "{\"tag\":\"%s\",\"seq\":%u,\"arm\":\"%s\",\"export\":%d,\"w\":%u,\"h\":%u,"
             "\"channels\":%u,\"bits\":%u,\"cached\":%d,\"origin\":%u,\"kernel\":\"%s\","
+            "\"variant\":\"%s\",\"matrix_variant\":\"%s\",\"decode_variant\":\"%s\","
+            "\"cam_variant\":\"%s\",\"pack_variant\":\"%s\","
             "\"table\":\"%s\",\"side\":%u,\"matrix\":%s,\"src\":%u,\"dst\":%u,"
             "\"cam\":%d,\"shoulder\":%u,\"k\":%s,\"cam_table\":\"%s\",\"linear\":\"%s\"}\n",
             tag, seq, arm ? arm : "native", int(exporting), w, h, channels, bits, int(cached),
-            print.origin, print.kernel, hex64(print.table).c_str(), print.side, matrix.c_str(), src, dst,
+            print.origin, print.kernel, print.variant, matrix_variant, decode_variant ? decode_variant : "",
+            cam_variant ? cam_variant : "", pack_variant, hex64(print.table).c_str(), print.side, matrix.c_str(), src, dst,
             int(cam), shoulder, k.c_str(), cam_table.c_str(), establish ? "seed" : "equal") > 0;
         return std::fclose(file) == 0 && ok;
     }
@@ -189,7 +224,8 @@ def pipeline(source):
     if (auto* obs = cross_r05::active) {
         if (obs->print.kernel || params_.film.info.stock != "kodak_vision3_50d" ||
             params_.print.info.stock != "kodak_2383" || meta[3] != 65 ||
-            !r05_table_ || !r05_binding_ || r05_args[9].buffer != r05_binding_) {
+            !r05_table_ || !r05_binding_ || r05_args[9].buffer != r05_binding_ ||
+            !obs->print.variant || obs->table_binding != r05_binding_ || obs->duplicate) {
             error = "r05 minilab binding"; return false;
         }
         obs->print.kernel = kernel;
@@ -230,7 +266,7 @@ def engine(source):
             }''')
     source = after(source, "        print = state.view_print;", r'''
         if (r05.seq) {
-            if (r05.print.kernel || r05.seq != 2 || state.r05_print.origin != 1 ||
+            if (r05.print.kernel || r05.print.variant || r05.seq != 2 || state.r05_print.origin != 1 ||
                 state.r05_print.buffer != print.buf.get()) {
                 error = "r05 print cache"; return false;
             }
@@ -247,8 +283,9 @@ def process(source):
                     r05->print.buffer != print.buf.get())) {
             error = "r05 print input"; return false;
         }''')
-    source = once(source, "convert(transform,req.export_intent||working_linear,working_linear)",
-                  "convert(transform,r05 ? r05->delivery : (req.export_intent||working_linear),working_linear)")
+    source = once(source, "        if(!convert(transform,req.export_intent||working_linear,working_linear))return false;",
+                  """        if (r05) r05->output = true;
+        if(!convert(transform,r05 ? r05->delivery : (req.export_intent||working_linear),working_linear))return false;""")
     source = after(source, '            const Json& gc=transform.at("gamut_compress");', r'''
             if (r05) {
                 if (source_linear || identity || r05->delivery != apply_gamut ||
@@ -299,14 +336,22 @@ def instrument(files):
         "pipeline.cpp": INCLUDE + pipeline(sources["pipeline.cpp"]),
         "engine.cpp": INCLUDE + engine(sources["engine.cpp"]),
         "view_process.cpp": INCLUDE + process(sources["view_process.cpp"]),
+        "vulkan_gpu.cpp": '#include "../pipeline/r05_cross.hpp"\n' + after(
+            sources["vulkan_gpu.cpp"],
+            "        vkCmdDispatch(batch_cb_, uint32_t(groups_x), uint32_t(groups_y), 1);",
+            "\n        if (auto* r05 = cross_r05::active) r05->recorded(kernel, variant, args);"),
     }
+
+
+def source_file(target, name):
+    return (target.parent / "gpu" if name == "vulkan_gpu.cpp" else target) / name
 
 
 def isolated_directory(root):
     if not root.is_absolute() or ".." in root.parts or root.anchor.startswith(("\\\\", "//")):
         raise ValueError("expected an absolute local scratch path")
     target = root / "engine/src/pipeline"
-    for path in (*reversed(target.parents), target):
+    for path in (*reversed(target.parents), target, target.parent / "gpu"):
         info = path.lstat()
         if (not stat.S_ISDIR(info.st_mode) or is_link(info)
                 or os.path.lexists(path / ".git") or path.name.lower() == ".git"):
@@ -314,7 +359,7 @@ def isolated_directory(root):
     if os.path.lexists(target / "r05_cross.hpp"):
         raise ValueError("probe already exists")
     for name in BLOBS:
-        info = (target / name).lstat()
+        info = source_file(target, name).lstat()
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or is_link(info):
             raise ValueError("expected unshared source files")
     return target
@@ -327,9 +372,9 @@ def is_link(info):
 
 def patch(root):
     target = isolated_directory(root)
-    contents = instrument({name: (target / name).read_bytes() for name in BLOBS})
+    contents = instrument({name: source_file(target, name).read_bytes() for name in BLOBS})
     for name, content in contents.items():
-        with (target / name).open("xb" if name == "r05_cross.hpp" else "wb") as out:
+        with source_file(target, name).open("xb" if name == "r05_cross.hpp" else "wb") as out:
             out.write(content.encode("utf-8"))
 
 

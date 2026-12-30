@@ -17,10 +17,10 @@ class SourceTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         product = "1340567bb2bf1bd35ad4178f71be42344105ffc3"
-        names = ("engine.cpp", "pipeline.cpp", "pipeline.hpp", "view_process.cpp")
+        names = ("engine.cpp", "pipeline.cpp", "pipeline.hpp", "view_process.cpp", "vulkan_gpu.cpp")
         cls.source = {
             name: subprocess.check_output(
-                ["git", "show", f"{product}:engine/src/pipeline/{name}"],
+                ["git", "show", f"{product}:engine/src/{'gpu' if name == 'vulkan_gpu.cpp' else 'pipeline'}/{name}"],
                 cwd=Path(__file__).parent, env={**os.environ, "GIT_NO_LAZY_FETCH": "1"})
             for name in names
         }
@@ -43,7 +43,7 @@ class SourceTest(unittest.TestCase):
             probe.instrument({**self.source, "engine.cpp": mixed})
         for name in self.source:
             if name.endswith(".cpp"):
-                self.assertEqual(self.generated[name].count('#include "r05_cross.hpp"'), 1)
+                self.assertEqual(self.generated[name].count('r05_cross.hpp"'), 1)
         self.assertNotIn("R05_", self.generated["pipeline.hpp"])
 
     def test_drift_precedes_all_writes(self):
@@ -72,6 +72,18 @@ class SourceTest(unittest.TestCase):
                      "r05.print = state.r05_print")
         self.ordered("r05_cross.hpp", "seq = ++sequence", "++session->r05_seq != seq",
                      "session->r05_export != exporting", "active = this")
+
+    def test_record_after_vulkan_variant_selection_and_dispatch(self):
+        self.ordered("vulkan_gpu.cpp", 'find_kernel("spk_minilab_image_linear")',
+                     "push_layout(*spec, args,", "variant = push ? push->variant : spec->name",
+                     "get_pipeline(*spec, push, error)", "vkCmdBindPipeline(batch_cb_",
+                     "vkCmdDispatch(batch_cb_", "r05->recorded(kernel, variant, args)")
+        self.ordered("r05_cross.hpp", "remember(print.variant)", "table_binding = args[9].buffer",
+                     "if (!output) return", "remember(decode_variant)", "remember(matrix_variant)",
+                     "remember(cam_variant)", "remember(pack_variant)", "duplicate || !print.variant",
+                     "cam != bool(cam_variant)")
+        self.ordered("pipeline.cpp", "obs->table_binding != r05_binding_", "obs->print.kernel = kernel")
+        self.ordered("view_process.cpp", "r05->output = true", "if(!convert(transform,r05")
 
     def test_force_changes_both_gates_and_preserves_endpoint(self):
         self.ordered("engine.cpp", "r05.seq ? r05.delivery : (request.export_intent || working_linear)",
@@ -102,11 +114,14 @@ class SourceTest(unittest.TestCase):
         literal = self.generated["r05_cross.hpp"].split("std::fprintf(file,", 1)[1].split(",\n            tag,", 1)[0]
         template = "".join(json.loads(s.strip()) for s in literal.splitlines() if s.strip())
         example = template % ("job-B", 2, "off", 1, 7, 5, 3, 16, 1, 1, "spk_minilab",
+                              "spk_minilab_push", "spk_cctf_decode_matmul3_push", "", "", "spk_view_pack_push",
                               "123456789abcdef0", 65, "[1,2,3,4,5,6,7,8,9]", 1, 0, 0, 0, "[]", "", "equal")
         self.assertTrue(example.endswith("\n"))
         self.assertEqual(json.loads(example), dict(
             tag="job-B", seq=2, arm="off", export=1, w=7, h=5, channels=3, bits=16,
             cached=1, origin=1, kernel="spk_minilab", table="123456789abcdef0", side=65,
+            variant="spk_minilab_push", matrix_variant="spk_cctf_decode_matmul3_push",
+            decode_variant="", cam_variant="", pack_variant="spk_view_pack_push",
             matrix=list(range(1, 10)), src=1, dst=0, cam=0, shoulder=0, k=[], cam_table="", linear="equal"))
 
 
