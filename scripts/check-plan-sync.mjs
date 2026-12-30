@@ -29,6 +29,29 @@ function relevant(file, line) {
   return /^(engine\/|desktop\/(src(-tauri)?|agent)\/|assets\/(FilmStocks|DI)\/|CMakeLists\.txt$)/.test(file);
 }
 
+// Never stitch fragments across comments or use the template's examples.
+function readDeclaration(note) {
+  let comment = false;
+  let fence = '';
+  for (const line of note.split(/\r?\n/)) {
+    if (fence) {
+      if (line.trim().startsWith(fence)) fence = '';
+      continue;
+    }
+    if (!comment) {
+      fence = line.trimStart().match(/^(?:\x60{3,}|~{3,})/)?.[0] ?? '';
+      if (fence) continue;
+    }
+    if (comment || line.includes('<!--')) {
+      for (const marker of line.matchAll(/<!--|-->/g)) comment = marker[0] === '<!--';
+      continue;
+    }
+    const field = line.match(/^规划同步[：:](.+)$/);
+    if (field) return field[1].trim();
+  }
+  return '';
+}
+
 // A missing note is fine. Only explicit declarations can suppress a reminder.
 // Ignore the template and never echo PR text, arbitrary paths or Git diagnostics to Actions.
 export function review({ isResearch, files, changed, added, note = '' }) {
@@ -39,8 +62,7 @@ export function review({ isResearch, files, changed, added, note = '' }) {
   const plan = touched(line.plan);
   const tasks = changed.filter(f => ![...line.ledger, ...line.evidence, line.plan].includes(f));
   const impact = tasks.some(f => relevant(f, line));
-  const text = note.replace(/<!--[\s\S]*?-->/g, '').replace(/^\x60\x60\x60[^\n]*\n[\s\S]*?^\x60\x60\x60.*$/gm, '');
-  const declaration = text.match(/^规划同步[：:][ \t]*(.+)$/m)?.[1]?.trim() || '';
+  const declaration = readDeclaration(note);
   const exempt = /^无影响[，,：: ]+[^，,：:\s]/.test(declaration);
 
   if (impact && !ledger && !exempt) {
