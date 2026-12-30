@@ -72,7 +72,7 @@ beforeEach(() => {
       path: method === 'export_frame' || method === 'export_cineon' ? params.path : 'D:/out/export.tif',
       width: 3000,
       height: 2000,
-      bytes: 123,
+      bytes: 10,
     },
     payload: new Uint8Array(),
   }));
@@ -400,7 +400,7 @@ describe('agent saved display mode', () => {
           payload,
         };
       }
-      return { result: { path: 'D:/out/export.tif', width: 3000, height: 2000, bytes: 123 }, payload: Buffer.alloc(0) };
+      return { result: { path: 'D:/out/export.tif', width: 3000, height: 2000, bytes: 10 }, payload: Buffer.alloc(0) };
     });
 
     const analyzed = await workspace().call('analyze_image', { path, long_edge: 256 });
@@ -475,8 +475,8 @@ describe('agent saved display mode', () => {
     fake.pathExists.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
     fake.request.mockImplementationOnce(async (_method, args) => ({
       result: reason === 'wrong path'
-        ? { path: 'D:/other/wrong.jpg', width: 3000, height: 2000, bytes: 123 }
-        : { path: args.path, width: 3000, height: 2000 },
+        ? { path: 'D:/other/wrong.jpg', width: 3000, height: 2000, bytes: 10 }
+        : { path: args.path, width: 3000, height: 2000, content_sha256: 'a'.repeat(64) },
       payload: Buffer.alloc(0),
     }));
     await expect(workspace().call('export_image', { path, folder: 'D:/out' })).rejects.toMatchObject({
@@ -489,6 +489,23 @@ describe('agent saved display mode', () => {
     });
     expect(fake.request).toHaveBeenCalledOnce();
     expect(fake.pathExists).toHaveBeenLastCalledWith(fake.request.mock.calls[0]![1].path);
+    expect(fake.call.mock.calls.some(([method]) => method === 'track_export')).toBe(false);
+  });
+
+  it.each([9, 11])('does not register or retry a 10-byte file with a %i-byte receipt', async bytes => {
+    fake.request.mockImplementationOnce(async (_method, args) => ({
+      result: { path: args.path, width: 3000, height: 2000, bytes, content_sha256: 'a'.repeat(64) },
+      payload: Buffer.alloc(0),
+    }));
+    await expect(workspace().call('export_image', { path, folder: 'D:/out' })).rejects.toMatchObject({
+      outcome: {
+        write: { state: 'unknown' },
+        export: { state: 'unknown', error: expect.stringContaining('size') },
+        registration: { state: 'not_applicable' },
+        readBack: { export: { state: 'unknown' } },
+      },
+    });
+    expect(fake.request).toHaveBeenCalledOnce();
     expect(fake.call.mock.calls.some(([method]) => method === 'track_export')).toBe(false);
   });
 

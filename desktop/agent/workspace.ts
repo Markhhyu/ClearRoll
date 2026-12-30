@@ -932,6 +932,7 @@ export class Workspace {
           recipe.subfolder = '';
         }
         let attemptedPath: string | undefined;
+        let receiptBytes: unknown;
         const baseEndpoint = exportHostPort().endpoint();
         const guardedTransport: ExportEndpoint = {
           request: async (method, params, options) => {
@@ -958,7 +959,9 @@ export class Workspace {
                 throw new Refused('The source photograph cannot be overwritten.');
               }
             }
-            return baseEndpoint.request(method, params, options);
+            const reply = await baseEndpoint.request(method, params, options);
+            if (method !== 'cancel') receiptBytes = reply?.result?.bytes;
+            return reply;
           },
         };
         const written = await exportFrame(recipe, this.frame, this.catalog!, this.hello.methods, {
@@ -1011,6 +1014,7 @@ export class Workspace {
           if (!sameTarget) throw new Error('Exported file path does not match the requested target');
           const info = await stat(written.path);
           if (!info.isFile() || info.size <= 0) throw new Error('Exported file is missing or empty');
+          if (info.size !== receiptBytes) throw new Error('Exported file size does not match the write receipt');
           exportReadBack = { state: 'verified', exists: true, size: info.size };
         } catch (error) {
           const message = (error as Error).message;
