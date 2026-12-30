@@ -2,6 +2,22 @@
 
 [研究规划](../../docs/imaging-next/REVISION-5.md#quality) · [原生全幅限制](../../docs/imaging-next/STAGE1-INPUT.md#31-预算严格余量与归属) · [配方基准](../../engine/tests/imaging_next/raw01d_probe/recipe.py)
 
+<a id="vram"></a>
+
+## 显存回收与进程归属
+
+[实验范围与判据](../../docs/imaging-next/R05-VRAM.md)。在研究树根目录运行，使用 Python 3.11 以上、NumPy 和 tifffile。回放不启动设备或图像宿主，不打开相机原片。第二条命令需要完整本地记录和该批的预览像素。
+
+~~~powershell
+python -B -m unittest discover -s scripts/v5-quality -p 'test_vram.py'
+python -B scripts/v5-quality/vram_review.py $lab
+~~~
+
+- [校验和工作进程](vram_trial.py)按 C、A、B、B、A 串行运行。C 是 CUDA 已知分配和一名空白子进程。A 为单独空白进程。B 复用原版预览入口并在关闭前补足存活时间。只在测量锁内由[主控](vram_run.py)启动，禁止直接运行工作进程或把这一批当成输出交叉的一部分。
+- [进程计数](vram_meter.py)复用现有 Windows PDH 读取器。单卡监测先按设备 UUID 对上 Windows LUID 和物理节点。在同一点的两侧核对 PID、创建时刻及存活状态。只有采样前后均存活才算在世，实例缺失保持空值。背景进程使用组内临时序号，不能据此认定具体应用或合计显存。
+- [只读回放](vram_review.py)要求批次清单、两段空载记录、各组的进程身份、监测序列、目标回执、退出与排空检查、两组预览像素、完成记录及独占锁回执。退出 2 表示拒收。退出 0 仅表示核对通过，仍须分别看 `matched` 的时长匹配和 `shadow_reject` 的旁路超线是否成立。C 的三组数值依次是分配者专用、适配器专用和整卡 MiB。进程曲线不加总、不抵扣。
+- 复建限另获预算的批次。用核对过的 #509 原版生成独立 `$lab`，包括 `bin/clearroll-host.exe`、`engine/tests/host_smoke.py`、`resources/` 与 `CMakeCache.txt`。Windows x64 的共享测量锁直接启动 `python -B scripts/v5-quality/vram_run.py --lab $lab --active $active --source $source --prior $prior`。后两项是只读的获准副本与 #509 原批目录。把外层标准错误完整保存到 `$lab/measure.log`，标准输出另存。本地保留 `$lab/batch`，不写入旧批或上传任何原始记录。
+
 <a id="cpu"></a>
 
 ## CPU 短峰与画质专用准入
