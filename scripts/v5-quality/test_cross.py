@@ -210,6 +210,29 @@ class Cold(unittest.TestCase):
         with self.assertRaisesRegex(cell.Stop, "idle_policy"):
             review.review(out)
 
+    def test_drain_timeout_is_a_rejection_even_for_small_excess(self):
+        path = self.root / "samples.jsonl"
+        trace = [dict(r, tag="x", idle_cpu_limit_pct=None) for r in rows(4)[:10]]
+        for j in range(8):
+            trace.append(dict(trace[-1], seq=11+j, ts_mono_s=7+j/2, elapsed_s=3+j/2,
+                              gap_s=.5, exit_code=None, vram_used_mib=2634,
+                              vram_pct=2634 * 100 / 8188))
+        trace.append(dict(tag="x", stage="drain", seq=19, ts_mono_s=11.5, gap_s=1,
+                          complete=False, breach_flags=["residual", "drain_time"]))
+
+        def replay_stop():
+            path.write_text("".join(json.dumps(row) + "\n" for row in trace))
+            review.monitor(self.root, 0, None, dict(tag="x", index=0), observe_cpu=True)
+
+        with self.assertRaisesRegex(cell.Stop, "limit_mib=2628 fresh=8 min_excess_mib=6"):
+            replay_stop()
+        trace[-2].update(vram_used_mib=2628, vram_pct=2628 * 100 / 8188)
+        with self.assertRaisesRegex(cell.Stop, "drain_unconfirmed"):
+            replay_stop()
+        trace[0]["breach_flags"] = ["occupancy"]
+        with self.assertRaisesRegex(ValueError, "monitor_stop"):
+            replay_stop()
+
     def test_cpu_is_observed_only_for_quality(self):
         self.assertIsNone(run.Guard.idle_cpu_limit)
         self.assertEqual(Monitor.idle_cpu_limit, 40)

@@ -100,9 +100,40 @@ def pair(out, manifest, i):
     return compare(read(i - 1), read(i))
 
 
+def reject_drain(rows, desc):
+    """Explain a timed-out drain only after samples() rejected its terminal marker."""
+    last = rows[-1]
+    check(last["stage"] == "drain" and last["complete"] is False
+          and last["seq"] == len(rows) and "vram_used_mib" not in last
+          and all(r["tag"] == desc["tag"] for r in rows), "drain_marker")
+    exits = [i for i, r in enumerate(rows[:-1]) if r["exit_code"] is not None]
+    check(len(exits) == 2 and exits[1] == exits[0] + 1, "drain_exit")
+    fresh = rows[exits[1] + 1:-1]
+    base = max(r["vram_used_mib"] for r in rows[:5])
+    limit = base + 128
+    start = rows[exits[0]]["ts_mono_s"]
+    elapsed = number(last["ts_mono_s"]) - start
+    check(fresh and elapsed >= 5 and 0 < number(last["gap_s"]) <= 1
+          and abs(last["ts_mono_s"] - fresh[-1]["ts_mono_s"] - last["gap_s"]) < 1e-6,
+          "drain_clock")
+    minimum = min(r["vram_used_mib"] for r in fresh)
+    # A single low sample cannot certify recovery. Avoid attributing other stops to VRAM.
+    check(minimum > limit, "drain_unconfirmed")
+    raise Stop(f"process_{desc['index'] + 1}_drain_timeout idle_peak_mib={base:g} "
+               f"limit_mib={limit:g} fresh={len(fresh)} min_excess_mib={minimum-limit:g} "
+               f"last_s={fresh[-1]['ts_mono_s'] - start:.6f} stop_s={elapsed:.6f}")
+
+
 def monitor(folder, previous, capacity, desc, *, observe_cpu=False):
     rows = readings(folder / "samples.jsonl")
-    now, total = samples(rows, previous, capacity, observe_cpu=observe_cpu)
+    try:
+        now, total = samples(rows, previous, capacity, observe_cpu=observe_cpu)
+    except ValueError as exc:
+        if (observe_cpu and str(exc) == "monitor_stop"
+                and rows[-1]["breach_flags"] == ["residual", "drain_time"]
+                and all(r["breach_flags"] == [] for r in rows[:-1])):
+            reject_drain(rows, desc)
+        raise
     if observe_cpu:
         check(all(r["vram_used_mib"] <= rows[-1]["ceiling_mib"] for r in rows[-4:])
               and rows[-4]["exit_code"] is None, "drain_confirmation")

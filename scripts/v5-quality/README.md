@@ -36,7 +36,8 @@ python -B scripts/v5-quality/cross_review.py $batchDirectory
 
 - #507 的原目录没有 `admission`，应退出 2，提示 `rejected idle_1_sample_6_cpu_load_breach`。冻结的采集提交原报 `rejected idle_sequence`。原六格、历史交叉和任何计时任务均不套用新规则。
 - 新批清单使用 `admission=quality_only_cpu_observed_v1`。两段空载和各端连续五点仍要求 CPU 数值有效，0 至 100% 均记录。GPU 仍须低于 40%。每点标记 `quality_only` 且禁止计时结论。持续负载或竞争另核可比性。所有旧保护继续生效，退出后在两次回落和末点之间增加一次显存复核，检查私有 Job 只余守护。新批启动前还须有超过 8 GiB 可用磁盘。
-- 测量锁的标准错误单独原样写到批次目录同级的 `measure.log`，标准输出另存。回放用清单中的启动时间、进程和任务名核对取得及释放，要求退出 0 且总占锁不超过 1800 秒。不得改写旧回执、拼批或把未采集计为零差。另核输入许可、构建、资源和现场占用。
+- 第二批在首个预览进程排空时被拒。冻结版退出 2，提示 `rejected ValueError`。补充只读诊断后仍应退出 2，提示 `rejected process_1_drain_timeout idle_peak_mib=2331 limit_mib=2459 fresh=8 min_excess_mib=6 last_s=4.572866 stop_s=5.065735`。排除两条退出码确认后才数新点。终止标记不含遥测值。回放在保护失败处即停止，不能替代首端的单独核对。
+- 测量锁的标准错误单独原样写到批次目录同级的 `measure.log`，标准输出另存。完整批回放用清单中的启动时间、进程和任务名核对取得及释放，要求退出 0 且总占锁不超过 1800 秒。失败批另核测量锁和退出原因。不得改写旧回执、拼批或把未采集计为零差。另核输入许可、构建、资源和现场占用。
 
 ### 重建与证据归属
 
