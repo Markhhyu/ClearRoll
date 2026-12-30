@@ -67,6 +67,7 @@ test('a declaration must occupy a real line, even with adjacent or unfinished co
   assert.match(check([code], '<!--\n规划同步：无影响，示例'), /未见/);
   assert.match(check([code], '~~~text\n规划同步：无影响，示例\n~~~'), /未见/);
   assert.equal(check([code], '<!-- 示例 -->\r\n规划同步：无影响，内部改名'), '');
+  assert.equal(check([code], '<!-- 示例 --!>\n规划同步：无影响，内部改名'), '');
 });
 
 test('a declared product task must identify an updated row, not just a reference', () => {
