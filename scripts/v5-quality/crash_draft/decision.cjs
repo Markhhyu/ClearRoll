@@ -341,7 +341,12 @@ async function trial(ctx) {
         await send(() => window.__decisions.drain());
         if (!lost) await label(endDecision,point === 'plain' ? 'plain' : 'saved');
         if (refresh) {
-            if (test === 'pixels') await sleep(1350);
+            // Only the post-release oracle gets extra time on a large RAW.
+            // Never wait for a ready frame before the next input or in ABBA.
+            if (test === 'pixels') {
+                metrics.settleMs = process.argv[2].startsWith('raw-') ? 4000 : 1350;
+                await sleep(metrics.settleMs);
+            }
             metrics.refresh = await send(() => window.__refresh.result());
         }
     } else {
