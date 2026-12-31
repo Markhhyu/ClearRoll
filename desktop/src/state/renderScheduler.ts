@@ -122,12 +122,19 @@ export class RenderScheduler {
   }
 
   /** Coalesces rapid wheel/pinch zoom changes before requesting high-detail host frames. */
-  scheduleZoomDetail(run: () => void): void {
+  scheduleZoomDetail(run: () => void): () => void {
     this.clearZoomDetail();
-    this.zoomDetailTimer = setTimeout(() => {
+    const timer = setTimeout(() => {
       this.zoomDetailTimer = null;
       run();
     }, ZOOM_DETAIL_DELAY_MS);
+    this.zoomDetailTimer = timer;
+    // A pointer release can only flush its own, still-pending move.
+    return () => {
+      if (this.zoomDetailTimer !== timer) return;
+      this.clearZoomDetail();
+      run();
+    };
   }
 
   /** The re-decode debounce: one decode queued, replaced by a newer edit. */

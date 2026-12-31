@@ -71,6 +71,12 @@ export function shouldMapOutputGamut(s: SessionState, processVersion: number, by
     !s.softProof.enabled && !!s.hello?.view_options?.includes('output_gamut');
 }
 
+/** A pan may only expedite a request the host can satisfy with a detail tile. */
+export function printViewport(s: SessionState) {
+  return frameImages.print && !sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, effectiveNoFilm(s))
+    ? planViewport(s) : null;
+}
+
 export const profileRefs = (sidecar: Sidecar) => [sidecar.packs?.film, sidecar.packs?.print]
   .filter((ref): ref is PackRef => !!ref);
 export const profileRefKey = (refs: PackRef[]) => refs.map(({ id, version }) => `${id}@${version}`).join('|');
@@ -118,8 +124,7 @@ export function createSessionRuntime({
     const edge = longEdgeOverride ?? viewLongEdge(s);
     const softProofActive = s.softProof.enabled && !!s.hello?.view_options?.includes('export_intent');
     const renderStarted = performance.now();
-    const region = tier === 'full' && frameImages.print &&
-      !sourceGeometryFor(s.sidecar.params, s.sidecar.geometry, s.gate, bypassFilm) ? planViewport(s) : null;
+    const region = tier === 'full' ? printViewport(s) : null;
     const token = tier === 'full' || navigationV2(s.hello) ? { sid, id: `preview-${traceId}` } : null;
     let image;
     try {

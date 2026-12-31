@@ -12,7 +12,7 @@
 
 [第一轮回填](../product/PORTRAIT-TRIALS.md)交 [R-05](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/WORK.md#r05-offline)。PV1 室内 2393 的同帧输出意图对照已复现，停止重复该条件。优先核对逆光面部阴影和室内环境色会否改变实际选择，缺独立片卷不判物理优胜。[全尺寸复查](../product/PORTRAIT-TRIALS.md#native-check)已核三张 RAW 的七份同修订软打样、文件和登记。逆光 2393 加阴影后近黑减少，不能推断恢复细节。交 R-05 记录，真人选择另验。
 
-**P-44 回填 R-05。** [同目标普通预览](../product/PORTRAIT-TRIALS.md#ordinary-display)的 100% 主画布在七份同区实测中均与成片降位相同。保留[研究基线](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/R05-PORTRAITS.md#native-check)和适屏残差。旧矩阵路径的偏色不作为修改胶片或暗部配方的依据。研究线另记同组结果，流畅度与真人选择分别判定。
+**P-44 回填 R-05。** [同目标普通预览](../product/PORTRAIT-TRIALS.md#ordinary-display)的 100% 主画布在七份同区实测中均与成片降位相同。保留[研究基线](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/R05-PORTRAITS.md#native-check)和适屏残差。旧矩阵路径的偏色不作为修改胶片或暗部配方的依据。研究线另记同组结果，流畅度与真人选择分别判定。 后续[松手取细节](../product/PORTRAIT-TRIALS.md#pan-release)与[切回后恢复](https://github.com/Markhhyu/ClearRoll/blob/52f75e6a854d8b05dc801a1ed23e6d51726f3d99/docs/imaging-next/R05-RAW-RETURN.md)按各自手势和终点记录。
 
 **先决定是否要改成像，再固定风格字段。** [研究线](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/REVISION-5.md#intake)先核 R-10 资源、获准输入和参考。R-05 交 P-44 的结论必须写明最后一致和首次稳定分歧的阶段，或说明预期变换、未见分歧、不可比的条件。分别交解码、胶片与印相、显示或导出负责人。只评估有证据的那一段，允许保留现状。材料切版有疑点时，受影响组合先比独立冷开，不据此否定内置材料。
 

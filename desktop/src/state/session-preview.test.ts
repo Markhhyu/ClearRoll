@@ -466,6 +466,113 @@ describe('processed preview scheduling', () => {
     expect(session.canQuickExportCurrent()).toBe(true);
   });
 
+  async function startPanReview() {
+    await openForReview();
+    fake.renderView.mockImplementation(async () => frame(101));
+    session.sessionStore.setState({
+      nativeSize: { width: 7028, height: 4688 }, canvasPx: { width: 800, height: 500 },
+      hello: { methods: ['render_view'], view_options: ['viewport_roi', 'output_gamut'] } as HelloResult,
+    });
+    await session.requestPrint();
+    await vi.advanceTimersByTimeAsync(1000);
+    session.setView({ fit: false, zoom: 1, cx: .5, cy: .5 });
+    await vi.advanceTimersByTimeAsync(1000);
+    fake.renderView.mockClear();
+  }
+
+  it('requests the last uncovered pan position once on release, waiting for its draw before export', async () => {
+    await startPanReview();
+    const { detailFor } = await import('./viewportDetail');
+    const old = detailFor(fake.frames.print)!.image;
+    const pan = session.beginCanvasPan();
+    pan.move({ cx: .2, cy: .6 });
+    await vi.advanceTimersByTimeAsync(110);
+    pan.move({ cx: .75, cy: .25 });
+    await vi.advanceTimersByTimeAsync(20);
+    expect(fake.renderView).not.toHaveBeenCalled();
+    pan.finish();
+    pan.finish();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.renderView).toHaveBeenCalledOnce();
+    expect(fake.renderView.mock.calls[0]![2]).toMatchObject({
+      output_gamut: true, viewport_roi: { x: 4679, y: 730, width: 1184, height: 884 },
+    });
+    session.notePreviewDrawn(true, true, old);
+    expect(session.canQuickExportCurrent()).toBe(false);
+    session.notePreviewDrawn(true, true, detailFor(fake.frames.print)!.image);
+    expect(session.canQuickExportCurrent()).toBe(true);
+    await vi.advanceTimersByTimeAsync(220);
+    expect(fake.renderView).toHaveBeenCalledOnce();
+  });
+
+  it('does not replace a covering tile, flush a later wheel zoom or move the next photo', async () => {
+    await startPanReview();
+    const near = session.beginCanvasPan();
+    near.move({ cx: .51, cy: .5 });
+    near.finish();
+    await vi.advanceTimersByTimeAsync(180);
+    expect(fake.renderView).not.toHaveBeenCalled();
+    const pan = session.beginCanvasPan();
+    pan.move({ cx: .2, cy: .4 });
+    session.setView({ zoom: 1.1, cx: .8 }, { deferDetail: true });
+    pan.move({ cx: .1, cy: .5 });
+    pan.finish();
+    expect(session.sessionStore.getState().view.cx).toBe(.8);
+    await vi.advanceTimersByTimeAsync(159);
+    expect(fake.renderView).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fake.renderView).toHaveBeenCalledOnce();
+    const obsolete = session.beginCanvasPan();
+    session.sessionStore.setState({ selection: '/owned/other.ARW', engineSession: 'other' });
+    obsolete.move({ cx: .1, cy: .5 });
+    obsolete.finish();
+    expect(session.sessionStore.getState().view.cx).toBe(.8);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(fake.renderView).toHaveBeenCalledOnce();
+  });
+
+  it('leaves a quiet pan alone if its detail has already been requested before release', async () => {
+    await startPanReview();
+    const pan = session.beginCanvasPan();
+    pan.move({ cx: .1, cy: .5 });
+    await vi.advanceTimersByTimeAsync(160);
+    expect(fake.renderView).toHaveBeenCalledOnce();
+    pan.finish();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(fake.renderView).toHaveBeenCalledOnce();
+  });
+
+  it('retains the wheel request if a pan starts before a fractional zoom settles', async () => {
+    await startPanReview();
+    session.setView({ fit: false, zoom: .8 }, { deferDetail: true });
+    await vi.advanceTimersByTimeAsync(30);
+    const pan = session.beginCanvasPan();
+    pan.move({ cx: .25, cy: .4 });
+    pan.finish();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(fake.renderView).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(60);
+    expect(fake.renderView).toHaveBeenCalledOnce();
+    expect(fake.renderView.mock.calls[0]![2]).toMatchObject({ long_edge: 5623 });
+  });
+
+  it('uses an arriving current tile if it already covers the last move', async () => {
+    await startPanReview();
+    let finish!: () => void;
+    fake.renderView.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(frame(29)); }));
+    const pan = session.beginCanvasPan();
+    pan.move({ cx: .2, cy: .5 });
+    await vi.advanceTimersByTimeAsync(160);
+    pan.move({ cx: .21, cy: .5 });
+    finish();
+    await vi.advanceTimersByTimeAsync(10);
+    pan.finish();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(fake.renderView).toHaveBeenCalledOnce();
+    const { detailFor } = await import('./viewportDetail');
+    expect(detailFor(fake.frames.print)!.image.data[0]).toBe(29);
+  });
+
   it('recovers the actually visible region after zoom and a reversed pan while a tile was in flight', async () => {
     await openForReview();
     const { detailFor } = await import('./viewportDetail');
