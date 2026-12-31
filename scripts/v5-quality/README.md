@@ -160,6 +160,30 @@ python -B "$Study/analyze.py" $Log1 $Log2 $Log3 $Log4
 
 `$Log1` 等为与各自试验子目录同级的外部门禁日志。每段记录四个不同的目录。可在后面再传同素材同速度、另一种强停计划的四份完整日志。输出以毫秒计，三项分布按中位数、最近秩 P95、最大值排列。间隔计数按总数、至少 33 ms、至少 50 ms 排列。读回区间和实际强停区间分开报告。数据库忙时单独记录，无读数不得当作未写入。所有过程文件和输入只留本机。
 
+<a id="draft-slider"></a>
+
+### 曝光滑块拖动与松手强停
+
+接续[末笔落盘](#draft-stream)，沿用固定版本候选桌面和宿主。一次构建覆盖全部手势，仓库外每次新建目录，先检查设备和共享互斥。使用同一合成色卡副本和种子，新建 PV2 作品。保持旧自动保存暂停，右栏进入 Grade。启动器会操纵这一份 WebView 的真实输出曝光滑块，不要操作试验窗口。原始材料、时序和数据库只留本机。
+
+~~~powershell
+python -B "$Study/run.py" $Lab slide_fit_ab $Seed $Chart
+python -B "$Study/run.py" $Lab slide_zoom_ba $Seed $Chart
+~~~
+
+每次命令分别通过共享设备门禁运行，在 `$Lab` 下保存一次独立的完整门禁日志。A 临时关闭捕获，B 仅合并未发快照。一组内依后缀顺序测两次拖动，各自从 +0.6875 开始，松手后观察更新。第三次独立开启合并，松手后立即强停。全程用同一台真实桌面，均通过测试桥准备初态，测量段只用鼠标事件。准入、失败停段和进程排空同上节。
+
+- 首段依次为 `slide_fit_ab`、`slide_zoom_ba`、`slide_zoom_ab`、`slide_fit_ba`。次段为 `slide_zoom_ab`、`slide_fit_ba`、`slide_fit_ab`、`slide_zoom_ba`。计划输入间隔 16 ms，以实际事件为准。
+- 较慢对照为 `slide_paced_ab`、`slide_paced_ba`、`slide_paced_ba`、`slide_paced_ab`，仍放大两倍，计划间隔 80 ms。四次一段，按取得独占锁的顺序提供日志。
+- 放大快速反序复验另成一段，依次使用 `slide_zoom_ab`、`slide_zoom_ba`、`slide_zoom_ba`、`slide_zoom_ab`。用这一段的四份日志单独回放。
+
+~~~powershell
+python -B "$Study/slide_report.py" $Log1 $Log2 $Log3 $Log4 $Log5 $Log6 $Log7 $Log8
+python -B "$Study/slide_report.py" $Slow1 $Slow2 $Slow3 $Slow4
+~~~
+
+[手势控制器](crash_draft/slide.cjs)记录真实按下、移动、松手及编辑代次。[回放](crash_draft/slide_report.py)独立重算指针位置对应的曝光，检查帧事件、登记、旧旁车和恢复。分布按样本量、中位数、最近秩 P95、最大值、≥33 和 ≥50 ms 次数输出。首个宿主呈现限定为松手后共同的 700 ms 窗口。[实测和限制](../../docs/imaging-next/R05-DRAFT-SLIDER.md)包含对照范围与结论。
+
 <a id="style-exit"></a>
 
 ### 持锁时编辑与退出
