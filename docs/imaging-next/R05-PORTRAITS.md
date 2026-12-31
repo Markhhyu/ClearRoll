@@ -1,12 +1,12 @@
 # R-05 · 三张人像的同帧试印
 
-2026-12-31 · [本轮判据](REVISION-5.md#intake) · [工作台账](WORK.md#r05-offline) · [产品端实测与未验项](https://github.com/Markhhyu/ClearRoll/blob/e3bf6749c2fd81a5c2254aa067f6efbf1a79ce3f/docs/product/PORTRAIT-TRIALS.md)
+2026-12-31 · [本轮判据](REVISION-5.md#intake) · [工作台账](WORK.md#r05-offline) · [产品端实测与未验项](https://github.com/Markhhyu/ClearRoll/blob/6ce71c9d845663ab183dfa4fa72047e0a97ed24a/docs/product/PORTRAIT-TRIALS.md)
 
 **决定。** 保留 PV1 默认值和精细打样。室内 2393 的同帧差异已收敛到是否采用输出变换这一选择。先请摄影师判断它是否影响选片，另核逆光面部是否足够清楚。无新反例不重复同格，也不改胶片数据补偿显示差异。P-44 接成片判断，P-17 和 P-24 接只读范围、误选与纠错。
 
 ## 样本与处理路径
 
-- [研究基线 c1bc1bc4](https://github.com/Markhhyu/ClearRoll/tree/c1bc1bc4363893f394ba9d17384869ccc85ab092)，[产品 39b76c79](https://github.com/Markhhyu/ClearRoll/tree/39b76c792d068d79a30a1dd6fdead3128632a759)。选用户实际使用的主流 A7 IV。获准的三张竖幅 RAW 只在本机用隔离副本处理，三份与初读一致。两份原件在终检时原位置不可用，原件前后核对不全。记录不含照片、样本标识和逐张元数据。A 正面光、B 亮帘逆光、C 室内暖色环境与较中性面光。C 为画面分类，未独立测光。
+- [研究基线 c1bc1bc4](https://github.com/Markhhyu/ClearRoll/tree/c1bc1bc4363893f394ba9d17384869ccc85ab092)，[产品 39b76c79](https://github.com/Markhhyu/ClearRoll/tree/39b76c792d068d79a30a1dd6fdead3128632a759)。选用户实际使用的主流 A7 IV。获准的三张竖幅 RAW 只在本机用隔离副本处理，三份副本的内容校验值均与原件初读值一致。用户确认已主动删除 A、B 原片所在的两个目录，这两份原件无法终检。C 原件复核通过。保留隔离副本与验收证据，不恢复原目录。记录不含照片、样本标识和逐张元数据。A 正面光、B 亮帘逆光、C 室内暖色环境与较中性面光。C 为画面分类，未独立测光。
 - 复用[半尺寸会话的调用与校验方法](../../scripts/v5-quality/cell.py)。本轮适配竖幅方向和下列配方，原脚本限定横幅，不能原样运行。Windows 原生 Vulkan 宿主，逐格重新打开，PV1、compatible16、相机白平衡、关闭镜头校正、half_size 为真。核对方向 8、非全分辨率、2344 × 3514 和生效参数。普通 render_view 取 full 层、long_edge 为 0、sRGB、RGBA16，无裁切。这里 full 只覆盖已解码尺寸。
 - 每张依次无胶片、50D 配 2383 默认随机、固定种子 211 的 2383 和 2393、固定 2383 去颗粒及分层、从完整配方只关光晕、固定 2383 重开。每次先读回配方，渲染后再核。均衡自动测光，EV 基准和补偿均为 0，35 mm 画幅按短边 24 mm，光学印相，放相曝光倍率 1，眩光开启。固定种子两格之间只有印片及对应中性 Y、M 变化。
 - 三个内置材料版本均为 0.3.2。2383 的中性 Y/M 为 57.6186 / 50.5700，2393 为 70.8560 / 60.1526。两格 Y/M 用户偏移均为 0，偏移尺度 40。中性值取宿主实际读回。缺独立胶片、同场短曝和扫描参考，材料版本、配方读回及开关差异只支持实现核对。
@@ -31,5 +31,5 @@
 预设三张、筛选至多 180 张，实际初筛 117 张。整轮设备独占上限 30 分钟，编译、离线核对和测量分开互斥。七次测量含预检、失败和排空共约 354 秒。24 点间隔 0.25 秒，CPU、GPU 均低于 40%，显存极差不超过 128 MiB。半尺寸单会话和衍生 TIFF 入口需可用至少 4096 MiB，大 RAW 桌面需 5400 MiB。运行低于 512 MiB、达到 85°C 或超时停。采集期间最低 2310 MiB、最高 53°C。仅报告整卡采样。
 
 - 半尺寸主批完成 21 次预览，9 份文件。追加对照首次预检显存波动 203 MiB，未启动，另取完整合格窗口后完成。大 RAW 桌面预检 4709 MiB，未启动，未放宽条件。
-- [产品桌面](https://github.com/Markhhyu/ClearRoll/blob/e3bf6749c2fd81a5c2254aa067f6efbf1a79ce3f/docs/product/PORTRAIT-TRIALS.md#desktop)用无胶片 TIFF16 重开，两个顺序各六对交集一致。首次加入手改检查时脚本误等自动测光 B 可比较，超时。修正拒绝条件后独立重跑，按完整批次交付。[单张交付](https://github.com/Markhhyu/ClearRoll/blob/e3bf6749c2fd81a5c2254aa067f6efbf1a79ce3f/docs/product/PORTRAIT-TRIALS.md#delivery)核采用、撤销、重开、同修订打样和文件登记，C 的 6400 K RAW 保护未验。未将两条路径拼成原生 RAW 端到端结论。
-- 本地盲评页已留存原亮度、等亮度、普通预览与成片和质感对照。独立复核限脱敏结果与代码。尚无真人选择、误选与纠错记录。待显存、样本复核条件满足再做原生 RAW 桌面。没有独立参考，不启动物理重标定或默认值迁移。
+- [产品桌面](https://github.com/Markhhyu/ClearRoll/blob/6ce71c9d845663ab183dfa4fa72047e0a97ed24a/docs/product/PORTRAIT-TRIALS.md#desktop)用无胶片 TIFF16 重开，两个顺序各六对交集一致。首次加入手改检查时脚本误等自动测光 B 可比较，超时。修正拒绝条件后独立重跑，按完整批次交付。[单张交付](https://github.com/Markhhyu/ClearRoll/blob/6ce71c9d845663ab183dfa4fa72047e0a97ed24a/docs/product/PORTRAIT-TRIALS.md#delivery)核采用、撤销、重开、同修订打样和文件登记，C 的 6400 K RAW 保护未验。未将两条路径拼成原生 RAW 端到端结论。
+- 本地盲评页已留存原亮度、等亮度、普通预览与成片和质感对照。独立复核限脱敏结果与代码。尚无真人选择、误选与纠错记录。显存达标后核对当轮获准样本与隔离副本，再做原生 RAW 桌面验证。没有独立参考，不启动物理重标定或默认值迁移。

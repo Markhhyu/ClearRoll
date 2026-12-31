@@ -1,6 +1,6 @@
 # 下一代成像引擎 · 并行研发看板
 
-**2026-12-31 · [三张人像第一轮](R05-PORTRAITS.md)。** R-05 已核三张半尺寸 RAW 的无胶片、50D 配 2383 和 2393。室内 2393 同帧输出差异已复现，交 P-44、P-17、P-24。另有[实拍衍生 TIFF 桌面核对](https://github.com/Markhhyu/ClearRoll/blob/e3bf6749c2fd81a5c2254aa067f6efbf1a79ce3f/docs/product/PORTRAIT-TRIALS.md#desktop)。待补原件终检、原生大 RAW 桌面和真人选择与纠错。P-26 至 P-28 承接恢复，P-29 新增组写保持只读。反拖漏更单列。
+**2026-12-31 · [三张人像第一轮](R05-PORTRAITS.md)。** R-05 已核三张半尺寸 RAW 的无胶片、50D 配 2383 和 2393。室内 2393 同帧输出差异已复现，交 P-44、P-17、P-24。另有[实拍衍生 TIFF 桌面核对](https://github.com/Markhhyu/ClearRoll/blob/6ce71c9d845663ab183dfa4fa72047e0a97ed24a/docs/product/PORTRAIT-TRIALS.md#desktop)。A、B 原片目录由用户主动删除，原件无法终检，C 原件复核通过。待补原生大 RAW 桌面和真人选择与纠错。P-26 至 P-28 承接恢复，P-29 新增组写保持只读。反拖漏更单列。
 
 **接手先看[本轮对账与在途 PR](WORK.md#r05-offline)。** 下列分项保留原编号、各轮结论与反例。研究候选、产品合入和实拍验收分别核对。
 
