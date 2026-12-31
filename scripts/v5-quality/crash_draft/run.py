@@ -14,7 +14,9 @@ import time
 CASES = ("control", "instant", "before", "after", "ack", "published", "rival", "source", "restore", "newer")
 STREAMS = tuple(f"{policy}_{speed}_{stop}" for policy in ("each", "merge")
                 for speed in ("normal", "slow") for stop in (0, 100))
-DECISIONS = tuple(f"decision_{edit}_{point}" for edit in ("up", "undo", "cancel")
+REFRESH = tuple(f"refresh_{arm}_{test}" for arm in ("base", "eager")
+                for test in ("time", "pixels", "zoom", "cancel"))
+DECISIONS = REFRESH + tuple(f"decision_{edit}_{point}" for edit in ("up", "undo", "cancel")
                   for point in ("send", "commit", "reply", "ack", "fail", "next")) + (
                       "decision_up_locked", "decision_run_live", "decision_run_plain")
 GESTURES = ("base_move", "temp_move", "base_up", "temp_up", "temp_full", "temp_undo",
@@ -136,6 +138,8 @@ def main():
         shutil.copyfile(Path(__file__).with_name("slide.cjs"), home / "slide.cjs")
     if args.case in GESTURES:
         shutil.copyfile(Path(__file__).with_name("gesture.cjs"), home / "gesture.cjs")
+    if args.case in REFRESH:
+        shutil.copyfile(Path(__file__).with_name("refresh.cjs"), home / "refresh.cjs")
     if args.case in DECISIONS:
         shutil.copyfile(Path(__file__).with_name("decision.cjs"), home / "decision.cjs")
     env = home / "tmp"

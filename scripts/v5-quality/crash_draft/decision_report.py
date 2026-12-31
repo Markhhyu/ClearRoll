@@ -86,6 +86,8 @@ def sequenced(web, verb, point, rect, isolated):
     path = [x+floor(i*(span-3)/22+.5) for i in range(23)] + [x+span,x+span-2]
     pattern = ["up","undo","cancel","up"] if verb == "run" else (
         ["up","undo"] if verb == "undo" else [verb])
+    if verb == "repeat":
+        pattern = ["up","undo","up"]
     if verb == "same":
         pattern = ["cancel"]
     if point in ("next","locked","late"):

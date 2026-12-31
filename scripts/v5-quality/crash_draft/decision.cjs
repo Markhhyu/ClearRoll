@@ -126,6 +126,7 @@ function connect({ track, point, target, isolated = false }) {
             const state = isolated ? null : bridge.linearViewportState(), st = store.getState();
             const m = { n: issued+1, value, samples: [], missing: [], start: now(), fit: isolated ? null : st.view.fit,
                 pv: st.sidecar.processVersion, ready: isolated ? null : !!state.linearPreview, history: history() };
+            window.__refresh?.begin();
             moves.push(m);
             active = { n: m.n, push, reset, m, before: stacks(), base: state?.linearDrawCount };
             indicate('moving', m.n);
@@ -157,7 +158,9 @@ function connect({ track, point, target, isolated = false }) {
         finish(value) {
             if (value === active.m.value) return this.abandon('same');
             const g = end('up');
+            const guarded = window.__refresh?.armRelease();
             g.push();
+            if (guarded) return false;
             // When no linear gesture was armed, apply the final edit once.
             return g.m.missing.length === g.m.samples.length;
         }
@@ -197,6 +200,7 @@ function connect({ track, point, target, isolated = false }) {
         undo() {
             kind = 'undo';
             input = now();
+            window.__refresh?.undo();
             bridge.undo();
         },
         async drain() {
@@ -225,7 +229,12 @@ function read(dbPath, verify) {
 
 async function trial(ctx) {
     const { mode, page, send, image, flag, sign, latest, verify, sleep, mark, wait, finish, dbPath, probe } = ctx;
-    const [, action, point] = mode.split('_');
+    const [study, arm, test] = mode.split('_');
+    const refresh = study === 'refresh';
+    const [action, point] = refresh ? ['run','live'] : [arm,test];
+    const invalidate = refresh && test === 'zoom';
+    const lost = invalidate && arm === 'base';
+    const endDecision = lost ? 2 : refresh && test !== 'cancel' ? 3 : 4;
     const target = action === 'undo' ? 2 : 1, run = action === 'run';
     const again = ['next','locked'].includes(point);
     const fault = !run && !again;
@@ -263,6 +272,7 @@ async function trial(ctx) {
     const path = Array.from({length:23}, (_,i) => x+Math.round(i*(span-3)/22));
     path.push(x+span, x+span-2);
     const metrics = { mode, rect, calls:[] };
+    if (refresh) await send(require('./refresh.cjs').installRefresh,{arm,test});
     await send(connect, { track, point, target });
     let old;
     async function drag(reverse, cancel) {
@@ -276,6 +286,18 @@ async function trial(ctx) {
             if (i) await page.mouse.move(px,y);
             else await page.mouse.down();
             calls.push([t,performance.now()]);
+            if (invalidate && reverse && i === 19) {
+                metrics.zoom = await send(() => {
+                    const b = window.__CLEARROLL_TEST__, state = () => window.__spk.sessionStore.getState();
+                    const m = window.__decisions.snapshot().moves[1];
+                    const before = [state().view.fit,m.samples.length,m.missing.length];
+                    b.zoomTo(2);
+                    return { before, after:[state().view.fit,state().view.zoom], t:performance.now() };
+                });
+                assert.equal(metrics.zoom.before[0],true);
+                assert(metrics.zoom.before[1] > metrics.zoom.before[2]);
+                assert.deepEqual(metrics.zoom.after,[false,2]);
+            }
         }
         if (reverse && again && action === 'cancel') {
             // No intervening record: both gestures share parent 4. A compare
@@ -311,11 +333,17 @@ async function trial(ctx) {
         await undo();
         // Reproduce the first build's 250 ms transition without waiting for a receipt.
         await sleep(250);
-        await drag(false,true);
-        await sleep(200);
+        if (!refresh || test === 'cancel') {
+            await drag(false,true);
+            await sleep(200);
+        }
         await drag(true,false);
         await send(() => window.__decisions.drain());
-        await label(4,point === 'plain' ? 'plain' : 'saved');
+        if (!lost) await label(endDecision,point === 'plain' ? 'plain' : 'saved');
+        if (refresh) {
+            if (test === 'pixels') await sleep(1350);
+            metrics.refresh = await send(() => window.__refresh.result());
+        }
     } else {
         if (action === 'undo') {
             await label(1,'saved');
@@ -361,7 +389,7 @@ async function trial(ctx) {
         JSON.stringify(m), { flag:'wx' });
     const last = m.edits.at(-1);
     assert(m.saving && m.failed === (point === 'fail'));
-    assert.equal(last.n,run ? 4 : target+Number(again));
+    assert.equal(last.n,run ? endDecision : target+Number(again));
     for (const move of m.moves) {
         assert(move.fit && move.pv === 2 && move.sameHistory && move.samples.length > 0 &&
             move.draws + move.missing.length === move.samples.length,
@@ -373,7 +401,13 @@ async function trial(ctx) {
     const n = point === 'plain' ? 0 : committed ? last.n : target-1;
     const seq = n ? m.edits[n-1].seq : 4;
     const ev = n ? m.edits[n-1].history[2] : .6875;
-    const tick = fault && action !== 'undo' && !committed ? old.tick : 0;
+    const tick = lost ? row.tick : fault && action !== 'undo' && !committed ? old.tick : 0;
+    if (invalidate) {
+        const g = m.moves[1];
+        assert(g.draws > 0 && g.missing.includes(g.samples.length));
+        if (lost) assert(tick > 0 && m.visible.state === 'moving' && m.history[2] === .6875);
+        else assert.equal(metrics.refresh.repairs.length,1);
+    }
     assert.deepEqual(durable,{ n, kind:n ? m.edits[n-1].kind : 'setup', seq,ev,tick });
     assert.equal(row.tick ?? 0,tick);
     if (old && committed && point === 'ack') {
@@ -381,7 +415,7 @@ async function trial(ctx) {
         assert.deepEqual(latest(),row);
     }
     const check = (id,v,q) => {
-        const wanted = tick ? m.moves[0].samples[tick-1][1] : ev;
+        const wanted = tick ? m.moves[lost ? 1 : 0].samples[tick-1][1] : ev;
         assert(id === seq && Math.abs(v-wanted)<1e-9 && q === 2);
     };
     const candidate = verify(row,check);
