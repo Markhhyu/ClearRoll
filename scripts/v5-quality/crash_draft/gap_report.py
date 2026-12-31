@@ -100,7 +100,7 @@ def native(lines, frame, gen, prior, size, sent, reuse):
     assert 0 <= int(take) <= int(handler)
     return dict(request=int(rpc[5])/1000, take=int(take)/1000, handler=int(handler)/1000)
 
-def measure(home, data, main):
+def measure(home, data, main, *, window_driver=None):
     gap, info, web = data["gap"],data["refresh"],data["web"]
     assert gap["policy"] == (home/"gap-mode").read_text(encoding="ascii")
     assert gap["policy"] in ("full","reuse") and info["adapter"] == "nvidia"
@@ -138,7 +138,10 @@ def measure(home, data, main):
         stamps["encode"] = first
     full,inside = partition(stamps,start)
     assert rust["handler"] <= full["response"]+1 and rust["request"] <= full["header"]+1
-    active = inputs(web,data["calls"][1],undo,gap["tasks"],data["clocks"],response[1])
+    if window_driver is None:
+        active = inputs(web,data["calls"][1],undo,gap["tasks"],data["clocks"],response[1])
+    else:
+        active = window_driver(data, response[1])
     return dict(policy=gap["policy"],size=size,sent=sent,full=full,inside=inside,native=rust,
                 registered=round(events[-1][1]-undo,2),first=None if first is None else round(first-undo,2),
                 gesture=main["screen"],driver=active,receipt=main["receipt"][-1],drain=main["drain"])

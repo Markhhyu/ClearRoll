@@ -74,11 +74,11 @@ def no_linear(draws, samples, start, end):
                 **terminal(settled,values,fmt,samples[-1][1]))
 
 
-def screen(web, info, test, eager, *, software=False, negative=False):
+def screen(web, info, test, eager, *, software=False, negative=False, missed_release=False, received=25):
     move = web["moves"][1]
     start,end = move["start"],move["end"]
     samples = move["samples"]
-    assert len(samples) == 25 and len({v for _,v in samples}) == 25
+    assert 2 <= received <= 25 and len(samples) == len({v for _,v in samples}) == received
     undo = info["undo"]
     assert web["edits"][1]["input"] <= undo <= web["edits"][1]["t"]
     assert 240 <= start-undo <= 350
@@ -91,17 +91,25 @@ def screen(web, info, test, eager, *, software=False, negative=False):
     kept = [(i,sample) for i,sample in enumerate(samples) if i+1 not in move["missing"]]
     assert len(seen) == len(kept) and (software or len(kept) == move["draws"])
     assert not seen or (ready and min(ready) <= seen[0]["t"])
-    pointer = web["pointer"][26:51]
+    pointer = web["pointer"][26:26+received]
     lags = []
     for draw, (i,(t,v)) in zip(seen,kept):
         assert not draw["reference"] and near(draw["exposure"],v)
         assert pointer[i][3] <= draw["t"] <= t
         lags.append(draw["t"]-pointer[i][2])
     stamps = [start,*[d["t"] for d in seen],end]
-    assert len(info["repairs"]) == int(eager and test == "zoom")
+    if missed_release:
+        # W17 negative control. No gesture was armed. Require exactly one
+        # same-photo fallback between release and capture of the final edit.
+        assert not software and eager and test in ("time","pixels")
+        assert not seen and move["draws"] == 0 and move["missing"] == list(range(1,received+1))
+        repaired, = info["repairs"]
+        assert end <= repaired <= web["edits"][2]["t"]
+    else:
+        assert len(info["repairs"]) == int(eager and test == "zoom")
     # Keep the actual second gesture separate from the warm-up and any retry.
     gaps = [b[2]-a[2] for a,b in zip(pointer,pointer[1:])]
-    assert len(gaps) == 24 and min(gaps) >= 0
+    assert len(gaps) == received-1 and min(gaps) >= 0
     ret = dict(interval=round(start-undo,2), ready=[round(t-undo,2) for t in ready],
                duration=round(end-start,2), inputs=distribution(gaps),
                first=round(stamps[1]-start,2) if seen else None,
@@ -171,7 +179,7 @@ def zoom_release(z, g, info, eager):
         assert not info["repairs"]
 
 
-def replay(d, *, negative=False):
+def replay(d, *, negative=False, missed_release=False, window_points=None):
     home, steps, mode = d["home"],d["steps"],d["mode"]
     _,arm,test = mode.split("_")
     assert arm in ("base","eager") and test in ("pixels","time","cancel","zoom")
@@ -193,7 +201,8 @@ def replay(d, *, negative=False):
         assert near(row["ev"],web["moves"][1]["samples"][row["tick"]-1][1])
         state = "preview"
     else:
-        result = trace(home,data,"run_live" if test == "cancel" else "repeat_live",False,None)
+        result = trace(home,data,"run_live" if test == "cancel" else "repeat_live",False,None,
+                       window_points=window_points)
         assert not row.get("tick") and row["seq"] == 7
         assert near(row["ev"],web["moves"][-1]["samples"][-1][1]) and near(row["ev"],killed["live"])
         state = "available"
@@ -206,7 +215,8 @@ def replay(d, *, negative=False):
         assert first_ref["t"] >= web["moves"][1]["end"] + data["settleMs"] - 1
     result["adapter"] = info["adapter"]
     result.update(mode=mode,state=state,ev=row["ev"],
-                  screen=screen(web,info,test,arm=="eager",negative=negative))
+                  screen=screen(web,info,test,arm=="eager",negative=negative,missed_release=missed_release,
+                                received=25 if window_points is None else len(window_points)))
     return result
 
 

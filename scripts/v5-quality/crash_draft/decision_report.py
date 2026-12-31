@@ -79,7 +79,7 @@ def signals(web, point, target, cut=None):
     return lag, frames, drained[0]-web["edits"][-1]["input"] if drained else None
 
 
-def sequenced(web, verb, point, rect, isolated):
+def sequenced(web, verb, point, rect, isolated, *, window_points=None):
     left, width = rect["x"], rect["width"]
     span = min(48, floor(width)-6)
     x = floor(left+(width-span)/2+.5)
@@ -116,22 +116,27 @@ def sequenced(web, verb, point, rect, isolated):
                 if not misses:
                     assert g["ready"] and g["draws"] > 0
             same = verb == "same" and k == 0
-            end = ptr+25+(kind == "up" or same)
+            reverse = k > 0 and kind == "up"
+            expected = [2*x+span-v for v in path] if reverse else path
+            if window_points is not None and reverse:
+                assert not isolated and verb == "repeat" and point == "live" and k == 1
+                expected = window_points
+            count_in = len(expected)
+            end = ptr+count_in+(kind == "up" or same)
             rows = web["pointer"][ptr:end]
             assert len(rows) == end-ptr
-            reverse = k > 0 and kind == "up"
             for j,(name,pos,stamp,t,pid,buttons,valid) in enumerate(rows):
-                assert valid and name == ("pointerdown" if j == 0 else "pointerup" if j == 25 else "pointermove")
-                want = left+40 if same and j >= 24 else path[min(j,24)]
-                assert abs(pos-(2*x+span-want if reverse else want)) < .001 and left < pos < left+width
-                assert pid == rows[0][4] and buttons == int(j != 25) and stamp <= t+1
+                assert valid and name == ("pointerdown" if j == 0 else "pointerup" if j == count_in else "pointermove")
+                want = left+40 if same and j >= 24 else expected[min(j,count_in-1)]
+                assert abs(pos-want) < .001 and left < pos < left+width
+                assert pid == rows[0][4] and buttons == int(j != count_in) and stamp <= t+1
             assert rows[0][3] <= g["start"] <= g["end"] <= edit["t"]
             # CDP gives the difference of rounded endpoints. Project the
             # unrounded EV onto the rail at the existing 0.001 CSS px tolerance.
             # Document/knob comparisons below still use the actual preview EV.
             def index(value, start=-1):
                 pos = left+(value+3)*width/6
-                found = [j for j,e in enumerate(rows[:25]) if j > start and abs(e[1]-pos) < .001]
+                found = [j for j,e in enumerate(rows[:count_in]) if j > start and abs(e[1]-pos) < .001]
                 assert len(found) == 1
                 return found[0]
             i = -1
@@ -142,7 +147,7 @@ def sequenced(web, verb, point, rect, isolated):
             if same:
                 assert i == 24 and g["samples"][-1][1] == .75
             count.append(len(g["samples"]))
-            gaps.extend(b[2]-a[2] for a,b in zip(rows,rows[1:25]))
+            gaps.extend(b[2]-a[2] for a,b in zip(rows,rows[1:count_in]))
             for t,v in web["knob"]:
                 if g["start"] <= t <= g["end"]:
                     j = index(v)
@@ -150,7 +155,7 @@ def sequenced(web, verb, point, rect, isolated):
                     assert t >= rows[j][2]-1
                     response.append(t-rows[j][2])
             if kind == "up":
-                assert i == 24 and rows[-1][3] <= g["end"] and near(rows[-1][2],edit["input"])
+                assert i == count_in-1 and rows[-1][3] <= g["end"] and near(rows[-1][2],edit["input"])
                 u,r,ev = u+1,0,g['samples'][-1][1]
             ptr, k = end, k+1
         if kind != "cancel":
@@ -170,12 +175,13 @@ def distribution(items):
             round(max(items),2), sum(x>=33 for x in items), sum(x>=50 for x in items)]
 
 
-def trace(home, data, name, isolated, cut):
+def trace(home, data, name, isolated, cut, *, window_points=None):
     web = data["web"]
     verb,point = name.split("_")
     target = 2 if verb == "undo" else 1
     lag,shown,drain = signals(web,point,target,cut)
-    gaps,knob,draws = sequenced(web,verb,point,data["r" if isolated else "rect"],isolated)
+    gaps,knob,draws = sequenced(web,verb,point,data["r" if isolated else "rect"],isolated,
+                                window_points=window_points)
     last = web["edits"][-1]["n"]
     n = 0 if point == "plain" else target-1 if point in ("commit","send","fail") else last
     item = web["edits"][n-1] if n else dict(kind="setup",seq=4,history=[0,0,.6875])
