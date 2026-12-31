@@ -38,6 +38,8 @@
 
 **统计截点为 2026-12-30 08:20 UTC+8。** 产品 [f61935cd](https://github.com/Markhhyu/ClearRoll/commit/f61935cdc31f29ecd624aa44f25d4b7a1991b729)，研究 [0c0335da](https://github.com/Markhhyu/ClearRoll/commit/0c0335dae53ee8bfd4ffd7e8006c7a96bc0931d9)。第五版规划分别在 [#475](https://github.com/Markhhyu/ClearRoll/pull/475) 和 [#476](https://github.com/Markhhyu/ClearRoll/pull/476) 合入。产品随后合入下列 12 项。自正式版 [4.1.0](https://github.com/Markhhyu/ClearRoll/releases/tag/v4.1.0) 起至截点，产品一父历史共有 38 次合入和一次直推 `ed3e14bc`。标签包不包含这些变化。
 
+**2027-01-01 · [拒写后关窗](../product/PHOTO-WORKFLOW-5.md#close-undo)。** 接续 [#580](https://github.com/Markhhyu/ClearRoll/pull/580) 与 [#581](https://github.com/Markhhyu/ClearRoll/pull/581)。候选直接基于产品 `8808372d`，重试成功后可再次设为定调片。[#558](https://github.com/Markhhyu/ClearRoll/pull/558) 仅分离对照保存提示，未带入该候选。未发布。
+
 ### 产品合入和验收范围
 
 检查列是截点时各 PR 头提交的成功 / 跳过作业数，均无失败或待定项。检查通过不代表跳过的任务、安装包或实拍已验收。下表摘自原 PR 的记录，未为本次对账重跑。复验入口见[摄影任务](../product/PHOTO-WORKFLOW-5.md)、[编辑检查](../VERIFY-CHECKLIST.md#edit-regressions)和[宿主异常](QUALITY.md#host-exits)。

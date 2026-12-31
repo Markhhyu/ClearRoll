@@ -10,13 +10,15 @@ type PersistenceState = Pick<SessionState,
   'sidecar' | 'pair' | 'selection' | 'hello' | 'savedGeometry' | 'lastSavedAt' |
   'savingEdits' | 'externalEditConflict' | 'status' | 'lastError'>;
 
+type SaveNotice = Pick<PersistenceState, 'lastError' | 'status'>;
+
 interface SidecarPersistenceDependencies {
   get(): PersistenceState;
   set(patch: Partial<PersistenceState>): void;
   canSave(state: PersistenceState): boolean;
   pendingPairDecodes: Map<string, DecodeSettings>;
   writePairDecode(path: string, decode: DecodeSettings, current: () => boolean): Promise<void>;
-  noteError(label: string, error: unknown): void;
+  noteError(label: string, error: unknown): SaveNotice;
 }
 
 export function createSidecarPersistence({
@@ -28,6 +30,7 @@ export function createSidecarPersistence({
   // not persist defaults, metadata or normalizations. A real edit opts in.
   let reviewOnly = false;
   let saveRevision = 0;
+  let failedSave: SaveNotice | null = null;
   // A pin may be taken while its exact draft is saving. Observe only that
   // revision, without requesting a save or giving the pin a write receipt.
   let pinnedSave: { stamp?: string } | undefined;
@@ -62,12 +65,14 @@ export function createSidecarPersistence({
     saveTask = Promise.resolve().then(async () => {
       if (!current()) return false;
       set({ savingEdits: true });
+      let wrote = false;
       try {
         while (current() && (savePending || pendingPairDecodes.size)) {
           clearSaveTimer();
           for (const [path, decode] of [...pendingPairDecodes]) {
             if (!current()) return false;
             await writePairDecode(path, decode, current);
+            wrote = true;
             if (!current()) return false;
             if (pendingPairDecodes.get(path) === decode) pendingPairDecodes.delete(path);
           }
@@ -83,6 +88,7 @@ export function createSidecarPersistence({
           const revision = saveRevision;
           const document = encodeSidecar(s.sidecar);
           const saved = await platform().sidecarSave(path, document);
+          wrote = true;
           if (!current()) return false;
           // Advance only this queue's baseline. Edits and undo made during
           // the write must survive; never replace them with the sent draft.
@@ -117,12 +123,26 @@ export function createSidecarPersistence({
           set({ savedGeometry: { ...get().savedGeometry, [path]: s.sidecar.geometry } });
         }
         if (!current()) return false;
-        set({ lastSavedAt: Date.now() });
+        // A failed close keeps this editor alive. Only retire our own error after
+        // a real retry succeeds, preserving newer render errors and status text.
+        const state = get();
+        const patch: Partial<PersistenceState> = { lastSavedAt: Date.now() };
+        if (wrote && failedSave) {
+          if (state.lastError === failedSave.lastError) {
+            patch.lastError = null;
+            if (state.status === failedSave.status) patch.status = '';
+          }
+          failedSave = null;
+        }
+        set(patch);
         return true;
       } catch (e) {
         if (!current()) return false;
         if (String(e).includes('EXTERNAL_EDIT_CONFLICT')) markExternalConflict();
-        else noteError(t('sidecarPersistence.savingSettings'), e);
+        else {
+          const notice = noteError(t('sidecarPersistence.savingSettings'), e);
+          if (current()) failedSave = notice;
+        }
         return false;
       }
     }).finally(() => {
@@ -135,6 +155,7 @@ export function createSidecarPersistence({
 
   function retireOwner() {
     owner++;
+    failedSave = null;
     pinnedSave = undefined;
     clearSaveTimer();
     savePending = false;
