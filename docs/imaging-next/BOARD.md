@@ -1,7 +1,7 @@
 # 下一代成像引擎 · 并行研发看板
 <a id="r05-offline"></a>
 
-**R-05 · [持锁关窗与重开](R05-STYLE-EXIT.md)发现正常退出漏存。** 常规关窗能等到最后一笔。保存结束回调中又有新编辑时，原逻辑会把窗口关掉。临时复查已拦住，P-26、P-28 先接手修复。强停只保证已经登记的草稿，SQLite 分段写入还要验真实接入。见[台账](WORK.md#r05-offline)。
+**R-05 · P-26、P-28 已复验[正常关窗](R05-STYLE-EXIT.md#product)。** [研究 #524](https://github.com/Markhhyu/ClearRoll/pull/524) 已合入研究线。[产品 #525](https://github.com/Markhhyu/ClearRoll/pull/525) 的修复在 Windows RAW 与色卡上都保住了最后一笔。异常退出仍取决于草稿是否已登记，SQLite 分段写入尚未接入桌面。见[台账](WORK.md#r05-offline)。
 
 **R-05 · [队列回包与草稿重开](R05-STYLE-QUEUE.md)已验受控候选。** 旧回包无论成功或失败，都须核实实际操作和当前文件。自己的后续提交能被认出，别人的同值改写仍保留冲突。重开先只读，补写旧旁车和恢复新草稿分别确认。待存标记不保证草稿已落盘。后续实测见上。
 
@@ -33,7 +33,7 @@
 
 **[研究方法与判据](R05-REVIEW.md)。** [A · 输出变换](R05-OUTPUT.md)给出降至 8 位后仍会保留的差异下界。[B · 换印片与首笔](R05-PRINT.md)区分材料、滤色、查表或光学印相与局部笔画。两项结论均不能代替同帧实测。
 
-**按[第五版顺序](REVISION-5.md#intake)交接。** R-05 已收到[P-44 的单张复验](R05-CROSS.md#p44)。P-17、P-24 复用[绝对放相值和逐项保护反例](R05-PRINT-STYLE.md)。单张非零目标已核两种片边及 EDR，[三张隔离写入和恢复](R05-STYLE-BATCH.md#decision)已判别两种存储候选。产品并行修错，P-26 至 P-28 接手[保存队列与未决草稿](R05-STYLE-QUEUE.md#decision)、[退出漏存](R05-STYLE-EXIT.md#decision)和七张范围，正式组写仍缺证。证据和授权未齐时新增批量套用保持只读。[旧作品兼容暂缓](REVISION-5.md#scope)。历史清单的缺口保留，当前副本的保存、重开和技术撤回按[任务台账](WORK.md#route-signoff)核对。
+**按[第五版顺序](REVISION-5.md#intake)交接。** R-05 已收到[P-44 的单张复验](R05-CROSS.md#p44)。P-17、P-24 复用[绝对放相值和逐项保护反例](R05-PRINT-STYLE.md)。单张非零目标已核两种片边及 EDR，[三张隔离写入和恢复](R05-STYLE-BATCH.md#decision)已判别两种存储候选。产品已复验正常关窗，P-26 至 P-28 另验[保存队列与未决草稿](R05-STYLE-QUEUE.md#decision)、[强停恢复](R05-STYLE-EXIT.md#storage)和七张范围，正式组写仍缺证。证据和授权未齐时新增批量套用保持只读。[旧作品兼容暂缓](REVISION-5.md#scope)。历史清单的缺口保留，当前副本的保存、重开和技术撤回按[任务台账](WORK.md#route-signoff)核对。
 
 **第五版 · 2026-12-30**　[产品已承接 #480](REVISION-5.md#handoff) 的拒绝回滚、构图错位和交付关联。三张试印与印相差异已支持只读预览。先查[交接边界与宿主异常](WORK.md#product-feedback)，不要重复派发已修项。清零同步仍单独评议。
 
