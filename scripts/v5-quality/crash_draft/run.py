@@ -12,6 +12,8 @@ import tempfile
 import time
 
 CASES = ("control", "instant", "before", "after", "ack", "published", "rival", "source", "restore", "newer")
+STREAMS = tuple(f"{policy}_{speed}_{stop}" for policy in ("each", "merge")
+                for speed in ("normal", "slow") for stop in (0, 100))
 
 
 def monitor(home, label, limit=160):
@@ -61,6 +63,8 @@ def monitor(home, label, limit=160):
         free = [r[2] for r in rows]
         peak = max(r[4] for r in rows)
         print("preflight", min(free), max(free), peak, flush=True)
+        if label.split("-", 1)[1] in STREAMS and not all(0 <= r[5] < 40 for r in rows):
+            raise RuntimeError("CPU busy before timing")
         if min(free) < (5400 if label.startswith("raw") else 4096) or max(free)-min(free) > 128 or peak >= 40:
             raise RuntimeError("busy")
         job = w.HANDLE(kernel.CreateJobObjectW(None, None))
@@ -101,7 +105,7 @@ def monitor(home, label, limit=160):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("lab", type=Path)
-    parser.add_argument("case", choices=CASES)
+    parser.add_argument("case", choices=CASES + STREAMS)
     parser.add_argument("seed", type=Path)
     parser.add_argument("image", type=Path)
     args = parser.parse_args()
@@ -120,11 +124,17 @@ def main():
     shutil.copyfile(args.image, photo)
     shutil.copyfile(args.seed, home / "seed.json")
     shutil.copyfile(Path(__file__).with_name("controller.cjs"), home / "controller.cjs")
+    if args.case in STREAMS:
+        shutil.copyfile(Path(__file__).with_name("stream.cjs"), home / "stream.cjs")
     env = home / "tmp"
     env.mkdir()
     os.environ.update(TEMP=str(env), TMP=str(env))
     try:
         monitor(home, label)
+        if args.case in STREAMS:
+            log = (home / "app.log").read_text(encoding="utf8", errors="replace")
+            if log.count('"core":"native-vulkan"') < 3:
+                raise RuntimeError("missing evidence of three native opens")
     finally:
         if not cmp(args.image, photo, shallow=False):
             raise RuntimeError("input changed")

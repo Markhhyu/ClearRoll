@@ -1,7 +1,8 @@
 const fs = require('node:fs'), { spawn } = require('node:child_process'), { join } = require('node:path'), net = require('node:net'), assert = require('node:assert/strict');
 const d = require('node:path').dirname(__dirname), { chromium } = require(join(d, 'product/desktop/node_modules/@playwright/test')), exe = join(d, process.argv[2].endsWith('control') ? 'control/clearroll.exe' : 'rust/debug/clearroll.exe'), run = __dirname;
 const scenario = process.argv[2], [source, mode] = scenario.split('-'), raw = source === 'raw', control = mode === 'control';
-assert(['raw', 'win'].includes(source) && ['control', 'instant', 'before', 'after', 'ack', 'published', 'rival', 'restore', 'source', 'newer'].includes(mode));
+const stream = /^(each|merge)_(normal|slow)_(0|100)$/.test(mode);
+assert(['raw', 'win'].includes(source) && (stream || ['control', 'instant', 'before', 'after', 'ack', 'published', 'rival', 'restore', 'source', 'newer'].includes(mode)));
 const { DatabaseSync } = require('node:sqlite');
 assert(!(mode === 'source' && raw), 'Only replace the disposable synthetic chart');
 const image = join(run, raw ? 'target.arw' : 'reference.png'), work = run, root = join(run, 'app'), sleep = n => new Promise(r => setTimeout(r, n));
@@ -100,52 +101,18 @@ function expected(initial, ev, q) {
         full.params.filmEdge.framing = full.params.dateBack.framing = '0.000000,0.000000,1.000000,1.000000,0.0000,2,0,0';
     return full;
 }
-function verifyDraft(initial, row) {
+function verifyDraft(initial, row, check = null) {
     assert.equal(row.closed, 0);
     const doc = structuredClone(row.body);
     assert(doc._spkRevision);
     delete doc._spkRevision;
     const ev = doc.adjustments.exposure, q = doc.geometry.quarterTurns;
     assert.deepEqual(doc, expected(initial, ev, q));
-    assert([[.625, 0], [.875, 0], [.875, 2], [1, 2]].some(([x, y]) => x === ev && y === q));
+    if (check) check(row.seq, ev, q);
+    else assert([[.625, 0], [.875, 0], [.875, 2], [1, 2]].some(([x, y]) => x === ev && y === q));
     return { ev, q, seq: row.seq };
 }
-async function runTrial() {
-    flag('study');
-    await start();
-    mark('host-ready');
-    const seed = JSON.parse(fs.readFileSync(join(run, 'seed.json'), 'utf8').replace(/^\uFEFF/, ''));
-    const init = seed[raw ? 'B' : 'A'].raw;
-    delete init.source;
-    init.adjustments.exposure = .25;
-    init.geometry.quarterTurns = 0;
-    const prior = await snapshot();
-    assert(!prior.raw);
-    await invoke('sidecar_save', { image, sidecar: { ...init, _spkRevision: prior.token }, receipt: true });
-    await open();
-    const before = await snapshot();
-    assert.deepEqual(await shape(), [.25, 0, false]);
-    mark('open');
-    const record = before.token.key;
-    const disk = () => JSON.parse(fs.readFileSync(record, 'utf8'));
-    const stamp = () => { const st = fs.statSync(record, { bigint: true }); return [st.ino, st.mtimeNs, st.ctimeNs]; };
-    const baseStamp = stamp();
-    if (!control) {
-        assert.equal(await probe('start'), 'ready');
-        await send(image => { window.__draftStudy = { image, tail: Promise.resolve(), ack: 0, failed: false }; }, image);
-    }
-    flag(mode);
-    flag('arm');
-    await send(() => window.__CLEARROLL_TEST__.setAdjustments({ exposure: .625 }));
-    await sign('held');
-    assert.deepEqual(await shape(), [.625, 0, true]);
-    assert.deepEqual(disk(), before.raw);
-    if (!control) {
-        await wait(() => send(() => window.__draftStudy.ack > 0));
-        assert.equal(verifyDraft(before.raw, latest()).ev, .625);
-    }
-    const earlier = mode === 'newer' ? await probe('inspect') : null;
-    mark('held');
+async function stopAtBarrier(before, disk, stamp, baseStamp) {
     const live = await send(() => {
         const b = window.__CLEARROLL_TEST__, s = window.__spk.sessionStore;
         b.setAdjustments({ exposure: .875 });
@@ -183,6 +150,54 @@ async function runTrial() {
     }
     // No file read, sleep or acknowledgement between the edit reply and the immediate kill.
     await finish(true);
+    return { live, visible };
+}
+async function runTrial() {
+    flag('study');
+    await start();
+    mark('host-ready');
+    const seed = JSON.parse(fs.readFileSync(join(run, 'seed.json'), 'utf8').replace(/^\uFEFF/, ''));
+    const init = seed[raw ? 'B' : 'A'].raw;
+    delete init.source;
+    init.adjustments.exposure = .25;
+    init.geometry.quarterTurns = 0;
+    const prior = await snapshot();
+    assert(!prior.raw);
+    await invoke('sidecar_save', { image, sidecar: { ...init, _spkRevision: prior.token }, receipt: true });
+    await open();
+    const before = await snapshot();
+    assert.deepEqual(await shape(), [.25, 0, false]);
+    mark('open');
+    const record = before.token.key;
+    const disk = () => JSON.parse(fs.readFileSync(record, 'utf8'));
+    const stamp = () => { const st = fs.statSync(record, { bigint: true }); return [st.ino, st.mtimeNs, st.ctimeNs]; };
+    const baseStamp = stamp();
+    if (!control) {
+        assert.equal(await probe('start'), 'ready');
+        await send(image => { window.__draftStudy = { image, tail: Promise.resolve(), ack: 0, failed: false }; }, image);
+    }
+    flag(mode);
+    flag('arm');
+    await send(() => window.__CLEARROLL_TEST__.setAdjustments({ exposure: .625 }));
+    await sign('held');
+    assert.deepEqual(await shape(), [.625, 0, true]);
+    assert.deepEqual(disk(), before.raw);
+    if (!control) {
+        await wait(() => send(() => window.__draftStudy.ack > 0));
+        assert.equal(verifyDraft(before.raw, latest()).ev, .625);
+    }
+    const earlier = mode === 'newer' ? await probe('inspect') : null;
+    mark('held');
+    let visible = null, check = null, live;
+    if (stream) {
+        const result = await require('./stream.cjs').trial({ mode, send, image, flag, finish,
+            dbPath, latest, verify: (row, check) => verifyDraft(before.raw, row, check), sleep });
+        check = result.check;
+        live = result.live;
+        fs.writeFileSync(join(run, 'metrics.json'), JSON.stringify(result.metrics), { flag: 'wx' });
+    } else {
+        ({ live, visible } = await stopAtBarrier(before, disk, stamp, baseStamp));
+    }
     const saved = mode === 'published' ? .625 : .25, priorFile = expected(before.raw, saved, 0);
     assert.deepEqual(disk(), priorFile);
     if (mode !== 'published')
@@ -195,7 +210,7 @@ async function runTrial() {
         row = latest();
         if (visible)
             assert.deepEqual(row, visible);
-        v = verifyDraft(before.raw, row);
+        v = verifyDraft(before.raw, row, check);
     }
     mark('killed', { live: live[0], saved, draft: v });
     await sleep(800);
