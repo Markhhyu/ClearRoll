@@ -18,6 +18,8 @@
 
 **2026-12-31 · 产品回填。** [#524](https://github.com/Markhhyu/ClearRoll/pull/524) 已合入研究线 `5e0360f3`。[产品 #525](https://github.com/Markhhyu/ClearRoll/pull/525) 由 P-26、P-28 承接。[正常关窗](R05-STYLE-EXIT.md#product)已复现并验证修复。产品和回填均已合入。
 
+**2027-01-01 · [保存中撤销再换片](R05-STYLE-EXIT.md#undo-save)。** 产品实测对照正式替换、回执和画布。未替换的撤销在强停后不能当成已写成。下一项核对正常关窗遇到真实拒写。
+
 **2026-12-31 · [撤销后快速再拖](R05-UNDO-REFRESH.md)。** [产品 #525](https://github.com/Markhhyu/ClearRoll/pull/525) 合入 `3abfa34a`，[研究 #526](https://github.com/Markhhyu/ClearRoll/pull/526) 合入 `8e75d6c1`，[研究 #527](https://github.com/Markhhyu/ClearRoll/pull/527) 合入 `61898966`，[研究 #528](https://github.com/Markhhyu/ClearRoll/pull/528) 合入 `1e06a4f2`，[研究 #529](https://github.com/Markhhyu/ClearRoll/pull/529) 合入 `7d80dd63`，[研究 #530](https://github.com/Markhhyu/ClearRoll/pull/530) 合入 `12ca13e6`，[研究 #531](https://github.com/Markhhyu/ClearRoll/pull/531) 合入 `0b6d1e69`，[研究 #532](https://github.com/Markhhyu/ClearRoll/pull/532) 合入 `f0370492`。[真实桌面复验 #533](https://github.com/Markhhyu/ClearRoll/pull/533) 合入 `b1823e81`。[实拍等待归因 #534](https://github.com/Markhhyu/ClearRoll/pull/534) 合入 `f1afa215`。[Release 与调试连接对照 #535](https://github.com/Markhhyu/ClearRoll/pull/535) 合入 `e0140765`。[注册后逐点复核 #536](https://github.com/Markhhyu/ClearRoll/pull/536) 合入 `20cda2d8`。[首拖与高清暂缓 #537](R05-DRAG-HOLD.md)合入 `6fcb0218`。[切图对照 #540](R05-SWITCH-FULL.md)合入 `5a95ec65`。[实拍返回对照](R05-RAW-RETURN.md)沿用相同产品代码。产品只保护正常退出。研究用本地独立桌面挂接 SQLite 草稿，未移植到产品。
 
 | 任务 | 实测与反例 | 状态和下一步 |
