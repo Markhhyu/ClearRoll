@@ -21,6 +21,10 @@ function installRefresh({ arm, test }) {
             };
         },
         armRelease() {
+            if (test === 'zoom' && capture) {
+                const {fit,zoom} = store.getState().view;
+                data.releaseView = [fit,zoom];
+            }
             preparing = false;
             if (!eager) return false;
             if (token || !guard(true)) throw Error('release owner changed');
@@ -49,6 +53,7 @@ function installRefresh({ arm, test }) {
         registered() { data.timing.push(['ready', now()]); },
         encoded(device, encoder, target, exposure) {
             if (!capture || paused) return;
+            data.adapter ??= device.adapterInfo?.vendor || 'unknown';
             const item = { t: now(), exposure: exposure ?? null, reference };
             data.draws.push(item);
             if (!diagnostics) return;

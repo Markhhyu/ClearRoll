@@ -142,8 +142,10 @@ def replay(d):
     assert row["q"] == 2 and row["seq"] == data["disk"]["seq"] and row["ev"] == dec["candidate"]["ev"]
     if test == "zoom":
         z,g = data["zoom"],web["moves"][1]
-        assert z["before"][0] and z["before"][1] > z["before"][2] and z["after"] == [False,2]
-        assert g["start"] < z["t"] < g["samples"][-1][0] and 25 in g["missing"]
+        assert z["before"][0] and z["before"][1] == 20 > z["before"][2]
+        assert z["after"] == info["releaseView"] == [False,2]
+        assert g["samples"][19][0] <= z["t"] <= g["samples"][20][0]
+        assert g["missing"][-5:] == list(range(21,26))
         linear = [d["t"] for d in info["draws"] if d["exposure"] is not None and d["t"] >= g["start"]]
         assert linear and max(linear) <= z["t"]
     if test == "zoom" and arm == "base":
