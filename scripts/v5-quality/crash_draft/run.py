@@ -120,6 +120,7 @@ def main():
     parser.add_argument("--profile", choices=("debug","release"))
     parser.add_argument("--window", choices=("attached","detached"))
     parser.add_argument("--race", choices=("early","late","retry"))
+    parser.add_argument("--drag", choices=("watch","loss","plain","hold"))
     args = parser.parse_args()
     if os.name != "nt" or c.sizeof(c.c_void_p) != 8 or not __debug__:
         raise RuntimeError("Windows x64 with assertions required")
@@ -127,6 +128,9 @@ def main():
     if any((p / ".git").exists() for p in [lab, *lab.parents]):
         raise ValueError("use a separate lab outside checkouts")
     raw = args.image.suffix.lower() == ".arw"
+    if args.drag and (args.profile != "release" or args.gap != "full" or args.window
+                      or (not raw and not args.race) or (args.drag == "loss" and raw)):
+        raise ValueError("drag tracing requires isolated Release full delivery")
     if args.profile and not args.gap:
         raise ValueError("profile requires --gap")
     if args.window and (args.profile != "release" or args.case != "refresh_eager_time"):
@@ -160,6 +164,11 @@ def main():
             if args.race:
                 (home/"race").write_text(args.race,encoding="ascii")
                 shutil.copyfile(Path(__file__).with_name("register.cjs"),home/"register.cjs")
+            if args.drag:
+                (home/"drag").write_text(args.drag,encoding="ascii")
+                shutil.copyfile(Path(__file__).with_name("drag.cjs"),home/"drag.cjs")
+                if args.drag in ("plain","hold"):
+                    shutil.copyfile(Path(__file__).with_name("hold.cjs"),home/"hold.cjs")
             if args.window:
                 (home/"window-mode").write_text(args.window,encoding="ascii")
                 for name in ("window.cjs","window_drag.py"):

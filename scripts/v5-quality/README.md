@@ -293,6 +293,33 @@ python -B "$Study/register_report.py" pixels $PA $PB $PC
 
 回放对照 `active`、原回调 `ready`、全图任务起止、打印帧替换、表项注销、逐点首个拒绝分支、真实编码与末笔。按事件先后区分重叠的阻断条件。零绘制是失败，不能以松手回执代替。用 `node --test "$Study/register.test.cjs"` 核新旧注册记录器行为。
 
+<a id="drag-hold"></a>
+
+### 首拖终止与高清任务暂缓
+
+[研究记录](../../docs/imaging-next/R05-DRAG-HOLD.md)固定产品 `3abfa34a`。先读[注册后逐点复核](#raw-register)。所有动态命令都在统一设备锁内执行。下列为锁内子命令。每个组用独立日志，保留设备锁的首尾回执，断言必须开启。禁止用不完整组拼出反转。
+
+1. 在 #536 的脚本副本旁放 `drag_history.py`，以原实验目录为参数重放该轮三例异常。首次诊断用该轮已验证的 Release 程序及对应 WebView2Loader，单独复制到新实验目录的 `rust/release`，将同一程序另存为 `baseline.exe` 供核对。原生宿主、种子和色卡同上一节。依次用 `loss` 和 `watch` 在独立进程运行。失捕只允许在隔离色卡窗口注入。
+
+~~~powershell
+python -B "$Study/run.py" $Lab refresh_eager_time $Seed $Chart --gap full --profile release --race late --drag loss
+python -B "$Study/run.py" $Lab refresh_eager_time $Seed $Chart --gap full --profile release --race late --drag watch
+python -B "$Study/drag_report.py" $LossLog $WatchLog
+~~~
+
+2. 在新副本完成上节两次挂载后再执行 `python -B "$Study/hold_mount.py" "$Lab/product"`，编译正式前端和 Release 程序。原始程序另存，核对本轮程序及加载库。候选与对照必须使用同一程序。运行受控测试时将 `register_cases.ts` 与 `hold_cases.ts` 按顺序拼到隔离副本 `desktop/src/state/w19.test.ts`，将 `drag_cases.tsx` 复制到 `desktop/src/controls/w19.test.tsx`。同上节设置 `W18_TIMES` 为本轮脚本旁的匿名时间文件，`W18_TAPS=yes`。在 desktop 运行 `node node_modules/vitest/vitest.mjs run src/state/w19.test.ts src/controls/w19.test.tsx`。之后移除这两份临时测试文件。
+
+3. 每组持有一个完整的测量锁。先确认没有其他重负载，桌面连续空闲至少 20 秒，沿用原先 24 点准入和退出排空。色卡 A 为原调度，B 为按下暂缓。读回顺序 AB，独立计时 ABBA。每例启动前核对空闲时长，结束后立即核对两个 25 点手势、控件响应、终止事件和松手时间。任何门槛失败即停组。
+
+~~~powershell
+python -B "$Study/hold_group.py" pixels $Lab $Seed $Chart
+python -B "$Study/hold_group.py" timing $Lab $Seed $Chart
+python -B "$Study/hold_report.py" pixels $PixelsLog
+python -B "$Study/hold_report.py" timing $TimingLog
+~~~
+
+4. 约两分钟复核用最后两条命令及对应本地日志。先核清每组的开始、结束和所有失败记录。逐项检查 `held`、`counts`、`screen` 和 `post`。后者从末次松手计算普通帧替换、高清排队、高清发布、高清任务结束的毫秒数。另有新授权且实拍准入满足时，输入换为获准 RAW 副本，组名改为 `raw`，不注入色卡延迟。未命中待发任务不签反转。原片、原始像素、标识与路径均留本地。
+
 <a id="draft-decision"></a>
 
 ### 松手、撤销和取消的确认时机
