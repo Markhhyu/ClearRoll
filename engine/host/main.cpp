@@ -243,7 +243,7 @@ Json m_hello(const Request&) {
     caps.set("raw_navigation_v2", Json(raw_navigation_enabled()));
     r.set("capabilities", std::move(caps));
     Json methods = Json::array();
-    for (const char* m : {"hello", "ping", "shutdown", "params_schema", "print_lut_catalog", "memory_report",
+    for (const char* m : {"hello", "ping", "shutdown", "params_schema", "print_lut_catalog", "memory_report", "trim_idle_memory",
                           "probe", "thumbnail", "open", "redecode", "close", "set_params", "get_params", "solve", "render",
                           "scene_latitude", "overscan_geometry", "preview_stock_lut", "cancel", "progress", "open_pair", "update_pair",
                           "export_image", "export_cube", "export_di", "export_cineon", "write_image", "render_view", "export_frame", "render_proof", "render_source", "pick_neutral", "warm_up", "set_segmentation_model", "configure_ai_models", "configure_ai_runtime", "ai_runtime_status", "ai_unload", "retouch_apply", "retouch_sync"})
@@ -288,6 +288,9 @@ Json m_hello(const Request&) {
 Json m_params_schema(const Request&) {
     g.need_engine();
     Json schema = parse_json(spk_params_schema(g.engine));
+    Json memory = Json::object();
+    memory.set("trim_idle_memory", str("{} -> {freed_bytes: device scratch bytes}"));
+    schema.set("memory_options", std::move(memory));
     // Transport options are never editable or persisted as film parameters.
     if (raw_navigation_enabled()) {
         Json options = Json::object();

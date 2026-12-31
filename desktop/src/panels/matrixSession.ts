@@ -210,10 +210,30 @@ export async function printMatrix(round: MatrixRound, signal: AbortSignal, progr
   return await matrixUnchanged(round, rows, signal) ? rows : null;
 }
 
+// There is no trial session to close yet. Let a superseded row leave the
+// queue immediately, without cancelling work on the foreground editor.
+async function trimEditorScratch(signal: AbortSignal) {
+  let stop!: () => void;
+  const stopped = new Promise<false>(resolve => { stop = () => resolve(false); });
+  signal.addEventListener('abort', stop, { once: true });
+  const timer = setTimeout(stop, 5_000);
+  try {
+    return await Promise.race([stopped, hostPort().trimIdleMemory().then(() => true)]);
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', stop);
+  }
+}
+
 export async function matrixDetail(round: MatrixRound, row: MatrixRow, region: ViewportROI,
                                    signal: AbortSignal): Promise<Tiles | null> {
   const { document: doc, pair } = row;
-  if (!doc || !pair) return null;
+  if (!doc || !pair || signal.aborted || !matrixCurrent(round)) return null;
+  // The first native pair can overlap the editor's five-second scratch cache.
+  // Only the editor owns that pool. Never send its session to the trial worker.
+  if (round.worker && round.editor.hello?.methods?.includes('trim_idle_memory')) {
+    if (!await trimEditorScratch(signal) || signal.aborted || !matrixCurrent(round)) return null;
+  }
   return withRow(round, doc, signal, async (opened, render, active) => {
     if (!opened.full_resolution || opened.width !== pair.source.width || opened.height !== pair.source.height ||
         opened.process_version !== pair.a.processVersion || opened.process_version !== pair.b.processVersion) return null;

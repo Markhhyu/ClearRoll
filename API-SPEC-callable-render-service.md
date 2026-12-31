@@ -346,6 +346,19 @@ for single sRGB film prints, including live adjustments, trial samples and
 their native tiles. Each trial uses its own render host's capabilities.
 Omission preserves legacy behaviour. See the [display contract](desktop/HOST-PROTOCOL.md#ordinary-editor-display-output_gamut).
 
+Before opening a native pair in a separate matrix worker, the desktop asks
+the **editor** to run [`trim_idle_memory`](desktop/HOST-PROTOCOL.md) if listed
+in its `hello.methods`. This advances the normal scratch cleanup without
+suspending the editor, dropping its source, negative or cached print, or
+changing the five-second idle timer. The request waits for outstanding GPU
+work and releases unused scratch and staging. The byte count covers device
+scratch only. The desktop rechecks cancellation and editor identity before
+opening the row. Cancellation detaches the row from the wait without
+cancelling the editor. A failure or five-second wait limit stops that
+detail attempt. Older hosts
+keep their previous behaviour. This is a transport operation outside the
+editable film schema.
+
 Desktop recipe requests can supply the top-level integer `process_version`.
 New sessions and exports opened directly from a source default to version 1.
 An existing session's render or export inherits its open-time selection when

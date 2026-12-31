@@ -658,6 +658,9 @@ Json m_export_frame(HostContext& host, const Request& q, std::vector<uint8_t>* p
         throw HostError{"bad_request", "pair export requires an immutable pair snapshot"};
     Json open_timings;
     if (!s) {
+        // Continue accepting cancellation by requested session and progress
+        // without targeting the editor while the private source is opening.
+        running.bind("");
         suspend_editor_caches_for_export(host);
         Request open = q;
         open.params.set("path", str(source_path));
@@ -665,7 +668,7 @@ Json m_export_frame(HostContext& host, const Request& q, std::vector<uint8_t>* p
         if (!open.params.has("decode") && private_decode.is_object())
             open.params.set("decode", std::move(private_decode));
         if (current_params.is_object()) open.params.set("params", std::move(current_params));
-        const auto opened = q.params.has("pair") ? m_pair(host, open, false, true) : m_open(host, open);
+        const auto opened = q.params.has("pair") ? m_pair(host, open, false, true) : m_open(host, open, true);
         open_timings = opened.at("timings_ms");
         Json identity = Json::object(); identity.set("session", opened.at("session"));
         s = host.find_session(identity); private_session = true;

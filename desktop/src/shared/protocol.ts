@@ -262,7 +262,12 @@ export interface SchemaField {
   live: boolean;
   range?: [number, number];
 }
+/** Bytes released from the device scratch pool, excluding staging. */
+export interface TrimIdleMemoryResult {
+  freed_bytes: number;
+}
 export interface ParamsSchema {
+  memory_options?: { trim_idle_memory: string };
   navigation_options?: { viewport_roi: string; progress_id: string };
   schema_version: number;
   fields: SchemaField[];

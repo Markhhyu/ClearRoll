@@ -14,6 +14,8 @@
 
 **试印与成片。** [#548](https://github.com/Markhhyu/ClearRoll/pull/548) 已合入 main，[#549](https://github.com/Markhhyu/ClearRoll/pull/549) 已合入 research/imaging-next，分别承接手动平移和研究记录。[P-44 试印采用](../product/PORTRAIT-TRIALS.md#raw-adoption)从这两次合并后的版本继续，产品修复和研究回填分别交付。没有发布，研究主线保持独立。
 
+**六格快速放大。** [#550](https://github.com/Markhhyu/ClearRoll/pull/550) 已合入 main，[#551](https://github.com/Markhhyu/ClearRoll/pull/551) 已合入 research/imaging-next。本轮在[首次看原尺寸之前](../product/PORTRAIT-TRIALS.md#zoom-memory)归还前台闲置缓冲，单独记录[导出取消](../product/PORTRAIT-TRIALS.md#private-cancel)反例。产品实现与研究汇总分别交付，尚未发布。
+
 | 工作 | 已进入哪条线 | 下一步 |
 | --- | --- | --- |
 | 成片与试印 | 研究 [#514](https://github.com/Markhhyu/ClearRoll/pull/514) 定位输出差异，产品 [#515](https://github.com/Markhhyu/ClearRoll/pull/515) 核精细打样，研究 [#516](https://github.com/Markhhyu/ClearRoll/pull/516) 回填。[#517](https://github.com/Markhhyu/ClearRoll/pull/517) 至 [#519](https://github.com/Markhhyu/ClearRoll/pull/519) 单列换印片、片边和保留项 | [三种光线的人像](../product/PHOTO-WORKFLOW-5.md#trials)已有半尺寸成像与实拍衍生 TIFF 桌面验证。[原生 RAW](../product/PORTRAIT-TRIALS.md#raw-adoption)另核六格、单张采用、手改保留与 TIFF16 登记。真人判断和两种操作顺序的用时仍待验。[#520](https://github.com/Markhhyu/ClearRoll/pull/520) 已合入，合成原型不计桌面交付 |

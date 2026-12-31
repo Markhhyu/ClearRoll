@@ -23,6 +23,7 @@ export function createTauriHostPort(): HostPort {
     restart: () => host().restart(),
     diagnostics: () => host().diagnostics(),
     memoryReport: (timeoutMs) => host().memoryReport(timeoutMs),
+    trimIdleMemory: () => host().trimIdleMemory(),
     onState: (cb) => host().onState(cb),
     onEvent: (cb) => host().onEvent(cb),
     configureAiRuntime: (patch) => host().configureAiRuntime(patch),

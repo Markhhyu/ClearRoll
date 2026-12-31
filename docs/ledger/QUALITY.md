@@ -16,6 +16,10 @@
 
 [试印采用复核](../product/PORTRAIT-TRIALS.md#raw-adoption)分开验证 800 像素试片、原尺寸细节和确认后文件。用[独立进程的能力差异](../../desktop/src/panels/matrixSession.test.ts)和[单张直扫转负片](../../desktop/src/panels/FilmTrials.detail.test.tsx)检查请求。未来版本从无胶片入口试选时仍可看，采用前按实际宿主检查能否保存。保留[可写、只读和半格反例](../../desktop/src/panels/FilmTrials.continuity.test.tsx)。只验试印入口，未穷举异常的旧文档组合。
 
+**[立即放大的显存保护](../product/PORTRAIT-TRIALS.md#zoom-memory)。** 六格可点时仍有约 856 MiB 前台空闲缓冲。合入版首次放大触发 512 MiB 停批线。用[原尺寸缓存回读](../../engine/tests/host_view_tier_cache.py)和[宿主专项](../../engine/tests/host_memory.py)核对释放范围、重复回收、缓存命中与恢复像素。切行、关窗、宿主替换、超时和迟到回复另有[队列反例](../../desktop/src/panels/matrixSession.test.ts)。候选快速四轮 16 次未触线，最低观测空闲 1290 MiB。原版快速组已中止，速度仅比较另批稳定顺序。保留旧版宿主没有回收能力的限制。
+
+**[私有打开与取消](../product/PORTRAIT-TRIALS.md#private-cancel)。** 原宿主在渲染阶段收到取消仍写出合成图片。嵌套打开曾清除外层任务标记。复验同时检查排队取消、原请求身份、已有目标字节、临时文件和恢复的缓存印片。保留交互宿主与管道导出的范围区分。
+
 **冷启动与画质。** [建表分区](../../engine/src/core/cam16_rows.hpp)在部分线程无法启动时由当前线程完成剩余行。[分区回归](../../engine/tests/dump_setup.cpp)和两次完整初始化数据比对通过，另对照五个空间共 230,400 个色域表值。只改试印显示时，六格中位增加 168.5 毫秒，超过限定的 100 毫秒。并行建表后独立复测增加 42.5 毫秒，P95 增加 12 毫秒。保留低并发设备和跨平台待验项。
 
 <a id="portrait-originals"></a>

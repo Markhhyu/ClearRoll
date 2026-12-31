@@ -31,6 +31,7 @@ const std::unordered_map<std::string_view, RpcMethod> methods{
     {"params_schema", {handle<m_params_schema>, RpcLane::Metadata}},
     {"print_lut_catalog", {handle<m_print_lut_catalog>, RpcLane::Metadata}},
     {"memory_report", {handle_context<m_memory_report>, RpcLane::Metadata}},
+    {"trim_idle_memory", {handle_context<m_trim_idle_memory>, RpcLane::Metadata}},
     {"warm_up", {handle<m_warm_up>}},
     {"probe", {handle<m_probe>, RpcLane::Probe}},
     {"thumbnail", {[](HostContext& host, const Request& q, RpcOutput& out) {

@@ -106,6 +106,7 @@ are tagged sRGB or Display P3 and the browser manages the monitor.
 | `params_schema` | `{}` | `<spk_params_schema JSON>` |
 | `print_lut_catalog` | `{}` | `<spk_print_lut_catalog JSON>` |
 | `memory_report` | `{}` | `<spk_memory_report JSON>` |
+| `trim_idle_memory` | `{}` | `{freed_bytes: number}` — optional, advertised in `hello.methods` and described in `params_schema.memory_options`. Serialized on the GPU queue. Returns unused device scratch bytes released, excluding staging. Zero is valid. No pixels or session handle. |
 | `warm_up` | `{film_stock?, print_stock?}` | `{steps: [...], elapsed_ms}` — idempotent stock-pair setup warm-up (tc_lut, CAM16 C_max, shader pipelines) |
 | `set_profile_roots` | `{roots: string[]}` | `{}` — update per-frame content-pack profile search roots |
 | `prefetch` | `{items: [{path, decode?}]}` | `{queued}` — background adjacent-photo pre-decode (interactive host only; `unsupported` on pipeline pool workers) |
