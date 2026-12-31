@@ -2,7 +2,8 @@ const fs = require('node:fs'), { spawn } = require('node:child_process'), { join
 const d = require('node:path').dirname(__dirname), { chromium } = require(join(d, 'product/desktop/node_modules/@playwright/test')), exe = join(d, process.argv[2].endsWith('control') ? 'control/clearroll.exe' : 'rust/debug/clearroll.exe'), run = __dirname;
 const scenario = process.argv[2], [source, mode] = scenario.split('-'), raw = source === 'raw', control = mode === 'control';
 const stream = /^(each|merge)_(normal|slow)_(0|100)$/.test(mode);
-assert(['raw', 'win'].includes(source) && (stream || ['control', 'instant', 'before', 'after', 'ack', 'published', 'rival', 'restore', 'source', 'newer'].includes(mode)));
+const slide = /^slide_(fit|zoom|paced)_(ab|ba)$/.test(mode);
+assert(['raw', 'win'].includes(source) && (stream || slide || ['control', 'instant', 'before', 'after', 'ack', 'published', 'rival', 'restore', 'source', 'newer'].includes(mode)));
 const { DatabaseSync } = require('node:sqlite');
 assert(!(mode === 'source' && raw), 'Only replace the disposable synthetic chart');
 const image = join(run, raw ? 'target.arw' : 'reference.png'), work = run, root = join(run, 'app'), sleep = n => new Promise(r => setTimeout(r, n));
@@ -161,6 +162,7 @@ async function runTrial() {
     delete init.source;
     init.adjustments.exposure = .25;
     init.geometry.quarterTurns = 0;
+    if (slide) init.processVersion = 2;
     const prior = await snapshot();
     assert(!prior.raw);
     await invoke('sidecar_save', { image, sidecar: { ...init, _spkRevision: prior.token }, receipt: true });
@@ -168,6 +170,7 @@ async function runTrial() {
     const before = await snapshot();
     assert.deepEqual(await shape(), [.25, 0, false]);
     mark('open');
+    if (slide) await require('./slide.cjs').prepare(page, mode);
     const record = before.token.key;
     const disk = () => JSON.parse(fs.readFileSync(record, 'utf8'));
     const stamp = () => { const st = fs.statSync(record, { bigint: true }); return [st.ino, st.mtimeNs, st.ctimeNs]; };
@@ -189,8 +192,9 @@ async function runTrial() {
     const earlier = mode === 'newer' ? await probe('inspect') : null;
     mark('held');
     let visible = null, check = null, live;
-    if (stream) {
-        const result = await require('./stream.cjs').trial({ mode, send, image, flag, finish,
+    if (stream || slide) {
+        const driver = slide ? require('./slide.cjs') : require('./stream.cjs');
+        const result = await driver.trial({ mode, page, send, image, flag, finish, mark,
             dbPath, latest, verify: (row, check) => verifyDraft(before.raw, row, check), sleep });
         check = result.check;
         live = result.live;

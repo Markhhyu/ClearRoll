@@ -10,8 +10,10 @@ from statistics import median
 import sys
 
 
-def check_queue(q, policy, first, count, rows=None):
-    assert not q["failed"] and q["depth"] == 0 and q["ack"] == first + count - 1
+def check_queue(q, policy, first, count, rows=None, *, at_release=False):
+    assert not q["failed"]
+    if not at_release:
+        assert q["depth"] == 0 and q["ack"] == first + count - 1
     events = q["events"]
     assert all(a[2] <= b[2] for a, b in zip(events, events[1:]))
     pending, sent, peak, next_seq = [], None, 0, first
@@ -41,7 +43,9 @@ def check_queue(q, policy, first, count, rows=None):
         if rows and kind == "input":
             row = rows[seq-first]
             assert (row["seq"], row["sent"], row["ack"]) == (seq, sent, ack)
-    assert not pending and sent is None and next_seq == first + count and peak == q["peak"]
+    assert next_seq == first + count and peak == q["peak"] and ack == q["ack"]
+    if not at_release:
+        assert not pending and sent is None
 
 
 def check_plan(m, stop):
@@ -53,7 +57,7 @@ def check_plan(m, stop):
     assert 0 <= lo <= hi and (hi < 50 if stop == "0" else 90 <= lo and hi < 150)
 
 
-def recovered(home, source, seq, ev):
+def recovered(home, source, seq, ev, *, process_version=None):
     # Rebuild the expected full document independently of the WebView and its controller.
     db = home / "app" / "draft.sqlite"
     con = sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)
@@ -67,6 +71,8 @@ def recovered(home, source, seq, ev):
     seed = json.loads((home / "seed.json").read_text(encoding="utf-8-sig"))
     want = seed["A" if source == "win" else "B"]["raw"]
     want.pop("source", None)
+    if process_version is not None:
+        want["processVersion"] = process_version
     doc.pop("source")
     assert "_spkRevision" not in doc
     want["adjustments"]["exposure"] = ev

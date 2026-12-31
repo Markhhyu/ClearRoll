@@ -1,7 +1,7 @@
 # 下一代成像引擎 · 并行研发看板
 <a id="r05-offline"></a>
 
-**R-05 · [连续调整与强停](R05-DRAFT-LATENCY.md)已完成调度对照。** [产品 #525](https://github.com/Markhhyu/ClearRoll/pull/525) 已合入，保护[正常关窗](R05-STYLE-EXIT.md#product)。强制结束进程仍可能丢掉最后一次手调。SQLite 研究原型可以找回已提交的草稿，尚未进入产品。重开先只读，原图换件不展示旧草稿，旁车变化时拒绝覆盖。同图单编辑流优先验证只合并尚未发出的调整。另验真实拖动和恢复交互，见[台账](WORK.md#r05-offline)。
+**R-05 · [拖动曝光滑块与强停](R05-DRAFT-SLIDER.md)已核真实控件。** [产品 #525](https://github.com/Markhhyu/ClearRoll/pull/525) 已合入，保护[正常关窗](R05-STYLE-EXIT.md#product)。强制结束进程仍可能丢掉最后一次手调。SQLite 研究原型可以找回已提交的草稿，尚未进入产品。重开先只读，原图换件不展示旧草稿，旁车变化时拒绝覆盖。适应窗口时松手才登记，强停可丢整次拖动。放大时另核预览滞后，见[台账](WORK.md#r05-offline)。
 
 **R-05 · [队列回包与草稿重开](R05-STYLE-QUEUE.md)已验受控候选。** 旧回包无论成功或失败，都须核实实际操作和当前文件。自己的后续提交能被认出，别人的同值改写仍保留冲突。重开先只读，补写旧旁车和恢复新草稿分别确认。待存标记不保证草稿已落盘。后续实测见上。
 
@@ -33,7 +33,7 @@
 
 **[研究方法与判据](R05-REVIEW.md)。** [A · 输出变换](R05-OUTPUT.md)给出降至 8 位后仍会保留的差异下界。[B · 换印片与首笔](R05-PRINT.md)区分材料、滤色、查表或光学印相与局部笔画。两项结论均不能代替同帧实测。
 
-**按[第五版顺序](REVISION-5.md#intake)交接。** R-05 已收到[P-44 的单张复验](R05-CROSS.md#p44)。P-17、P-24 复用[绝对放相值和逐项保护反例](R05-PRINT-STYLE.md)。单张非零目标已核两种片边及 EDR，[三张隔离写入和恢复](R05-STYLE-BATCH.md#decision)已判别两种存储候选。产品已复验正常关窗，P-26 至 P-28 另验[保存队列与未决草稿](R05-STYLE-QUEUE.md#decision)、[强停后的产品恢复](R05-STYLE-EXIT.md#crash)、[连续手调](R05-DRAFT-LATENCY.md#decision)和七张范围，正式组写仍缺证。证据和授权未齐时新增批量套用保持只读。[旧作品兼容暂缓](REVISION-5.md#scope)。历史清单的缺口保留，当前副本的保存、重开和技术撤回按[任务台账](WORK.md#route-signoff)核对。
+**按[第五版顺序](REVISION-5.md#intake)交接。** R-05 已收到[P-44 的单张复验](R05-CROSS.md#p44)。P-17、P-24 复用[绝对放相值和逐项保护反例](R05-PRINT-STYLE.md)。单张非零目标已核两种片边及 EDR，[三张隔离写入和恢复](R05-STYLE-BATCH.md#decision)已判别两种存储候选。产品已复验正常关窗，P-26 至 P-28 另验[保存队列与未决草稿](R05-STYLE-QUEUE.md#decision)、[强停后的产品恢复](R05-STYLE-EXIT.md#crash)、[滑块预览与松手恢复](R05-DRAFT-SLIDER.md#decision)和七张范围，正式组写仍缺证。证据和授权未齐时新增批量套用保持只读。[旧作品兼容暂缓](REVISION-5.md#scope)。历史清单的缺口保留，当前副本的保存、重开和技术撤回按[任务台账](WORK.md#route-signoff)核对。
 
 **第五版 · 2026-12-30**　[产品已承接 #480](REVISION-5.md#handoff) 的拒绝回滚、构图错位和交付关联。三张试印与印相差异已支持只读预览。先查[交接边界与宿主异常](WORK.md#product-feedback)，不要重复派发已修项。清零同步仍单独评议。
 
