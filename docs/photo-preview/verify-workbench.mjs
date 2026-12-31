@@ -49,7 +49,7 @@ try {
   const filter=sel=>loc(sel).evaluate(n=>n.style.filter);
 
   await start();
-  assert.equal(await loc('#groups input[type=range]').count(),9);
+  assert.equal(await loc('#tools input[type=range]').count(),10);
   assert(await loc('#plot').evaluate(n=>{
     const data=n.getContext('2d').getImageData(0,0,n.width,n.height).data;
     return data.some((v,i)=>i%4===3 && v>80);
@@ -262,12 +262,232 @@ try {
   assert.equal(await loc('#strip .thumb').count(),9);
   assert(await loc('#picked').isDisabled());
 
+  // Entering Edit consumes the double-click. The second click must never hit a control.
+  for (const [id,x,y] of [[1,210,210],[3,1240,301],[5,744,400],[6,1220,460]]) {
+    await start();
+    await hit('#library');
+    const tile=loc('#stage [data-id="'+id+'"]');
+    await tile.click();
+    await selected(id);
+    assert(await loc('#left').isHidden());
+    const image=await tile.locator('.photo').boundingBox();
+    assert(x>image.x && x<image.x+image.width && y>image.y && y<image.y+image.height);
+    await p.mouse.dblclick(x,y,{delay:70});
+    await selected(id);
+    assert(await loc('#left').isVisible());
+    assert(await loc('#undo').isDisabled());
+    await pressed('[data-stock="50D"]');
+    await read('output','0.00');
+    await read('shadows','0');
+    assert.equal(await loc('#fit').innerText(),'适合');
+  }
+  await start();
+  await hit('#picked');
+  await hit(thumb(7));
+  await number('output','0.45');
+  await hit(thumb(5));
+  await key('u');
+  await selected(7);
+  await read('output','0.45');
+  assert.match(await loc('#undo').getAttribute('title'),/05.*入选/);
+  await undo();
+  await selected(5);
+  await pressed('#pick');
+  await focus(thumb(5));
+  await key('Control+Shift+z');
+  await selected(7);
+  await read('output','0.45');
+  await hit('#undo');
+  await selected(5);
+  await hit(thumb(7));
+  await read('output','0.45');
+  await hit(thumb(5));
+  await p.setViewportSize({width:1100,height:680});
+  await hit('#process summary');
+  await slider('output').focus();
+  const groupArea=await loc('#groups').boundingBox();
+  await p.mouse.move(groupArea.x+60,groupArea.y+60);
+  await p.mouse.wheel(0,600);
+  await tick();
+  await key('u');
+  await focus(thumb(7));
+  await key('ArrowLeft');
+  await selected(2);
+  await hit(thumb(7));
+  await read('output','0.45');
+  await slider('temp').focus();
+  await key('Escape');
+  await focus(thumb(7));
+  await key('t');
+  await hit(thumb(2));
+  assert(await loc('#shared').isHidden());
+  assert(await loc('#pin').isVisible());
+  await key('r');
+  await key('t');
+  await hit('#next');
+  await selected(7);
+  assert(await loc('#shared').isHidden());
+  assert.equal(await loc('.pane').count(),2);
+  await key('r');
+  await start();
+  await number('output','0.55');
+  await hit(thumb(7));
+  await slider('output').focus();
+  await undo();
+  assert(await loc('#confirmHistory').isVisible());
+  await key('Escape');
+  await selected(7);
+  await undo();
+  await hit('#continueHistory');
+  await focus(thumb(5));
+  await key('ArrowLeft');
+  await selected(4);
+  assert(await loc('#redo').isEnabled());
+
+  // A temporary reference covers the work, so even focused controls must stay read-only.
+  await start();
+  await clickView();
+  const cameraBefore=await bounds();
+  await slider('output').focus();
+  await p.keyboard.down('v');
+  assert.equal(await loc('#peekSheet .photo').getAttribute('data-frame'),'7');
+  await key('ArrowRight');
+  await key('p');
+  await hit('[data-stock="250D"]');
+  await p.keyboard.up('v');
+  await read('output','0.00');
+  await pressed('[data-stock="50D"]');
+  assert(await loc('#undo').isDisabled());
+  assert.deepEqual(await bounds(),cameraBefore);
+  await key('w');
+  const line=loc('.divider'), bar=await line.boundingBox();
+  await p.mouse.move(bar.x+13,bar.y+100);
+  await p.mouse.down();
+  await p.mouse.move(bar.x+90,bar.y+100,{steps:4});
+  await p.mouse.up();
+  assert(Number(await line.getAttribute('aria-valuenow'))>57);
+  await line.focus();
+  await key('Home');
+  assert.equal(await line.getAttribute('aria-valuenow'),'2');
+  await selected(5);
+  await key('w');
+  assert.deepEqual(await bounds(),cameraBefore);
+  await hit('[data-key=contrast] .dock');
+  assert.equal(await loc('#favorites .param').count(),3);
+  await hit('#process summary');
+  await tick();
+  await number('grain','24');
+  await key('ArrowRight');
+  await read('grain','0');
+  await key('ArrowLeft');
+  await read('grain','24');
+  for (const s of ['#plot','#value-output','#value-temp','#value-contrast']) {
+    assert(await loc(s).evaluate(n=>{
+      const r=n.getBoundingClientRect();
+      return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===n;
+    }),s+' is obscured');
+  }
+  await hit('[data-key=contrast] .dock');
+  assert.equal(await loc('#favorites .param').count(),2);
+
+  // Copy a look from 05 to 02 and 07. Preserve manual 02, skip 08 and isolate snapshots.
+  await start();
+  await hit(thumb(2));
+  await number('output','0.37');
+  await number('temp','6400');
+  await hit('#paper2393');
+  await hit('#paper2383');
+  await hit('#pin');
+  const frozen=await filter('#stage .pane:first-child .photo');
+  await hit(thumb(5));
+  await hit('[data-stock="250D"]');
+  await hit('#paper2393');
+  await hit('#process summary');
+  await number('grain','28');
+  await number('print','0.75');
+  await hit('#source');
+  await hit('#sync');
+  assert.equal(await loc('#targets [value="5"]').count(),0);
+  assert(await loc('#checkCopy').isDisabled());
+  await hit('#pickTargets');
+  await hit('#checkCopy');
+  assert.match(await textOfChanges(),/保留手改.*印片/);
+  assert.equal(await loc('#changes .change').count(),2);
+  assert(await loc('#applyCopy').isEnabled());
+  await key('Escape');
+  await hit(thumb(2));
+  await pressed('[data-stock="50D"]');
+  await read('grain','0');
+  await hit(thumb(5));
+  await hit('#sync');
+  await hit('#pickTargets');
+  await hit('#checkCopy');
+  await hit('#applyCopy');
+  assert.equal(await filter('#stage .pane:first-child .photo'),frozen);
+  await hit(thumb(2));
+  await pressed('#paper2383');
+  await pressed('[data-stock="250D"]');
+  await read('output','0.37');
+  await read('temp','6400');
+  await read('grain','28');
+  await read('print','0.00');
+  await hit(thumb(8));
+  await pressed('[data-stock="50D"]');
+  await read('grain','0');
+  await hit(thumb(7));
+  await pressed('#paper2393');
+  await read('grain','28');
+  await number('output','0.30');
+  await hit(thumb(2));
+  await undo();
+  await hit('#continueHistory');
+  await selected(7);
+  await read('output','0.00');
+  await pressed('#paper2393');
+  await undo();
+  await pressed('#paper2383');
+  await read('grain','0');
+  await hit(thumb(2));
+  await pressed('[data-stock="50D"]');
+  await read('grain','0');
+  await key('Control+Shift+z');
+  await read('grain','28');
+  await hit(thumb(7));
+  await key('Control+Shift+z');
+  await read('output','0.30');
+  await hit(thumb(8));
+  await hit('#sync');
+  await hit('#pickTargets');
+  await hit('#checkCopy');
+  assert(await loc('#applyCopy').isDisabled());
+  await hit('#changeCopy');
+  await hit('#override');
+  await hit('#checkCopy');
+  assert.match(await textOfChanges(),/覆盖手改.*印片/);
+  await hit('#applyCopy');
+  await undo();
+  assert(await loc('#confirmHistory').isVisible());
+  await hit('#continueHistory');
+  await selected(2);
+  await pressed('#paper2383');
+  await read('temp','6400');
+  await hit('#useStyle');
+  assert.equal(await loc('#ref').inputValue(),'5');
+  assert.equal(await loc('.pane:first-child .photo').getAttribute('data-frame'),'5');
+  function textOfChanges() { return loc('#changes').innerText(); }
+  console.log('Selection, keyboard ownership, history, split, hold, pinned controls and selective copy passed.');
+
+  await p.setViewportSize({width:1440,height:900});
   // Keyboard focus, edit action and delivery preview must identify the same frame.
   await start();
   for(const action of ['Enter','button']) {
     await hit(thumb(5));
     await hit('#library');
-    for(let i=0;i<3;i++) await key('Tab');
+    await key('Shift+Tab');
+    await focus('#pick');
+    await selected(5);
+    await key('Tab');
+    await key('ArrowDown');
     await focus('#stage [data-id="8"]');
     await selected(8);
     if (action==='Enter') await key('Enter');
@@ -309,7 +529,8 @@ try {
         const fail=[];
         const $=s=>document.querySelector(s);
         const box=s=>$(s).getBoundingClientRect();
-        for(const s of ['body','#bar','#strip','#left .scroller','#tools','#left .railhead','#right .railhead']) {
+        if (document.querySelectorAll('#tools input[type=range]').length!==10) fail.push('duplicate parameters');
+        for(const s of ['body','#bar','#strip','#left .scroller','#tools','#groups','#left .railhead','#right .railhead']) {
           if ($(s).scrollWidth>$(s).clientWidth+1) fail.push('overflow '+s);
         }
         if (document.documentElement.scrollHeight>innerHeight) fail.push('page overflow');
@@ -318,7 +539,8 @@ try {
           if (box(s).right>$(s).nextElementSibling.getBoundingClientRect().left+1) fail.push('overlap '+s);
         }
         for(const s of ['#trial','#stocks button[aria-pressed=true]','#paper2383','#paper2393','#value-output',
-          '#value-temp','[data-key=temp] input[type=range]','#before','#compare','#focus','#fine','#plot','#strip [data-id="9"]']) {
+          '#value-temp','[data-key=temp] input[type=range]','#before','#compare','#wipe','#peek','#focus','#fine','#plot',
+          '#sync','#source','#useStyle','#pin','#strip [data-id="9"]']) {
           const r=box(s);
           if ($(s).closest('#tools') && r.bottom>box('#tools').bottom+1) fail.push('partial '+s);
           if (r.width<23.9 || r.height<23.9 || !$(s).contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))) fail.push('occluded '+s);
@@ -357,6 +579,11 @@ try {
     }
   }
   assert.equal(combinations,48);
+  await p.setViewportSize({width:1301,height:811});
+  await tick();
+  const next=await loc('#next').boundingBox();
+  assert(next.x+next.width<=(await loc('.tail').boundingBox()).x,'next and sync controls overlap');
+  assert(await loc('#left .scroller').evaluate(n=>n.clientHeight>=n.scrollHeight-1));
   assert.deepEqual(errors,[]);
   console.log('48 workbench display combinations passed, standalone offline.');
 } finally {

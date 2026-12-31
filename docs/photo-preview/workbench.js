@@ -7,6 +7,9 @@ const filename = f=>'DSC_00'+num(f.id)+'.ARW';
 const pressed = (el,on)=>el.setAttribute('aria-pressed',String(on));
 const clamp = (n,lo,hi)=>Math.min(hi,Math.max(lo,n));
 const paths = {
+  wipe:'M3 4h18v16H3zM12 2v20M9 12H5m10 0h4',
+  eye:'M2 12q10-15 20 0-10 15-20 0M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+  copy:'M7 8h13v13H7zM16 5V3H3v13h2',
   grid: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
   sliders: 'M3 6h5m4 0h9M3 12h10m4 0h4M3 18h3m4 0h11M8 4h4v4H8zM13 10h4v4h-4zM6 16h4v4H6z',
   undo: 'M8 5l-5 5 5 5M3 10h11q7 0 7 8',
@@ -63,12 +66,13 @@ const fields = {
   tint:['色调','Tint',-100,100,1,0,'','#65bc99,#aaaeb4,#da87ca'],
   saturation:['饱和度','Saturation',-100,100,1,0,'','#929599,#b48969,#e7aa6a'],
   negative:['底片曝光','Negative exposure',-2,2,.01,0,'EV'],
+  grain:['颗粒','Grain',0,100,1,0],
   print:['放相亮度','Print brightness',-2,2,.01,0,'EV'],
 };
 const sections=[
   ['lightness','光线','Light',['output','contrast','highlights','shadows']],
   ['color','色彩','Color',['temp','tint','saturation']],
-  ['process','冲印调整','Film and print',['negative','print']],
+  ['process','冲印调整','Film and print',['negative','print','grain']],
 ];
 const stocks={
   '50D':['#f5b967',''], '250D':['#b8c591','sepia(.16) contrast(.94) saturate(1.16) '],
@@ -79,7 +83,7 @@ const papers=[2383,2393];
 const initial=Object.fromEntries(Object.entries(fields).map(([key,f])=>[key,f[5]]));
 const frames=Array.from({length:9},(_,i)=>({
   id:i+1,panel:Math.floor(i/3),wide:[1,4,8].includes(i+1),crop:[1,1,1.45,1,1,1.4,1,1,1.35][i],
-  picked:[2,5,7].includes(i+1),pos:camera(),undo:[],redo:[],
+  picked:[2,5,7].includes(i+1),pos:camera(),manual:new Set(),
   values:{...initial,stock:'50D',paper:2383,...(i===4 ? {temp:5700,negative:.15,contrast:6} : {})},
 }));
 const picks=()=>frames.filter(f=>f.picked);
@@ -113,8 +117,13 @@ function photo(parent,f,values=f.values) {
   el.style.setProperty('--aspect',c.aspect);
   el.style.backgroundSize=100/c.w+'% auto';
   el.style.backgroundPosition=100*c.x/(1-c.w)+'% 42%';
-  el.style.filter=look(values);
+  previewLook(el,values);
   return el;
+}
+
+function previewLook(el,values) {
+  el.style.filter=look(values);
+  el.style.setProperty('--grain',(values?.grain||0)*.004);
 }
 
 // Sample the adjusted full frame, never the visible zoom crop. File origins may prohibit
@@ -168,18 +177,28 @@ document.documentElement.style.setProperty('--image','url("'+$('sea').src+'")');
 
 function commit(key,value) {
   if (current.values[key]===value) return;
-  current.undo.push(current.values);
-  current.redo=[];
-  current.values={...current.values,[key]:value};
-  refresh();
-}
-function history(from,to) {
-  if (library || !current[from].length) return;
-  current[to].push(current.values);
-  current.values=current[from].pop();
+  const after={values:{...current.values,[key]:value},manual:new Set(current.manual).add(key)};
+  const changes=[changeFrame(current,after)];
+  record({kind:'edit',frame:current,key,changes});
+  applyChanges(changes,'after');
   refresh();
 }
 
+const favorites=new Set(['output','temp']);
+function layoutControls() {
+  for(const [id,,,keys] of sections) {
+    const group=$(id);
+    group.hidden=keys.every(key=>favorites.has(key));
+    for(const key of keys) if (!favorites.has(key)) group.append(rows.get(key));
+  }
+  for (const key of favorites) $('favorites').append(rows.get(key));
+  for (const [key,row] of rows) {
+    const pin=row.querySelector('.dock');
+    pressed(pin,favorites.has(key));
+    pin.title=(favorites.has(key)?tr('取消固定 ','Unpin '):tr('固定 ','Pin '))+fieldName(key);
+    pin.setAttribute('aria-label',pin.title);
+  }
+}
 const rows=new Map();
 $('tools').addEventListener('click',e=>{
   const group=e.target.closest('summary')?.parentElement;
@@ -191,6 +210,7 @@ function makeControls() {
   const opened=new Set(Array.from($('groups').querySelectorAll('details[open]'),n=>n.id));
   const first=!rows.size;
   rows.clear();
+  $('favorites').replaceChildren();
   $('groups').replaceChildren();
   for (const [id,zh,en,keys] of sections) {
     const group=add($('groups'),'details');
@@ -211,6 +231,20 @@ function makeControls() {
       reset.title=tr('复位','Reset')+' · '+name;
       reset.setAttribute('aria-label',reset.title);
       reset.onclick=()=>commit(key,base);
+      const dock=add(top,'button','','dock');
+      dock.innerHTML=icon('pin');
+      top.prepend(dock);
+      dock.onclick=()=>{
+        if (favorites.has(key)) {
+          favorites.delete(key);
+          group.open=true;
+        } else if (favorites.size<3) favorites.add(key);
+        else { announce(tr('已固定三项，请先取消一项','Unpin a control first. Limit of three.')); return; }
+        layoutControls();
+        refresh();
+        dock.focus({preventScroll:true});
+        row.scrollIntoView({block:'nearest'});
+      };
       const input=add(top,'input'), slider=add(row,'input'), warning=add(row,'small');
       input.type='number';
       label.htmlFor=input.id='value-'+key;
@@ -272,7 +306,7 @@ function makeControls() {
         if (gesture || !e.isPrimary || e.button!==0) return;
         e.preventDefault();
         slider.focus({preventScroll:true});
-        press={owner:current,values:current.values,redo:current.redo,depth:current.undo.length};
+        press={owner:current,state:snapshot(current),redo:journal.redo,depth:journal.undo.length};
         slider.setPointerCapture(e.pointerId);
         const rect=slider.getBoundingClientRect();
         const grip=parseFloat(getComputedStyle(document.documentElement).fontSize)*.86;
@@ -290,15 +324,17 @@ function makeControls() {
       };
       slider.onclick=e=>{if (e.detail===1) firstClick=press;};
       slider.ondblclick=()=>{
-        if (firstClick?.owner!==current || firstClick.depth>current.undo.length) return;
-        current.undo.length=firstClick.depth;
-        current.values=firstClick.values;
-        current.redo=firstClick.redo;
+        if (firstClick?.owner!==current || firstClick.depth>journal.undo.length) return;
+        if (journal.undo.slice(firstClick.depth).some(s=>s.frame!==current || s.key!==key)) return;
+        journal.undo.length=firstClick.depth;
+        Object.assign(current,firstClick.state);
+        journal.redo=firstClick.redo;
         if (current.values[key]===base) refresh();
         else commit(key,base);
       };
     }
   }
+  layoutControls();
 }
 function moveSlider(e) {
   const g=gesture;
@@ -337,7 +373,7 @@ function showScale(scale) {
 const scope=inspector(showScale);
 let previews=[];
 function paintEdits(v) {
-  for(const item of previews) item.image.style.filter=look(item.paper?{...v,paper:item.paper}:v);
+  for(const item of previews) previewLook(item.image,item.paper?{...v,paper:item.paper}:v);
   histogram(v);
 }
 function pane(f,values,pos,label='',live=false,paper=null) {
@@ -354,6 +390,9 @@ function pane(f,values,pos,label='',live=false,paper=null) {
   scope.bind(node,image,crop(f).aspect,pos);
 }
 function stage() {
+  hidePeek();
+  movingSplit=false;
+  document.body.dataset.mode=library?'library':proof?'trial':mode;
   scope.clear();
   previews=[];
   $('stage').replaceChildren();
@@ -365,6 +404,13 @@ function stage() {
   }
   if (proof) {
     for (const paper of papers) pane(current,{...current.values,paper},proof.pos,'Kodak '+paper,true,paper);
+  } else if (mode==='wipe') {
+    pane(current,null,current.pos,tr('调整前','Before'));
+    const original=$('stage').querySelector('.view');
+    original.tabIndex=-1;
+    original.setAttribute('aria-hidden','true');
+    pane(current,current.values,current.pos,tr('当前','After'),true);
+    installSplit();
   } else {
     if (mode==='before') pane(current,null,current.pos,tr('调整前','Before'));
     if (mode==='ref') pane(ref,ref.values,ref.pos,tr('固定参考 · ','Pinned · ')+num(ref.id));
@@ -434,14 +480,11 @@ function thumb(f,grid) {
   add(n,'em',num(f.id));
   add(n,'span','✓','flag');
   add(n,'span','','badge');
-  let wasSelected;
-  n.onpointerdown=()=>{wasSelected=current===f;};
-  n.onfocus=()=>{if (grid && current!==f) activate(f);};
   n.onclick=e=>{
-    if (grid && (e.detail ? wasSelected : current===f)) openEditor();
-    else if (!grid && library && !e.detail) { activate(f); openEditor(); }
-    else activate(f);
+    activate(f);
+    if (!e.detail && library) openEditor();
   };
+  if (grid) n.ondblclick=()=>{ if(current===f) openEditor(); };
   return n;
 }
 function drawStrip() {
@@ -459,7 +502,7 @@ function markThumbs() {
   for (const node of document.querySelectorAll('.thumb')) {
     const f=frames[Number(node.dataset.id)-1];
     node.setAttribute('aria-current',String(current===f));
-    node.tabIndex=library && $('stage').contains(node) || current===f ? 0 : -1;
+    node.tabIndex=current===f && (!library || $('stage').contains(node)) ? 0 : -1;
     node.querySelector('.flag').hidden=!f.picked;
     const roles=[], badge=node.querySelector('.badge');
     badge.replaceChildren();
@@ -471,15 +514,22 @@ function markThumbs() {
   }
   reveal();
 }
+function focusPhoto() {
+  const area=library?'stage':'strip';
+  const node=document.body.classList.contains('focus') ? $('focus') : $(area).querySelector('[aria-current=true]');
+  node?.focus({preventScroll:true});
+  if (library) node?.scrollIntoView({block:'nearest'});
+  else reveal();
+}
 function activate(f) {
   if (!f || f===current || gesture || scope.busy()) return;
-  const stripFocused=$('strip').contains(document.activeElement);
+  const returnFocus=library || $('strip').contains(document.activeElement) || document.activeElement.type==='range';
   proof=null;
   current=f;
   if (!library) stage();
   updateContext();
   refresh();
-  if (stripFocused) $('strip').querySelector('[aria-current=true]').focus({preventScroll:true});
+  if (returnFocus) focusPhoto();
 }
 function move(by) {
   const set=list();
@@ -489,6 +539,7 @@ function move(by) {
 function mark(on) {
   if (proof || current.picked===on) return;
   const pos=list().indexOf(current);
+  const frame=current,before={frame,filter:onlyPicks};
   current.picked=on;
   if (onlyPicks && !picks().length) {
     onlyPicks=false;
@@ -499,9 +550,10 @@ function mark(on) {
     current=list()[pos]??list().at(-1);
     announce(num(previous.id)+tr(' 已取消入选',' removed from picks'));
   }
+  record({kind:'pick',frame,on,before,after:{frame:current,filter:onlyPicks}});
   drawStrip();
   render();
-  if (library) $('stage').querySelector('[aria-current=true]').focus();
+  focusPhoto();
 }
 function filter(on) {
   if (onlyPicks===on || (on && !picks().length)) return;
@@ -552,14 +604,19 @@ function updateContext() {
   pressed($('pick'),current.picked);
   pressed($('focus'),document.body.classList.contains('focus'));
   pressed($('source'),stylePhoto===current);
-  $('source').textContent=stylePhoto===current?tr('定调片','Style'):tr('设为定调','Set style');
+  $('source').textContent=stylePhoto===current?tr('定调片','Source'):tr('设为定调','Set style');
+  $('sync').textContent=tr('从 ','Sync from ')+num(stylePhoto.id)+tr(' 同步','');
+  $('sync').insertAdjacentHTML('afterbegin',icon('copy'));
+  $('sync').title=tr('选择性同步定调片 ','Copy selected fields from ')+num(stylePhoto.id);
+  $('useStyle').textContent=tr('参考定调 ','Use ')+num(stylePhoto.id);
   $('source').insertAdjacentHTML('afterbegin',icon('pin'));
   pressed($('before'),!proof && mode==='before');
   pressed($('compare'),!proof && mode==='ref');
+  pressed($('wipe'),!proof && mode==='wipe');
   pressed($('trial'),!!proof);
   $('trial').querySelector('span').textContent=proof?tr('退出试印','Exit'):tr('试印对照','Compare');
   $('left').querySelector('.railhead small').textContent=proof?tr('印片待确认','Proof mode'):tr('点选即用','Click to apply');
-  for(const id of ['pick','deliver','source']) $(id).disabled=!!proof;
+  for(const id of ['pick','deliver','source','sync','peek']) $(id).disabled=!!proof;
   $('all').textContent=tr('全部 ','All ')+frames.length;
   $('picked').textContent=tr('入选 ','Picks ')+picks().length;
   $('picked').insertAdjacentHTML('afterbegin',icon('flag'));
@@ -577,8 +634,7 @@ function updateContext() {
   markThumbs();
 }
 function refresh() {
-  $('undo').disabled=library || !current.undo.length;
-  $('redo').disabled=library || !current.redo.length;
+  refreshHistory();
   if (library) return;
   const v=current.values;
   $('recipe').textContent=tr('当前  ','Current  ')+v.stock+'   /   Kodak '+v.paper;
@@ -586,7 +642,7 @@ function refresh() {
   $('reference').classList.toggle('stale',stale);
   $('refState').textContent=stale?tr('来源已改 · 可更新','Edited · Refresh'):tr('已固定 · 只读','Pinned · Read only');
   $('refresh').disabled=!stale;
-  $('strip').querySelector('[aria-current=true] .photo').style.filter=look(v);
+  previewLook($('strip').querySelector('[aria-current=true] .photo'),v);
   for(const n of $('stocks').children) {
     const stock=n.dataset.stock;
     pressed(n,v.stock===stock);
@@ -595,19 +651,18 @@ function refresh() {
       slot.replaceChildren();
       photo(slot,current);
     }
-    slot.firstChild.style.filter=look({...v,stock});
+    previewLook(slot.firstChild,{...v,stock});
   }
   proofLabels();
   for(const [key,row] of rows) row.show(v[key]);
   for(const [id,,,keys] of sections) {
-    const count=keys.filter(k=>v[k]!==initial[k]).length;
+    const count=keys.filter(k=>!favorites.has(k) && v[k]!==initial[k]).length;
     $(id).querySelector('summary small').textContent=count?count+tr(' 项已改',' changed'):'';
   }
   paintEdits(v);
 }
 function render() {
   document.body.classList.toggle('library',library);
-  document.body.dataset.mode=library?'library':proof?'trial':mode;
   stage();
   updateContext();
   refresh();
@@ -628,7 +683,9 @@ function delivery(group) {
   for(const f of items) {
     const entry=add($('manifest'),'div','','manifest');
     photo(add(entry,'div','','mini'),f);
-    add(entry,'span',num(f.id)+'　'+f.values.stock+' / '+f.values.paper+'　'+f.values.output.toFixed(2)+' EV');
+    const summary=add(entry,'div');
+    add(summary,'b',num(f.id)+'　'+f.values.stock+' / '+f.values.paper);
+    add(summary,'small',f.values.output.toFixed(2)+' EV　'+f.values.temp+' K　'+tr('颗粒 ','Grain ')+f.values.grain);
   }
 }
 
@@ -649,9 +706,11 @@ for(const f of frames) $('ref').add(new Option(num(f.id),f.id));
 $('ref').onchange=()=>setReference(frames[Number($('ref').value)-1]);
 $('refresh').onclick=()=>setReference(ref.source);
 $('pin').onclick=()=>setReference(current);
+$('useStyle').onclick=()=>setReference(stylePhoto);
 $('refPicture').onclick=()=>toggleMode('ref');
 $('compare').onclick=()=>toggleMode('ref');
 $('before').onclick=()=>toggleMode('before');
+$('wipe').onclick=()=>toggleMode('wipe');
 $('fine').onclick=()=>{fine=!fine;pressed($('fine'),fine);};
 $('trial').onclick=()=>proof?exitProof():startProof();
 $('apply').onclick=()=>exitProof(true);
@@ -664,8 +723,8 @@ $('source').onclick=()=>{stylePhoto=current;updateContext();};
 $('pick').onclick=()=>mark(!current.picked);
 $('library').onclick=openLibrary;
 $('edit').onclick=openEditor;
-$('undo').onclick=()=>history('undo','redo');
-$('redo').onclick=()=>history('redo','undo');
+$('undo').onclick=()=>historyAction('undo');
+$('redo').onclick=()=>historyAction('redo');
 $('gray').onclick=()=>pressed($('gray'),$('stage').classList.toggle('gray'));
 $('plus').onclick=()=>scope.step(1);
 $('minus').onclick=()=>scope.step(-1);
@@ -693,8 +752,12 @@ document.addEventListener('pointerdown',e=>{
   }
 },true);
 document.addEventListener('keydown',e=>{
-  if ($('prefs').open || $('delivery').open || e.isComposing || e.altKey) return;
+  if (document.querySelector('dialog[open]') || e.isComposing || e.altKey) return;
   const key=e.key.toLowerCase();
+  if (movingSplit) {
+    e.preventDefault();
+    return;
+  }
   if (gesture || scope.busy()) {
     if (key==='escape') {cancelSlider();scope.cancel();}
     e.preventDefault();
@@ -707,10 +770,17 @@ document.addEventListener('keydown',e=>{
     return;
   }
   if (e.target.type==='range' && key.startsWith('arrow')) return;
+  if (e.target.type==='range' && key==='escape') {
+    focusPhoto();
+    e.preventDefault();
+    return;
+  }
   if (e.ctrlKey || e.metaKey) {
     if (key==='z') $(e.shiftKey?'redo':'undo').click();
     else if (key==='b' && !library) focusMode();
     else return;
+  } else if (library && (key==='arrowup' || key==='arrowdown')) {
+    move(key==='arrowup'?-3:3);
   } else if (key==='arrowleft' || key==='arrowright') {
     if (proof) {
       choosePaper(key==='arrowleft'?2383:2393);
@@ -728,6 +798,8 @@ document.addEventListener('keydown',e=>{
   else if (library) return;
   else if (key==='t') proof?exitProof():startProof();
   else if (key==='y') toggleMode('before');
+  else if (key==='w') toggleMode('wipe');
+  else if (key==='v') showPeek();
   else if (key==='r') toggleMode('ref');
   else if (key==='0') scope.fit();
   else if (key==='+' || key==='=') scope.step(1);
@@ -738,6 +810,9 @@ document.addEventListener('keydown',e=>{
   } else return;
   e.preventDefault();
 });
+grainTexture();
+installCopy();
+installPeek();
 translate();
 makeControls();
 drawStrip();

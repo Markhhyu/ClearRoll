@@ -2,7 +2,7 @@
 
 从[总规划](ROADMAP-5.md#workspace)进入。用[摄影任务与反例](PHOTO-WORKFLOW-5.md#workspace)确定能否投入使用。这里规定如何选布局、怎样评价观感和操作。样稿与本轮测量见[海风来信](../photo-preview/README.md#p22)。
 
-**当前试用版。** [连续修图工作台](../photo-preview/README.md#p22)固定左侧胶片、右侧参数。与[旧版 A](../photo-preview/README.md#layouts)对照时，先观察看清眼部细节、换印片、微调色温、回上一张的连续操作。区分直接换印片与试印后采用，检查用户能否预测退出后保留的修改。新版还改动了缩放、参数分组与胶片条，不能把差异都归因于栏数。以下 A、B、C 是隔离布局因素的另一组对照。
+**当前试用版。** [整组修图工作台](../photo-preview/README.md#p22)固定左侧胶片、右侧参数。先观察不看说明的使用者能否选中目标、预判对照与同步范围、分辨手改保护、正确撤销取消入选并接着修下一张。另测小窗口大字号下固定参数与大图参考的便利性。与[上一轮单张候选](https://github.com/Markhhyu/ClearRoll/tree/4310e19e175d22eb8674d108cc4538e6bf2f52b0/docs/photo-preview)分别记录完成率、误操作、纠错和耗时。下面的[三种布局](../photo-preview/README.md#layouts)仍用于隔离栏数影响。
 
 ## 怎样判定一版更好
 
