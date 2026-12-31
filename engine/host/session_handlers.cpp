@@ -11,6 +11,7 @@
 #include <functional>
 #include <iterator>
 #include <limits>
+#include <optional>
 #include <thread>
 
 #include "ai/ai_runtime.hpp"
@@ -1060,6 +1061,16 @@ Json request_session_prefetch(const Request& q) {
     return res;
 }
 
+// Serialized with the editor's render requests. As with the idle timer, leave
+// sessions, cached prints, and the activity timestamp alone.
+Json m_trim_idle_memory(HostContext& host, const Request&) {
+    host.need_engine();
+    Json result = Json::object();
+    result.set("freed_bytes", number(double(spk::view::trim_idle_memory(host.engine))));
+    if (spk_device_lost(host.engine)) throw HostError{"engine_error", "device lost during scratch trim"};
+    return result;
+}
+
 Json m_memory_report(HostContext& host, const Request&) {
     host.need_engine();
     Json r = parse_json(spk_memory_report(host.engine));
@@ -1208,9 +1219,12 @@ Json open_reply(const Session& s, const Decoded& d, const Json& opened, double o
     return r;
 }
 
-Json m_open(HostContext& host, const Request& q) {
+Json m_open(HostContext& host, const Request& q, bool parent_running) {
     host.need_engine();
-    Running running(host, "", optional_string(q.params, "progress_id"));
+    // A nested Running would clear the export's cancellation identity when
+    // the private open returns, just before rendering and writing the file.
+    std::optional<Running> running;
+    if (!parent_running) running.emplace(host, "", optional_string(q.params, "progress_id"));
     const auto process_version = host.request_process_version(q.params);
     // P0-3: make room before the decoder and the engine allocate the new
     // editor's device cache.

@@ -66,7 +66,9 @@ def cancelled_export(host, params):
         if "event" in header:
             host.events.append(header)
             if header.get("progress_id") == progress and header.get("stage") == "render" and cancel_id is None:
-                cancel_id = host.send("cancel", {"session": "", "progress_id": progress})
+                requested = params.get("session", "")
+                require(header.get("session") and header["session"] != requested, "expected private render")
+                cancel_id = host.send("cancel", {"session": requested, "progress_id": progress})
             continue
         if header.get("id") == rid:
             require(cancel_id is not None, "export completed before cancellation render event")
@@ -79,12 +81,46 @@ def cancelled_export(host, params):
     require(reply.get("ok") and reply["result"].get("was_running"), "cancel did not reach running export")
 
 
+def trial_trim(host, image, hello):
+    require("trim_idle_memory" in hello["methods"], "missing editor trim capability")
+    schema, _ = good(host, "params_schema")
+    require("trim_idle_memory" in schema["memory_options"], "missing trim schema")
+    require(all(f.get("name") != "trim_idle_memory" for f in schema["fields"]), "trim is editable")
+    opened, _ = good(host, "open", {"path": str(image), "params": {"auto_exposure": False}})
+    view = {"session": opened["session"], "tier": "full", "display": "srgb", "generation": 1}
+    first, pixels = good(host, "render_view", view)
+    before = memory(host)
+    scratch = before["pool"]["free_bytes"]
+    require(pixels and not first["print_cached"] and scratch > 0, "missing warm editor pool")
+    trimmed, payload = good(host, "trim_idle_memory")
+    require(not payload and trimmed == {"freed_bytes": scratch}, "incorrect scratch accounting")
+    after = memory(host)
+    require(after["pool"]["free_bytes"] == 0, "scratch still resident before trial")
+    for key in ("live_bytes", "pending_bytes"):
+        require(after["pool"][key] == before["pool"][key], f"trim changed {key}")
+    for key in ("live_underflows", "over_releases", "reclaim_while_encoding"):
+        require(after["pool"]["audit"][key] == 0, f"unsafe trim: {key}")
+    require(after["persistent"] == before["persistent"] and not after["suspended_bytes"],
+            "trial trim evicted editor data")
+    require(good(host, "trim_idle_memory")[0] == {"freed_bytes": 0}, "second trim freed live data")
+    repeated, again = good(host, "render_view", {**view, "generation": 2})
+    require(repeated["print_cached"] and again == pixels, "trial trim changed the editor print")
+    good(host, "close", {"session": opened["session"]})
+    print("ok   explicit trim released scratch only and retained exact cached pixels", flush=True)
+
+
 def exercise(host, directory):
     a, b = directory / "editor.png", directory / "batch.png"
     write_png(str(a), 320, 240)
     write_png(str(b), 960, 640)
     hello, _ = good(host, "hello")
     require("export_frame" in hello["methods"], "host lacks complete export")
+    trial_trim(host, a, hello)
+    token = "memory-cancel-before-open"
+    good(host, "cancel", {"session": "", "progress_id": token})
+    stopped, payload = host.call("open", {"path": str(a), "progress_id": token})
+    require(not stopped.get("ok") and stopped["error"]["code"] == "cancelled" and not payload,
+            "top-level open ignored queued cancellation")
     opened, _ = good(host, "open", {"path": str(a), "params": {"auto_exposure": False}})
     sid = opened["session"]
     view = {"session": sid, "tier": "full", "display": "srgb", "generation": 1}
@@ -149,6 +185,13 @@ def exercise(host, directory):
     running = directory / "running-cancel.png"
     cancelled_export(host, {**export, "path": str(running), "progress_id": "memory-running-cancel"})
     require(not running.exists(), "running cancellation committed output")
+    existing = directory / "keep.png"
+    existing.write_bytes(b"preserve existing output")
+    cancelled_export(host, {"session": sid, "decode": {"input_color_space_override": "srgb"},
+                            "path": str(existing), "overwrite": True, "format": "png", "color_space": "srgb",
+                            "progress_id": "memory-private-redecode-cancel"})
+    require(existing.read_bytes() == b"preserve existing output", "cancel overwrote existing output")
+    require(not list(directory.rglob("*.partial-*")), "cancel left a partial output")
     editor_is_suspended(host, sid, disk_bytes)
     require(temp_files(host) == files, "cancellation damaged editor snapshot")
 

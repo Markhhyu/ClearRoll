@@ -16,6 +16,8 @@
 
 [试印入口](../product/PORTRAIT-TRIALS.md#raw-adoption)已单独验证六个同源局部、两次采用和筛选后的保留项。回填 [R-05](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/WORK.md#r05-offline) 时分开列出原尺寸零差、缩览残差和真人待验项。研究交接只含汇总。
 
+[六格快速放大](../product/PORTRAIT-TRIALS.md#zoom-memory)已把整卡低水位、前台临时池和后台原尺寸渲染分开核对。回填 [R-05 人像记录](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/R05-PORTRAITS.md)，只接收汇总。重复回看、切行与登记已核，未评估其他设备。
+
 **先决定是否要改成像，再固定风格字段。** [研究线](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/REVISION-5.md#intake)先核 R-10 资源、获准输入和参考。R-05 交 P-44 的结论必须写明最后一致和首次稳定分歧的阶段，或说明预期变换、未见分歧、不可比的条件。分别交解码、胶片与印相、显示或导出负责人。只评估有证据的那一段，允许保留现状。材料切版有疑点时，受影响组合先比独立冷开，不据此否定内置材料。
 
 P-44 按[单张任务](../product/PHOTO-WORKFLOW-5.md#single)复验后，P-17、P-24 才能把已验证的效果作为 P-29 的依据。P-26 至 P-28 的存储与恢复不等画质结论。缺证时保留只读流程。旧作回放与迁移按[本阶段范围](../product/ROADMAP-5.md#scope)暂缓，历史失败和技术撤回仍保留。

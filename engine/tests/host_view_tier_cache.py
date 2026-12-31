@@ -74,6 +74,14 @@ def exercise(host, photo, api, runs, expect_rebuild, versions):
             again, repeated = frame("full")
             assert again["print_cached"] and repeated == pixels, delta
             reference = pixels
+        if not expect_rebuild:
+            assert "trim_idle_memory" in hello["methods"]
+            trimmed, payload = good(host, "trim_idle_memory")
+            assert not payload and trimmed["freed_bytes"] >= 0
+            report, _ = good(host, "memory_report")
+            assert report["pool"]["free_bytes"] == 0
+            cached, pixels = frame("full")
+            assert cached["print_cached"] and pixels == reference, "trim invalidated full print"
         good(host, "close", {"session": session})
 
 

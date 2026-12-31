@@ -13,7 +13,7 @@ import { matrixDetail, matrixRound, matrixUnchanged, printMatrix, startMatrix, t
 
 const mock = vi.hoisted(() => ({
   open: vi.fn(), close: vi.fn(), renderView: vi.fn(), cancel: vi.fn(), retouchSync: vi.fn(), setProfileRoots: vi.fn(),
-  preview: vi.fn(), profileRoots: vi.fn(),
+  preview: vi.fn(), profileRoots: vi.fn(), trimIdleMemory: vi.fn(),
 }));
 vi.mock('../ports/host', () => ({ hostPort: () => mock }));
 vi.mock('../ports/packs', () => ({ packPort: () => mock }));
@@ -100,6 +100,59 @@ it.each([true, false])('uses the rendering worker’s gamut capability (%s) for 
     if (capable) expect(opts.output_gamut).toBe(true);
     else expect(opts).not.toHaveProperty('output_gamut');
   }
+});
+
+it.each(['ready', 'legacy', 'cancel', 'stale', 'error'])('guards the native pair before opening its RAW (%s)', async mode => {
+  const { host, hello } = privateWorker();
+  // Negotiate on the editor, even when the worker advertises the opposite.
+  (mode === 'legacy' ? hello : sessionStore.getState().hello!).methods!.push('trim_idle_memory');
+  const round = await startMatrix(matrixRound(paths), signal(), vi.fn());
+  const rows = await printMatrix(round, signal(), vi.fn());
+  expect(mock.trimIdleMemory).not.toHaveBeenCalled();
+  expect(host.open).toHaveBeenCalledTimes(3);
+  const controller = new AbortController();
+  mock.trimIdleMemory.mockImplementationOnce(async () => {
+    expect(host.open).toHaveBeenCalledTimes(3);
+    if (mode === 'cancel') controller.abort();
+    if (mode === 'stale') sessionStore.setState({ engineSession: 'new-editor' });
+    if (mode === 'error') throw Error('trim failed');
+    return 0;
+  });
+  const result = matrixDetail(round, rows![0]!, area, controller.signal);
+  const success = mode === 'ready' || mode === 'legacy';
+  if (success) await expect(result).resolves.toHaveLength(2);
+  else if (mode === 'error') await expect(result).rejects.toThrow('trim failed');
+  else await expect(result).resolves.toBeNull();
+  expect(mock.trimIdleMemory).toHaveBeenCalledTimes(mode === 'legacy' ? 0 : 1);
+  expect(host.open).toHaveBeenCalledTimes(success ? 4 : 3);
+  expect(host.renderView).toHaveBeenCalledTimes(success ? 8 : 6);
+  expect(mock.open).not.toHaveBeenCalled();
+});
+
+it.each(['abort', 'timeout'])('retires the row while the editor trim is pending on %s', async mode => {
+  const { host } = privateWorker();
+  sessionStore.getState().hello!.methods!.push('trim_idle_memory');
+  const round = await startMatrix(matrixRound(paths), signal(), vi.fn());
+  const rows = await printMatrix(round, signal(), vi.fn());
+  const controller = new AbortController();
+  let finish!: () => void;
+  mock.trimIdleMemory.mockReturnValueOnce(new Promise<void>((resolve, reject) => {
+    finish = () => mode === 'abort' ? resolve() : reject(Error('late failure'));
+  }));
+  vi.useFakeTimers();
+  try {
+    const result = matrixDetail(round, rows![0]!, area, controller.signal);
+    expect(mock.trimIdleMemory).toHaveBeenCalledTimes(1);
+    if (mode === 'abort') controller.abort();
+    else await vi.advanceTimersByTimeAsync(5_000);
+    await expect(result).resolves.toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
+    finish();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(host.open).toHaveBeenCalledTimes(3);
+    expect(host.renderView).toHaveBeenCalledTimes(6);
+    expect(mock.cancel).not.toHaveBeenCalled();
+  } finally { vi.useRealTimers(); }
 });
 
 it('sends even a colliding session id to the reserved worker for all rows and detail', async () => {

@@ -99,6 +99,7 @@ export interface HostPort {
   restart(): Promise<void>;
   diagnostics(): Promise<unknown>;
   memoryReport(timeoutMs?: number): Promise<Record<string, unknown>>;
+  trimIdleMemory(): Promise<number>;
   onState(cb: (state: HostState) => void): () => void;
   onEvent?(cb: (event: Record<string, unknown>) => void): () => void;
   /** The current frame's pack profile roots; the host clears them per request. */
@@ -146,6 +147,7 @@ const uninstalled: HostPort = {
   restart: async () => missing(),
   diagnostics: async () => missing(),
   memoryReport: async () => missing(),
+  trimIdleMemory: async () => missing(),
   onState: () => missing(),
   open: async () => missing(),
   openPair: async () => missing(),

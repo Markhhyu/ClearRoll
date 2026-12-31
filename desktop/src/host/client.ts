@@ -20,6 +20,7 @@ import type {
   ProbeResult,
   ProofStats,
   RenderProofResult,
+  TrimIdleMemoryResult,
   RenderTrace,
   RenderViewResult,
   RetouchApplyResult,
@@ -111,6 +112,12 @@ export class Host {
   }
   async memoryReport(timeoutMs = 30_000): Promise<Record<string, unknown>> {
     return (await this.call<Record<string, unknown>>('memory_report', {}, timeoutMs)).result;
+  }
+  async trimIdleMemory(): Promise<number> {
+    const { result, payload } = await this.call<TrimIdleMemoryResult>('trim_idle_memory');
+    if (payload.byteLength || !Number.isSafeInteger(result?.freed_bytes) || result.freed_bytes < 0)
+      throw Error('Invalid trim_idle_memory reply');
+    return result.freed_bytes;
   }
 
   async hello(): Promise<HelloResult> {

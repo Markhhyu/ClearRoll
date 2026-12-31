@@ -42,6 +42,18 @@ function mockTransport() {
   return { transport, stateSpy, requestSpy, emitState: (s: HostState) => stateCb?.(s) };
 }
 
+it('requests a sessionless editor trim and validates the scratch byte count', async () => {
+  const { transport } = mockTransport();
+  const request = vi.fn().mockResolvedValueOnce({ result: { freed_bytes: 0 }, payload: new Uint8Array() })
+    .mockResolvedValueOnce({ result: { freed_bytes: -1 }, payload: new Uint8Array() })
+    .mockResolvedValueOnce({ result: { freed_bytes: 7 }, payload: new Uint8Array(1) });
+  const client = new Host({ ...transport, request });
+  await expect(client.trimIdleMemory()).resolves.toBe(0);
+  expect(request).toHaveBeenCalledWith('trim_idle_memory', {}, expect.any(Object));
+  await expect(client.trimIdleMemory()).rejects.toThrow('trim_idle_memory');
+  await expect(client.trimIdleMemory()).rejects.toThrow('trim_idle_memory');
+});
+
 describe('Host cached ready state & prefetch', () => {
   it('keeps local mask and grade timings alongside the traced GPU stages', async () => {
     const { transport, requestSpy } = mockTransport();
