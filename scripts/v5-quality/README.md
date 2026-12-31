@@ -113,6 +113,33 @@ python -B -m unittest discover -s scripts/v5-quality -p 'test_*_study.py' -v
 
 [A](../../docs/imaging-next/R05-OUTPUT.md) 穷举整数降位，用两个虚构像素检验交叉对照。[B](../../docs/imaging-next/R05-PRINT.md) 读取固定版本的材料目录，用合成状态检查换片和首笔的比较条件。两者都不接收现场采集数据。实拍要另核帧归属、实际分派、误差与撤回，见 [C](../../docs/imaging-next/R05-REVIEW.md)。
 
+<a id="style-draft"></a>
+
+### 持锁时强停并冷启动恢复
+
+[结果、手改保护和停止条件](../../docs/imaging-next/R05-STYLE-EXIT.md#crash)。这一轮会真实终止独立的桌面测试进程。只在 Windows x64 本机独占窗口中运行，先确认没有其他 ClearRoll 实例或并行构建。使用仓库外全新目录和获准样片副本。以下每一步构建及每次实测都通过本机设备互斥门禁执行。不要在日用程序、真实图库或原片目录运行。
+
+1. 准备 Windows Python 3.12+、Node 26（含 `node:sqlite`）、对应 npm 锁文件、Rust 及 Tauri 构建环境、单块 NVIDIA 显卡和 NVML。产品固定为 [#525 合入提交](https://github.com/Markhhyu/ClearRoll/commit/3abfa34a195af0234ff8aebcb842cb90118894ab)。将同版真实 Vulkan 宿主和配套引擎资源放入 `$Lab/host`。构建和测试缓存、临时目录均放在本次独立目录。
+2. 分别在两个空目录导出该提交的 `desktop assets scripts engine/resources_product license` 为 `product.tar`，按 UTF-8 解到同级 `product/`。在研究仓库运行下面的挂载命令。脚本核对固定文件内容，拒绝直接修改检出树。[候选](crash_draft/probe.rs)只对带测试标记的单照片副本生效。控制组只加持锁暂停和关窗计数。
+3. 在两份提取目录的 `product/desktop` 各执行 `npm ci`、`npm run build:web`，再设置各自 `CARGO_TARGET_DIR` 为对应目录的 `rust`，运行 `cargo build --locked --manifest-path src-tauri/Cargo.toml --bin clearroll --features tauri/custom-protocol`。复制控制组的 `rust/debug/clearroll.exe` 和 `WebView2Loader.dll` 到候选目录 `$Lab/control`。候选保留原位，不打安装包。
+4. 用新建的测试作品生成完整旁车，去掉路径、来源及运行时修订等私有信息。将两份旁车对象分别存为 `A.raw` 和 `B.raw`，写到本机 `$Seed`，A 为合成色卡的 50D、2393、放相 +0.75，B 为授权 A7 IV 副本的 50D、2383、放相 +1.25。基线为整幅零旋转，手动固定片边种子，须已有日期与片边的整幅联动构图。用 [控制器](crash_draft/controller.cjs)的整对象判据预检。没有许可或匹配的输入时保留缺项。
+5. [单次启动器](crash_draft/run.py)逐次新建子目录、复制样片和测试配方，绑定专属 Windows 作业后才准许控制器启动应用。使用测试桥的本机动态端口，设置独立数据目录、WebView2 与用户缓存。每次限 160 秒，准入前连续 24 点每点间隔 250 毫秒。只结束这一组新建的应用，失败停批，原记录保留。关窗测试、合成强停和实拍强停分别报告。
+
+~~~powershell
+$Study = "scripts/v5-quality/crash_draft"
+python -B "$Study/mount.py" "$Control/product" --control
+python -B "$Study/mount.py" "$Lab/product"
+~~~
+
+分别完成两个构建，再从研究仓库逐项复验。
+
+~~~powershell
+python -B "$Study/run.py" $Lab before $Seed $Chart
+python -B "$Study/run.py" $Lab after $Seed $Chart
+~~~
+
+`$Chart` 只能是隔离合成 PNG。其余时点用 `control`、`instant`、`ack`、`published`、`restore`、`rival`、`newer`、`source` 替换 `before`。`source` 会用等字节副本替换实验中的合成图，只许合成组。实拍另用获准 ARW 副本，不改变原始文件。核对 `steps.jsonl`、入场和退出计数、SQLite 完整性、草稿代次及整份旁车。日志、路径、原文件、数据库和派生文件都留本机。
+
 <a id="style-exit"></a>
 
 ### 持锁时编辑与退出
