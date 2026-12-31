@@ -11,6 +11,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::Serialize;
@@ -263,9 +264,14 @@ pub fn write_atomic(target: &Path, bytes: &[u8]) -> Result<(), String> {
 }
 
 fn stage_bytes(target: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
-    use std::io::Write;
-    use std::sync::atomic::{AtomicU64, Ordering};
     static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
+    stage_bytes_with_sequence(target, bytes, &TMP_SEQ)
+}
+
+const STAGE_ATTEMPTS: u64 = 16;
+
+fn stage_bytes_with_sequence(target: &Path, bytes: &[u8], sequence: &AtomicU64) -> Result<PathBuf, String> {
+    use std::io::Write;
 
     if let Some(dir) = target.parent() {
         fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -274,13 +280,19 @@ fn stage_bytes(target: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "file".to_string());
-    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp = target.with_file_name(format!(".{name}.partial-{}-{seq}", std::process::id()));
-    let mut file = fs::OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .open(&tmp)
-        .map_err(|e| format!("{}: {e}", tmp.display()))?;
+    // A killed process can leave its temporary behind. A later process may
+    // reuse that PID and sequence. Never truncate or remove an unowned file.
+    let mut attempts = 0;
+    let (tmp, mut file) = loop {
+        attempts += 1;
+        let seq = sequence.fetch_add(1, Ordering::Relaxed);
+        let tmp = target.with_file_name(format!(".{name}.partial-{}-{seq}", std::process::id()));
+        match fs::OpenOptions::new().create_new(true).write(true).open(&tmp) {
+            Ok(file) => break (tmp, file),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && attempts < STAGE_ATTEMPTS => continue,
+            Err(e) => return Err(format!("{}: {e}", tmp.display())),
+        }
+    };
     let write_res = file.write_all(bytes).and_then(|_| file.sync_all());
     drop(file);
     if let Err(e) = write_res {
@@ -572,6 +584,41 @@ mod tests {
         assert!(save_plan_markdown(path.clone(), "x".repeat(1024 * 1024 + 1)).is_err());
         fs::remove_file(path).unwrap();
         fs::remove_dir(root).unwrap();
+    }
+
+    #[test]
+    fn staging_after_pid_reuse_preserves_both_the_old_edit_and_abandoned_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("photo.spektra.json");
+        let abandoned = |seq| dir.path().join(format!(".photo.spektra.json.partial-{}-{seq}", std::process::id()));
+        fs::write(&target, b"confirmed").unwrap();
+        fs::write(abandoned(1), b"incomplete").unwrap();
+        fs::write(abandoned(2), b"unpublished").unwrap();
+
+        let staged = stage_bytes_with_sequence(&target, b"next", &AtomicU64::new(1)).unwrap();
+        assert_eq!(fs::read(&staged).unwrap(), b"next");
+        assert_eq!(fs::read(&target).unwrap(), b"confirmed");
+        assert_eq!(fs::read(abandoned(1)).unwrap(), b"incomplete");
+        assert_eq!(fs::read(abandoned(2)).unwrap(), b"unpublished");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 4);
+    }
+
+    #[test]
+    fn staging_stops_after_bounded_collisions_without_replacing_any_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("photo.json");
+        fs::write(&target, b"confirmed").unwrap();
+        let occupied = |seq| dir.path().join(format!(".photo.json.partial-{}-{seq}", std::process::id()));
+        for seq in 1..=STAGE_ATTEMPTS {
+            fs::write(occupied(seq), seq.to_le_bytes()).unwrap();
+        }
+        let counter = AtomicU64::new(1);
+        assert!(stage_bytes_with_sequence(&target, b"next", &counter).is_err());
+        assert_eq!(counter.load(Ordering::Relaxed), STAGE_ATTEMPTS + 1);
+        assert_eq!(fs::read(&target).unwrap(), b"confirmed");
+        for seq in 1..=STAGE_ATTEMPTS {
+            assert_eq!(fs::read(occupied(seq)).unwrap(), seq.to_le_bytes());
+        }
     }
 
     #[test]
