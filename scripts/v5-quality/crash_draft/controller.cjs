@@ -2,7 +2,8 @@ const fs = require('node:fs'), { spawn } = require('node:child_process'), { join
 const d = require('node:path').dirname(__dirname), { chromium } = require(join(d, 'product/desktop/node_modules/@playwright/test')), exe = join(d, process.argv[2].endsWith('control') ? 'control/clearroll.exe' : 'rust/debug/clearroll.exe'), run = __dirname;
 const scenario = process.argv[2], [source, mode] = scenario.split('-'), raw = source === 'raw', control = mode === 'control';
 const stream = /^(each|merge)_(normal|slow)_(0|100)$/.test(mode);
-const gesture = /^(base|temp)_/.test(mode);
+const decision = mode.startsWith('decision_');
+const gesture = decision || /^(base|temp)_/.test(mode);
 const slide = /^slide_(fit|zoom|paced)_(ab|ba)$/.test(mode);
 assert(['raw', 'win'].includes(source) && (stream || slide || gesture || ['control', 'instant', 'before', 'after', 'ack', 'published', 'rival', 'restore', 'source', 'newer'].includes(mode)));
 const { DatabaseSync } = require('node:sqlite');
@@ -204,7 +205,7 @@ async function runTrial() {
     mark('held');
     let visible = null, check = null, live;
     if (stream || slide || gesture) {
-        const driver = gesture ? require('./gesture.cjs') : slide ? require('./slide.cjs') : require('./stream.cjs');
+        const driver = decision ? require('./decision.cjs') : gesture ? require('./gesture.cjs') : slide ? require('./slide.cjs') : require('./stream.cjs');
         const result = await driver.trial({ mode, page, send, image, flag, finish, mark,
             sign, probe, invoke, before, expected, close, start, open, snapshot, shape, wait,
             dbPath, latest, verify: (row, check) => verifyDraft(before.raw, row, check), sleep });
