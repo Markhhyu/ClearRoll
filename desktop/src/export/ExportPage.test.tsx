@@ -474,6 +474,43 @@ describe('export progress and completion', () => {
     expect(fake.storeWrite).not.toHaveBeenCalled();
   });
 
+  it('restores text only and blocks a quick or ordinary retry until explicit review', async () => {
+    const reminder = { id: crypto.randomUUID(), source: 'd:/Photos/A.NEF', path: 'D:/out/A-2.jpg',
+      recipeSnapshot: 'PV2 · +0.25', overwrite: false, digest: 'f'.repeat(64) };
+    Object.assign(fake, { kind: 'tauri' });
+    try {
+      let saved = [reminder];
+      fake.storeWrite.mockImplementation(async (_area, _file, value) => { saved = value; });
+      fake.storeRead.mockImplementation(async (_area, file) =>
+        file === 'pending-review.json' ? saved : file === 'last-used.json' ? DEFAULT_RECIPES[0]!.id : null);
+      sessionStore.setState({ exportOpen: false, picked: [] });
+      await mount();
+      expect(div.querySelector('[data-testid=review-exports]')).not.toBeNull();
+      await click(div.querySelector('[data-testid=quick-current]')!);
+      await act(async () => sessionStore.setState({ exportOpen: true }));
+      expect(run().disabled).toBe(true);
+      const review = div.querySelector('[data-testid=export-review]')!;
+      expect(review.textContent).toContain(reminder.recipeSnapshot);
+      expect(review.textContent).toContain(reminder.path);
+      expect(review.textContent).toContain(reminder.digest);
+      expect(review.querySelectorAll('button')).toHaveLength(1);
+      expect(fake.request).not.toHaveBeenCalled();
+      expect(fake.pathExists).not.toHaveBeenCalledWith(reminder.path);
+      expect(fake.reveal).not.toHaveBeenCalled();
+      expect(fake.saveProjectOutputs).not.toHaveBeenCalled();
+      fake.storeWrite.mockRejectedValueOnce(new Error('disk full'));
+      await click(div.querySelector('[data-testid=reviewed-export]')!);
+      expect(run().disabled).toBe(true);
+      await click(div.querySelector('[data-testid=reviewed-export]')!);
+      expect(fake.storeWrite).toHaveBeenLastCalledWith('Export', 'pending-review.json', []);
+      expect(run().disabled).toBe(false);
+      expect(fake.request).not.toHaveBeenCalled();
+      expect(fake.workspaceEnd).toHaveBeenCalledTimes(2);
+    } finally {
+      Reflect.deleteProperty(fake, 'kind');
+    }
+  });
+
   it('keeps quick export receipts available for review without sending another request', async () => {
     fake.storeRead.mockImplementation(async (_area, file) => file === 'last-used.json' ? DEFAULT_RECIPES[0]!.id : null);
     sessionStore.setState({ exportOpen: false });

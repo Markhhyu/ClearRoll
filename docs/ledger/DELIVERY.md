@@ -18,6 +18,8 @@
 
 **2027-01-01 · 缩览诊断和中断恢复。** [#552](https://github.com/Markhhyu/ClearRoll/pull/552) 的 `c713c5e2` 已合入 [main 的 242a1405](https://github.com/Markhhyu/ClearRoll/commit/242a14059efa49cceb5b971808fd248258b2b97a)，[#553](https://github.com/Markhhyu/ClearRoll/pull/553) 的 `6552d719` 已合入 [research/imaging-next 的 1f143f3b](https://github.com/Markhhyu/ClearRoll/commit/1f143f3be921d958e9c035cddf7f9eb2be2ff44a)。两项合并前工作流均通过，合并树与各自头提交相同。研究主线未并入产品。本轮[同尺寸复核](../product/PORTRAIT-TRIALS.md#thumbnail-order)不改配方，另修复[后台失效后还能核对旧试印](../FILM-TRIAL-MATRIX.md#worker-loss)。Windows 桌面 PV2 受控退出与重开通过。真人误选和自然中断另计，未发版。
 
+**2027-01-01 · 单张导出中断。** [研究 #563](https://github.com/Markhhyu/ClearRoll/pull/563) 已合入 [研究线 3b771a00](https://github.com/Markhhyu/ClearRoll/commit/3b771a00e898f4426edeb8bde7dce0b8e353198a)。[P-12、P-13、Q-08 独立候选](../product/PHOTO-WORKFLOW-5.md#export-interruption)从产品 `8808372d` 出发，不含 #558、#560 或 #562。实测范围是隔离合成库与 Windows 桌面。未发布，未授权扩大组写。
+
 **2027-01-01 · 单张编辑恢复。** [#554](https://github.com/Markhhyu/ClearRoll/pull/554) 的 `0ffad3c5` 已合入 [main 的 cce11f9b](https://github.com/Markhhyu/ClearRoll/commit/cce11f9b210dd4ce52a529682b2dac6157c54db8)，[#555](https://github.com/Markhhyu/ClearRoll/pull/555) 的 `d35379e2` 已合入 [research/imaging-next 的 e788e49b](https://github.com/Markhhyu/ClearRoll/commit/e788e49bbcb8a34bd9f9ab96b9e9b3e183cb7a80)。两项合并前已触发工作流均成功，各自合入树与头提交相同。本轮[编辑器强停](../product/PHOTO-WORKFLOW-5.md#edit-interruption)另验未写、写入中断和回执丢失，修复同名临时文件阻断续写。未合并研究主线，未发版。
 
 | 工作 | 已进入哪条线 | 下一步 |

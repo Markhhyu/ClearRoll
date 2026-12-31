@@ -56,6 +56,34 @@ beforeEach(() => {
   }));
 });
 
+it('binds each attempt to the actual suffix before dispatch', async () => {
+  const frame = await queued(a);
+  const names: string[] = [];
+  io.pathExists.mockResolvedValue(false);
+  io.request.mockRejectedValueOnce(Object.assign(new Error('lost race'), { code: 'destination_exists' }));
+  const result = await exportFrame({ ...recipe, existing: 'addSuffix' }, frame, catalog, ['export_frame'], {
+    beforeWrite: async ({ path }) => { expect(io.request).toHaveBeenCalledTimes(names.length); names.push(path); },
+  });
+  expect(names).toHaveLength(2);
+  expect(names[0]).not.toBe(names[1]);
+  expect(io.request.mock.calls.map(([, args]) => args.path)).toEqual(names);
+  expect(result).toMatchObject({ kind: 'written', path: names[1] });
+});
+
+it.each(['changed', 'cancelled', 'unprotected'])('does not send a %s job after awaiting the reminder', async reason => {
+  const frame = await queued(a);
+  let stopped = false;
+  const beforeWrite = vi.fn(async () => {
+    if (reason === 'changed') versions.set(a, 'replaced');
+    if (reason === 'cancelled') stopped = true;
+    if (reason === 'unprotected') throw new Error('disk full');
+  });
+  const result = await exportFrame(recipe, frame, catalog, ['export_frame'], { beforeWrite, cancelled: () => stopped });
+  expect(beforeWrite).toHaveBeenCalledOnce();
+  expect(result.kind).toBe(stopped ? 'cancelled' : 'failed');
+  expect(io.request).not.toHaveBeenCalled();
+});
+
 it('refuses a replaced untouched source on its own lane, even with an overwrite target', async () => {
   const rows = await capture([a, b]);
   const lane = { request: io.request };
