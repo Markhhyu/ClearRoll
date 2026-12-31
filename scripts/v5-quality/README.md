@@ -320,6 +320,22 @@ python -B "$Study/hold_report.py" timing $TimingLog
 
 4. 约两分钟复核用最后两条命令及对应本地日志。先核清每组的开始、结束和所有失败记录。逐项检查 `held`、`counts`、`screen` 和 `post`。后者从末次松手计算普通帧替换、高清排队、高清发布、高清任务结束的毫秒数。另有新授权且实拍准入满足时，输入换为获准 RAW 副本，组名改为 `raw`，不注入色卡延迟。未命中待发任务不签反转。原片、原始像素、标识与路径均留本地。
 
+<a id="switch-full"></a>
+
+### 切图等待期间的高清任务
+
+[研究记录](../../docs/imaging-next/R05-SWITCH-FULL.md)沿用[上一节](#drag-hold)的产品、种子、合成色卡、独立宿主和新实验目录。只测操作正确性。动态命令均在共享设备门禁内执行。
+
+1. 在干净产品副本依次执行 `gap_mount.py`、`register_mount.py`、`hold_mount.py`、`switch_mount.py`，每次唯一参数为 `"$Lab/product"`。同前构建 Release。两臂共用该程序、WebView2 加载库、1080 长边和提前注册。不要把实验脚本挂进产品树。
+2. 沿用上节两个环境变量。把 `register_cases.ts`、`hold_cases.ts`、`switch_cases.ts` 按序拼成临时 `desktop/src/state/w20.test.ts`。在同目录另复制 `session-crop.test.ts` 为 `w20save.test.ts`，在副本末尾追加 `switch_save.ts`。在 desktop 运行 `node node_modules/vitest/vitest.mjs run src/state/w20.test.ts src/state/w20save.test.ts`，核对用例数后移除这两个临时测试文件。假时钟与模拟宿主只验保护分支。
+3. 真实桌面每个场景各用一个完整测量锁，保存独立门禁日志。先确认没有其他高负载，桌面空闲满 20 秒，各例沿用 24 点准入和排空。下例为锁内子命令。将 `next` 分别换成 `fail`、`back`、`readback`，分别覆盖提交选择前读稿失败、取消等待时点回原图、读稿等待时点回原图。每组从头成对运行，任一失败停组，禁止拼接。
+
+~~~powershell
+python -B "$Study/switch_group.py" next $Lab $Seed $Chart
+~~~
+
+4. 退出测量锁后用对应日志在测试锁内复核，例如 `python -B "$Study/switch_report.py" next $NextLog`。先看 `early` 和 `outcome`，再验 `published`。对照应能看到 A 提前启动，候选只允许最后保留的照片发布一次。两者都须通过旧预览迟到、保存排空、强停与冷开验证。保留本机测量记录、程序和数据库，勿上传样片、路径或原始日志。
+
 <a id="draft-decision"></a>
 
 ### 松手、撤销和取消的确认时机
