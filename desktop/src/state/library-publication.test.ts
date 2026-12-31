@@ -2,13 +2,13 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { addImportedFiles, decodeCatalog, emptyCatalog, encodeCatalog } from '@shared/catalog';
 import type { FinishedPhoto } from '@shared/creativeProject';
 import type { PostDraft } from '@shared/publication';
-import { bootLibrary, libraryStore, savePostDrafts, saveProjectOutputs, savePublication } from './library';
+import { bootLibrary, libraryStore, reloadPostDrafts, savePostDrafts, saveProjectOutputs, savePublication } from './library';
 
-const fake = vi.hoisted(() => ({ status: vi.fn(), load: vi.fn(), save: vi.fn() }));
+const fake = vi.hoisted(() => ({ status: vi.fn(), load: vi.fn(), save: vi.fn(), revision: vi.fn() }));
 vi.mock('../ports/catalog', () => ({
   catalogPort: () => ({
     pendingOutputStatus: (files: unknown[]) => fake.status(null, files), outputStatus: fake.status, supportsNativeQuery: () => false, load: fake.load, save: fake.save,
-    agentRevision: async () => null,
+    agentRevision: fake.revision,
   }),
 }));
 
@@ -22,6 +22,7 @@ const draft: PostDraft = { title: 'Test', body: '', tags: '', activity: '', deta
 beforeEach(async () => {
   fake.status.mockReset().mockImplementation(async (_id: string, refs: unknown[]) => refs.map(() => 'matched'));
   fake.save.mockReset().mockResolvedValue(undefined);
+  fake.revision.mockReset().mockResolvedValue(1);
   const { catalog } = addImportedFiles(emptyCatalog(), '/synthetic', [sourceA, sourceB].map(path => ({
     path, name: path.split('/').at(-1)!, size: 10, mtime_ms: 1,
   })));
@@ -31,6 +32,54 @@ beforeEach(async () => {
   libraryStore.setState(libraryStore.getInitialState(), true);
   fake.load.mockReset().mockResolvedValue(catalog);
   await bootLibrary();
+});
+
+it('retains local intent without reusing the old receipt, and preserves other channels and projects', async () => {
+  await saveProjectOutputs([first]);
+  await savePostDrafts('project', { rednote: draft, wechat: draft });
+  const previous = libraryStore.getState().catalog;
+  const local = { ...previous.collections[0]!.project!.drafts, rednote: { ...draft, title: 'Unsent' } };
+  const next = structuredClone(previous);
+  next.agentRevision = 1;
+  const p = next.collections[0]!.project!;
+  p.outputs = [replacement];
+  p.outputHistory = [{ ...first, draftChannels: ['rednote', 'wechat'] }];
+  p.drafts!.rednote!.media = [];
+  p.drafts!.wechat!.media = [];
+  p.drafts!.wechat!.title = 'External';
+  next.collections.push({ ...next.collections[0]!, id: 'other', name: 'New project' });
+  fake.load.mockResolvedValueOnce(next);
+  fake.save.mockClear();
+  const merged = await reloadPostDrafts('project', local);
+  expect(fake.load).toHaveBeenLastCalledWith('existing');
+  expect(merged).toEqual({ rednote: local.rednote, wechat: p.drafts!.wechat });
+  expect(libraryStore.getState().catalog).toBe(next);
+  expect(await savePostDrafts('project', merged!, [replacement])).toBe(false);
+  expect(fake.save).not.toHaveBeenCalled();
+  const approved = { path: replacement.path, exportedAt: replacement.exportedAt };
+  expect(await savePostDrafts('project', { ...merged, rednote: { ...local.rednote, media: [approved] } }, [replacement])).toBe(true);
+  expect(fake.save).toHaveBeenCalledTimes(1);
+  const saved = libraryStore.getState().persistedCatalog!;
+  expect(saved.agentRevision).toBe(1);
+  expect(saved.collections[1]).toBe(next.collections[1]);
+  expect(saved.collections[0]!.project).toMatchObject({ ...p,
+    drafts: { rednote: { title: 'Unsent', media: [approved] }, wechat: p.drafts!.wechat } });
+});
+
+it('refuses conflicting copy, missing projects and a revision change while loading', async () => {
+  await saveProjectOutputs([first]);
+  await savePostDrafts('project', { rednote: draft });
+  fake.save.mockClear();
+  const old = libraryStore.getState().catalog;
+  const local = { rednote: { ...draft, title: 'My notes' } };
+  const remote = structuredClone(old);
+  remote.collections[0]!.project!.drafts!.rednote!.title = 'Other notes';
+  for (const snapshot of [{ ...remote, agentRevision: 1 }, { ...old, collections: [], agentRevision: 1 }, { ...old, agentRevision: 2 }]) {
+    fake.load.mockResolvedValueOnce(snapshot);
+    expect(await reloadPostDrafts('project', local)).toBeNull();
+    expect(libraryStore.getState().catalog).toBe(old);
+  }
+  expect(fake.save).not.toHaveBeenCalled();
 });
 
 it('cannot persist publication or a draft selection for an overwritten export receipt', async () => {
