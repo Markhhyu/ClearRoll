@@ -3101,9 +3101,18 @@ export async function refreshPackCatalog() {
   }
 }
 
+export function canCloseWindow(): boolean {
+  return !hasPendingEdits() && !get().cropSnapshot;
+}
+
 export async function prepareWindowClose(): Promise<boolean> {
   cancelSolve();
-  if (await saveBeforeLeaving()) return true;
+  if (await saveBeforeLeaving()) {
+    if (canCloseWindow()) return true;
+    // Publishing savingEdits=false can itself enqueue an edit. Drain once
+    // more, without accepting a crop opened after the close request.
+    if (!get().cropSnapshot && !get().externalEditConflict && await flushSave() && canCloseWindow()) return true;
+  }
   await platform().message(t('session.editsCouldNotBeSaved'), get().lastError ??
     t('session.yourEditsAreStillOpenTryClosing'), 'warning');
   return false;

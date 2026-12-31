@@ -385,6 +385,26 @@ describe('only a finished crop belongs to the photograph', () => {
     expect(state().sidecar.geometry).toStrictEqual(initial);
   });
 
+  it('leaves a new crop draft open when a close started saving the previous one', async () => {
+    await draft();
+    let finish!: (value: { token: string }) => void;
+    fake.save.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const closing = session.prepareWindowClose();
+    await vi.advanceTimersByTimeAsync(1);
+    session.setTool('crop');
+    session.setGeometry(turn);
+    const reopened = state().cropSnapshot;
+    expect(reopened).toBeTruthy();
+    finish({ token: 'r1' });
+    expect(await closing).toBe(false);
+    expect(session.canCloseWindow()).toBe(false);
+    expect(state().cropSnapshot).toBe(reopened);
+    expect(docs()).toHaveLength(1);
+    session.cancelCrop();
+    expect(await session.prepareWindowClose()).toBe(true);
+    expect(docs()).toHaveLength(1);
+  });
+
   it('never advances past a revision conflict when closing with a pending crop', async () => {
     await draft();
     fake.save.mockRejectedValueOnce(new Error('EXTERNAL_EDIT_CONFLICT'));
