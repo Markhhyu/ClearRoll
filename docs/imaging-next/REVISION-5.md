@@ -2,7 +2,7 @@
 
 **2026-12-31 · [三张人像试印与分项交接](#intake)**　[产品与架构总规划](https://github.com/Markhhyu/ClearRoll/blob/main/docs/product/ROADMAP-5.md#sequence) · [摄影任务与验收](https://github.com/Markhhyu/ClearRoll/blob/main/docs/product/PHOTO-WORKFLOW-5.md#trials) · [看板](BOARD.md) · [研究台账](WORK.md#r05-offline) · [第四版原文](REVISION-4.md)
 
-**R-05 回到成像问题。** [一张照片的打样与文件](R05-CROSS.md#p44)已核对，还要判断三种光线下换印片能否看准肤色、高光和质感。保存与恢复交 P-26 至 P-28，滑块调度单独评估。按[本轮台账](WORK.md#r05-offline)区分在途与已合入，实测沿用原报告的构建、设备和终点。规划调整本身未采样。后续[第一轮试印](R05-PORTRAITS.md)已补半尺寸 RAW 与实拍衍生 TIFF 桌面证据。[全尺寸桌面复查](R05-PORTRAITS.md#native-check)另核三张 RAW 的七份软打样、成片和登记。[普通预览复验](R05-PORTRAITS.md#ordinary-display)已将 PV1 单张 sRGB 印片的色度变换与缩图残差分开。尚缺原生 RAW 完整采用流程、独立参考与人评。保留原验收条件和产品默认值。
+**R-05 回到成像问题。** [一张照片的打样与文件](R05-CROSS.md#p44)已核对，还要判断三种光线下换印片能否看准肤色、高光和质感。保存与恢复交 P-26 至 P-28，滑块调度单独评估。按[本轮台账](WORK.md#r05-offline)区分在途与已合入，实测沿用原报告的构建、设备和终点。规划调整本身未采样。后续[第一轮试印](R05-PORTRAITS.md)已补半尺寸 RAW 与实拍衍生 TIFF 桌面证据。[全尺寸桌面复查](R05-PORTRAITS.md#native-check)另核三张 RAW 的七份软打样、成片和登记。[普通预览复验](R05-PORTRAITS.md#ordinary-display)已将 PV1 单张 sRGB 印片的色度变换与缩图残差分开。[手动平移](R05-PORTRAITS.md#pan-release)按指针松手到细节提交计时，另核同一位置的成片像素。尚缺原生 RAW 完整采用流程、独立参考与人评。保留原验收条件和产品默认值。
 
 **先做会改变下一项产品决定的研究。** [产品第五版](https://github.com/Markhhyu/ClearRoll/blob/main/docs/product/ROADMAP-5.md)把同帧定位和可靠编辑排在第一阶段。研究先于成像默认值、风格字段和高成本架构选型给出依据。产品同时修复会改变作品的错误。F2 作为生产对照，允许最小修正、模块重写或整体技术替换。延续[第四版](REVISION-4.md)的预算、停批、独立复核与更严格的专项判据。DIR 局部优化、预读和异步缩略图的旧方案继续停止。
 
