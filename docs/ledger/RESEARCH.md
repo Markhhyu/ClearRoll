@@ -40,6 +40,8 @@ P-44 按[单张任务](../product/PHOTO-WORKFLOW-5.md#single)复验后，P-17、
 
 **P-12、P-13 → R-05 · 2027-01-01。** [产品单张导出中断](../product/PHOTO-WORKFLOW-5.md#export-interruption)保留人工核对提示。文件发布、写入回执和登记提交分别核验，原进程的登记凭证不能由提示重建。回填[退出研究记录](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/R05-STYLE-EXIT.md)。未引入跨进程补写或自动补登。
 
+**多张导出 → R-05。** [三张实测](../product/PHOTO-WORKFLOW-5.md#batch-interruption)分别核对已回执、未确认与未派发。双通道能在 B 未回执时先完成 C。回填接在[研究 #565](https://github.com/Markhhyu/ClearRoll/pull/565)之后，合入后由研究侧[退出记录](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/R05-STYLE-EXIT.md)承接。未将提示当作登记权限。
+
 **R-05 → P-44 · 2026-12-30。** [#514](https://github.com/Markhhyu/ClearRoll/pull/514) 已合入研究线。[六组交叉](https://github.com/Markhhyu/ClearRoll/blob/e2a61a0b89c263b010ff91959d13fb1e6df90050/docs/imaging-next/R05-CROSS.md#quiet)确认 PV1 半幅 50D + 2383 在目标矩阵后、色域压缩前一致，普通预览跳过、文件执行 CAM16-UCS 色域压缩。交换和撤回均符合预期。[P-44 桌面复验](../product/P44-PROOF.md)在产品 `f0da6213` 以全源缩图另验导出页。TIFF 同尺寸降至显示精度后零差，JPEG Q95 差异可由编码复现。保留默认，结束此项。其他配方、原尺寸输出和观感仍缺证。
 
 **第一轮补记。** [R-05 半幅实拍](https://github.com/Markhhyu/ClearRoll/blob/c754e91d3c2d096e85da3302103483c1941d54b4/docs/imaging-next/R05-HALF.md)两批均停在空载准入。首批 PV1 在三种配方下的软打样与同目标量化文件一致，普通预览与文件有差；PV2 尚未启动。当时待核输出变换，后续只解决了上面这一格。稳定时段、资源与预算不具备时不继续开批，保留全幅阻断。

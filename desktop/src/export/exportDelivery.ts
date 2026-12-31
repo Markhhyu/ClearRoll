@@ -5,6 +5,7 @@ import type { FrameToExport, PreparedExportFrame } from './exporter';
 
 import { hasDigest, pathKey } from '@shared/outputIdentity';
 export { pathKey };
+export type InputProtection = { paths: string[]; unreadablePair: boolean };
 
 /** One batch owns these names. Never reuse a possibly written name on a later lane. */
 export class ExportTargets {
@@ -12,6 +13,18 @@ export class ExportTargets {
   get unreadablePair() { return this.unknownInputs; }
   private readonly reserved = new Set<string>();
   private readonly writers = new Map<string, Promise<unknown>>();
+
+  // Snapshot only the batch's inputs, including failed preparations. Never
+  // copy earlier reservations or authorize filesystem access from this list.
+  static snapshotInputs(items: readonly PreparedExportFrame[]): InputProtection {
+    const inputs = new ExportTargets(items);
+    return { paths: [...inputs.reserved], unreadablePair: inputs.unreadablePair };
+  }
+
+  protectSnapshot(inputs: InputProtection) {
+    for (const path of inputs.paths) this.hold(path);
+    this.unknownInputs ||= inputs.unreadablePair;
+  }
 
   constructor(items: readonly PreparedExportFrame[] = [], pendingOutputs: readonly string[] = []) {
     // These names may still be committed by a previous batch, even if a
