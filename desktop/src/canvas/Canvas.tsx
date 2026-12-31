@@ -84,6 +84,7 @@ import {
   setOriginal,
   setTool,
   setView,
+  beginCanvasPan,
   useFrameInstant,
   useSession,
   resetCropToOriginal,
@@ -146,7 +147,6 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
   // Pan fires at pointer rate; the store only needs the latest centre per
   // animation frame, and the flush on pointer-up keeps the final position.
   const panFrame = useRef<number | null>(null);
-  const panNext = useRef<{ cx: number; cy: number } | null>(null);
 
   const imageVersion = useSession((s) => s.imageVersion);
   const geometry = useSession(toolGeometry);
@@ -774,7 +774,8 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
   // ---- pointer
   const drag = useRef<
     | null
-    | { kind: 'pan'; x: number; y: number; cx: number; cy: number }
+    | { kind: 'pan'; x: number; y: number; cx: number; cy: number; pointer: number;
+        gesture: ReturnType<typeof beginCanvasPan>; next?: { cx: number; cy: number } }
     | { kind: 'crop'; handle: CropHandle; start: Point; g: Geometry }
     | { kind: 'straighten'; start: Point; g: Geometry }
     | { kind: 'pair'; start: Point; side: PairSide; placement: PairPlacement; source: { width: number; height: number }; rect: PairRect }
@@ -867,29 +868,17 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
       const cx = s.fit ? 0.5 : s.cx;
       const cy = s.fit ? 0.5 : s.cy;
       if (s.fit) setView({ fit: false, zoom: layout.zoom, cx, cy });
-      drag.current = { kind: 'pan', x: e.clientX, y: e.clientY, cx, cy };
+      drag.current = { kind: 'pan', x: e.clientX, y: e.clientY, cx, cy, pointer: e.pointerId, gesture: beginCanvasPan() };
     }
   };
 
-  const queuePan = (cx: number, cy: number) => {
-    panNext.current = { cx, cy };
-    if (panFrame.current !== null) return;
-    panFrame.current = requestAnimationFrame(() => {
-      panFrame.current = null;
-      const next = panNext.current;
-      panNext.current = null;
-      if (next) setView(next);
-    });
-  };
-
-  const flushPan = () => {
-    if (panFrame.current !== null) {
-      cancelAnimationFrame(panFrame.current);
-      panFrame.current = null;
+  const applyPan = () => {
+    panFrame.current = null;
+    const d = drag.current;
+    if (d?.kind === 'pan' && d.next) {
+      d.gesture.move(d.next);
+      d.next = undefined;
     }
-    const next = panNext.current;
-    panNext.current = null;
-    if (next) setView(next);
   };
 
   useEffect(() => () => {
@@ -904,9 +893,11 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
       if (point && pair) setPairPlacement(d.side, () => draggedPlacement(d.placement,
         { x: (point.x - d.start.x) / d.rect.width, y: (point.y - d.start.y) / d.rect.height }, d.source, pairAspect(pair)), true, true);
     } else if (d.kind === 'pan') {
+      if (e.pointerId !== d.pointer) return;
       const dx = ((e.clientX - d.x) * size.dpr) / layout.outSize.width;
       const dy = ((e.clientY - d.y) * size.dpr) / layout.outSize.height;
-      queuePan(clamp(d.cx - dx, 0, 1), clamp(d.cy - dy, 0, 1));
+      d.next = { cx: clamp(d.cx - dx, 0, 1), cy: clamp(d.cy - dy, 0, 1) };
+      if (panFrame.current === null) panFrame.current = requestAnimationFrame(applyPan);
     } else if (d.kind === 'straighten') {
       const to = toSource(e.clientX, e.clientY);
       if (to) setStraightenLine({ from: d.start, to });
@@ -925,9 +916,25 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
     }
   };
 
+  const cancelPointer = (e: React.PointerEvent) => {
+    const d = drag.current;
+    if (d?.kind === 'pan') {
+      if (d.pointer !== e.pointerId) return;
+      if (panFrame.current !== null) cancelAnimationFrame(panFrame.current);
+      panFrame.current = null;
+    }
+    drag.current = null;
+    setStraightenLine(null);
+  };
+
   const onPointerUp = (e: React.PointerEvent) => {
     const d = drag.current;
-    if (d?.kind === 'pan') flushPan();
+    if (d?.kind === 'pan') {
+      if (e.pointerId !== d.pointer) return;
+      if (panFrame.current !== null) cancelAnimationFrame(panFrame.current);
+      applyPan();
+      d.gesture.finish();
+    }
     if (d?.kind === 'pair') commitPairPlacement();
     if (d?.kind === 'straighten' && layout) {
       const to = toSource(e.clientX, e.clientY);
@@ -1017,7 +1024,8 @@ export function Canvas({ lights = 'on' }: { lights?: ReviewLights } = {}) {
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
-      onPointerCancel={() => { drag.current = null; setStraightenLine(null); }}
+      onPointerCancel={cancelPointer}
+      onLostPointerCapture={(e) => { if (drag.current?.kind === 'pan') cancelPointer(e); }}
       onWheel={onWheel}
       onDoubleClick={(e) => {
         // Crop's way out: a double-click on the picture. Outside the crop tool

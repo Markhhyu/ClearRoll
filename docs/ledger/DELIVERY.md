@@ -10,9 +10,11 @@
 
 **试印增量。** 规划分别随 [#538](https://github.com/Markhhyu/ClearRoll/pull/538) 与 [#539](https://github.com/Markhhyu/ClearRoll/pull/539) 合入各自主线。[第一轮人像](../product/PORTRAIT-TRIALS.md)基于产品 39b76c79，证据与原规划分开记录。
 
+**后续核对。** 产品 [#546](https://github.com/Markhhyu/ClearRoll/pull/546) 与 [#520](https://github.com/Markhhyu/ClearRoll/pull/520) 已合入 main。研究 [#547](https://github.com/Markhhyu/ClearRoll/pull/547) 与 [#545](https://github.com/Markhhyu/ClearRoll/pull/545) 已合入研究主线。P-22 原型的比选、撤销与重做在分文件和单文件两种加载方式下复核通过，仍待接入桌面。P-44 后续的[手动平移验证](../product/PORTRAIT-TRIALS.md#pan-release)与原型分开。
+
 | 工作 | 已进入哪条线 | 下一步 |
 | --- | --- | --- |
-| 成片与试印 | 研究 [#514](https://github.com/Markhhyu/ClearRoll/pull/514) 定位输出差异，产品 [#515](https://github.com/Markhhyu/ClearRoll/pull/515) 核精细打样，研究 [#516](https://github.com/Markhhyu/ClearRoll/pull/516) 回填。[#517](https://github.com/Markhhyu/ClearRoll/pull/517) 至 [#519](https://github.com/Markhhyu/ClearRoll/pull/519) 单列换印片、片边和保留项 | [三种光线的人像](../product/PHOTO-WORKFLOW-5.md#trials)已有半尺寸成像与实拍衍生 TIFF 桌面验证。原生 RAW 全流程与真人判断待验。[#520](https://github.com/Markhhyu/ClearRoll/pull/520) 在途，合成原型不计桌面交付 |
+| 成片与试印 | 研究 [#514](https://github.com/Markhhyu/ClearRoll/pull/514) 定位输出差异，产品 [#515](https://github.com/Markhhyu/ClearRoll/pull/515) 核精细打样，研究 [#516](https://github.com/Markhhyu/ClearRoll/pull/516) 回填。[#517](https://github.com/Markhhyu/ClearRoll/pull/517) 至 [#519](https://github.com/Markhhyu/ClearRoll/pull/519) 单列换印片、片边和保留项 | [三种光线的人像](../product/PHOTO-WORKFLOW-5.md#trials)已有半尺寸成像与实拍衍生 TIFF 桌面验证。原生 RAW 全流程与真人判断待验。[#520](https://github.com/Markhhyu/ClearRoll/pull/520) 已合入，合成原型不计桌面交付 |
 | 编辑与交付 | 产品 [#504](https://github.com/Markhhyu/ClearRoll/pull/504)、[#505](https://github.com/Markhhyu/ClearRoll/pull/505) 保护队列来源和人像范围。[#463](https://github.com/Markhhyu/ClearRoll/pull/463)、[#464](https://github.com/Markhhyu/ClearRoll/pull/464)、[#466](https://github.com/Markhhyu/ClearRoll/pull/466)、[#467](https://github.com/Markhhyu/ClearRoll/pull/467) 的导出回执、释放锁和撤销保护均已合入 | [组合回归](QUALITY.md)仍查丢回执、迟到、写后读回与登记。未按安装包签收 |
 | 恢复与等待 | 研究 [#521](https://github.com/Markhhyu/ClearRoll/pull/521) 至 [#524](https://github.com/Markhhyu/ClearRoll/pull/524) 已比较三张候选、争写、队列与退出。产品 [#525](https://github.com/Markhhyu/ClearRoll/pull/525) 正常关窗保住最后一笔，研究 [#526](https://github.com/Markhhyu/ClearRoll/pull/526) 回填。[#527](https://github.com/Markhhyu/ClearRoll/pull/527) 至 [#537](https://github.com/Markhhyu/ClearRoll/pull/537) 是研究证据 | [强停恢复与反拖漏更](RESEARCH.md#storage)各自验收。慢切图未过，未移植。P-29 只读 |
 

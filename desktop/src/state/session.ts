@@ -82,7 +82,7 @@ import { createPairController, type PairController } from './pairController';
 import { createAdjustmentActions, type AdjustmentActions } from './adjustments';
 import { createMaskActions, hasDrawableMask, MASK_INITIAL, type MaskState } from './masks';
 import { createSidecarPersistence, sidecarContent } from './sidecarPersistence';
-import { createSessionRuntime, effectiveNoFilm, profileRefKey, profileRefs, shouldMapOutputGamut, type PrintOptions, type RenderSyncState } from './sessionRuntime';
+import { createSessionRuntime, effectiveNoFilm, printViewport, profileRefKey, profileRefs, shouldMapOutputGamut, type PrintOptions, type RenderSyncState } from './sessionRuntime';
 export { effectiveNoFilm };
 import { createHostLifecycle } from './hostLifecycle';
 import { FrameNavigation, elapsed } from './frameNavigation';
@@ -2938,6 +2938,10 @@ export function syncSettings(groups = get().clipboardGroups): Promise<void> {
 export { ZOOM_STEPS } from '@shared/zoom';
 
 export function setView(v: Partial<ViewState>, opts?: { deferDetail?: boolean }) {
+  updateView(v, opts);
+}
+
+function updateView(v: Partial<ViewState>, opts?: { deferDetail?: boolean; pointerPan?: boolean }) {
   if (navigation.viewChange(v)) return;
   const before = viewLongEdge(get());
   mergeView(set, get, v);
@@ -2945,16 +2949,55 @@ export function setView(v: Partial<ViewState>, opts?: { deferDetail?: boolean })
   const pan = before === after && needsDetail(get());
   if (opts?.deferDetail || pan) {
     if (pan || before !== after || renderScheduler.zoomDetailPending()) {
-      renderScheduler.scheduleZoomDetail(() => {
+      return renderScheduler.scheduleZoomDetail(() => {
+        // A request already in flight may have delivered the new center
+        // while we waited. Never use an older generation to confirm a pan.
+        if (opts?.pointerPan) {
+          const s = get();
+          const tile = detailFor(frameImages.print);
+          if (tile && isCurrentPrint(tile.image, s) && printViewport(s) && !needsDetail(s)) return;
+        }
         if (hostViews() && !get().batchExporting) void requestPrint();
         if (originalVisible(get())) void refreshOriginal();
       });
     }
     return;
   }
+  // A move that needs no tile must not cancel a pending wheel render.
+  if (opts?.pointerPan && renderScheduler.zoomDetailPending()) return;
   renderScheduler.clearZoomDetail();
   if (hostViews() && before !== after && !get().batchExporting) void requestPrint();
   if (originalVisible(get())) void refreshOriginal();
+}
+/** Bind queued pointer moves to the photo and view that accepted the drag.
+ * Wheel zoom and programmatic panTo have no explicit end of gesture. */
+export function beginCanvasPan() {
+  const { selection, engineSession, tool, sidecar, view } = get();
+  const opened = frameOpen.current;
+  const settled = !renderScheduler.zoomDetailPending();
+  let expected = view;
+  let flush: (() => void) | undefined;
+  function current(s: SessionState) {
+    return s.view === expected && s.selection === selection && s.engineSession === engineSession &&
+      frameOpen.current === opened && !navigation.pending && s.tool === tool;
+  }
+  return {
+    move(center: Pick<ViewState, 'cx' | 'cy'>) {
+      if (!current(get())) return;
+      flush = updateView(center, { pointerPan: true });
+      expected = get().view;
+    },
+    finish() {
+      const s = get();
+      if (!flush || !settled || !current(s) || !engineSession || s.view.zoom !== 1 ||
+          s.sidecar !== sidecar || s.redecoding || s.retouchActive || renderScheduler.inFlight ||
+          renderScheduler.localEditActive || renderScheduler.decodePending() || renderScheduler.pairPending() ||
+          !s.nativeSize || Math.max(s.nativeSize.width, s.nativeSize.height) <= previewEdge() ||
+          !printViewport(s) || !needsDetail(s) ||
+          !shouldMapOutputGamut(s, renderProcessVersion(sidecar, hostProcessVersions(s)), effectiveNoFilm(s))) return;
+      flush();
+    },
+  };
 }
 export function zoomToFit() {
   setView({ fit: true, cx: 0.5, cy: 0.5 });

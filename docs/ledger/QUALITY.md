@@ -12,7 +12,7 @@
 
 [桌面复查](../product/PORTRAIT-TRIALS.md#native-check)中，切换软打样会改变画布的可见范围。100% 比较按照片坐标取交集并核对错开一像素的反例。三张全尺寸 RAW 的七份软打样整帧均与 TIFF16 按最近值降至 8 位的结果相同。实际可见区域合计 45 个通道值差 1 码，缩小的导出卡片另计。HDR 扩展轮中止，不签默认 HDR、实屏或 JPEG。
 
-[普通预览复验](../product/PORTRAIT-TRIALS.md#ordinary-display)固定片种、印片、胶片种子和白平衡。七份原尺寸文件逐一对照上轮主图及 ICC。100% 仅签收同一可见区，适屏按独立缩图报告残差。保留[松手重试反例](../../desktop/src/state/session-preview.test.ts)，分别验证旧交互失败、精细帧在途和再次拖动，检查最后调节值与画布。本机两图交替计时中，24 次正式拖动都看到新图并在松手后收到精细帧。逆光 100% 平移有一轮偏慢，保留长尾风险。
+[普通预览复验](../product/PORTRAIT-TRIALS.md#ordinary-display)固定片种、印片、胶片种子和白平衡。七份原尺寸文件逐一对照上轮主图及 ICC。100% 仅签收同一可见区，适屏按独立缩图报告残差。保留[松手重试反例](../../desktop/src/state/session-preview.test.ts)，分别验证旧交互失败、精细帧在途和再次拖动，检查最后调节值与画布。本机两图交替计时中，24 次正式拖动都看到新图并在松手后收到精细帧。逆光 100% 平移有一轮偏慢，保留长尾风险。 后续[中键平移](../product/PORTRAIT-TRIALS.md#pan-release)单独计松手，64 次正式落点与各自成片同区一致。程序直接平移没有松手，原长尾另留。
 
 <a id="portrait-originals"></a>
 
