@@ -22,6 +22,8 @@
 
 **2027-01-01 · 单图争写。** [#556](https://github.com/Markhhyu/ClearRoll/pull/556) 的 `d7ef9330` 已合入 [main 的 8808372d](https://github.com/Markhhyu/ClearRoll/commit/8808372d8971188beb9e94f583352688d41fdd55)，[#557](https://github.com/Markhhyu/ClearRoll/pull/557) 的 `9cc1c3be` 已合入 [research/imaging-next 的 4a6fb2b8](https://github.com/Markhhyu/ClearRoll/commit/4a6fb2b873d55fbbdfe25a74afd8cc2b400e858b)。合并前两项已触发的工作流均成功，合入文件树与各自头提交一致。本轮[单图多入口](../product/PHOTO-WORKFLOW-5.md#multi-editor)修复保存提示和误停，研究仅回填汇总，未合并研究主线，未发布。
 
+**2027-01-01 · 试印和成片的归属。** 本轮基于 [#558](https://github.com/Markhhyu/ClearRoll/pull/558) 的 `9d21a0ba`，面向 main，合入状态以该 PR 为准。[#559](https://github.com/Markhhyu/ClearRoll/pull/559) 的 `75a4c78f` 已合入 [research/imaging-next 的 ce5b5321](https://github.com/Markhhyu/ClearRoll/commit/ce5b53211047596a0cca8b9911366078568f46d2)，合入树与头提交相同。两项 PR 的已触发工作流均成功。本轮产品修复[试印采用和窗口稿提示](../product/PHOTO-WORKFLOW-5.md#export-conflict)，研究只记录验证结论。未合并研究主线，未发布。
+
 | 工作 | 已进入哪条线 | 下一步 |
 | --- | --- | --- |
 | 成片与试印 | 研究 [#514](https://github.com/Markhhyu/ClearRoll/pull/514) 定位输出差异，产品 [#515](https://github.com/Markhhyu/ClearRoll/pull/515) 核精细打样，研究 [#516](https://github.com/Markhhyu/ClearRoll/pull/516) 回填。[#517](https://github.com/Markhhyu/ClearRoll/pull/517) 至 [#519](https://github.com/Markhhyu/ClearRoll/pull/519) 单列换印片、片边和保留项 | [三种光线的人像](../product/PHOTO-WORKFLOW-5.md#trials)已有半尺寸成像与实拍衍生 TIFF 桌面验证。[原生 RAW](../product/PORTRAIT-TRIALS.md#raw-adoption)另核六格、单张采用、手改保留与 TIFF16 登记。真人判断和两种操作顺序的用时仍待验。[#520](https://github.com/Markhhyu/ClearRoll/pull/520) 已合入，合成原型不计桌面交付 |

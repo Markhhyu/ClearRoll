@@ -291,6 +291,32 @@ it('does not apply a trial over an intervening edit on the same photo', async ()
   expect(platform().sidecarSave).not.toHaveBeenCalled();
 });
 
+it.each(['opening', 'comparing'])('keeps the unsaved trial read-only on conflict while %s', async when => {
+  const before = sessionStore.getState();
+  if (when === 'opening') act(() => sessionStore.setState({ externalEditConflict: true }));
+  await press(control('trigger'));
+  await tool(t('filmTrials.testStripLockMaterials'));
+  await press(control('exposure-0.75'));
+  checkPreview(0, portra, paper, 0.25);
+  checkPreview(1, portra, paper, 0.75);
+  if (when === 'comparing') {
+    expect(control('apply').disabled).toBe(false);
+    act(() => sessionStore.setState({ externalEditConflict: true }));
+  }
+  expect(control('apply').disabled).toBe(true);
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain(t('filmTrials.conflictDraft'));
+  await press(control('cancel'));
+  await press(control('trigger'));
+  expect(control('apply').disabled).toBe(true);
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain(t('filmTrials.conflictDraft'));
+  await press(control('cancel'));
+  const after = sessionStore.getState();
+  expect(after.sidecar).toBe(before.sidecar);
+  expect(after.undo).toBe(before.undo);
+  expect(after.redo).toBe(before.redo);
+  expect(platform().sidecarSave).not.toHaveBeenCalled();
+});
+
 it('keeps the latest receipt when the opening draft finishes saving during a paper trial', async () => {
   await press(control('trigger'));
   await tool(t('filmTrials.comparePapersLockFilm'));
