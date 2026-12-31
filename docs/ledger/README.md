@@ -2,6 +2,8 @@
 
 **本轮先让摄影师选准一套印相。** 从[顺光、逆光、室内混合光三张人像](../product/PHOTO-WORKFLOW-5.md#trials)开始。P-44 核无胶片底片与 50D 配 2383、2393 的高光、肤色和质感，P-17、P-22、P-24 在真实桌面核选片、纠错、单张交付与手改保护。只读试印与存储评审并行，已解释的输出差异不重复测试。
 
+[重开同图时颗粒是否变化](../product/PORTRAIT-TRIALS.md#grain-glare)已在合成 DNG 上分开验证普通预览与 PNG。跨打开路线的纹理变化与三张实拍的缩览判断分别记录。
+
 **从这里接手第五版。** 在[交付表](DELIVERY.md#v5)核对最新对账提交及在途 PR，再按[产品进展](PRODUCT.md#v5-progress)或[研究任务](RESEARCH.md)找到证据。开工前对照远端目标与正在修改的文件，不能把下方统计快照当成实时状态。
 
 **先看[第五版顺序](../product/ROADMAP-5.md#sequence)。** [P-22 修图界面重构](PRODUCT.md#p22)与可靠性修复并行。[R-05](RESEARCH.md#v5-order) 先定位同帧画质差异，P-44 核对成片。P-26 至 P-28 先评审[三张恢复用例](../product/PHOTO-WORKFLOW-5.md#recovery)。成像依据或恢复证据不足时，新增批量风格同步保持只读。旧作品兼容[暂缓](../product/ROADMAP-5.md#scope)，仍保护原片、现有文件和当前编辑。
