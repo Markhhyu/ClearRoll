@@ -44,6 +44,8 @@
 | P-12 | P0 逐张与队列导出对账 | 已实现待核 | [#422](https://github.com/Markhhyu/ClearRoll/pull/422) [#440](https://github.com/Markhhyu/ClearRoll/pull/440) [#463](https://github.com/Markhhyu/ClearRoll/pull/463) · [product/ROADMAP-4.md:23](https://github.com/Markhhyu/ClearRoll/blob/af74e93d3f453565ee05bae02a3161218c322cb5/docs/product/ROADMAP-4.md#L23) | 缺字节回执的 [#463](https://github.com/Markhhyu/ClearRoll/pull/463) 和 [#467](https://github.com/Markhhyu/ClearRoll/pull/467) 分别覆盖桌面及 Node、原生 CLI 及 MCP。桌面与 Node 对缺失或非法字节数返回未确认，即使有内容摘要也不登记或自动重试。Node 与原生入口在登记前对比回执与磁盘长度。5 字节文件曾被 4 字节回执误确认。合成回归覆盖比实际长度少一或多一，原生普通及 Cineon 导出即使摘要正确也返回未知。[交互宿主私有打开](../product/PORTRAIT-TRIALS.md#private-cancel)已修正渲染开始后取消仍落盘，合成回归另核已有目标内容不变。继续复核晚到同名文件与内容归属。核当前、所选、拼图与隐藏项，再测同名、取消、丢回执、重试。文件可读，版本和配方对应，登记失败保留文件，零误覆盖或重复导出。 |
 | P-13 | 项目登记、草稿和发布记录 | 主线按内容核对，安装版待验 | [#485](https://github.com/Markhhyu/ClearRoll/pull/485) [交付用例](../product/PHOTO-WORKFLOW-5.md#artifact) · [#453](https://github.com/Markhhyu/ClearRoll/pull/453) · [product/PHOTO-WORKFLOW.md:16–18](https://github.com/Markhhyu/ClearRoll/blob/af74e93d3f453565ee05bae02a3161218c322cb5/docs/product/PHOTO-WORKFLOW.md#L16) | [同名替换反例](https://github.com/Markhhyu/ClearRoll/blob/0c6a503970112ce47ad566fb434d2c257ecc9fd5/docs/imaging-next/DECISION-STUDY.md)。保留历史交付，缺证或替换后不认领。已覆盖写成后登记前中断、两次重开和本地标记。进程退出后未知项须对账，另核 Q-08。 |
 
+**P-13 · [草稿封面恢复](../product/PHOTO-WORKFLOW-5.md#post-restore)。** 暂不可用的 B 在修改其他照片时会被移到末尾。候选保留原位置，只有当前回执和文件内容重新相符才恢复可选。已归档的发布记录不回填到当前版本。安装版与编辑中跨入口换版待验。
+
 <a id="p22"></a>
 
 ### 选片、定调与逐张调整

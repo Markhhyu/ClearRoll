@@ -115,10 +115,14 @@ export function PostDesk({ collection, dirty, onDirty }: { collection: ProjectCo
   const patch = (change: Partial<PostDraft>) => {
     notify('');
     onDirty(true);
-    // Preserve unavailable references until an explicit re-registration.
-    const omitted = saved.media.filter(f => !active.includes(f));
-    setDrafts({ ...drafts, [channel]: { ...saved, ...change,
-      ...(change.media && { media: [...change.media, ...omitted] }) } });
+    setDrafts({ ...drafts, [channel]: { ...saved, ...change } });
+  };
+  const move = (from: number, to: number) => {
+    // Reorder only visible slots. A temporarily unavailable cover still belongs at the front.
+    const reordered = moveMedia(active, from, to);
+    const visible = new Set(active);
+    let next = 0;
+    patch({ media: saved.media.map(file => visible.has(file) ? reordered[next++]! : file) });
   };
   const generate = async () => {
     if ((draft.title || draft.body || draft.tags)
@@ -173,7 +177,7 @@ export function PostDesk({ collection, dirty, onDirty }: { collection: ProjectCo
               </option>)}
             </select>
             <button className="library-btn" data-testid="post-add" disabled={selected.has(preview.path)} onClick={() => {
-              patch({ media: [...draft.media, { path: preview.path, exportedAt: preview.exportedAt }] });
+              patch({ media: [...saved.media, { path: preview.path, exportedAt: preview.exportedAt }] });
               setFocus(files.find((o) => o.path !== preview.path && !selected.has(o.path))?.path ?? preview.path);
             }}>{t('post.add')}</button>
           </div>
@@ -197,11 +201,11 @@ export function PostDesk({ collection, dirty, onDirty }: { collection: ProjectCo
               <small>{publicationLabel(byPath.get(file.path)?.publishedOn)}</small>
             </button>
             <button className="library-btn" aria-label={t('post.forward')} disabled={!i}
-              onClick={() => patch({ media: moveMedia(draft.media, i, i - 1) })}>↑</button>
+              onClick={() => move(i, i - 1)}>↑</button>
             <button className="library-btn" aria-label={t('post.later')} disabled={i === draft.media.length - 1}
-              onClick={() => patch({ media: moveMedia(draft.media, i, i + 1) })}>↓</button>
+              onClick={() => move(i, i + 1)}>↓</button>
             <button className="library-btn" aria-label={t('post.drop')}
-              onClick={() => patch({ media: draft.media.filter((f) => f !== file) })}>×</button>
+              onClick={() => patch({ media: saved.media.filter((f) => f !== file) })}>×</button>
           </div>)}
         </> : <p>{t('post.noPhotos')}</p>}
       </section>
