@@ -22,6 +22,8 @@
 
 **2027-01-01 · P-13 发布草稿。** [跨入口换版候选](../product/PHOTO-WORKFLOW-5.md#post-conflict)从 `8808372d` 独立验证，未合入。与 [#570](https://github.com/Markhhyu/ClearRoll/pull/570) 都修改发布页，集成时须同时复测隐藏位置和换版冲突。未打包。
 
+**2027-01-01 · P-13 渠道并发。** [候选实测](../product/PHOTO-WORKFLOW-5.md#post-channel)接在 [#572](https://github.com/Markhhyu/ClearRoll/pull/572) 的 `2dbe3252`，复用其现有数据库读取及成片复核。未合入 main，未组合其他候选，未打包。
+
 | 工作 | 已进入哪条线 | 下一步 |
 | --- | --- | --- |
 | 成片与试印 | 研究 [#514](https://github.com/Markhhyu/ClearRoll/pull/514) 定位输出差异，产品 [#515](https://github.com/Markhhyu/ClearRoll/pull/515) 核精细打样，研究 [#516](https://github.com/Markhhyu/ClearRoll/pull/516) 回填。[#517](https://github.com/Markhhyu/ClearRoll/pull/517) 至 [#519](https://github.com/Markhhyu/ClearRoll/pull/519) 单列换印片、片边和保留项 | [三种光线的人像](../product/PHOTO-WORKFLOW-5.md#trials)已有半尺寸成像与实拍衍生 TIFF 桌面验证。[原生 RAW](../product/PORTRAIT-TRIALS.md#raw-adoption)另核六格、单张采用、手改保留与 TIFF16 登记。真人判断和两种操作顺序的用时仍待验。[#520](https://github.com/Markhhyu/ClearRoll/pull/520) 已合入，合成原型不计桌面交付 |
