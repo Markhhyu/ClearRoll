@@ -704,6 +704,191 @@ try {
   assert(await loc('#left').isVisible());
   console.log('Culling, locked zoom, focus, gesture ownership, progress, version choice and filtered sync passed.');
 
+  // The source and target are deliberately separated by other, unselected
+  // photos. Check the rendered workflow, including both ways of starting a series.
+  await start();
+  await hit('[data-stock="250D"]');
+  await hit('#paper2393');
+  await hit('#source');
+  await hit('#sync');
+  await hit('#pickTargets');
+  const copyFrame=async id=>assert.equal(await loc('#copyFile').innerText(),'DSC_000'+id+'.ARW');
+  await copyFrame(2);
+  await key('ArrowRight');
+  await copyFrame(7);
+  await hit('#copyPrev');
+  await copyFrame(2);
+  await hit('#copyNext');
+  await copyFrame(7);
+  await hit('#targets button[data-id="4"]');
+  assert(!await loc('#targets input[value="4"]').isChecked());
+  await key('ArrowLeft');
+  await copyFrame(2);
+  await hit('#copyAll');
+  await key('ArrowRight');
+  await copyFrame(3);
+  await hit('#copyChecked');
+  await hit('#checkCopy');
+  assert.equal(await loc('#copyCommon [data-key=stock]').count(),1);
+  assert.equal(await loc('#copyCommon [data-key=paper]').count(),1);
+  assert.equal(await loc('#changes .change').count(),2);
+  await hit('#applyCopy');
+  await hit('#picked');
+  await progress('sync');
+  const members=()=>loc('#strip .thumb').evaluateAll(ns=>ns.map(n=>Number(n.dataset.id)));
+  assert.deepEqual(await members(),[2,7]);
+  const track=await slider('output').boundingBox();
+  await p.mouse.dblclick(track.x+track.width*.75,track.y+track.height/2,{delay:55});
+  await read('output','0.00');
+  assert.equal(await stageOf(2),'sync');
+  assert(await loc('#seriesInfo').isHidden());
+  assert.deepEqual(await members(),[2,7]);
+  await number('output','0.34');
+  await selected(2);
+  assert.deepEqual(await members(),[2,7]);
+  assert(await loc('#seriesInfo').isVisible());
+  await key('c');
+  await selected(7);
+  await undo();
+  await selected(2);
+  await read('output','0.34');
+  assert.equal(await stageOf(2),'edit');
+  await redo();
+  await selected(7);
+  await key('c');
+  assert.match(await loc('#seriesCount').innerText(),/2 \/ 2/);
+  await undo();
+  await selected(7);
+  assert.equal(await stageOf(7),'sync');
+  await redo();
+  await hit('#stopSeries');
+  assert.deepEqual(await members(),[2,5,7]);
+  await hit(thumb(5));
+  assert.equal(await stageOf(5),'edit');
+  await read('output','0.00');
+
+  await start();
+  await hit('#picked');
+  await hit('#startSeries');
+  await field('output').fill('9');
+  await hit('#confirmFrame');
+  await selected(5);
+  await focus('#value-output');
+  await read('output','9');
+  assert.equal(await field('output').getAttribute('aria-invalid'),'true');
+  assert.equal(await stageOf(5),'edit');
+  assert(await loc('#undo').isDisabled());
+  await key('Escape');
+  await read('output','0.00');
+  await p.keyboard.down('s');
+  await p.keyboard.down('s');
+  await p.keyboard.up('s');
+  await selected(7);
+  await undo();
+  await selected(5);
+  assert(await loc('#revisit').isDisabled());
+  await redo();
+  await selected(7);
+  await hit('#revisit');
+  await selected(5);
+  await key('ArrowRight');
+  await selected(7);
+  await key('c');
+  await selected(2);
+  await key('c');
+  await selected(5);
+  await pressed('#pick');
+  assert.equal(await stageOf(5),'edit');
+  await hit('#confirmFrame');
+  assert.match(await loc('#seriesCount').innerText(),/3 \/ 3/);
+  await number('output','0.31');
+  assert.equal(await stageOf(5),'review');
+  await undo();
+  assert.equal(await stageOf(5),'ok');
+  await hit('#stopSeries');
+  assert.deepEqual(await members(),[2,5,7]);
+
+  // Each keep action is atomic. Even a held shortcut must advance only once.
+  await start();
+  await key('b');
+  const transforms=async()=>{
+    await tick();
+    return loc('#stage .view .photo').evaluateAll(ns=>ns.map(n=>[n.style.transform,n.style.width]));
+  };
+  await loc('#stage .view').first().click();
+  await key('d');
+  await pressed('#linkZoom');
+  await pressed('#linkPan',false);
+  const aligned=await transforms();
+  await dragControl('#stage .pane:last-child .view');
+  const adjusted=await transforms();
+  assert.deepEqual(aligned[0],adjusted[0]);
+  assert.notEqual(aligned[1][0],adjusted[1][0]);
+  await key('d');
+  assert.deepEqual(await transforms(),adjusted);
+  await key('l');
+  await pressed('#linkPan');
+  await pressed('#linkZoom',false);
+  await key('l');
+  assert.deepEqual(await transforms(),adjusted);
+  await dragControl('#stage .pane:last-child .view');
+  const shifted=await transforms();
+  assert.notEqual(shifted[0][0],adjusted[0][0]);
+  assert.notEqual(shifted[1][0],adjusted[1][0]);
+  await p.keyboard.down('2');
+  await p.keyboard.down('2');
+  await p.keyboard.up('2');
+  assert.deepEqual(await pairIds(),['6','7']);
+  const winning=await transforms();
+  assert(await loc(thumb(5)+' .flag').isHidden());
+  assert(await loc(thumb(6)+' .flag').isVisible());
+  await undo();
+  assert.deepEqual(await pairIds(),['5','6']);
+  assert.deepEqual(await transforms(),shifted);
+  assert(await loc(thumb(5)+' .flag').isVisible());
+  assert(await loc(thumb(6)+' .flag').isHidden());
+  await redo();
+  assert.deepEqual(await pairIds(),['6','7']);
+  assert.deepEqual(await transforms(),winning);
+  await hit('#keepBoth');
+  assert.deepEqual(await pairIds(),['6','8']);
+  assert(await loc(thumb(7)+' .flag').isVisible());
+  await key('x');
+  await key('1');
+  assert.deepEqual(await pairIds(),['8','9']);
+  await hit('#keepRight');
+  assert.deepEqual(await pairIds(),['9']);
+  await undo();
+  assert.deepEqual(await pairIds(),['8','9']);
+  await redo();
+  await key('Enter');
+  await selected(9);
+  console.log('Fixed series, skipped frames, compare decisions, independent framing and selected-only sync passed.');
+
+  // Equalize the actual picture areas for a portrait/landscape pair, in both orders.
+  await start();
+  await p.setViewportSize({width:1100,height:680});
+  await hit('#pin');
+  await hit(thumb(8));
+  for (const order of [['5','8'],['8','5']]) {
+    await tick();
+    const measured=await loc('#stage .view .photo').evaluateAll(ns=>ns.map(n=>{
+      const b=n.getBoundingClientRect(),v=n.parentElement.getBoundingClientRect();
+      return [n.dataset.frame,b.width,b.height,b.left>=v.left-1 && b.right<=v.right+1 && b.top>=v.top-1 && b.bottom<=v.bottom+1];
+    }));
+    assert.deepEqual(measured.map(x=>x[0]),order);
+    for (const [id,w,h,inside] of measured) {
+      assert(inside && Math.min(w,h)>200);
+      close(w/h,id==='5'?2/3:1.5,.001);
+    }
+    const areas=measured.map(([,w,h])=>w*h);
+    close(areas[0]/areas[1],1,.01);
+    if (order[0]==='5') {
+      await hit('#pin');
+      await hit(thumb(5));
+    }
+  }
+
   // 4 viewports, 2 languages, 3 UI sizes and 2 themes. Test both candidate and current.
   await start();
   await p.selectOption('#ref','2');
@@ -734,7 +919,7 @@ try {
         }
         for(const s of ['#trial','#stocks button[aria-pressed=true]','#paper2383','#paper2393','#value-output',
           '#value-temp','[data-key=temp] input[type=range]','#before','#compare','#wipe','#peek','#focus','#fine','#plot',
-          '#sync','#source','#useStyle','#pin','#strip [data-id="9"]']) {
+          '#sync','#source','#useStyle','#pin','#startSeries','#confirmFrame','#strip [data-id="9"]']) {
           const r=box(s);
           if ($(s).closest('#tools') && r.bottom>box('#tools').bottom+1) fail.push('partial '+s);
           if (r.width<23.9 || r.height<23.9 || !$(s).contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))) fail.push('occluded '+s);
@@ -773,12 +958,23 @@ try {
         await tick();
         const testBar=async sel=>assert(await loc(sel).evaluate(n=>n.scrollWidth<=n.clientWidth+1),context+' '+sel);
         await testBar('#bar');
+        await testBar('#decide');
+        for (const id of ['keepLeft','keepRight','keepBoth','linkZoom','linkPan']) {
+          assert(await loc('#'+id).evaluate(n=>{
+            const b=n.getBoundingClientRect();
+            return b.height>=24 && n.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2));
+          }),context+' '+id);
+        }
         await inspect(2,2/3);
         await key('Enter');
         await selected(6);
         await key('ArrowLeft');
         await key('l');
         await selected(5);
+        await hit('#startSeries');
+        await testBar('#right .foot');
+        await testBar('footer');
+        await hit('#stopSeries');
         await hit('#sync');
         await hit('#pickTargets');
         for (const action of ['#checkCopy','#changeCopy']) {

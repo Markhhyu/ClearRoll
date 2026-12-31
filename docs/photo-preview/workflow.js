@@ -4,7 +4,7 @@
 let cullMode='grid', anchor=null, locked=null, autoAdvance=false, explicitRef=false;
 const inPair=()=>library && cullMode==='pair';
 const onGrid=()=>library && cullMode==='grid';
-const viewOf=f=>locked || f.pos;
+const viewOf=f=>inPair() && f===anchor ? f.pos : locked || f.pos;
 const candidates=()=>list().filter(f=>!inPair() || f!==anchor);
 
 function changeCull(next) {
@@ -13,6 +13,8 @@ function changeCull(next) {
   if (next==='pair' && !inPair()) {
     anchor=current;
     locked??={...current.pos};
+    Object.assign(anchor.pos,locked);
+    linkPan=true;
     const set=list(),i=set.indexOf(anchor);
     current=set[i+1] || set[i-1];
   }
@@ -24,7 +26,9 @@ function changeCull(next) {
 }
 function swapPair() {
   if (!inPair()) return;
+  savePair();
   [anchor,current]=[current,anchor];
+  if (locked) Object.assign(locked,current.pos);
   render();
   focusPhoto();
 }
@@ -45,12 +49,15 @@ function toggleLock() {
   if (onGrid() || proof) return;
   if (locked) {
     Object.assign(current.pos,locked);
-    if (inPair()) Object.assign(anchor.pos,locked);
     locked=null;
-  } else locked={...current.pos};
+  } else {
+    locked={...current.pos};
+    if (inPair()) anchor.pos.scale=locked.scale;
+  }
   render();
   if (library) focusPhoto();
-  announce(locked?tr('换片保持倍率和取景位置','Keep zoom and position across photos'):tr('各张独立取景','Independent zoom and position'));
+  if (inPair()) announce(locked?tr('倍率联动，保留取景中心','Zoom linked. Centers preserved.'):tr('两张照片可独立缩放','Independent zoom'));
+  else announce(locked?tr('换片保持倍率和取景位置','Keep zoom and position across photos'):tr('各张独立取景','Independent zoom and position'));
 }
 function setStyle() {
   stylePhoto=current;
@@ -67,7 +74,8 @@ const stageName=id=>tr(...stages[id]);
 let progressFilter='all';
 const matches=(f,id)=>id==='all' || (id==='pending'?f.progress!=='ok':f.progress===id);
 const pool=()=>onlyPicks?picks():frames;
-const selection=()=>({frame:current,filter:onlyPicks,progressFilter});
+const selection=()=>({frame:current,filter:onlyPicks,progressFilter,series,anchor,cullMode,
+  pairView:inPair()?{left:{...anchor.pos},right:{...viewOf(current)}}:null});
 function filterProgress(id) {
   if (proof || !pool().some(f=>matches(f,id))) return;
   progressFilter=id;
@@ -79,7 +87,7 @@ function filterProgress(id) {
 function reconcile() {
   // Editing a filtered frame must not switch under the pointer. Keep the photo
   // in view and disclose the filter change. Only explicit decisions advance.
-  if (!matches(current,progressFilter)) {
+  if (!series && !matches(current,progressFilter)) {
     progressFilter='all';
     announce(tr('保留当前照片，已显示全部进度','Showing all stages to keep this photo in view'));
   }
@@ -119,16 +127,21 @@ function updateWorkflow() {
   $('lockView').disabled=!!proof;
   pressed($('lockView'),!!locked);
   pressed($('autoNext'),autoAdvance);
+  renderDecisions();
+  renderSeries();
 }
 function confirmPhoto() {
   if (library || proof) return;
-  const frame=current,before=selection(),pos=list().indexOf(frame);
-  const on=frame.progress!=='ok';
+  const frame=current,on=frame.progress!=='ok';
   const progress=on?'ok':frame.prior;
+  if (on) keepSeries(progress);
+  const before=selection(),pos=list().indexOf(frame);
   const changes=[{frame,before:{progress:frame.progress,prior:frame.prior},
     after:{progress,prior:on?frame.progress:null}}];
   applyChanges(changes,'after');
-  if (!list().length) {
+  if (series) {
+    if (on) advanceSeries(frame,false);
+  } else if (!list().length) {
     const finished=pool().every(f=>f.progress==='ok');
     progressFilter='all';
     announce(finished?tr('当前范围已全部确认','All photos in scope confirmed'):tr('当前筛选已完成，已显示全部进度','Filter complete. Showing all stages'));

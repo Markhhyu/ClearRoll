@@ -7,6 +7,8 @@ function record(step) {
   journal.redo=[];
 }
 function stepName(step) {
+  if (step.kind==='duel') return tr('比选保留 ','Keep ')+step.kept;
+  if (step.kind==='defer') return tr('跳过 ','Skip ')+num(step.frame.id);
   if (step.kind==='pick') return num(step.frame.id)+' '+(step.on?tr('入选','Pick'):tr('取消入选','Unpick'));
   if (step.kind==='approve') return num(step.frame.id)+' '+(step.on?tr('确认','Confirm'):tr('取消确认','Reopen'));
   if (step.kind==='sync') return tr('同步 ','Sync ')+step.changes.map(c=>num(c.frame.id)).join(' · ');
@@ -37,8 +39,11 @@ function applyChanges(changes,side) {
   for (const change of changes) Object.assign(change.frame,change[side]);
 }
 function restoreSelection(frame,filter,stageFilter=progressFilter) {
-  progressFilter=matches(frame,stageFilter)?stageFilter:'all';
-  onlyPicks=filter && !!picks().length && frame.picked;
+  if (series && !series.photos.includes(frame)) series=null;
+  if (!series) {
+    progressFilter=matches(frame,stageFilter)?stageFilter:'all';
+    onlyPicks=filter && frame.picked;
+  }
   current=frame;
   drawStrip();
   render();
@@ -49,7 +54,7 @@ function historyAction(action,confirmed=false) {
   if (!step || $(action).disabled) return;
   const undo=action==='undo';
   const side=undo?'before':'after';
-  const decision=step.kind==='pick' || step.kind==='approve';
+  const decision=['pick','approve','duel','defer'].includes(step.kind);
   const expected=decision ? step[undo?'after':'before'].frame : step.frame;
   const related=expected===current || (step.kind==='sync' &&
     (step.source===current || step.changes.some(c=>c.frame===current)));
@@ -67,16 +72,27 @@ function historyAction(action,confirmed=false) {
   journal[undo?'redo':'undo'].push(step);
   if (decision) {
     if (step.kind==='pick') step.frame.picked=undo?!step.on:step.on;
-    else applyChanges(step.changes,side);
-    restoreSelection(step[side].frame,step[side].filter,step[side].progressFilter);
+    else if (step.changes) applyChanges(step.changes,side);
+    const state=step[side];
+    if (series && series.photos===state.series?.photos) series=state.series;
+    if (step.kind==='duel' && library) {
+      anchor=state.anchor;
+      cullMode=state.cullMode;
+      if (state.pairView) {
+        Object.assign(anchor.pos,state.pairView.left);
+        Object.assign(locked || state.frame.pos,state.pairView.right);
+        if (locked) anchor.pos.scale=locked.scale;
+      } else if (locked) Object.assign(locked,state.frame.pos);
+    }
+    restoreSelection(state.frame,state.filter,state.progressFilter);
   } else {
     applyChanges(step.changes,side);
     if (!related) restoreSelection(step.frame,onlyPicks);
     else if (step.kind==='sync' || library || progressFilter!=='all') {
-      if (step.kind==='sync' && step.cursor===current && progressFilter===(undo?step.afterFilter:step.beforeFilter)) {
+      if (!series && step.kind==='sync' && step.cursor===current && progressFilter===(undo?step.afterFilter:step.beforeFilter)) {
         progressFilter=undo?step.beforeFilter:step.afterFilter;
       }
-      if (!matches(current,progressFilter)) progressFilter='all';
+      if (!series && !matches(current,progressFilter)) progressFilter='all';
       drawStrip();
       render();
       if (library) focusPhoto();

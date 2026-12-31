@@ -2,7 +2,7 @@
 // Zoom is relative to fit. Each camera belongs to a photo, never to a DOM node.
 function camera() { return {scale:1, x:.5, y:.5}; }
 
-function inspector(report) {
+function inspector(report,onMotion) {
   let views = [], active, drag, raf;
   const limit = (v, min, max) => Math.max(min,Math.min(max,v));
   function geometry(v) {
@@ -39,9 +39,11 @@ function inspector(report) {
       const point=(pixel-offset)/size;
       return limit(point+(center ? 0 : mid-pixel)/(size*ratio),0,1);
     }
+    const previous={...v.pos};
     Object.assign(v.pos, next===1 ? camera() : {
       scale:next, x:anchor(x,g.left,g.width,dx), y:anchor(y,g.top,g.height,dy),
     });
+    onMotion?.(v.pos,previous);
     active=v;
     queue();
   }
@@ -62,7 +64,8 @@ function inspector(report) {
       active=v;
       const g=geometry(v);
       node.setPointerCapture(e.pointerId);
-      drag={v,id:e.pointerId,x:e.clientX,y:e.clientY,g,start:{...pos},moved:false};
+      drag={v,id:e.pointerId,x:e.clientX,y:e.clientY,g,moved:false,
+        positions:views.map(view=>[view.pos,{...view.pos}])};
     };
     node.onpointermove=e=>{
       if (drag?.v!==v || drag.id!==e.pointerId) return;
@@ -71,9 +74,11 @@ function inspector(report) {
       drag.moved=true;
       if (pos.scale===1) return;
       node.classList.add('panning');
+      const previous={...pos};
       const {rect,left,top,width,height}=drag.g;
       if (width>rect.width) pos.x=limit((rect.width/2-left-dx)/width,rect.width/(2*width),1-rect.width/(2*width));
       if (height>rect.height) pos.y=limit((rect.height/2-top-dy)/height,rect.height/(2*height),1-rect.height/(2*height));
+      onMotion?.(pos,previous);
       queue();
     };
     node.onpointerup=node.onpointercancel=node.onlostpointercapture=e=>{
@@ -91,7 +96,7 @@ function inspector(report) {
   }
   function cancel() {
     if (!drag) return;
-    Object.assign(drag.v.pos,drag.start);
+    for (const [pos,start] of drag.positions) Object.assign(pos,start);
     drag.v.node.classList.remove('panning');
     drag=null;
     queue();

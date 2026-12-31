@@ -88,7 +88,7 @@ const frames=Array.from({length:9},(_,i)=>({
   values:{...initial,stock:'50D',paper:2383,...(i===4 ? {temp:5700,negative:.15,contrast:6} : {})},
 }));
 const picks=()=>frames.filter(f=>f.picked);
-const list=()=>pool().filter(f=>matches(f,progressFilter));
+const list=()=>series?.photos ?? pool().filter(f=>matches(f,progressFilter));
 const shot=f=>({...f,pos:camera(),source:f});
 let current=frames[4], ref=shot(frames[6]), stylePhoto=frames[1];
 let library=false,onlyPicks=false,mode='single',proof=null, fine=false;
@@ -180,6 +180,7 @@ function commit(key,value) {
   if (current.values[key]===value) return;
   const after={values:{...current.values,[key]:value},manual:new Set(current.manual).add(key)};
   const changes=[changeFrame(current,after,'edit')];
+  keepSeries(changes[0].after.progress);
   record({kind:'edit',frame:current,key,changes});
   applyChanges(changes,'after');
   refresh();
@@ -261,6 +262,7 @@ function makeControls() {
       warning.id='error-'+key;
       input.setAttribute('aria-describedby',warning.id);
       function clear() {
+        if (input.getAttribute('aria-invalid')==='true') announce('');
         input.removeAttribute('aria-invalid');
         warning.textContent='';
       }
@@ -280,12 +282,14 @@ function makeControls() {
         warning.textContent=tr('范围 ','Range ')+min+' – '+max+tr('，步长 ', ', step ')+step;
         return false;
       }
+      input.validateDraft=valid;
       input.oninput=clear;
       input.onfocus=()=>input.select();
       input.onblur=()=>{
         if (valid()) commit(key,input.valueAsNumber);
-        else announce(name+tr(' 未更新。',' unchanged. ')+warning.textContent);
+        const message=input.hasAttribute('aria-invalid')?name+tr(' 未更新。',' unchanged. ')+warning.textContent:'';
         row.show(current.values[key]);
+        if (message) announce(message);
       };
       input.onkeydown=e=>{
         if (e.key==='Escape') row.show(current.values[key]);
@@ -310,7 +314,7 @@ function makeControls() {
         if (gesture || !e.isPrimary || e.button!==0) return;
         e.preventDefault();
         slider.focus({preventScroll:true});
-        press={owner:current,state:snapshot(current),redo:journal.redo,depth:journal.undo.length};
+        press={owner:current,state:snapshot(current),series,redo:journal.redo,depth:journal.undo.length};
         const node=e.currentTarget;
         node.setPointerCapture(e.pointerId);
         scrubbed=false;
@@ -344,6 +348,10 @@ function makeControls() {
         if (journal.undo.slice(firstClick.depth).some(s=>s.frame!==current || s.key!==key)) return;
         journal.undo.length=firstClick.depth;
         Object.assign(current,firstClick.state);
+        if (series!==firstClick.series) {
+          series=firstClick.series;
+          announce('');
+        }
         journal.redo=firstClick.redo;
         if (current.values[key]===base) refresh();
         else commit(key,base);
@@ -386,7 +394,7 @@ function showScale(scale) {
   $('minus').disabled=scale===1;
   $('plus').disabled=scale===8;
 }
-const scope=inspector(showScale);
+const scope=inspector(showScale,pairMotion);
 let previews=[];
 function paintEdits(v) {
   for(const item of previews) previewLook(item.image,item.paper?{...v,paper:item.paper}:v);
@@ -394,6 +402,8 @@ function paintEdits(v) {
 }
 function pane(f,values,pos,label='',live=false,paper=null) {
   const section=add($('stage'),'div','','pane');
+  // Equal visible areas when both images are width-limited: area = width² / aspect.
+  if (inPair() || (!library && !proof && mode==='ref')) section.style.flexGrow=Math.sqrt(crop(f).aspect);
   const node=add(section,'button','','view');
   node.setAttribute('aria-label',(label || filename(f))+tr(' · 单击缩放，拖动平移',' · Click to zoom, drag to pan'));
   const image=photo(node,f,values);
@@ -543,6 +553,7 @@ function focusPhoto() {
 function activate(f) {
   if (!f || f===current || gesture || scope.busy()) return;
   if (inPair() && f===anchor) return swapPair();
+  savePair();
   const returnFocus=library || $('strip').contains(document.activeElement) || document.activeElement.type==='range' ||
     !!document.activeElement.closest('aside');
   proof=null;
@@ -567,7 +578,7 @@ function mark(on) {
   const pos=candidates().indexOf(current);
   const frame=current,before=selection();
   current.picked=on;
-  if (onlyPicks && !list().length) {
+  if (!series && onlyPicks && !list().length) {
     onlyPicks=false;
     announce(tr('筛选内没有入选片，显示全部','No matching picks. Showing all.'));
   }
@@ -775,6 +786,16 @@ $('many').onclick=()=>delivery(true);
 $('back').onclick=()=>$('delivery').close();
 
 window.addEventListener('blur',()=>{finishSlider(false);scope.cancel();});
+// Preserve the draft through pointerdown and suppress the following click.
+// Otherwise blur would revert the value before the confirmation could check it.
+for (const type of ['pointerdown','click']) document.addEventListener(type,e=>{
+  const input=document.activeElement;
+  if (!input.validateDraft || !e.target.closest('#confirmFrame,#skipFrame,#startSeries,#stopSeries,#deliver,#sync,#source')) return;
+  if (input.validateDraft()) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  announce(tr('请先修正数值，或按 Esc 放弃输入','Correct the value or press Esc to discard it'));
+},true);
 document.addEventListener('pointerdown',e=>{
   if (gesture || scope.busy()) {
     e.preventDefault();
@@ -811,7 +832,10 @@ document.addEventListener('keydown',e=>{
     else return;
   } else if (!proof && ['g','e','b'].includes(key)) {
     changeCull(({g:'grid',e:'loupe',b:'pair'})[key]);
-  } else if (key==='x' && inPair()) swapPair();
+  } else if (inPair() && ['1','2','3'].includes(key)) decide(Number(key));
+  else if (key==='x' && inPair()) swapPair();
+  else if (key==='d' && inPair()) togglePan();
+  else if (key==='s' && series && !library) skipFrame();
   else if (key==='l') toggleLock();
   else if (key==='c' && !library) confirmPhoto();
   else if (library && key==='enter' && (e.target===document.body || e.target.closest('.view'))) openEditor();
@@ -851,6 +875,7 @@ document.addEventListener('keydown',e=>{
 });
 grainTexture();
 installWorkflow();
+installSeries();
 installCopy();
 installPeek();
 translate();

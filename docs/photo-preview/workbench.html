@@ -4,14 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
-<title>ClearRoll · 海风来信 · 摄影工作台</title>
+<title>ClearRoll · 海风来信 · 连续精修工作台</title>
 <link rel="stylesheet" href="workbench.css">
 <link rel="stylesheet" href="workflow.css">
+<link rel="stylesheet" href="series.css">
 <link rel="stylesheet" href="copy-workspace.css">
 <script defer src="inspection.js"></script>
 <script defer src="roll.js"></script>
 <script defer src="copy-workspace.js"></script>
 <script defer src="workflow.js"></script>
+<script defer src="series.js"></script>
 <script defer src="workbench.js"></script>
 </head>
 <body>
@@ -79,6 +81,18 @@
     <small id="libraryHint" data-en="Click to select · Double-click to edit · P / U Pick or unpick">单击选中　双击修图　P 入选　U 取消入选</small>
   </div>
   <div id="stage"></div>
+  <div id="decide" class="line" hidden>
+    <div class="line decisions">
+      <button id="keepLeft" aria-keyshortcuts="1"><kbd>1</kbd><span data-en="Keep left">留左</span></button>
+      <button id="keepRight" aria-keyshortcuts="2"><kbd>2</kbd><span data-en="Keep right">留右</span></button>
+      <button id="keepBoth" aria-keyshortcuts="3"><kbd>3</kbd><span data-en="Keep both">都留</span></button>
+    </div>
+    <small id="decideHint" data-en="One winner stays left · Other pick cleared">只留一张时，另一张取消入选</small>
+    <div class="line links">
+      <button id="linkZoom" aria-keyshortcuts="L"><span data-en="Link zoom">倍率联动</span><kbd>L</kbd></button>
+      <button id="linkPan" aria-keyshortcuts="D"><span data-en="Link pan">位置联动</span><kbd>D</kbd></button>
+    </div>
+  </div>
   <div id="proofBar" hidden>
     <small data-en="Other edits are kept">保留两侧共用的调整</small>
     <button id="cancel" data-en="Exit proof">退出试印</button>
@@ -95,9 +109,13 @@
     <div id="favorites" aria-label="常用 / Pinned"></div>
     <div id="groups" class="scroller"></div>
   </div>
-  <div class="foot"><span id="progressName"></span><button id="confirmFrame" aria-keyshortcuts="C"><span></span><kbd>C</kbd></button></div>
+  <div class="foot"><span id="progressName"></span><button id="startSeries" data-en="Start series" title="按当前筛选顺序连续精修 / Work through this selection">连续精修</button><button id="confirmFrame" aria-keyshortcuts="C"><span></span><kbd>C</kbd></button></div>
 </aside>
 <footer>
+  <div id="seriesInfo" hidden>
+    <div class="line"><b id="seriesTitle" data-en="Series">连续精修</b><button id="stopSeries" data-en="End">结束</button></div>
+    <span id="seriesCount" aria-live="polite"></span>
+  </div>
   <div class="line filter">
     <div class="line"><button id="all"></button><button id="picked" data-i="flag"></button></div>
     <select id="progress" aria-label="按修图进度筛选 / Filter by progress"></select>
@@ -105,7 +123,7 @@
   <button id="prev" data-i="left" data-tip="上一张 / Previous · ←"></button>
   <div id="strip"></div>
   <button id="next" data-i="right" data-tip="下一张 / Next · →"></button>
-  <div class="line tail"><span id="count"></span><button id="source" data-i="pin" title="标记定调片 / Set style source">设为定调</button><button id="sync"></button></div>
+  <div class="line tail"><span id="count"></span><button id="skipFrame" hidden aria-keyshortcuts="S"><span data-en="Skip">跳过</span><kbd>S</kbd></button><button id="revisit" hidden></button><button id="source" data-i="pin" title="标记定调片 / Set style source">设为定调</button><button id="sync"></button></div>
 </footer>
 <div role="status" id="notice"></div>
 <dialog id="copyDialog" aria-labelledby="copyTitle"></dialog>
@@ -120,6 +138,8 @@
   <label><span data-en="Filmstrip">底部缩略图</span><select id="stripSize"><option value="small" data-en="Small">小</option><option value="normal" selected data-en="Medium">中</option><option value="large" data-en="Large">大</option></select></label>
   <label><span data-en="Compact film list">精简胶片列表</span><input type="checkbox" id="compact"></label>
   <label><span data-en="Light controls">浅色工具栏</span><input type="checkbox" id="light"></label>
+  <p data-en="Compare · 1 keep left, 2 keep right, 3 keep both. A single winner unpicks the other. L links zoom, D links pan.">比选时 1 留左，2 留右，3 都留。只留一张会取消另一张的入选，可撤销。L 联动倍率，D 联动位置。</p>
+  <p data-en="Start a series to freeze your selection. C confirms and advances, S skips. Finish to return to filters.">连续精修固定本组顺序，C 确认并前进，S 跳过，可集中回看。按进度筛选时，若调整会让本张离开列表，自动进入连续精修。结束后回到筛选栏。</p>
   <p data-en="G Grid · E Single · B Fix current & compare · X Swap · L Lock zoom · Enter Edit">G 网格　E 大图　B 固定本张比选　X 交换　L 锁定取景　回车修图</p>
   <p data-en="Page Up / Down to browse. Drag a label to adjust. Hold a group eye to bypass. C confirms or reopens a photo.">Page Up / Down 换片，拖动参数名可调整，按住眼睛暂停本组效果。C 确认本张或取消确认。</p>
   <p data-en="Scroll over the photo to zoom. Drag to pan. Click to zoom or fit. 0 fits the photo.">在照片上滚轮缩放，按住拖动平移。单击放大或还原，按 0 适合窗口。</p>

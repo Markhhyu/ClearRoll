@@ -1,0 +1,83 @@
+/* Only show decisions where their scope is visible. */
+#decide {
+  display:flex; flex:none; min-height:3.55rem; gap:1.6rem; justify-content:center;
+  background:var(--head); border-top:1px solid var(--line); padding:.45rem .8rem;
+}
+#decide button { font-weight:550; gap:.55rem; }
+#decide kbd,#skipFrame kbd { font-size:.83em; color:inherit; opacity:.78; }
+#decide .decisions { gap:.55rem; }
+.decisions button { border-color:var(--line); color:var(--ink); background:var(--surface); min-width:6.4rem; }
+.decisions button:hover:not(:disabled) { background:var(--tint); border-color:var(--accent); }
+.decisions button kbd { color:var(--accent)!important; }
+#decide .links { gap:.35rem; padding-left:1.35rem; border-left:1px solid var(--line); }
+.links button { font-size:.91rem; }
+.links [aria-pressed=true]::before { content:'✓'; }
+body.library[data-cull=pair] #lockView { display:none; }
+body.library[data-cull=pair] #notice:not(:empty) {
+  bottom:calc(var(--strip-h) + 3.76rem); padding:.26rem .7rem;
+  max-width:38vw; text-align:center; font-size:.86rem;
+}
+#decideHint { font-size:.87rem; }
+@media (max-width:1250px) {
+  #decide { gap:.65rem; justify-content:space-between; }
+  #decide .links { gap:.18rem; padding-left:.6rem; }
+  #decide .decisions { gap:.25rem; }
+  #decide button { min-width:auto; padding:0 .62rem; }
+}
+@media (max-width:1000px) {
+  #decideHint { display:none; }
+}
+body.series .filter { display:none; }
+#seriesInfo { justify-self:start; min-width:10rem; padding-bottom:.45rem; position:relative; }
+#seriesInfo::after {
+  content:""; height:2px; position:absolute; bottom:0; left:0; right:0;
+  background:linear-gradient(to right,var(--accent) var(--done),var(--line) var(--done));
+}
+#seriesInfo .line { justify-content:space-between; }
+#seriesTitle { font-size:.94rem; }
+#seriesCount { font-size:.86rem; color:var(--quiet); white-space:nowrap; }
+#stopSeries { font-size:.87rem; color:var(--quiet); padding-inline:.4rem; min-height:max(24px,1.8rem); }
+#startSeries,#skipFrame,#revisit { font-size:.92rem; padding-inline:.55rem; min-height:max(24px,1.97rem); }
+#startSeries { color:var(--accent); }
+#revisit { border-color:var(--line); }
+#revisit:not(:disabled) { color:var(--accent); }
+body.series #confirmFrame[aria-pressed=false] { color:var(--accent); background:var(--tint); border-color:var(--accent); }
+#right .foot { gap:.38rem; }
+#right .foot button { flex:none; }
+#progressName { margin-right:auto; white-space:nowrap; }
+#right .foot :is(#startSeries,#confirmFrame) { padding-inline:.48rem; }
+@media (max-width:1300px) {
+  #right .foot { font-size:.88rem; gap:.1rem; }
+  #right .foot :is(#startSeries,#confirmFrame) { padding-inline:.32rem; }
+  #seriesInfo { min-width:9.2rem; }
+}
+
+/* Make the active selection the strongest mark outside the photo. */
+#stocks button:not([aria-pressed=true]) .stockLabel { color:var(--quiet); }
+#stocks .stockLabel { padding:.48rem .62rem; letter-spacing:.025em; }
+#stocks [aria-pressed=true] .stockLabel { color:var(--ink); }
+#stocks [aria-pressed=true] .stockLabel::before { height:1rem; }
+#stocks button:not(:hover) { box-shadow:none; }
+#refState,#groups summary small { font-size:.83rem; }
+#groups summary small { font-weight:400; }
+#groups .rowTop label { color:color-mix(in srgb,var(--ink) 45%,var(--quiet)); }
+#groups summary { font-weight:600; }
+.bypass:not(:hover,[aria-pressed=true],:focus-visible) { color:var(--quiet); opacity:.75; }
+#strip .thumb:not([aria-current=true]) em { font-weight:500; }
+#strip .thumb .flag { background:#1a1b1bdc; color:#cef1d6; }
+#strip .thumb .badge { color:#d5d6db; }
+#strip .thumb[aria-current=true] em { color:#211a13; background:#f2c68b; }
+#strip .thumb .status { font-family:"Segoe UI Symbol","Segoe UI",sans-serif; }
+#strip .thumb .status[data-progress=review] { background:#f2c68b; color:#211a13; }
+#strip .thumb .status[data-progress=ok] { background:#bfdfcb; color:#17241c; }
+#strip .thumb:focus-visible { outline:2px solid var(--accent); }
+#strip .thumb:focus-visible::after { content:""; position:absolute; inset:0; border:1px dashed var(--ink); }
+#bar .compareButtons { gap:.12rem; }
+#bar #peek { margin-inline-start:.35rem; }
+@container (max-width:46rem) {
+  #bar .compareButtons { gap:0; }
+  #bar #peek { margin-inline-start:0; }
+}
+@media (max-height:895px) {
+  #stocks .stockLabel { padding:.42rem .6rem; }
+}
