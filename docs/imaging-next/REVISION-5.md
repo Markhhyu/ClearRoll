@@ -106,6 +106,8 @@
 
 **[队列认领与重开](R05-STYLE-QUEUE.md#decision)按具体操作和文件身份验收。** [#522](https://github.com/Markhhyu/ClearRoll/pull/522) 合入后，临时候选能跳过自己已经确认的后续写入，拒绝同值外改和错绑回执。重开先只读，补写旧旁车与提交新草稿分开确认。原队列反例继续作为验收对照。
 
+**[撤销拒写与退出](R05-STYLE-EXIT.md#close-undo)。** 真实关窗和应用退出都要保留尚未写成的调整。重试成功仅撤下该保存任务留下的错误，其他故障或冲突继续阻止不安全操作。产品已复验设置定调片，未改变整组接管条件。
+
 **[关窗与中断恢复](R05-STYLE-EXIT.md#decision)分开验收。** [#523](https://github.com/Markhhyu/ClearRoll/pull/523) 合入后，实测持锁时连续编辑再正常退出能保存，保存结束回调中的新编辑却能被漏掉。P-26、P-28 在[产品 #525](https://github.com/Markhhyu/ClearRoll/pull/525) 复验了补存与放行前复查。普通及迟到输入已验文件和重开，失败与冲突已验拒关。[正常关窗](R05-STYLE-EXIT.md#product)收尾，除非保存或关窗路径变化、出现新反例。
 
 **[产品强停边界](R05-STYLE-EXIT.md#product-interruption)。** 以正式旁车替换为界。写完临时文件仍须读旧版，替换完成而回执尚未到达时应读新版。[单张多入口](R05-STYLE-EXIT.md#product-conflict)已复验旧稿拒写和最新回执续写。预设能取回本例调色。[窗口稿出片](R05-STYLE-EXIT.md#product-export-conflict)与正式作品提交分别核对。[任务捕获后](R05-STYLE-EXIT.md#product-export-queue)同一次自动换名沿用原配方，用户重提重新核对，工作区忙时未确认的保存不得算作新版。持久草稿、多张接管和断电仍须另验。P-29 继续只读。
