@@ -23,7 +23,7 @@ function connect({ track, point, target, isolated = false }) {
         failed: '未确认，请勿退出', plain: '未登记' };
     const events = [], moves = [], edits = [], changes = [];
     const log = (kind, n, extra=null) => events.push([kind,n,now(),extra]);
-    let issued = 0, visible, active, kind, failed = false, owner, input;
+    let issued = 0, confirmed = 0, visible, active, kind, failed = false, owner, input;
     const jobs = new Map(), previews = [];
     const indicate = (state, n) => {
         const current = visible = { state, n };
@@ -37,7 +37,13 @@ function connect({ track, point, target, isolated = false }) {
         }));
     };
     const valid = () => store.getState().selection === s.image && !store.getState().externalEditConflict;
-    const fail = n => { failed = true; log('error',n); indicate('failed', n); };
+    const fail = n => {
+        // A later matching receipt proves the earlier ordinal was consumed.
+        if (confirmed >= n) return log('superseded-error',n);
+        failed = true;
+        log('error',n);
+        indicate('failed',Math.max(n,issued));
+    };
     const native = (action, arg) => isolated ? window.storage(action, arg) : window.__TAURI_INTERNALS__.invoke('crash_draft',
         { image: s.image, action, arg });
     // The first IPC may still be in transit. Retry only an explicit not-yet-
@@ -86,6 +92,7 @@ function connect({ track, point, target, isolated = false }) {
                 const receipt = await write(action, data);
                 if (!valid() || JSON.stringify(receipt) !== JSON.stringify([n,entry.kind,seq]))
                     throw Error('wrong receipt');
+                confirmed = Math.max(confirmed,n);
                 log('receipt',n,receipt);
                 if (n === issued && !active && !failed) {
                     indicate(entry.kind === 'cancel' ? 'canceled' : 'saved',n);
@@ -117,7 +124,7 @@ function connect({ track, point, target, isolated = false }) {
         begin(value, push, reset) {
             if (active || failed || !valid() || kind) throw Error('unexpected start');
             const state = isolated ? null : bridge.linearViewportState(), st = store.getState();
-            const m = { n: issued+1, value, samples: [], start: now(), fit: isolated ? null : st.view.fit,
+            const m = { n: issued+1, value, samples: [], missing: [], start: now(), fit: isolated ? null : st.view.fit,
                 pv: st.sidecar.processVersion, ready: isolated ? null : !!state.linearPreview, history: history() };
             moves.push(m);
             active = { n: m.n, push, reset, m, before: stacks(), base: state?.linearDrawCount };
@@ -131,16 +138,28 @@ function connect({ track, point, target, isolated = false }) {
             g.next = { tick, ev, change: g.n, parent: s.last };
             if (!g.busy) previews.push(preview(g));
         },
+        withoutFrame(ev) {
+            active.m.missing.push(active.m.samples.length+1);
+            this.preview(ev);
+        },
         abandon(reason) {
-            if (!active || reason !== 'escape') throw Error('unexpected abort');
+            if (!active) return jobs.get(issued);
+            if (!['escape','same','switch','pointercancel'].includes(reason)) throw Error('unexpected abort');
+            if (reason === 'switch' || reason === 'pointercancel') input = now();
             const g = end('cancel');
-            g.reset();
+            if (reason !== 'same') g.reset();
             if (stacks() !== g.before) throw Error('cancel changed history');
             decide('discard');
+            if (reason === 'switch') return jobs.get(issued)?.then(() => {
+                if (failed) throw Error('unconfirmed switch');
+            });
         },
-        finish() {
+        finish(value) {
+            if (value === active.m.value) return this.abandon('same');
             const g = end('up');
             g.push();
+            // When no linear gesture was armed, apply the final edit once.
+            return g.m.missing.length === g.m.samples.length;
         }
     };
     const pointer = [], knob = [], frames = [];
@@ -290,9 +309,8 @@ async function trial(ctx) {
         // The same cadence in both arms. No receipt/queue checks between edits.
         await sleep(200);
         await undo();
-        // The previous 250 ms cadence entered the product fallback after undo.
-        // This slower scenario tests only the settled linear path.
-        await sleep(1100);
+        // Reproduce the first build's 250 ms transition without waiting for a receipt.
+        await sleep(250);
         await drag(false,true);
         await sleep(200);
         await drag(true,false);
@@ -345,7 +363,8 @@ async function trial(ctx) {
     assert(m.saving && m.failed === (point === 'fail'));
     assert.equal(last.n,run ? 4 : target+Number(again));
     for (const move of m.moves) {
-        assert(move.fit && move.ready && move.pv === 2 && move.sameHistory && move.draws > 0,
+        assert(move.fit && move.pv === 2 && move.sameHistory && move.samples.length > 0 &&
+            move.draws + move.missing.length === move.samples.length,
             JSON.stringify([move.n,move.fit,move.ready,move.sameHistory,move.draws,move.samples.length]));
     }
     const durable = metrics.disk = read(dbPath,verify);

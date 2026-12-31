@@ -44,6 +44,10 @@ def signals(web, point, target, cut=None):
             assert not ack and not shown
             assert bool(when("error",i)) == (arm == "fail")
             continue
+        if arm == "late":
+            dropped, = when("superseded-error",i)
+            assert not ack and not shown and when("frame",i+1,"saved")[0] <= cut <= dropped
+            continue
         assert len(ack) == 1 and submitted[0] <= ack[0]
         assert ack == when("receipt",i,[i,kind,edit["seq"]])
         if arm in ("next","locked"):
@@ -63,10 +67,13 @@ def signals(web, point, target, cut=None):
     state = {"plain":"plain","send":"pending","commit":"pending","reply":"pending",
              "fail":"failed"}.get(point,"canceled" if web["edits"][-1]["kind"] == "cancel" else "saved")
     assert web["visible"] == {"state":state,"n":n} and when("frame",n,state)
+    text = {"plain":"未登记","failed":"未确认，请勿退出","pending":"登记中",
+            "saved":"可恢复","canceled":"取消已登记"}
+    assert web["label"] == f"{text[state]} · {n}"
     assert web["failed"] == (point == "fail")
     assert not when("error",n) or state == "failed"
     drained = when("drain",n)
-    if point in ("plain","live","locked","next"):
+    if point in ("plain","live","locked","next","late"):
         assert len(drained) == 1 and drained[0] >= max([e[2] for e in events if e[0] in
             ("receipt","preview","obsolete","submit","sent")] or [0])
     return lag, frames, drained[0]-web["edits"][-1]["input"] if drained else None
@@ -79,11 +86,13 @@ def sequenced(web, verb, point, rect, isolated):
     path = [x+floor(i*(span-3)/22+.5) for i in range(23)] + [x+span,x+span-2]
     pattern = ["up","undo","cancel","up"] if verb == "run" else (
         ["up","undo"] if verb == "undo" else [verb])
-    if point in ("next","locked"):
+    if verb == "same":
+        pattern = ["cancel"]
+    if point in ("next","locked","late"):
         pattern.append("up")
     assert [e["kind"] for e in web["edits"]] == pattern
     u,r,ev = web["moves"][0]["history"]
-    assert (u,r,ev) == (0 if isolated else 2,0,.6875)
+    assert (u,r,ev) == (0 if isolated else 2,0,.75 if verb == "same" else .6875)
     ptr, k, seq, changed = 0, 0, 4, []
     gaps, response, count = [], [], []
     for n, (kind,edit) in enumerate(zip(pattern,web["edits"]),1):
@@ -98,14 +107,20 @@ def sequenced(web, verb, point, rect, isolated):
             if isolated:
                 assert g["fit"] is g["ready"] is g["draws"] is None
             else:
-                assert g["fit"] and g["ready"] and g["pv"] == 2 and g["draws"] == len(g["samples"])
-            end = ptr+25+(kind == "up")
+                assert g["fit"] and g["pv"] == 2
+                misses = g.get("missing", [])
+                assert misses == sorted(set(misses)) and all(1 <= t <= len(g["samples"]) for t in misses)
+                assert g["draws"] + len(misses) == len(g["samples"])
+                if not misses:
+                    assert g["ready"] and g["draws"] > 0
+            same = verb == "same" and k == 0
+            end = ptr+25+(kind == "up" or same)
             rows = web["pointer"][ptr:end]
             assert len(rows) == end-ptr
             reverse = k > 0 and kind == "up"
             for j,(name,pos,stamp,t,pid,buttons,valid) in enumerate(rows):
                 assert valid and name == ("pointerdown" if j == 0 else "pointerup" if j == 25 else "pointermove")
-                want = path[min(j,24)]
+                want = left+40 if same and j >= 24 else path[min(j,24)]
                 assert abs(pos-(2*x+span-want if reverse else want)) < .001 and left < pos < left+width
                 assert pid == rows[0][4] and buttons == int(j != 25) and stamp <= t+1
             assert rows[0][3] <= g["start"] <= g["end"] <= edit["t"]
@@ -122,6 +137,8 @@ def sequenced(web, verb, point, rect, isolated):
                 i = index(v,i)
                 assert rows[i][3] <= t <= g["end"]
             assert i >= 0
+            if same:
+                assert i == 24 and g["samples"][-1][1] == .75
             count.append(len(g["samples"]))
             gaps.extend(b[2]-a[2] for a,b in zip(rows,rows[1:25]))
             for t,v in web["knob"]:
@@ -187,7 +204,7 @@ def trace(home, data, name, isolated, cut):
         if point == "next" and verb == "cancel":
             a,b = data["shared"]
             assert 0 < a <= b <= len(web["moves"][1]["samples"])
-    result = dict(arm=name,seq=seq,previews=draws,knob=distribution(knob),input=distribution(gaps),
+    result = dict(arm=name,seq=seq,samples=draws,draws=[m["draws"] for m in web["moves"]],knob=distribution(knob),input=distribution(gaps),
                   receipt=[round(t,2) for t in lag],frames=[round(t,2) for t in shown],
                   drain=None if drain is None else round(drain,2))
     if cut:
@@ -230,7 +247,7 @@ def desktop(log):
 
 
 def rail(batch):
-    expected = ["up_next","cancel_next","undo_next","up_locked","up_fail","cancel_fail","undo_fail",
+    expected = ["same_next","up_late","up_next","cancel_next","undo_next","up_locked","up_fail","cancel_fail","undo_fail",
                 "run_plain","run_live","run_live","run_plain"]
     assert json.loads((batch/"complete.json").read_text(encoding="utf8")) == expected
     homes = sorted(batch.glob("*/trace.json"),key=lambda f:f.stat().st_mtime_ns)

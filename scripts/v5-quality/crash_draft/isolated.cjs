@@ -124,7 +124,7 @@ async function scenario(browser, script, name, batch) {
         const init = await child.call('init',doc);
         const original = structuredClone(init.raw);
         const body = {...init.raw,_spkRevision:init.token};
-        body.adjustments.exposure = .6875;
+        body.adjustments.exposure = verb === 'same' ? .75 : .6875;
         assert.equal(await child.call('start'),'ready');
         assert.equal(await child.call('record',{seq:4,body}),4);
         flag('decision');
@@ -136,9 +136,10 @@ async function scenario(browser, script, name, batch) {
         if (point === 'fail') flag('reject-write');
         await page.exposeFunction('storage',async (action,arg) => {
             const reply = await child.call(action,arg);
-            if (point === 'next' && arg.change === target && Array.isArray(reply)) {
+            if (['next','late'].includes(point) && arg.change === target && Array.isArray(reply)) {
                 waiting = true;
                 await pause;
+                if (point === 'late') throw Error('injected transport loss');
             }
             return reply;
         });
@@ -157,7 +158,7 @@ async function scenario(browser, script, name, batch) {
         async function drag(reverse,cancel) {
             let last = 0;
             const pathX = Array.from({length:23},(_,i)=>8+Math.round(45*i/22));
-            pathX.push(56,54);
+            pathX.push(56,verb === 'same' && !reverse ? 40 : 54);
             const points = pathX.map(x => r.x+(reverse?64-x:x)), y = r.y+10;
             await page.mouse.move(points[0],y);
             for (const [i,x] of points.entries()) {
@@ -166,7 +167,7 @@ async function scenario(browser, script, name, batch) {
                 if (!i) await page.mouse.down();
                 else await page.mouse.move(x,y);
             }
-            if (reverse && verb === 'cancel' && point === 'next') {
+            if (reverse && ['same','cancel'].includes(verb) && point === 'next') {
                 const live = await child.call('inspect');
                 assert(live.state === 'preview' && live.seq === 4);
                 assert.equal(await child.call('discard',{parent:4,change:1,kind:'cancel'}),'stale');
@@ -181,6 +182,12 @@ async function scenario(browser, script, name, batch) {
         }
         const cut = {};
         await drag(false,verb === 'cancel');
+        if (verb === 'same') {
+            const after = await get();
+            console.log('return to start',after.history,after.visible,after.edits.length);
+            assert.deepEqual(after.history,[0,0,.75]);
+            assert.equal(after.edits[0]?.kind,'cancel');
+        }
         if (run) {
             await delay(100);
             await undo();
@@ -196,7 +203,7 @@ async function scenario(browser, script, name, batch) {
                 for (let i=0;i<80 && !waiting && !fs.existsSync(path.join(root,'deciding'));i++) await delay(10);
                 assert(point === 'locked' ? fs.existsSync(path.join(root,'deciding')) : waiting);
                 await drag(true,false);
-                if (point === 'next') await seen(target+1,'saved');
+                if (point === 'next' || point === 'late') await seen(target+1,'saved');
                 cut.t = await page.evaluate(()=>performance.now());
                 if (point === 'locked') flag('release-deciding');
                 else unlock();
@@ -246,7 +253,7 @@ async function run() {
     const browser = await chromium.launch({channel:'msedge',headless:true,
         args:['--disable-gpu','--disable-background-networking','--disable-extensions']});
     try {
-        const order = ['up_next','cancel_next','undo_next','up_locked','up_fail','cancel_fail','undo_fail',
+        const order = ['same_next','up_late','up_next','cancel_next','undo_next','up_locked','up_fail','cancel_fail','undo_fail',
             'run_plain','run_live','run_live','run_plain'];
         for (const name of order) await scenario(browser,script,name,batch);
         fs.writeFileSync(path.join(batch,'complete.json'),JSON.stringify(order));

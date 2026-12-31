@@ -184,6 +184,37 @@ python -B "$Study/slide_report.py" $Slow1 $Slow2 $Slow3 $Slow4
 
 [手势控制器](crash_draft/slide.cjs)记录真实按下、移动、松手及编辑代次。[回放](crash_draft/slide_report.py)独立重算指针位置对应的曝光，检查帧事件、登记、旧旁车和恢复。分布按样本量、中位数、最近秩 P95、最大值、≥33 和 ≥50 ms 次数输出。首个宿主呈现限定为松手后共同的 700 ms 窗口。[实测和限制](../../docs/imaging-next/R05-DRAFT-SLIDER.md)包含对照范围与结论。
 
+<a id="draft-decision"></a>
+
+### 松手、撤销和取消的确认时机
+
+从[临时草稿](#draft-preview)进入。使用相同的隔离环境、固定产品、独立工作区和设备门禁。所有操作只在合成 PNG 的新副本上进行，勿把实验库用于用户作品。三层分别验收。桌面和无照片控件共用 [decision.cjs](crash_draft/decision.cjs) 的状态处理，三层最终都调用 [probe.rs](crash_draft/probe.rs) 的同一原生写入函数。
+
+**准备。** 使用完整的 `3abfa34a195af0234ff8aebcb842cb90118894ab` 归档。若只提取桌面，还需提取同一提交的 `engine/resources/profiles/kodak_gold_200.json`、`engine/resources/io/sRGB.icc`、`packs/index.json`、`packs/index.json.sig` 供原生测试编译。按[挂载步骤](#draft-slider)重新挂载、构建桌面并准备独立宿主。构建测试可执行文件时在归档的 `desktop` 目录执行，`CARGO_TARGET_DIR` 为本轮 `$Lab/rust`。将测试可执行文件和原有桌面程序分开。
+
+~~~powershell
+cargo test --offline --locked --manifest-path src-tauri/Cargo.toml --lib --features tauri/custom-protocol --no-run --message-format=json > "$Lab/lib-built.jsonl"
+$bin = Get-Content "$Lab/lib-built.jsonl" | ConvertFrom-Json | Where-Object { $_.target.name -eq 'clearroll_lib' -and $_.executable }
+Copy-Item -LiteralPath $bin.executable -Destination "$Lab/storage.exe"
+~~~
+
+回到研究树。确认 `$Lab/rust/debug` 含匹配的 WebView2Loader.dll。每个命令独立经过门禁，记录输出，检查退出码。不要在完整桌面测量时并行跑其他工具。
+
+~~~powershell
+python -B "$Study/storage.py" $Lab $Seed $Chart
+node "$Study/isolated.cjs" $Lab $Seed $Chart
+python -B "$Study/decision_report.py" $RailDirectory
+python -B "$Study/run.py" $Lab decision_up_locked $Seed $Chart
+python -B "$Study/decision_report.py" $DesktopLog
+~~~
+
+1. 原生进程独立跑 3 × 5。一份新目录一次，正常输出 15 条结果。进程中断前后核对已提交内容，冷开两次检查候选、明确恢复、重复恢复和完整文档。没有自动保存竞争和用户输入。
+2. 无照片组需要本机 Edge、归档桌面的依赖和合成输入。以隔离的无头浏览器加载挂载后的真实滑块组件，状态和撤销由最小适配器提供，禁用 GPU 和网络页面请求。13 条都完成后传入输出的 `rail-*` 目录。子进程串行执行写入，独立校验其响应，不能代签宿主画面。
+3. Windows 桌面每次仅跑一项 `decision_<操作>_<时点>`。操作 `up/undo/cancel`，时点 `send/commit/reply/ack/fail` 依次为未发、提交前、已提交未回执、确认后、注入回滚。`next` 在旧回执被扣住时继续第二拖，`decision_up_locked` 在写事务内扣住第一笔。`decision_run_live` 和 `decision_run_plain` 在同一挂载中分别开启和关闭决定登记，复验松手、撤销、取消、再拖。回放参数是带门禁首尾的完整日志，可一次传多个独立用例。输出数组按样本数、中位数、最近秩 P95、最大值、≥33 和 ≥50 ms 次数列示。
+4. 快速复核先看 `decision_up_locked`。第二次松手应先于解除写锁，冷开应找到第二次终点。另核每次拖动的输入数、控件值和线性绘制数，三者分开判读。若只核回执顺序，选 `decision_cancel_next`，旧作废不得清掉下一手势的临时预览。
+
+[报告](../../docs/imaging-next/R05-DRAFT-DECISION.md)列出实测子集、未验项和版本边界。首版桌面归档用 `98e397cf` 的回放器，修订版用本版，不能混用。
+
 <a id="draft-preview"></a>
 
 ### 拖动中的临时快照

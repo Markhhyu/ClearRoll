@@ -16,7 +16,7 @@ def sample():
     return dict(edits=[dict(kind="up",n=1,parent=4,seq=5,input=400,t=404,history=h)],
                 events=[["label",1,405,"pending"],["submit",1,406,None],
                         ["receipt",1,410,[1,"up",5]],["label",1,411,"saved"],["frame",1,435,"saved"]],
-                failed=False,visible=dict(state="saved",n=1),history=h,pointer=rows,
+                failed=False,label="可恢复 · 1",visible=dict(state="saved",n=1),history=h,pointer=rows,
                 moves=[dict(n=1,history=[2,0,.6875],value=.6875,fit=True,ready=True,pv=2,start=1,
                             end=402,draws=25,samples=values,sameHistory=True,outcome="up")],
                 changes=[[403,ev[-1]]], knob=[[t+2,v] for t,v in values])
@@ -73,7 +73,7 @@ class Decisions(unittest.TestCase):
 
     def test_not_pending_after_rollback(self):
         w = self.web
-        w.update(failed=True,visible=dict(n=1,state="failed"))
+        w.update(failed=True,label="未确认，请勿退出 · 1",visible=dict(n=1,state="failed"))
         w["events"][2:] = [["error",1,411,None],["label",1,412,"failed"],["frame",1,422,"failed"]]
         self.assertEqual(signals(w,"fail",1),([],[],None))
         w["events"][3][-1] = "saved"

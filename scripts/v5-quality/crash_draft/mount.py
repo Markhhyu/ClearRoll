@@ -75,9 +75,13 @@ SLIDER = [
      """if (latest.current.onPreview?.(next, inputAt)) {
       setPreviewValue(next);
       transient()?.preview(next);
+    } else if (transient()?.withoutFrame) {
+      setPreviewValue(next);
+      transient().withoutFrame(next);
     } else if (transient()) throw Error('expected linear preview');"""),
     ("    latest.current.onCommit?.(latest.current.value);",
-     """    transient()?.finish(latest.current.value);
+     """    if (transient()?.finish(latest.current.value) === true)
+      latest.current.onChange(latest.current.value);
     latest.current.onCommit?.(latest.current.value);"""),
     ("onPointerCancel={onPointerUp}\n        onLostPointerCapture={onPointerUp}",
      """onPointerCancel={() => transient() ? transient().abandon('pointercancel') : onPointerUp()}
