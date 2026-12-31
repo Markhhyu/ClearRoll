@@ -69,7 +69,8 @@ function instrument({ enabled, gap }) {
                 if (reason !== 'same') cancel();
                 // Deterministic fault before sending the cancellation to the writer.
                 if (gap) { event('paused', -1); return; }
-                g.fence = op('discard', {}).then(result => {
+                const discard = window.__w20?.discard;
+                g.fence = (discard ? discard(() => op('discard', {})) : op('discard', {})).then(result => {
                     if (result !== -1) throw Error('discard refused');
                     event('discarded', -1);
                 });
@@ -110,6 +111,8 @@ async function trial(ctx) {
     let trace;
     await page.exposeFunction('__releaseTrace', m => { trace = m; });
     await send(install, { image, policy: 'merge', ack: latest().seq });
+    const study = fs.existsSync(join(__dirname,'switch-mode')) && require('./switch.cjs');
+    if (study) await send(() => window.__CLEARROLL_TEST__.setSettings({previewLongEdge:1080}));
     await send(async ({ initial, guard }) => {
         const b = window.__CLEARROLL_TEST__, s = window.__draftStudy;
         b.setGeometry({ quarterTurns: 2 });
@@ -137,6 +140,7 @@ async function trial(ctx) {
     await page.mouse.move(x, y);
     await send(instrument, {enabled: temp, gap: stop === 'gap'});
     await send(observe, { track, enabled: true, kill: up });
+    if (study) await study.arm(ctx);
     const calls = [], now = () => performance.now();
     for (const [i, px] of path.entries()) {
         if (i) await sleep(Math.max(0, Math.ceil(calls.at(-1)[0]+16-now())));
@@ -158,6 +162,7 @@ async function trial(ctx) {
         assert(m.photo.prior[1] > 0 && m.photo.active && !m.changes.length && !m.captures.length);
         assert.deepEqual(m.photo.history, m.photo.prior);
         mark('delayed', { tick: old.tick, history: m.photo.prior });
+        if (study) checkMotion(m,path,false);
         return protect(ctx, metrics, old, get);
     }
 
@@ -261,6 +266,8 @@ async function protect(ctx, metrics, old, get) {
         assert.equal(source.path, other);
         assert(source.windowsFileID && source.windowsFileID !== before.raw.source.windowsFileID);
         assert.deepEqual(recipe, doc);
+        if (fs.existsSync(join(__dirname,'switch-mode')))
+            return require('./switch.cjs').depart(ctx, {other,b,old,get,metrics,settled});
         switching = send(other => window.__CLEARROLL_TEST__.selectFrame(other), other);
         await wait(() => send(() => window.__gestureTrace().events.some(e => e[0] === 'discarded')));
     } else if (action === 'escape') await page.keyboard.press('Escape');

@@ -121,6 +121,8 @@ def main():
     parser.add_argument("--window", choices=("attached","detached"))
     parser.add_argument("--race", choices=("early","late","retry"))
     parser.add_argument("--drag", choices=("watch","loss","plain","hold"))
+    parser.add_argument("--switch", choices=tuple(a+"-"+b for a in ("prior","fence")
+                                                for b in ("next","fail","back","readback")))
     args = parser.parse_args()
     if os.name != "nt" or c.sizeof(c.c_void_p) != 8 or not __debug__:
         raise RuntimeError("Windows x64 with assertions required")
@@ -131,7 +133,9 @@ def main():
     if args.drag and (args.profile != "release" or args.gap != "full" or args.window
                       or (not raw and not args.race) or (args.drag == "loss" and raw)):
         raise ValueError("drag tracing requires isolated Release full delivery")
-    if args.profile and not args.gap:
+    if args.switch and (raw or args.case != "temp_switch" or args.profile != "release" or args.gap):
+        raise ValueError("switch requires the isolated Release PNG temp_switch driver")
+    if args.profile and not (args.gap or args.switch):
         raise ValueError("profile requires --gap")
     if args.window and (args.profile != "release" or args.case != "refresh_eager_time"):
         raise ValueError("window requires the release timing driver")
@@ -154,6 +158,11 @@ def main():
         shutil.copyfile(Path(__file__).with_name("slide.cjs"), home / "slide.cjs")
     if args.case in GESTURES:
         shutil.copyfile(Path(__file__).with_name("gesture.cjs"), home / "gesture.cjs")
+        if args.switch:
+            for name in ("switch.cjs","hold.cjs"):
+                shutil.copyfile(Path(__file__).with_name(name),home/name)
+            (home/"switch-mode").write_text(args.switch,encoding="ascii")
+            (home/"profile").write_text(args.profile,encoding="ascii")
     if args.case in REFRESH:
         shutil.copyfile(Path(__file__).with_name("refresh.cjs"), home / "refresh.cjs")
         if args.gap:
