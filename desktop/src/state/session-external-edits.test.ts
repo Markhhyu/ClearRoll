@@ -25,7 +25,7 @@ const state = () => session.sessionStore.getState();
 beforeEach(async () => {
   vi.useFakeTimers(); vi.resetModules(); vi.clearAllMocks();
   fake.changes.mockResolvedValue({ revision: '1', paths: [path] });
-  fake.save.mockResolvedValue('/owned/sidecar.json'); fake.confirm.mockResolvedValue(false);
+  fake.save.mockReset().mockResolvedValue('/owned/sidecar.json'); fake.confirm.mockResolvedValue(false);
   fake.load.mockResolvedValue(encodeSidecar(saved())); fake.close.mockResolvedValue(undefined);
   fake.open.mockResolvedValue({ session: 'new', width: 20, height: 10, kind: 'raw', metadata: {} });
   session = await import('./session');
@@ -330,6 +330,56 @@ describe('saving before leaving a frame', () => {
     complete('/owned/sidecar.json');
     expect(await closing).toBe(true);
     expect(fake.save.mock.calls.map(([, sidecar]) => sidecar.adjustments.exposure)).toEqual([0.5, 0.75]);
+  });
+
+  const editAtSaveEnd = (count: number) => session.sessionStore.subscribe((next, prev) => {
+    if (prev.savingEdits && !next.savingEdits && count-- > 0) {
+      session.setAdjustments((a) => ({ ...a, exposure: a.exposure + 0.125 }));
+    }
+  });
+
+  it('saves the edit from the saving→idle notification against the latest confirmed revision', async () => {
+    fake.save.mockResolvedValueOnce({ token: 'r1' }).mockResolvedValueOnce({ token: 'r2' });
+    session.setAdjustments((a) => ({ ...a, exposure: 1 }));
+    const stop = editAtSaveEnd(1);
+    try {
+      expect(await session.prepareWindowClose()).toBe(true);
+      expect(fake.save.mock.calls.map(([, doc]) => doc.adjustments.exposure)).toEqual([1, 1.125]);
+      expect(fake.save.mock.calls[1]?.[1]._spkRevision).toBe('r1');
+      expect(session.hasPendingEdits()).toBe(false);
+      expect(fake.message).not.toHaveBeenCalled();
+    } finally { stop(); }
+  });
+
+  it('stops after one extra drain if the user keeps editing and can close on retry', async () => {
+    session.setAdjustments((a) => ({ ...a, exposure: 1 }));
+    const stop = editAtSaveEnd(3);
+    try {
+      expect(await session.prepareWindowClose()).toBe(false);
+      expect(fake.save).toHaveBeenCalledTimes(2);
+      expect(state().sidecar.adjustments.exposure).toBe(1.25);
+      expect(session.hasPendingEdits()).toBe(true);
+      expect(fake.message).toHaveBeenCalledOnce();
+    } finally { stop(); }
+    expect(await session.prepareWindowClose()).toBe(true);
+    expect(fake.save.mock.calls.map(([, doc]) => doc.adjustments.exposure)).toEqual([1, 1.125, 1.25]);
+  });
+
+  it.each(['disk full', 'EXTERNAL_EDIT_CONFLICT'])('keeps a late edit on %s without overwriting', async error => {
+    fake.save.mockResolvedValueOnce({ token: 'r1' }).mockRejectedValueOnce(new Error(error));
+    session.setAdjustments((a) => ({ ...a, exposure: 1 }));
+    const stop = editAtSaveEnd(1);
+    try {
+      expect(await session.prepareWindowClose()).toBe(false);
+      expect(state().sidecar.adjustments.exposure).toBe(1.125);
+      expect(session.hasPendingEdits()).toBe(true);
+      expect(fake.save).toHaveBeenCalledTimes(2);
+    } finally { stop(); }
+    const conflict = error === 'EXTERNAL_EDIT_CONFLICT';
+    expect(state().externalEditConflict).toBe(conflict);
+    expect(await session.prepareWindowClose()).toBe(!conflict);
+    expect(fake.save).toHaveBeenCalledTimes(conflict ? 2 : 3);
+    expect(fake.save.mock.calls.at(-1)![1]).toMatchObject({ _spkRevision: 'r1', adjustments: { exposure: 1.125 } });
   });
 
   it('reports a failed close and lets the next close retry the same edit', async () => {

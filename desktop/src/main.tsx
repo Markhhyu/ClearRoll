@@ -6,7 +6,8 @@ import './styles/theme.css';
 import { setLanguage } from './i18n';
 import { settingsStore } from './state/settings';
 import { themeColorScheme, type ThemeId } from '@shared/theme';
-import { boot, prepareWindowClose, setPreviewLibraryVisible, sessionStore } from './state/session';
+import { boot, setPreviewLibraryVisible, sessionStore } from './state/session';
+import { createWindowCloseHandler } from './app/windowClose';
 import { frameImages } from './state/frames';
 import { platform } from './platform';
 import { bootLibrary, libraryStore, refreshAgentProjects } from './state/library';
@@ -119,22 +120,7 @@ createRoot(document.getElementById('root')!).render(
 async function bootEditor() {
   if (inTauri()) {
     const { getCurrentWindow } = await import('@tauri-apps/api/window');
-    let checkingClose = false;
-    await getCurrentWindow().onCloseRequested(async (event) => {
-      if (checkingClose) {
-        event.preventDefault();
-        return;
-      }
-      checkingClose = true;
-      try {
-        if (!await prepareWindowClose()) event.preventDefault();
-      } catch (error) {
-        event.preventDefault();
-        platform().log('error', String(error));
-      } finally {
-        checkingClose = false;
-      }
-    });
+    await getCurrentWindow().onCloseRequested(createWindowCloseHandler());
   }
   await boot();
 }
