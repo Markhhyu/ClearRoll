@@ -14,6 +14,8 @@
 
 ### 已有分项实测与原反例
 
+**2027-01-01 · [快速切图的保存归属](R05-STYLE-EXIT.md#switch-save)。** 七组主线、两组候选，另有三组画面对照。已核迟到回执、同图追加、失败重试与回切。主线同图绿点仍会误报，下一项核对撤销后切图。
+
 **2026-12-30 · [持锁编辑、退出与重开](R05-STYLE-EXIT.md)。** [#523](https://github.com/Markhhyu/ClearRoll/pull/523) 已合入研究线 `ed1bd578`，固定产品 `4f6d289d`。本轮未改产品或迁移旧作。
 
 **2026-12-31 · 产品回填。** [#524](https://github.com/Markhhyu/ClearRoll/pull/524) 已合入研究线 `5e0360f3`。[产品 #525](https://github.com/Markhhyu/ClearRoll/pull/525) 由 P-26、P-28 承接。[正常关窗](R05-STYLE-EXIT.md#product)已复现并验证修复。产品和回填均已合入。
