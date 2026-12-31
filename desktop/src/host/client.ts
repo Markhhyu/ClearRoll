@@ -261,6 +261,8 @@ export class Host {
       throw new HostCallError('render_view', 'unsupported', 'This engine does not support no_film viewing.');
     if (snapshot.export_intent && !(state.phase === 'ready' && state.hello.view_options?.includes('export_intent')))
       throw new HostCallError('render_view', 'unsupported', 'This engine does not support live soft-proofing.');
+    if (snapshot.output_gamut && !(state.phase === 'ready' && state.hello.view_options?.includes('output_gamut')))
+      throw new HostCallError('render_view', 'unsupported', 'This engine does not support display gamut compression.');
     const supports16 = state.phase === 'ready' && !!state.hello.view_formats?.includes('rgba16');
     const format: 'rgba8' | 'rgba16' = snapshot.export_intent || snapshot.format === 'rgba8'
       ? 'rgba8'

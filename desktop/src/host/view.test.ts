@@ -38,6 +38,22 @@ describe('Host.renderView', () => {
     expect(request.mock.calls.at(-1)![1]).not.toHaveProperty('profile_roots');
   });
 
+  it('negotiates output gamut without the RGBA8 proof path', async () => {
+    const opts = { ...options(), display: 'srgb' as const, format: 'rgba16' as const, output_gamut: true };
+    const request = vi.fn().mockResolvedValue({ result: { generation: 12, tier: 'full',
+      image: { width: 1, height: 1, format: 'rgba16', color_space: 'sRGB', row_bytes: 8 } },
+      payload: new Uint8Array(8) });
+    const legacy = new Host({ request, state } as unknown as Transport);
+    await expect(legacy.renderView('s1', 'full', opts)).rejects.toThrow('gamut compression');
+    expect(request).not.toHaveBeenCalled();
+    const hello = { view_formats: ['rgba16'], view_options: ['output_gamut'] };
+    const host = new Host({ request, state: async () => ({ phase: 'ready', hello }) } as unknown as Transport);
+    const view = await host.renderView('s1', 'full', opts);
+    expect(request.mock.calls[0]![1]).toMatchObject({ output_gamut: true, display: 'srgb', format: 'rgba16' });
+    expect(request.mock.calls[0]![1]).not.toHaveProperty('export_intent');
+    expect(view.format).toBe('rgba16');
+  });
+
   it('requires an advertised no_film option before sending a bypass request', async () => {
     const request = vi.fn().mockResolvedValue(response(12));
     const legacy = new Host({ request, state } as unknown as Transport);

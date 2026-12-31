@@ -688,6 +688,98 @@ describe('processed preview scheduling', () => {
     expect(session.viewLongEdge(session.sessionStore.getState())).toBe(5500);
   });
 
+  it.each([true, false])('counts final live work in the mapped release delay (capable=%s)', async (capable) => {
+    const hello = { ...session.sessionStore.getState().hello!, view_options: capable ? ['output_gamut'] : [] };
+    session.sessionStore.setState({ hello, nativeSize: { width: 4688, height: 7028 } });
+    let release!: (reply: RenderReply) => void;
+    fake.renderView.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    session.setAdjustments(a => ({ ...a, shadows: 20 }), { full: false });
+    await vi.advanceTimersByTimeAsync(0);
+    session.commitAdjustments();
+    await vi.advanceTimersByTimeAsync(100);
+    release(frame(100));
+    await vi.advanceTimersByTimeAsync(capable ? 299 : 399);
+    expect(fake.renderView).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fake.renderView.mock.calls[1]?.[1]).toBe('full');
+  });
+
+  it('does not spend the old release delay on a pending white balance decode', async () => {
+    const hello = { ...session.sessionStore.getState().hello!, view_options: ['output_gamut'] };
+    session.sessionStore.setState({ hello, nativeSize: { width: 4688, height: 7028 } });
+    let release!: (reply: RenderReply) => void;
+    fake.renderView.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    session.setAdjustments(a => ({ ...a, shadows: 20 }), { full: false });
+    await vi.advanceTimersByTimeAsync(0);
+    session.commitAdjustments();
+    await vi.advanceTimersByTimeAsync(200);
+    session.setDecode(d => ({ ...d, whiteBalance: 'Custom', temperature: 4200, tint: 5 }));
+    await vi.advanceTimersByTimeAsync(60);
+    release(frame(100));
+    await vi.advanceTimersByTimeAsync(289);
+    expect(fake.renderView.mock.calls.some(([, tier]) => tier === 'full')).toBe(false);
+    await vi.advanceTimersByTimeAsync(410);
+    expect(session.sessionStore.getState().badge).toBe('full');
+  });
+
+  it('settles a drag released while a previous full frame is still running', async () => {
+    session.sessionStore.setState({ nativeSize: { width: 4688, height: 7028 } });
+    fake.renderView.mockImplementation(async (_sid: string, tier: RenderReply['tier']) =>
+      ({ ...frame(tier === 'full' ? 201 : 200), tier }));
+    let release!: (reply: RenderReply) => void;
+    fake.renderView.mockResolvedValueOnce(frame(100))
+      .mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
+    await session.requestPrint();
+    await vi.advanceTimersByTimeAsync(400);
+    session.setAdjustments((a) => ({ ...a, shadows: 20 }), { full: false });
+    session.commitAdjustments();
+    release({ ...frame(10), tier: 'full' });
+    await vi.advanceTimersByTimeAsync(400);
+    const canvas = fake.renderView.mock.calls.filter(([, , req]) => req.trace_id);
+    expect(canvas.map(([, tier]) => tier)).toEqual(['live', 'full', 'live', 'full']);
+    expect(canvas.at(-1)?.[2].adjustments.shadows).toBe(20);
+    expect(session.sessionStore.getState().badge).toBe('full');
+    expect(fake.frames.print?.data[0]).toBe(201);
+  });
+
+  it('settles the released shadows value after the superseded drag request fails', async () => {
+    session.sessionStore.setState({ nativeSize: { width: 4688, height: 7028 } });
+    fake.renderView.mockImplementation(async (_sid: string, tier: RenderReply['tier']) =>
+      ({ ...frame(tier === 'full' ? 201 : 200), tier }));
+    let reject!: (reason: Error) => void;
+    fake.renderView.mockImplementationOnce(() => new Promise((_resolve, no) => { reject = no; }));
+    session.setAdjustments((a) => ({ ...a, shadows: 5 }), { full: false });
+    await vi.advanceTimersByTimeAsync(0);
+    session.setAdjustments((a) => ({ ...a, shadows: 20 }), { full: false });
+    session.commitAdjustments();
+    reject(new Error('obsolete drag'));
+    await vi.advanceTimersByTimeAsync(6000);
+    const canvas = fake.renderView.mock.calls.filter(([, , req]) => req.trace_id);
+    expect(canvas.map(([, tier]) => tier)).toEqual(['live', 'live', 'full']);
+    expect(canvas.at(-1)?.[2].adjustments.shadows).toBe(20);
+    expect(session.sessionStore.getState().badge).toBe('full');
+    expect(fake.frames.print?.data[0]).toBe(201);
+    expect(session.sessionStore.getState().lastError).toBeNull();
+  });
+
+  it('holds full for a new drag that replaces a released edit before retry', async () => {
+    session.sessionStore.setState({ nativeSize: { width: 4688, height: 7028 } });
+    let reject!: (reason: Error) => void;
+    fake.renderView.mockImplementationOnce(() => new Promise((_resolve, no) => { reject = no; }));
+    session.setAdjustments((a) => ({ ...a, shadows: 5 }), { full: false });
+    await vi.advanceTimersByTimeAsync(0);
+    session.commitAdjustments();
+    session.setAdjustments((a) => ({ ...a, shadows: 30 }), { full: false });
+    reject(new Error('obsolete drag'));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(fake.renderView.mock.calls.map(([, tier]) => tier)).toEqual(['live', 'live']);
+    session.commitAdjustments();
+    await vi.advanceTimersByTimeAsync(400);
+    const canvas = fake.renderView.mock.calls.filter(([, , req]) => req.trace_id);
+    expect(canvas.map(([, tier]) => tier)).toEqual(['live', 'live', 'full']);
+    expect(canvas.at(-1)?.[2].adjustments.shadows).toBe(30);
+  });
+
   it('retries the latest edit after an obsolete render fails without exposing that error', async () => {
     let reject!: (reason: Error) => void;
     fake.renderView.mockImplementationOnce(() => new Promise((_resolve, no) => { reject = no; }));

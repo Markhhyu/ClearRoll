@@ -243,7 +243,7 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
         }
         const auto geometry = prepare_geometry(print.w, print.h, req);
         uint32_t w = geometry.width, h = geometry.height;
-        const auto& roi = req.viewport;
+        auto roi = req.viewport;
         if (roi.width && (device_output || req.export_intent || req.proof_long_edge || req.long_edge ||
                           req.tier != "full" || !roi.height || roi.x >= w || roi.y >= h ||
                           roi.width > w-roi.x || roi.height > h-roi.y)) {
@@ -327,7 +327,22 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
         return true;
         };
         result.file_width=w;result.file_height=h;
+        const size_t native_view_bytes=roi.width ? current.bytes() : 0;
         uint32_t output_channels=req.output_channels,bits=req.linear_output?32u:(req.rgba16?16u:8u);
+#if defined(SPK_VULKAN_BACKEND)
+        // After grading and geometry the remaining colour transform is per pixel.
+        // Keep the native grid when masks still need full-image coordinates.
+        if(roi.width && req.output_gamut && !working_linear && req.local_layers.empty() &&
+           output_channels==4 && bits!=32 && (roi.width<w || roi.height<h)){
+            Image tile=allocate(gpu,roi.width,roi.height,error);if(!tile.valid())return false;
+            uint32_t pm[]={roi.width*roi.height,4,32,3,roi.width,w,roi.y*w+roi.x};
+            if(!gpu->dispatch("spk_view_pack",{Arg::buf(current.buf),Arg::inline_bytes(pm,7),
+                Arg::buf(tile.buf),Arg::buf(stats)},tile.pixels(),error)||!gpu->node_barrier(error))return false;
+            current=std::move(tile);
+            w=roi.width;h=roi.height;
+            roi={};
+        }
+#endif
         auto linearize_target = [&]() -> bool {
             if(encode_mode!=4)return true;
             const uint32_t cctf_mode=uint32_t(transform.at("target_cctf_mode").as_int());
@@ -407,7 +422,7 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
             return true;
         };
         if(working_linear&&!apply_local())return false;
-        if(!convert(transform,req.export_intent||working_linear,working_linear))return false;
+        if(!convert(transform,req.uses_output_transform(),working_linear))return false;
         if(!working_linear&&!apply_local())return false;
         if(req.linear_output&&!linearize_target())return false;
         if(req.proof_long_edge){
@@ -465,7 +480,7 @@ bool process(gpu::Gpu* gpu,const Image& print,const Request& req,const Json& tra
         // plane before allocating its CPU output; the pool may reuse it, while
         // device_output keeps ownership of packed without a readback.
         result.pack_ms += ms(pack_started);
-        const size_t finished_float_bytes=current.bytes();
+        const size_t finished_float_bytes=std::max(native_view_bytes,current.bytes());
         current={};stats.reset();
         result.post_ms=ms(started);
         result.width=w;result.height=h;result.source_width=print.w;result.source_height=print.h;

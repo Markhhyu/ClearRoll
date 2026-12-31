@@ -112,6 +112,8 @@ export interface ScrubSliderProps {
   onCommit?: (v: number) => void;
   /** Return true when the canvas consumed a pointer update locally. */
   onPreview?: (v: number, inputAt: number) => boolean;
+  /** Optional backpressure after a pointer edit. Release flushes even when busy. */
+  dragGuard?: () => (() => 'stale' | 'busy' | 'ready') | undefined;
   disabled?: boolean;
   reason?: string;
   blocked?: [number, number] | null;
@@ -129,7 +131,7 @@ export function ScrubSlider(p: ScrubSliderProps) {
   const [text, setText] = useState<string | null>(null);
   const [previewValue, setPreviewValue] = useState<number | null>(null);
   const cancelText = useRef(false);
-  const drag = useRef<{ x: number; v: number; w: number } | null>(null);
+  const drag = useRef<{ x: number; v: number; w: number; guard?: () => 'stale' | 'busy' | 'ready' } | null>(null);
   const pendingValue = useRef<{ value: number; inputAt: number } | null>(null);
   const rafId = useRef<number | null>(null);
   const latest = useRef({ onChange, onCommit, onPreview, value });
@@ -154,6 +156,7 @@ export function ScrubSlider(p: ScrubSliderProps) {
     else {
       setPreviewValue(null);
       latest.current.onChange(next);
+      if (drag.current) drag.current.guard = p.dragGuard?.();
     }
   };
 
@@ -164,7 +167,7 @@ export function ScrubSlider(p: ScrubSliderProps) {
     // cannot replace the drag or close its undo boundary between moves.
     const field = el.ownerDocument.activeElement;
     if (field instanceof HTMLInputElement && field.matches('.value-field, .unit-field')) field.blur();
-    if (!el.isConnected) return;
+    if (!el.isConnected || p.dragGuard?.()?.() === 'stale') return;
     el.setPointerCapture(e.pointerId);
     const r = el.getBoundingClientRect();
     if (rafId.current != null) {
@@ -176,7 +179,7 @@ export function ScrubSlider(p: ScrubSliderProps) {
     // Click on the track jumps there; then the drag is relative.
     const v = lo + clamp((e.clientX - r.left) / r.width, 0, 1) * (hi - lo);
     const start = e.detail > 1 ? value : v;
-    drag.current = { x: e.clientX, v: start, w: r.width };
+    drag.current = { x: e.clientX, v: start, w: r.width, guard: p.dragGuard?.() };
     if (e.detail <= 1) {
       const snapped = snapTo(start, e.shiftKey);
       changePointer(snapped, e.timeStamp);
@@ -187,23 +190,36 @@ export function ScrubSlider(p: ScrubSliderProps) {
     if (shift && snap) out = Math.round(out / snap) * snap;
     return out;
   };
+  const flushMove = () => {
+    rafId.current = null;
+    const next = pendingValue.current;
+    const d = drag.current;
+    if (!d || !next) return;
+    const state = d.guard?.();
+    if (state === 'busy') {
+      setPreviewValue(next.value);
+      rafId.current = requestAnimationFrame(flushMove);
+      return;
+    }
+    pendingValue.current = null;
+    if (state === 'stale') {
+      drag.current = null;
+      setPreviewValue(null);
+      return;
+    }
+    changePointer(next.value, next.inputAt);
+  };
   const onPointerMove = (e: React.PointerEvent) => {
     const d = drag.current;
     if (!d) return;
     const k = e.altKey ? 0.25 : 1;
     const v = d.v + ((e.clientX - d.x) / d.w) * (hi - lo) * k;
     pendingValue.current = { value: snapTo(v, e.shiftKey), inputAt: e.timeStamp };
-    if (rafId.current == null) {
-      rafId.current = requestAnimationFrame(() => {
-        rafId.current = null;
-        const next = pendingValue.current;
-        pendingValue.current = null;
-        if (next) changePointer(next.value, next.inputAt);
-      });
-    }
+    if (rafId.current == null) rafId.current = requestAnimationFrame(flushMove);
   };
   const onPointerUp = () => {
     if (!drag.current) return;
+    const stale = drag.current.guard?.() === 'stale';
     drag.current = null;
     if (rafId.current != null) {
       cancelAnimationFrame(rafId.current);
@@ -211,6 +227,10 @@ export function ScrubSlider(p: ScrubSliderProps) {
     }
     const pending = pendingValue.current;
     pendingValue.current = null;
+    if (stale) {
+      setPreviewValue(null);
+      return;
+    }
     if (pending) changePointer(pending.value, pending.inputAt);
     latest.current.onCommit?.(latest.current.value);
     setPreviewValue(null);

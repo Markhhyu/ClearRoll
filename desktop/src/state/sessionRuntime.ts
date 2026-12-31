@@ -3,7 +3,7 @@ import type { WireParams } from '@shared/protocol';
 import { pairSnapshotFor, pairWithMeterReadings, type HalfFramePair } from '@shared/pair';
 import { canvasGeometryFor, geometryInNegative, sourceGeometryFor } from '@shared/filmEdge';
 import { GEOMETRY_DEFAULT } from '@shared/geometry';
-import { renderProcessVersion, type PackRef, type Sidecar } from '@shared/sidecar';
+import { DEFAULT_PROCESS_VERSION, renderProcessVersion, type PackRef, type Sidecar } from '@shared/sidecar';
 import { hostPort, type HostImage } from '../ports/host';
 import { platform } from '../platform';
 import { t } from '../i18n';
@@ -63,6 +63,14 @@ export const effectiveNoFilm = (
   s: Pick<SessionState, 'sidecar' | 'pair' | 'retouchActive' | 'gate'>,
 ): boolean => !s.pair && s.gate.noFilm && (s.sidecar.noFilm || s.retouchActive);
 
+/** Both the render request and warm-frame identity use this decision. PV2
+ * already applies output mapping. A proof owns its own target and depth. */
+export function shouldMapOutputGamut(s: SessionState, processVersion: number, bypassFilm: boolean): boolean {
+  return processVersion === DEFAULT_PROCESS_VERSION && s.displaySpace === 'srgb' &&
+    !s.pair && !bypassFilm && !s.sidecar.params.digitalIntermediate && !s.sidecar.params.scanFilm &&
+    !s.softProof.enabled && !!s.hello?.view_options?.includes('output_gamut');
+}
+
 export const profileRefs = (sidecar: Sidecar) => [sidecar.packs?.film, sidecar.packs?.print]
   .filter((ref): ref is PackRef => !!ref);
 export const profileRefKey = (refs: PackRef[]) => refs.map(({ id, version }) => `${id}@${version}`).join('|');
@@ -106,6 +114,7 @@ export function createSessionRuntime({
     if (gen !== renderScheduler.current || get().engineSession !== sid) throw new Error('Superseded display request');
     const traceId = nextRenderTraceId();
     const bypassFilm = effectiveNoFilm(s);
+    const processVersion = renderProcessVersion(s.sidecar, hostProcessVersions(s));
     const edge = longEdgeOverride ?? viewLongEdge(s);
     const softProofActive = s.softProof.enabled && !!s.hello?.view_options?.includes('export_intent');
     const renderStarted = performance.now();
@@ -117,7 +126,8 @@ export function createSessionRuntime({
       activeRender = token;
       const render = (tile: typeof region) => hostPort().renderView(sid, tier, { adjustments: s.sidecar.adjustments, trace_id: traceId,
         ...(token ? { progress_id: token.id } : {}),
-        process_version: renderProcessVersion(s.sidecar, hostProcessVersions(s)),
+        process_version: processVersion,
+        ...(shouldMapOutputGamut(s, processVersion, bypassFilm) ? { output_gamut: true } : {}),
         cache_display_frame: !tile && tier === 'full' && cacheKey !== null,
         ...(tile ? { viewport_roi: tile } : {}),
         ...(bypassFilm ? { no_film: true } : {}),
@@ -194,7 +204,8 @@ export function createSessionRuntime({
   // never relabel the previous settings after set_params/update_pair failed.
   let syncedGeneration = -1;
   let pendingPrintOpts: PrintOptions = {};
-  let commitFullPending = false;
+  type Release = { at: number; session: SessionState['engineSession']; decode: SessionState['sidecar']['decode'] };
+  let pendingRelease: Release | undefined;
   const detectedSubjectKeys = new Set<string>();
 
   function subjectDetectionKey(sid: string, s: Pick<SessionState, 'sidecar' | 'gate' | 'retouchActive' | 'pair' | 'tool'>): string {
@@ -205,10 +216,16 @@ export function createSessionRuntime({
 
   let printScheduledAt = 0;
 
-  async function requestPrint(opts: PrintOptions = {}, scheduledAt = performance.now()): Promise<void> {
+  function requestPrint(opts: PrintOptions = {}, scheduledAt = performance.now()): Promise<void> {
     pendingPrintOpts = opts;
     printScheduledAt = scheduledAt;
-    if (opts.full === false) commitFullPending = false;
+    pendingRelease = undefined;
+    return runPendingPrint();
+  }
+
+  // A retry drains the same edit. Only a new request may clear a release
+  // received while the previous live or full frame was in flight.
+  async function runPendingPrint(): Promise<void> {
     renderScheduler.invalidate();
     discardPendingPreview();
     renderScheduler.clearFull();
@@ -219,7 +236,7 @@ export function createSessionRuntime({
     foregroundWork();
     renderScheduler.inFlight = true;
     let attemptedGen = renderScheduler.current;
-    let lastReqOpts = opts;
+    let lastReqOpts = pendingPrintOpts;
     let triggeredFullDecode = false;
     try {
       for (;;) {
@@ -338,12 +355,13 @@ export function createSessionRuntime({
       // An obsolete failure must neither overwrite the new frame's status nor
       // lose an edit which arrived while that failed request was in flight.
       if ((attemptedGen !== renderScheduler.current || get().engineSession !== sid) && get().engineSession && !get().batchExporting)
-        void requestPrint(pendingPrintOpts, printScheduledAt);
+        void runPendingPrint();
     }
-    if (await resolvePendingPlacement()) return;
-    const shouldScheduleFull = commitFullPending || lastReqOpts.full !== false || detailedGeneration === renderScheduler.current;
-    commitFullPending = false;
-    if (!triggeredFullDecode && shouldScheduleFull) scheduleFull();
+    if (await resolvePendingPlacement() || attemptedGen !== renderScheduler.current || get().engineSession !== sid) return;
+    const release = pendingRelease;
+    pendingRelease = undefined;
+    if (!triggeredFullDecode && (release || lastReqOpts.full !== false || detailedGeneration === renderScheduler.current))
+      scheduleFull(release);
   }
 
   function scheduleLocalFull() {
@@ -359,14 +377,15 @@ export function createSessionRuntime({
     renderScheduler.clearLocalFull();
     if (!wasLocal) return;
     if (renderScheduler.inFlight) {
-      commitFullPending = true;
+      const s = get();
+      pendingRelease = { at: performance.now(), session: s.engineSession, decode: s.sidecar.decode };
       return;
     }
-    commitFullPending = false;
+    pendingRelease = undefined;
     scheduleFull();
   }
 
-  function scheduleFull() {
+  function scheduleFull(release?: Release) {
     // A local mask edit is a live-tier interaction. Starting the full frame
     // while the user is still dragging makes the next slider step wait for that
     // render; keep full off until the edit window has been quiet for five
@@ -378,8 +397,15 @@ export function createSessionRuntime({
     renderScheduler.clearFull();
     // An export run renders the frame itself, at the file's own resolution.
     if (get().batchExporting) return;
-    const scheduledAt = performance.now();
-    renderScheduler.scheduleFull((gen) => void renderFull(gen, scheduledAt));
+    const s = get();
+    // The final live request is part of the quiet interval after release.
+    // Still wait for it to finish before arming the full render.
+    const since = release && release.session === s.engineSession && release.decode === s.sidecar.decode &&
+      !renderScheduler.decodePending() && !renderScheduler.pairPending() && !renderScheduler.zoomDetailPending() &&
+      shouldMapOutputGamut(s, renderProcessVersion(s.sidecar, hostProcessVersions(s)), effectiveNoFilm(s))
+      ? release.at : undefined;
+    const scheduledAt = since ?? performance.now();
+    renderScheduler.scheduleFull((gen) => void renderFull(gen, scheduledAt), renderScheduler.current, since);
   }
 
   async function renderFull(gen: number, scheduledAt = performance.now()) {
@@ -427,7 +453,7 @@ export function createSessionRuntime({
       renderScheduler.inFlight = false;
       resumePreviewsWhenIdle();
       if (gen !== renderScheduler.current && get().engineSession && !get().batchExporting) {
-        void requestPrint(pendingPrintOpts, printScheduledAt);
+        void runPendingPrint();
       }
     }
   }

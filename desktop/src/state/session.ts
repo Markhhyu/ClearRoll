@@ -82,7 +82,7 @@ import { createPairController, type PairController } from './pairController';
 import { createAdjustmentActions, type AdjustmentActions } from './adjustments';
 import { createMaskActions, hasDrawableMask, MASK_INITIAL, type MaskState } from './masks';
 import { createSidecarPersistence, sidecarContent } from './sidecarPersistence';
-import { createSessionRuntime, effectiveNoFilm, profileRefKey, profileRefs, type PrintOptions, type RenderSyncState } from './sessionRuntime';
+import { createSessionRuntime, effectiveNoFilm, profileRefKey, profileRefs, shouldMapOutputGamut, type PrintOptions, type RenderSyncState } from './sessionRuntime';
 export { effectiveNoFilm };
 import { createHostLifecycle } from './hostLifecycle';
 import { FrameNavigation, elapsed } from './frameNavigation';
@@ -981,6 +981,28 @@ export function previewLinearAdjustment(update: (a: Adjustments) => Adjustments,
   }
   linearGesture = viewport;
   return true;
+}
+
+/** Keep the last pointer position in the control while this PV1 frame is
+ * rendering. A different edit or session must never receive that position. */
+export function gradeDragGuard() {
+  const s = get();
+  if (!shouldMapOutputGamut(s, renderProcessVersion(s.sidecar, hostProcessVersions(s)), effectiveNoFilm(s))) return;
+  const { engineSession, selection, sidecar, tool, displaySpace, undo } = s;
+  const generation = frameOpen.current;
+  return (): 'stale' | 'busy' | 'ready' => {
+    const now = get();
+    const next = now.sidecar;
+    if (!engineSession || generation !== frameOpen.current || navigation.pending || now.externalEditConflict ||
+        now.engineSession !== engineSession || now.selection !== selection || now.tool !== tool ||
+        now.batchExporting || now.exportOpen || now.redecoding || now.retouchActive || now.pair ||
+        now.softProof.enabled || now.displaySpace !== displaySpace || next.noFilm !== sidecar.noFilm ||
+        next.document?.activeVariantId !== sidecar.document?.activeVariantId || now.undo !== undo ||
+        next.processVersion !== sidecar.processVersion || next.params !== sidecar.params ||
+        next.geometry !== sidecar.geometry || next.decode !== sidecar.decode ||
+        next.adjustments !== sidecar.adjustments) return 'stale';
+    return renderScheduler.localEditActive && renderScheduler.inFlight ? 'busy' : 'ready';
+  };
 }
 
 export function commitLinearAdjustment(update: (a: Adjustments) => Adjustments): void {
@@ -2129,6 +2151,7 @@ async function closeEngineSession() {
   appliedRetouch = undefined;
   renderScheduler.invalidate();
   renderScheduler.clearFull();
+  renderScheduler.clearLocalFull();
   renderScheduler.clearZoomDetail();
   renderScheduler.clearDecode();
   cancelActiveRetouchSync();

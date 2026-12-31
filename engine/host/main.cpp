@@ -262,6 +262,7 @@ Json m_hello(const Request&) {
     // render_view / render_linear_print / export_frame / render_proof. Absent
     // on an older host, the desktop hides the control and keeps the sidecar.
     Json view_options = Json::array(); view_options.push(str("no_film")); view_options.push(str("export_intent"));
+    view_options.push(str("output_gamut"));
     view_options.push(str("optical_dodge_burn"));
     if (raw_navigation_enabled()) view_options.push(str("viewport_roi"));
     r.set("view_options", std::move(view_options));
@@ -577,6 +578,11 @@ Json m_render_view(const Request& q, std::vector<uint8_t>& payload,
     auto req = view_request(g, q.params, false, s->process_version);
     bind_look_lut(req, q.params, q.payload);
     const std::string requested_format = optional_string(q.params, "format", "rgba8");
+    if (q.params.has("output_gamut") && !q.params.at("output_gamut").is_bool())
+        throw HostError{"bad_request", "output_gamut must be a boolean"};
+    const bool output_gamut = q.params.at("output_gamut").as_bool(false);
+    if (output_gamut && req.export_intent)
+        throw HostError{"bad_request", "output_gamut and export_intent are mutually exclusive"};
     if (requested_format != "rgba8" && requested_format != "rgba16") throw HostError{"bad_request", "view format must be rgba8 or rgba16"};
     // Live soft-proofing runs the 8-bit proof quantisation & display transform,
     // which always produces RGBA8 in `req.proof_display`.
@@ -614,6 +620,9 @@ Json m_render_view(const Request& q, std::vector<uint8_t>& payload,
     }
     spk::view::Result v;
     std::string error;
+    // Only the displayed print changes. Keep mask preparation and optical
+    // exposure independent of the monitor's output mapping.
+    req.output_gamut = output_gamut;
     if (!spk::view::render(s->handle, req, v, error)) {
         g.check_cancelled(); throw HostError{"engine_error", error};
     }

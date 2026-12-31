@@ -70,10 +70,11 @@ the working space's curve off, the CAT02-adapted matrix, CAM16-UCS gamut
 compression into the target, the target's curve on. When the target *is* the
 working space the pixels pass through (the engine already compressed into it).
 
-The current desktop uses `render_view` instead. Its ordinary SDR preview uses
-the ProPhoto decode, adapted matrix and target transfer function, **without**
-export CAM16 compression. Returned bytes are explicitly tagged sRGB or Display
-P3 and the browser manages the monitor. It is not export gamut soft-proofing.
+The desktop uses `render_view` for ordinary SDR preview. PV1 defaults to
+ProPhoto decode, the adapted matrix and the display transfer function.
+The editor requests the output chroma knee for single PV1 sRGB film prints
+on capable hosts. PV2 already applies its output transform. Returned bytes
+are tagged sRGB or Display P3 and the browser manages the monitor.
 
 ## 3. Methods
 
@@ -285,7 +286,7 @@ advertising, disable sensor promotion, and use whole display frames.
 | `get_params` | `{session}` | `{params}` |
 | `solve` | `{session, target}` | `<spk_solve JSON>` |
 | `render` | `{session, tier: "live"\|"preview"\|"full", reprint?: bool, format: "rgba8"\|"rgba16", display?: "srgb"\|"display-p3"\|"prophoto", progress_id?}` | `{image, tier, reprinted: bool, negative_was_cached: bool, engine_progress_id, timings_ms: {engine, render, transform}}` + pixels |
-| `render_view` | `{session, tier, adjustments, geometry, display: "srgb"\|"display-p3", format?: "rgba8"\|"rgba16", long_edge?: 0, export_intent?: bool, color_space?: "sRGB"\|"display-p3"\|"prophoto"\|"adobe-rgb"\|"rec2020", generation, progress_id?}` | `{image, tier, print_cached, generation, proof_stats?, proof_color_space?, timings_ms: {print, post, readback, total}}` + requested display pixels |
+| `render_view` | `{session, tier, adjustments, geometry, display: "srgb"\|"display-p3", format?: "rgba8"\|"rgba16", long_edge?: 0, output_gamut?: bool, export_intent?: bool, color_space?: "sRGB"\|"display-p3"\|"prophoto"\|"adobe-rgb"\|"rec2020", generation, progress_id?}` | `{image, tier, print_cached, generation, proof_stats?, proof_color_space?, timings_ms: {print, post, readback, total}}` + requested display pixels |
 | `scene_latitude` | `{session, request: {...}}` | `<spk_scene_latitude JSON>` |
 | `overscan_geometry` | `{session}` | `<spk_overscan_geometry JSON>` |
 | `preview_stock_lut` | `{session, print_stock, tier?: "preview", format, display?}` | `{image, lut: <spk_preview_stock_lut JSON>}` + pixels; the LUT's own output space (catalog `output_color_space`) is the source of the transform |
@@ -584,6 +585,24 @@ for these requests, leaving the dormant film/date crop untouched. Film edge,
 date exposure, scene-placement fit and the film's DI-view LUT are not applied.
 Other supplied `params` are still validated/applied as the frozen film settings.
 
+#### Ordinary editor display (`output_gamut`)
+
+When `hello.view_options` includes `"output_gamut"`, `render_view` accepts a
+boolean of that name (default `false`). True uses the output transform for
+`display`. PV1 applies CAM16-UCS chroma compression with the second lightness
+shoulder disabled. PV2 already uses its full transform exactly once.
+The option is independent of film parameters and leaves the requested
+format, viewport support and film cache intact. It produces no proof stats.
+Invalid types and combining true with `export_intent: true` fail with
+`bad_request`.
+
+The editor sends the option for both live and full single PV1 sRGB prints,
+including detail tiles. It excludes scans, DI views, pairs, bypass, explicit
+proofs and Display P3. Print display-cache keys record the same choice.
+Without local masks Vulkan may extract the exact graded viewport before
+pointwise conversion. Fit still resizes before conversion. Use a file proof
+for a specific output size, colour space and bit depth.
+
 #### Live Develop-canvas target soft-proofing (`export_intent`, 2026-12-10)
 
 `hello.view_options` includes `"export_intent"` when `render_view` supports live
@@ -774,7 +793,7 @@ must support the supplied text: if drawing fails, the request returns
 `watermark_error` instead of exporting an unmarked image. Only omit the
 font field for an older host if the default face was requested.
 
-Processing order for both new methods is: encoded ProPhoto RGBA16 print on GPU
+PV1 processing order for both methods starts with the encoded ProPhoto print on GPU
 -> float32 ProPhoto encoded-domain post adjustments (middle grey 0.3857)
 -> geometry and 16-bit quantization -> resize and 16-bit quantization
 -> output conversion -> one CPU readback. `export_frame` retains CAM16 output
