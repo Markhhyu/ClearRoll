@@ -6,7 +6,7 @@
 
 **先看[第五版顺序](../product/ROADMAP-5.md#sequence)。** [P-22 修图界面重构](PRODUCT.md#p22)与可靠性修复并行。[R-05](RESEARCH.md#v5-order) 先定位同帧画质差异，P-44 核对成片。P-26 至 P-28 先评审[三张恢复用例](../product/PHOTO-WORKFLOW-5.md#recovery)。成像依据或恢复证据不足时，新增批量风格同步保持只读。旧作品兼容[暂缓](../product/ROADMAP-5.md#scope)，仍保护原片、现有文件和当前编辑。
 
-首批编辑、构图、交付归属和正常关窗已有主线修复。[三张恢复与争写](RESEARCH.md#storage)已有研究候选对照，产品已核[单张编辑强停](../product/PHOTO-WORKFLOW-5.md#edit-interruption)、[多入口提交](../product/PHOTO-WORKFLOW-5.md#multi-editor)和[冲突时的试印与导出](../product/PHOTO-WORKFLOW-5.md#export-conflict)，多张接管仍待验。三张试印与印相风格比较只读，混合输入中断见[质量台账](QUALITY.md#host-exits)。[正式版 4.1.0](https://github.com/Markhhyu/ClearRoll/releases/tag/v4.1.0)不含第五版改动。
+首批编辑、构图、交付归属和正常关窗已有主线修复。[三张恢复与争写](RESEARCH.md#storage)已有研究候选对照，产品已核[单张编辑强停](../product/PHOTO-WORKFLOW-5.md#edit-interruption)、[多入口提交](../product/PHOTO-WORKFLOW-5.md#multi-editor)、[冲突时的试印与导出](../product/PHOTO-WORKFLOW-5.md#export-conflict)和[捕获后的重试](../product/PHOTO-WORKFLOW-5.md#export-queue)，多张接管仍待验。三张试印与印相风格比较只读，混合输入中断见[质量台账](QUALITY.md#host-exits)。[正式版 4.1.0](https://github.com/Markhhyu/ClearRoll/releases/tag/v4.1.0)不含第五版改动。
 
 [研究复盘与整体设计评估](ASSESSMENT.md)保留三端实测、五项设计取舍与停止理由。原始清点截至 2026-12-29 16:47 UTC+8，产品 `0aa751fc`、研究 `80f4948a`。历史反例用于复验，当前进度按后续交付判断。
 

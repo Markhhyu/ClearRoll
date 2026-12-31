@@ -110,9 +110,15 @@ function recipeSnapshot(recipe: ExportRecipe, frame: FrameToExport) {
   const film = frame.noFilm ? t('history.filmSimulationOff') :
     recipe.format === 'di' ? frame.params.filmStock :
     [frame.params.filmStock, frame.params.scanFilm ? t('history.scanFilm') : frame.params.printStock].join(' · ');
+  // Cineon bypasses post-development grading, even if the editor has it enabled.
+  const { enabled, exposure, shadows } = frame.adjustments;
+  const grade = recipe.format === 'di' ? [] : [[
+    t('gradeTab.outputExposureEv'), enabled ? exposure : t('syncPreview.off'),
+    t('exposureShadows'), enabled ? shadows : t('syncPreview.off'),
+  ].join(' · ')];
   return [
     [frame.variant?.name || frame.variant?.id, 'PV' + (frame.processVersion ?? DEFAULT_PROCESS_VERSION), film].join(' · '),
-    t('gradeTab.outputExposureEv') + ' · ' + frame.adjustments.exposure,
+    ...grade,
     recipe.name + ' · ' + recipeSummary(recipe),
   ].join('\n');
 }
