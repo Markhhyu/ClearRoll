@@ -37,7 +37,10 @@
 #copyDialog .copyBar { padding:0 .7rem; min-height:var(--bar-h); gap:.6rem; }
 #copyDialog #copyFit { padding:0; width:4.2rem; font-weight:600; }
 #copyDialog #copyFile { margin-left:.25rem; font-weight:550; }
-#copyDialog .copyBar button:not(#copyFit) { padding:0; width:2.18rem; }
+#copyDialog .copyBar .end > button:not(#copyFit) { padding:0; width:2.18rem; }
+#copyDialog #copyBrowse { display:flex; border-radius:5px; background:var(--well); padding:2px; }
+#copyDialog #copyBrowse button { min-height:1.9rem; padding-inline:.52rem; font-size:.88rem; }
+#copyDialog #copyBrowse [aria-pressed=true] { background:var(--hover); color:var(--ink); }
 #copyPreview { display:flex; padding:7px 10px; gap:10px; background:#171717; align-items:stretch; justify-content:center; color:#ddd; }
 #copyPreview.gray { background:#777; }
 #copyPreview .copyPane { flex:0 0 calc(50% - 5px); min-width:0; display:flex; flex-direction:column; align-items:center; gap:.5rem; }
@@ -54,14 +57,30 @@
 #copyDialog #options label:has(:checked) small { color:var(--accent); }
 #copyDialog .copyOverride { margin-top:1.1rem; font-size:.91rem; }
 #copyDialog .copyOverride:has(:checked) { color:var(--accent); }
-#copyDialog #changes { display:grid; margin:0 0 1rem; max-height:none; gap:.58rem; overflow:visible; }
+#copyDialog #reviewCopy { display:flex; flex-direction:column; height:100%; }
+#copyDialog #copyCommon:not(:empty) {
+  flex:none; max-height:44%; overflow:auto; padding-bottom:.8rem; margin-bottom:.9rem; border-bottom:1px solid var(--line);
+}
+#copyDialog #copyCommon h3 { margin-bottom:.56rem; }
+#copyDialog .copyField {
+  display:flex; flex-wrap:wrap; gap:.16rem .55rem; align-items:baseline;
+  padding-block:.25rem; color:var(--quiet); font-size:.94rem;
+}
+#copyDialog .copyField b { margin-left:auto; color:var(--ink); font-size:.96rem; font-weight:550; }
+#copyDialog .copyField small { flex-basis:100%; }
+#copyDialog #changes {
+  display:grid; grid-auto-rows:max-content; margin:0 0 .75rem; gap:.58rem; overflow:auto; padding:2px;
+}
+#copyDialog .change:focus-visible { outline-offset:-2px; }
 #copyDialog .change {
   display:grid; grid-template-columns:auto minmax(0,1fr); align-items:start; text-align:left;
   white-space:normal; padding:.68rem .58rem; gap:.34rem .6rem; border:1px solid var(--line); line-height:1.6;
 }
 #copyDialog .change[aria-current=true] { border-color:var(--accent); background:var(--tint); }
 #copyDialog .change b { color:var(--ink); }
-#copyDialog .change small { grid-column:2; }
+#copyDialog .copyDetail { display:grid; gap:.28rem; font-size:.94rem; }
+#copyDialog .copyDetail .warning { font-weight:600; }
+#copyDialog .change:has(.warning) { border-left:3px solid var(--accent); }
 #copyDialog .copyBottom {
   display:grid; grid-template-columns:minmax(8rem,1fr) minmax(0,auto) minmax(13.2rem,1fr);
   align-items:center; gap:1rem; border-top:1px solid var(--line);
