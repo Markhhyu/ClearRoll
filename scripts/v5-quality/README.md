@@ -272,6 +272,27 @@ python -B "$Study/run.py" $Lab refresh_eager_pixels $Seed $Raw --gap reuse --pro
 
 约两分钟复核使用本次研究提交、原门禁日志、各自独立目录和构建程序。示例为 `python -B "$Study/release_report.py" timing $D1 $R1 $H1 $H2 $R2 $D2`。其他组替换组名和全部日志。先人工核对完整门禁清单，确保没有跳过停批或复用上组样本。脚本核三次进程的文件摘要、阶段顺序、宿主、完整接收或丢点、松手保护和重开。窗口组记录断开覆盖范围和物理像素舍入，`complete=false` 表示丢点，`lost` 是没收到的投递序号，`undrawn` 是收到但没画出的序号。无首帧时 `first` 为空，`fallback` 只能证明补交。即使回放正常结束，丢点或零绘制仍是失败证据。原始图像、像素、标识和摘要均留本地。
 
+<a id="raw-register"></a>
+
+### 注册后的逐点拒绝原因
+
+[研究记录](../../docs/imaging-next/R05-RAW-REGISTER.md)固定产品 `3abfa34a`，沿用[上节](#raw-release)隔离目录和门禁。旧日志按采集时的研究提交核对。所有脚本开启断言，实拍路径和像素只留本地。
+
+1. 准备两份独立的产品副本。在其中一份先执行 `python -B "$Study/gap_mount.py" "$Lab/product"`，再执行 `python -B "$Study/register_mount.py" "$Lab/product"`，按上节编译正式前端和 Release 程序。另一份保留原版。两份都用各自的 `desktop/node_modules`，不改产品工作树。
+2. [事件偏移](crash_draft/register_times.json)仅含时间、实收位置顺序和开头漏更数。重建时把 `register_times.py` 放到 #535 的 `crash_draft` 脚本副本中，传入该轮六次计时、停批前两例、重开首例共九个独立门禁日志，顺序同[原报告](../../docs/imaging-next/R05-RAW-RELEASE.md)。脚本核原程序摘要、输入和恢复后输出 JSON。只做机制复验可直接使用已核对的偏移。
+3. 将 `register_cases.ts` 复制到两份副本各自的 `desktop/src/state/w18.test.ts`，环境变量 `W18_TIMES` 指向 JSON 绝对路径，`W18_TAPS` 分别为 `no` 和 `yes`。各在 `desktop` 执行 `node node_modules/vitest/vitest.mjs run src/state/w18.test.ts --reporter=verbose`。各 21 项，包含 9 次历史顺序回放和 3 次仅取消排队中高清任务的反例。结束后移除本次复制的测试文件再跑桌面检查。模拟宿主和时钟不能替代真机测量。
+4. 真实窗口使用固定的 1200 × 800 合成色卡及配套种子，独立目录、原生 Vulkan、预览长边 1080。先核对桌面连续空闲 20 秒，每例单独经设备锁运行。每次核两拖各 25 点、共 52 次指针事件和三个编辑的输入时间。保留上轮 24 点及退出门禁，色卡与实拍分别要求最低 4096、5400 MiB。失败即停，不能拼接。下列为单例和回放命令，变量表示完整日志。
+
+~~~powershell
+python -B "$Study/run.py" $Lab refresh_eager_time $Seed $Chart --profile release --gap full --race early
+python -B "$Study/register_report.py" timing $A1 $B1 $C1 $C2 $B2 $A2
+python -B "$Study/register_report.py" pixels $PA $PB $PC
+~~~
+
+计时按 A B C C B A 执行。A 用 `early`，B 用 `late`，C 用 `retry`。读回另用 `refresh_eager_pixels`，按 A B C 执行。三组都交付完整帧。只对色卡设置最早交付时间，不改内容或放宽显示条件。另测实拍时，移除 `--race` 和它的参数，替换为已获准的 RAW 副本，使用 `register_report.py raw` 回放一例原时序。禁止把人为延迟当作性能数据。
+
+回放对照 `active`、原回调 `ready`、全图任务起止、打印帧替换、表项注销、逐点首个拒绝分支、真实编码与末笔。按事件先后区分重叠的阻断条件。零绘制是失败，不能以松手回执代替。用 `node --test "$Study/register.test.cjs"` 核新旧注册记录器行为。
+
 <a id="draft-decision"></a>
 
 ### 松手、撤销和取消的确认时机
