@@ -1,5 +1,11 @@
 const fs = require('node:fs'), { spawn } = require('node:child_process'), { join } = require('node:path'), net = require('node:net'), assert = require('node:assert/strict');
-const d = require('node:path').dirname(__dirname), { chromium } = require(join(d, 'product/desktop/node_modules/@playwright/test')), exe = join(d, process.argv[2].endsWith('control') ? 'control/clearroll.exe' : 'rust/debug/clearroll.exe'), run = __dirname;
+const d = require('node:path').dirname(__dirname), { chromium } = require(join(d, 'product/desktop/node_modules/@playwright/test')), run = __dirname;
+const option = name => fs.existsSync(join(run,name)) ? fs.readFileSync(join(run,name),'ascii') : null;
+const profile = option('profile'), windowMode = option('window-mode');
+assert(!profile || ['debug','release'].includes(profile));
+const exe = join(d, process.argv[2].endsWith('control') ? 'control/clearroll.exe' : 'rust/'+(profile || 'debug')+'/clearroll.exe');
+const binary = () => require('node:crypto').createHash('sha256').update(fs.readFileSync(exe)).digest('hex');
+const identity = profile && binary();
 const scenario = process.argv[2], [source, mode] = scenario.split('-'), raw = source === 'raw', control = mode === 'control';
 const stream = /^(each|merge)_(normal|slow)_(0|100)$/.test(mode);
 const decision = /^(decision|refresh)_/.test(mode);
@@ -14,19 +20,24 @@ for (const name of ['app/data', 'roaming', 'local', 'wv'])
 const env = { ...process.env, CLEARROLL_HOST_DIR: join(d, 'host'), CLEARROLL_TEST_BRIDGE: '1', CLEARROLL_TEST_DATA_DIR: root, APPDATA: join(work, 'roaming'), LOCALAPPDATA: join(work, 'local'), WEBVIEW2_USER_DATA_FOLDER: join(work, 'wv'), OMP_NUM_THREADS: '2', RAYON_NUM_THREADS: '3' };
 delete env.CLEARROLL_MOCK_HOST;
 delete env.SPEKTRALAB_MOCK_HOST;
-let app, br, page;
+let app, br, page, port;
 const rep = { errors: [] }, send = (fn, arg) => page.evaluate(fn, arg);
 const invoke = (name, args) => send(([n, a]) => window.__TAURI_INTERNALS__.invoke(n, a), [name, args]);
 async function start() {
     const srv = net.createServer();
     await new Promise(r => srv.listen(0, '127.0.0.1', r));
-    const port = srv.address().port;
+    port = srv.address().port;
     await new Promise(r => srv.close(r));
     env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=' + port + ' --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows';
     const fd = fs.openSync(join(work, 'app.log'), 'a');
     app = spawn(exe, [], { env, stdio: ['ignore', fd, fd], windowsHide: true });
     fs.closeSync(fd);
     assert(app.pid && !pids.has(app.pid));
+    if (profile) {
+        assert.equal(app.spawnfile,exe);
+        assert.equal(binary(),identity);
+        fs.appendFileSync(join(run,'launches'),JSON.stringify({profile,identity,pid:app.pid})+'\n');
+    }
     pids.add(app.pid);
     for (let i = 0; i < 95; i++) {
         if (app.exitCode != null)
@@ -206,7 +217,18 @@ async function runTrial() {
     let visible = null, check = null, live;
     if (stream || slide || gesture) {
         const driver = decision ? require('./decision.cjs') : gesture ? require('./gesture.cjs') : slide ? require('./slide.cjs') : require('./stream.cjs');
-        const result = await driver.trial({ mode, page, send, image, flag, finish, mark,
+        const windowDrag = windowMode && (async args => {
+            const result = await require('./window.cjs').drag({
+                ...args, mode:windowMode, pid:app.pid, br, send, sleep, chromium, port
+            });
+            if (result.br !== br) {
+                br = result.br;
+                page = result.page;
+                page.on('pageerror', e => rep.errors.push(String(e)));
+            }
+            return {page, record:result.record};
+        });
+        const result = await driver.trial({ mode, page, send, image, flag, finish, mark, windowDrag,
             sign, probe, invoke, before, expected, close, start, open, snapshot, shape, wait,
             dbPath, latest, verify: (row, check) => verifyDraft(before.raw, row, check), sleep });
         check = result.check;

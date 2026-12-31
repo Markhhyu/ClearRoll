@@ -117,6 +117,8 @@ def main():
     parser.add_argument("seed", type=Path)
     parser.add_argument("image", type=Path)
     parser.add_argument("--gap", choices=("full","reuse"))
+    parser.add_argument("--profile", choices=("debug","release"))
+    parser.add_argument("--window", choices=("attached","detached"))
     args = parser.parse_args()
     if os.name != "nt" or c.sizeof(c.c_void_p) != 8 or not __debug__:
         raise RuntimeError("Windows x64 with assertions required")
@@ -124,6 +126,10 @@ def main():
     if any((p / ".git").exists() for p in [lab, *lab.parents]):
         raise ValueError("use a separate lab outside checkouts")
     raw = args.image.suffix.lower() == ".arw"
+    if args.profile and not args.gap:
+        raise ValueError("profile requires --gap")
+    if args.window and (args.profile != "release" or args.case != "refresh_eager_time"):
+        raise ValueError("window requires the release timing driver")
     if args.gap and (not raw or args.case not in ("refresh_eager_time","refresh_eager_pixels")):
         raise ValueError("gap requires the isolated RAW eager refresh driver")
     if (raw and args.case == "source") or (not raw and args.image.suffix.lower() != ".png"):
@@ -146,6 +152,12 @@ def main():
         if args.gap:
             shutil.copyfile(Path(__file__).with_name("gap.cjs"), home / "gap.cjs")
             (home/"gap-mode").write_text(args.gap,encoding="ascii")
+            if args.profile:
+                (home/"profile").write_text(args.profile,encoding="ascii")
+            if args.window:
+                (home/"window-mode").write_text(args.window,encoding="ascii")
+                for name in ("window.cjs","window_drag.py"):
+                    shutil.copyfile(Path(__file__).with_name(name),home/name)
     if args.case in DECISIONS:
         shutil.copyfile(Path(__file__).with_name("decision.cjs"), home / "decision.cjs")
     env = home / "tmp"

@@ -228,7 +228,8 @@ function read(dbPath, verify) {
 }
 
 async function trial(ctx) {
-    const { mode, page, send, image, flag, sign, latest, verify, sleep, mark, wait, finish, dbPath, probe } = ctx;
+    let { page } = ctx;
+    const { mode, send, image, flag, sign, latest, verify, sleep, mark, wait, finish, dbPath, probe } = ctx;
     const [study, arm, test] = mode.split('_');
     const refresh = study === 'refresh';
     const [action, point] = refresh ? ['run','live'] : [arm,test];
@@ -335,17 +336,24 @@ async function trial(ctx) {
     const undo = () => send(() => window.__decisions.undo());
     await drag(false,action === 'cancel');
     if (run) {
-        // The same cadence in both arms. No receipt/queue checks between edits.
-        await sleep(200);
-        await undo();
-        // Reproduce the first build's 250 ms transition without waiting for a receipt.
-        await sleep(250);
-        if (!refresh || test === 'cancel') {
-            await drag(false,true);
+        if (ctx.windowDrag) {
+            assert(gap && test === 'time');
+            const result = await ctx.windowDrag({xs:path.map(pos => 2*x+span-pos),y});
+            page = result.page;
+            metrics.window = result.record;
+        } else {
+            // The same cadence in both arms. No receipt/queue checks between edits.
             await sleep(200);
+            await undo();
+            // Reproduce the first build's 250 ms transition without waiting for a receipt.
+            await sleep(250);
+            if (!refresh || test === 'cancel') {
+                await drag(false,true);
+                await sleep(200);
+            }
+            await drag(true,false);
+            await send(() => window.__decisions.drain());
         }
-        await drag(true,false);
-        await send(() => window.__decisions.drain());
         if (!lost) await label(endDecision,point === 'plain' ? 'plain' : 'saved');
         if (refresh) {
             // Only the post-release oracle gets extra time on a large RAW.

@@ -238,6 +238,40 @@ python -B "$Study/run.py" $Lab refresh_eager_pixels $Seed $Raw --gap reuse
 
 用 `python -B "$Study/gap_report.py" $A1 $B1 $B2 $A2` 回放完整计时段，另以同一命令传像素组的两份门禁日志。保留 `full` 全段和 `inside` 实际反拖内的分段，均为毫秒。原生计时嵌套在页面等待中，不重复累加。无绘制时不能用注册时间替代首帧。像素组另外核两进程参考画面逐字节相同。用 `python -B "$Study/gap_guard.py"` 以 rustc 独立核对编号不符、内容变化、缺少前件等合成反例。旧版控制文件须按原提交回放。
 
+<a id="raw-release"></a>
+
+### Release、图像交付和调试连接
+
+[研究记录](../../docs/imaging-next/R05-RAW-RELEASE.md)沿用[实拍分段实验](#raw-gap)的产品版本、原生宿主、挂载、设备互斥和 24 点准入。隔离桌面只挂载一次。固定同一份宿主、前端和锁文件，确认没有覆盖 Cargo profile 的环境变量。在副本的 `product/desktop` 执行以下构建。需要本地离线依赖和独立输出目录，无需生成安装包。
+
+~~~powershell
+$env:CARGO_TARGET_DIR = "$Lab/rust"
+$env:CARGO_INCREMENTAL = "0"
+npm ci --offline --no-audit --no-fund
+npm run build:web
+cargo build --locked --offline --jobs 5 --manifest-path src-tauri/Cargo.toml --bin clearroll --features tauri/custom-protocol
+cargo build --locked --offline --release --jobs 5 --manifest-path src-tauri/Cargo.toml --bin clearroll --features tauri/custom-protocol
+~~~
+
+每例另开门禁并保存日志。用以下单例模板按表中顺序替换选项。两组窗口消息只发往本次启动的前台测试程序及其唯一匹配视口，不改焦点和系统指针。关闭其他测试程序，运行中不碰鼠标键盘。任何门禁或执行失败即停批。只能用完整新组重测，不能补尾或挑两次凑成反转。
+
+~~~powershell
+python -B "$Study/run.py" $Lab refresh_eager_time $Seed $Raw --gap full --profile release
+python -B "$Study/run.py" $Lab refresh_eager_time $Seed $Raw --gap full --profile release --window detached
+python -B "$Study/run.py" $Lab refresh_eager_pixels $Seed $Raw --gap reuse --profile release
+~~~
+
+| 回放组 | 按顺序传入的独立门禁日志 |
+|---|---|
+| `timing` | 调试完整、Release 完整、Release 复用、Release 复用、Release 完整、调试完整。调试用 `--profile debug`，复用用 `--gap reuse` |
+| `window` | Release 计时。A 完整且保留连接、B 完整且断开、C 复用且断开，顺序 A B C C B A。保留连接用 `--window attached` |
+| `interrupted` | 仅对停批前 A B 做诊断。不得当成完整组 |
+| `single` | 独立断连组停在第 1 例时，只核该例 B，不能签反转 |
+| `detached` | 独立 Release 窗口组 B C C B，四次均断开 |
+| `pixels` | Release 独立像素组，完整、复用各一次，无窗口参数 |
+
+约两分钟复核使用本次研究提交、原门禁日志、各自独立目录和构建程序。示例为 `python -B "$Study/release_report.py" timing $D1 $R1 $H1 $H2 $R2 $D2`。其他组替换组名和全部日志。先人工核对完整门禁清单，确保没有跳过停批或复用上组样本。脚本核三次进程的文件摘要、阶段顺序、宿主、完整接收或丢点、松手保护和重开。窗口组记录断开覆盖范围和物理像素舍入，`complete=false` 表示丢点，`lost` 是没收到的投递序号，`undrawn` 是收到但没画出的序号。无首帧时 `first` 为空，`fallback` 只能证明补交。即使回放正常结束，丢点或零绘制仍是失败证据。原始图像、像素、标识和摘要均留本地。
+
 <a id="draft-decision"></a>
 
 ### 松手、撤销和取消的确认时机
