@@ -29,6 +29,35 @@ pub fn barrier(root: &Path, event: &str) -> ResultOf<()> {
     Ok(())
 }
 
+// W13: each release, undo or cancellation consumes exactly one ordinal.
+// The native barriers distinguish transaction visibility from receipt delivery.
+fn decide(tx: rusqlite::Transaction<'_>, root: &Path, arg: &Value, seq: i64) -> ResultOf<Value> {
+    let change = arg["change"].as_i64().ok_or("missing change")?;
+    let kind = arg["kind"].as_str().ok_or("missing decision")?;
+    if tx
+        .execute(
+            "UPDATE decision SET n=?1,kind=?2 WHERE id=1 AND n=?1-1",
+            params![change, kind],
+        )
+        .map_err(err)?
+        != 1
+    {
+        return Err("out of order".into());
+    }
+    let target = root.join(format!("at-{change}")).is_file();
+    if target && root.join("reject-write").is_file() {
+        return Err("injected rollback".into());
+    }
+    if target && root.join("stop-commit").is_file() {
+        barrier(root, "deciding")?;
+    }
+    tx.commit().map_err(err)?;
+    if target && root.join("stop-reply").is_file() {
+        barrier(root, "decided")?;
+    }
+    Ok(json!([change, kind, seq]))
+}
+
 fn identity(photo: &Path, record: &Path) -> ResultOf<Value> {
     let source = source_revision::read(photo).ok_or("missing source")?;
     let file = source_revision::read(record).ok_or("missing record")?;
@@ -37,10 +66,10 @@ fn identity(photo: &Path, record: &Path) -> ResultOf<Value> {
 
 // The product stamp belongs to one process. Compare stable file identities
 // around the read, then use the *current* stamp for a conditional write.
-fn current(state: &AppState, image: &Path) -> ResultOf<(Value, Value)> {
+fn current(state: &Storage, image: &Path) -> ResultOf<(Value, Value)> {
     let record = state.sidecars.path_for(image);
     let before = identity(image, &record)?;
-    let snap = state.workspace.snapshot(&state.sidecars, image)?;
+    let snap = state.workspace.snapshot(state.sidecars, image)?;
     if before != identity(image, &record)? || snap["raw"].is_null() {
         return Err("unstable inputs".into());
     }
@@ -50,7 +79,25 @@ fn current(state: &AppState, image: &Path) -> ResultOf<(Value, Value)> {
     ))
 }
 
+struct Storage<'a> {
+    sidecars: &'a crate::files::SidecarStore,
+    workspace: &'a std::sync::Arc<crate::workspace::Workspace>,
+}
+
 fn run(app: AppHandle, image: String, action: String, arg: Value) -> ResultOf<Value> {
+    let state = app.state::<AppState>();
+    run_storage(
+        Storage {
+            sidecars: &state.sidecars,
+            workspace: &state.workspace,
+        },
+        image,
+        action,
+        arg,
+    )
+}
+
+fn run_storage(state: Storage, image: String, action: String, arg: Value) -> ResultOf<Value> {
     let root = test_data_root().ok_or("isolated test root required")?;
     let path = Path::new(&image);
     if root.file_name() != Some("app".as_ref())
@@ -75,7 +122,6 @@ fn run(app: AppHandle, image: String, action: String, arg: Value) -> ResultOf<Va
     {
         barrier(&root, "old-preview")?;
     }
-    let state = app.state::<AppState>();
     let _lease = state.workspace.enter()?;
     let db = root.join("draft.sqlite");
     if action == "start" {
@@ -98,7 +144,9 @@ fn run(app: AppHandle, image: String, action: String, arg: Value) -> ResultOf<Va
             "CREATE TABLE slot (id INTEGER PRIMARY KEY CHECK(id=1),
             base TEXT NOT NULL, seq INTEGER NOT NULL, body TEXT, closed INTEGER NOT NULL);
             CREATE TABLE gesture (id INTEGER PRIMARY KEY CHECK(id=1),
-            parent INTEGER NOT NULL,tick INTEGER NOT NULL,body TEXT);",
+            parent INTEGER NOT NULL,tick INTEGER NOT NULL,body TEXT);
+            CREATE TABLE decision (id INTEGER PRIMARY KEY CHECK(id=1), n INTEGER NOT NULL,kind TEXT NOT NULL);
+            INSERT INTO decision VALUES(1,0,'setup');",
         )
         .map_err(err)?;
         con.execute("INSERT INTO slot VALUES(1,?1,0,NULL,0)", [base.to_string()])
@@ -122,7 +170,32 @@ fn run(app: AppHandle, image: String, action: String, arg: Value) -> ResultOf<Va
         return Ok(json!({"state":"empty"}));
     }
     let (live, token) = current(&state, path)?;
-    // One gesture per isolated stream. A cancellation fences this whole parent.
+    let study = root.join("decision").is_file();
+    let prior: i64 = if study {
+        tx.query_row("SELECT n FROM decision WHERE id=1", [], |r| r.get(0))
+            .map_err(err)?
+    } else {
+        0
+    };
+    if study && matches!(action.as_str(), "preview" | "discard" | "record") {
+        let change = arg["change"].as_i64().ok_or("unbound change")?;
+        if change > prior + 1 {
+            return Ok(json!("waiting"));
+        }
+        if change <= prior || arg["parent"].as_i64() != Some(seq) || live.to_string() != base {
+            return Ok(json!("stale"));
+        }
+        match (action.as_str(), arg["kind"].as_str()) {
+            ("record", Some("up" | "undo")) if arg["seq"].as_i64() == Some(seq + 1) => {}
+            ("preview", None) => {}
+            ("discard", Some("cancel")) => {
+                tx.execute("DELETE FROM gesture", []).map_err(err)?;
+                return decide(tx, &root, &arg, seq);
+            }
+            _ => return Err("wrong decision".into()),
+        }
+    }
+    // W12 fences one parent. W13 rejects late work by ordinal above.
     if matches!(action.as_str(), "preview" | "discard") {
         if arg["parent"].as_i64() != Some(seq) || live.to_string() != base {
             return Ok(json!("stale"));
@@ -171,6 +244,9 @@ fn run(app: AppHandle, image: String, action: String, arg: Value) -> ResultOf<Va
             params![next, draft.to_string()],
         )
         .map_err(err)?;
+        if study {
+            return decide(tx, &root, &arg, next);
+        }
         let last = draft
             .pointer("/adjustments/exposure")
             .and_then(Value::as_f64)
@@ -216,7 +292,7 @@ fn run(app: AppHandle, image: String, action: String, arg: Value) -> ResultOf<Va
         return Ok(json!({"state":"review","body":doc,"seq":seq}));
     }
     // Bind the selection to this snapshot without returning its old writer token.
-    let bytes = serde_json::to_vec(&(&base, tick, &selected)).map_err(err)?;
+    let bytes = serde_json::to_vec(&(&base, prior, tick, &selected)).map_err(err)?;
     let choice = json!([seq, Sha256::digest(bytes).to_vec()]);
     if action == "inspect" {
         if tick > 0 {
@@ -228,11 +304,11 @@ fn run(app: AppHandle, image: String, action: String, arg: Value) -> ResultOf<Va
         return Err("invalid or stale choice".into());
     }
     doc["_spkRevision"] = token;
-    let saved = state.workspace.save(&state.sidecars, path, &doc)?;
+    let saved = state.workspace.save(state.sidecars, path, &doc)?;
     if root.join("interrupt-restore").exists() {
         barrier(&root, "restoring")?;
     }
-    let check = state.workspace.snapshot(&state.sidecars, path)?;
+    let check = state.workspace.snapshot(state.sidecars, path)?;
     if check["token"] != saved.token {
         return Err("receipt changed".into());
     }
@@ -262,4 +338,49 @@ pub async fn crash_draft(
     tauri::async_runtime::spawn_blocking(move || run(app, image, action, arg))
         .await
         .map_err(err)?
+}
+
+// GPU-free fault harness. Only the app-state wiring is replaced. Use the real
+// workspace, revision identities, SQLite path, recovery and conditional writer.
+#[cfg(test)]
+#[test]
+#[ignore = "spawn only in the isolated W13 harness"]
+fn storage_child() {
+    use std::io::{BufRead, Write};
+    let root = test_data_root().expect("isolated root");
+    assert_eq!(root.file_name().unwrap(), "app");
+    assert!(root.join("storage-only").is_file() && root.join("study").is_file());
+    let data = root.join("data");
+    let store = crate::files::SidecarStore {
+        dir: data.join("Sidecars"),
+    };
+    let ws = crate::workspace::Workspace::new(data);
+    let image = root.parent().unwrap().join("reference.png");
+    assert!(image.is_file());
+    for line in std::io::stdin().lock().lines() {
+        let msg: Value = serde_json::from_str(&line.unwrap()).unwrap();
+        let action = msg["action"].as_str().unwrap();
+        let result = match action {
+            "snapshot" => ws.snapshot(&store, &image),
+            "init" => {
+                let mut doc = msg["arg"].clone();
+                let snap = ws.snapshot(&store, &image).unwrap();
+                assert!(snap["raw"].is_null());
+                doc["_spkRevision"] = snap["token"].clone();
+                ws.save(&store, &image, &doc).unwrap();
+                ws.snapshot(&store, &image)
+            }
+            _ => run_storage(
+                Storage {
+                    sidecars: &store,
+                    workspace: &ws,
+                },
+                image.to_str().unwrap().to_owned(),
+                action.to_owned(),
+                msg["arg"].clone(),
+            ),
+        };
+        println!("W13 {}", serde_json::to_string(&result).unwrap());
+        std::io::stdout().flush().unwrap();
+    }
 }

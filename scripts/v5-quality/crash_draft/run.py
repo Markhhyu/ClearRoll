@@ -14,6 +14,9 @@ import time
 CASES = ("control", "instant", "before", "after", "ack", "published", "rival", "source", "restore", "newer")
 STREAMS = tuple(f"{policy}_{speed}_{stop}" for policy in ("each", "merge")
                 for speed in ("normal", "slow") for stop in (0, 100))
+DECISIONS = tuple(f"decision_{edit}_{point}" for edit in ("up", "undo", "cancel")
+                  for point in ("send", "commit", "reply", "ack", "fail", "next")) + (
+                      "decision_up_locked", "decision_run_live", "decision_run_plain")
 GESTURES = ("base_move", "temp_move", "base_up", "temp_up", "temp_full", "temp_undo",
             "temp_gap", "temp_rival", "temp_cancel", "temp_escape", "temp_lost", "temp_same", "temp_switch")
 SLIDES = tuple(f"slide_{view}_{order}" for view in ("fit", "zoom", "paced") for order in ("ab", "ba"))
@@ -66,7 +69,7 @@ def monitor(home, label, limit=160):
         free = [r[2] for r in rows]
         peak = max(r[4] for r in rows)
         print("preflight", min(free), max(free), peak, flush=True)
-        if label.split("-", 1)[1] in STREAMS + SLIDES + GESTURES and not all(0 <= r[5] < 40 for r in rows):
+        if label.split("-", 1)[1] in STREAMS + SLIDES + GESTURES + DECISIONS and not all(0 <= r[5] < 40 for r in rows):
             raise RuntimeError("CPU busy before timing")
         if min(free) < (5400 if label.startswith("raw") else 4096) or max(free)-min(free) > 128 or peak >= 40:
             raise RuntimeError("busy")
@@ -108,7 +111,7 @@ def monitor(home, label, limit=160):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("lab", type=Path)
-    parser.add_argument("case", choices=CASES + STREAMS + SLIDES + GESTURES)
+    parser.add_argument("case", choices=CASES + STREAMS + SLIDES + GESTURES + DECISIONS)
     parser.add_argument("seed", type=Path)
     parser.add_argument("image", type=Path)
     args = parser.parse_args()
@@ -127,18 +130,20 @@ def main():
     shutil.copyfile(args.image, photo)
     shutil.copyfile(args.seed, home / "seed.json")
     shutil.copyfile(Path(__file__).with_name("controller.cjs"), home / "controller.cjs")
-    if args.case in STREAMS + SLIDES + GESTURES:
+    if args.case in STREAMS + SLIDES + GESTURES + DECISIONS:
         shutil.copyfile(Path(__file__).with_name("stream.cjs"), home / "stream.cjs")
-    if args.case in SLIDES + GESTURES:
+    if args.case in SLIDES + GESTURES + DECISIONS:
         shutil.copyfile(Path(__file__).with_name("slide.cjs"), home / "slide.cjs")
     if args.case in GESTURES:
         shutil.copyfile(Path(__file__).with_name("gesture.cjs"), home / "gesture.cjs")
+    if args.case in DECISIONS:
+        shutil.copyfile(Path(__file__).with_name("decision.cjs"), home / "decision.cjs")
     env = home / "tmp"
     env.mkdir()
     os.environ.update(TEMP=str(env), TMP=str(env))
     try:
         monitor(home, label)
-        if args.case in STREAMS + SLIDES + GESTURES:
+        if args.case in STREAMS + SLIDES + GESTURES + DECISIONS:
             log = (home / "app.log").read_text(encoding="utf8", errors="replace")
             required = 2 if args.case == "temp_rival" else 3
             if log.count('"core":"native-vulkan"') < required:
