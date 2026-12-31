@@ -184,6 +184,35 @@ python -B "$Study/slide_report.py" $Slow1 $Slow2 $Slow3 $Slow4
 
 [手势控制器](crash_draft/slide.cjs)记录真实按下、移动、松手及编辑代次。[回放](crash_draft/slide_report.py)独立重算指针位置对应的曝光，检查帧事件、登记、旧旁车和恢复。分布按样本量、中位数、最近秩 P95、最大值、≥33 和 ≥50 ms 次数输出。首个宿主呈现限定为松手后共同的 700 ms 窗口。[实测和限制](../../docs/imaging-next/R05-DRAFT-SLIDER.md)包含对照范围与结论。
 
+<a id="undo-refresh"></a>
+
+### 撤销后快速再拖，核画布与最后一次松手
+
+接续[确认时机](#draft-decision)，沿用其中的完整固定产品归档、隔离环境、构建、独立宿主和原生测试程序。只在全新实验目录中把挂载命令换成 `python -B "$Study/refresh_mount.py" "$Lab/product"`，不要重复挂载。控制脚本从研究工作树运行。只用合成色卡和对应种子。每次构建、测试和测量都走设备门禁。保留输入副本、完整日志、轨迹和数据库在本机，禁止把实验库用于用户照片。
+
+**无独显诊断。** 需要本机 Edge 支持 SwiftShader。使用隔离的无头浏览器，页面请求由内存夹具提供，校验软件适配器。先构建上节的 `storage.exe`。在干净的进程环境中分别执行两次，每次把首行目录名拼到 `$Lab` 下，传给回放器。第二次只跑故意延迟临时回执的两例。
+
+~~~powershell
+$env:W14_DELAY_PREVIEW = '0'
+node "$Study/software.cjs" $Lab $Seed $Chart
+python -B "$Study/refresh_report.py" $SoftwareDirectory
+$env:W14_DELAY_PREVIEW = '1'
+node "$Study/software.cjs" $Lab $Seed $Chart
+python -B "$Study/refresh_report.py" $DelayedDirectory
+~~~
+
+第一组按原等待、提前准备、提前准备后失效、原等待后失效运行。正常组每次 25 个输入，核对每个成功提交的中心区域读回与同值重绘。失效组只查输入、绘制记录和冷启。第二组第 20 个临时值已写，回执扣至松手后。预期原等待组只提供第 20 个临时值，提前准备并保护末笔的组提供第 7 代最终编辑。重开前核旁车不变，明确恢复后再次冷开。
+
+**状态测试。** 在挂载副本的 `desktop` 目录完成 `npm run check`，再把本目录下的 `crash_draft/refresh_state.test.ts` 和 `crash_draft/refresh.cjs` 复制进该副本的 `src/state/`，执行 `npm run test -- src/state/refresh_state.test.ts`。这两份测试文件只供 Vitest 使用。主机和保存均为替身，验会话逻辑、撤销重做、零绘制松手以及换流保护。
+
+**完整桌面另验。** 准入、强停和清场沿用上节。逐项执行 `python -B "$Study/run.py" $Lab refresh_eager_pixels $Seed $Chart`，将模式换成下列名字。用 `python -B "$Study/refresh_report.py" $Log` 回放单例，计时段需一次传齐四份门禁日志。
+
+- `refresh_base_pixels`、`refresh_eager_pixels` 核正常拖动中心区域、末帧和冷启。读回组不签性能。
+- `refresh_base_zoom`、`refresh_eager_zoom` 在第二拖第 20 个输入后实际切到两倍。失效前须有绘制，失效后仍有输入。原方案应能复现漏登记，候选应只提交一次。另以 `refresh_base_cancel`、`refresh_eager_cancel` 检查取消后再拖。
+- 关闭读回，按 `refresh_base_time`、`refresh_eager_time`、`refresh_eager_time`、`refresh_base_time` 计时。任一失败立即停段。记录从撤销到再拖的实际间隔、首个线性提交、最长间隔、遗漏位置、末笔回执和排空。没有完整段不得拼接。
+
+[实测范围、反例与继续条件](../../docs/imaging-next/R05-UNDO-REFRESH.md)。旧实验的控制文件按当时提交回放。
+
 <a id="draft-decision"></a>
 
 ### 松手、撤销和取消的确认时机

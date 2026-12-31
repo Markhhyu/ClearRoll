@@ -23,7 +23,7 @@ function bundle() {
          import {clamp} from './src/shared/params';
          ${control}
          window.openFixture = (doc,image) => {
-            let state = { selection:image, undo:[], redo:[], sidecar:doc, savingEdits:false };
+            let state = { engineSession:'fixture', selection:image, undo:[], redo:[], sidecar:doc, savingEdits:false };
             const subs = [];
             const stream = window.__draftStudy = { image,last:4 };
             function beginGesture() {
@@ -40,6 +40,7 @@ function bundle() {
             window.fixture = {
                 store: {getState:()=>state,subscribe:f=>subs.push(f)},
                 undo() {
+                    window.simulatedHost?.schedule();
                     apply({...state,sidecar:state.undo.at(-1),undo:state.undo.slice(0,-1),
                         redo:[...state.redo,state.sidecar]});
                 }
@@ -48,9 +49,10 @@ function bundle() {
                 const [v,update] = useState(doc.adjustments.exposure);
                 paint = update;
                 return <ScrubSlider label="Exposure" range={[-3,3]} snap={.25} value={v}
-                    testId="adj-exposure" onBeginGesture={beginGesture} onPreview={()=>true}
+                    testId="adj-exposure" onBeginGesture={beginGesture} onPreview={v=>window.simulatedHost?.draw(v) ?? true}
                     onChange={()=>{throw Error("unexpected fallback")}}
                     onCommit={exposure=>{
+                        if (window.simulatedHost && !window.simulatedHost.release()) return;
                         if (exposure === state.sidecar.adjustments.exposure) return;
                         const d = state.sidecar;
                         apply({...state,sidecar:{...d,adjustments:{...d.adjustments,exposure}}});
@@ -259,4 +261,5 @@ async function run() {
         fs.writeFileSync(path.join(batch,'complete.json'),JSON.stringify(order));
     } finally { await browser.close(); }
 }
-run().catch(e=>{console.error(e);process.exitCode=1;});
+module.exports = { bundle, writer };
+if (require.main === module) run().catch(e=>{console.error(e);process.exitCode=1;});
