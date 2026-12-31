@@ -8,7 +8,7 @@
 
 **本轮交付 · 2026-12-31。** 先用[三种光线的人像](../product/PHOTO-WORKFLOW-5.md#trials)检验一套风格。P-44 核画质和胶片质感，P-17、P-22、P-24 在真实桌面对照逐张和六格，从选择到重开、单张交付一起验。列出摄影师看到了什么、选错或纠正了什么、哪些调整保持原样。P-07、P-11 至 P-13、P-21、P-31 的编辑和交付保护照常做。证据和接手顺序见[研究交接](RESEARCH.md#v5-order)和[交付增量](DELIVERY.md#v5)。
 
-**[第一轮实拍](../product/PORTRAIT-TRIALS.md)。** 半尺寸 RAW 已核无胶片和两种印相的 9 份打样。无胶片 TIFF 另在桌面对照两入口，核单张重开、登记及只读范围。用户确认主动删除了 A、B 原片所在的两个目录，原件无法终检。C 原件复核通过，三份隔离副本均与初读一致。详见[原片核对](QUALITY.md#portrait-originals)。全尺寸 RAW 预检未过，还缺摄影师对两种印相和纠错成本的判断。
+**[第一轮实拍](../product/PORTRAIT-TRIALS.md)。** 半尺寸 RAW 已核无胶片和两种印相的 9 份打样。无胶片 TIFF 另在桌面对照两入口，核单张重开、登记及只读范围。用户确认主动删除了 A、B 原片所在的两个目录，原件无法终检。C 原件复核通过，三份隔离副本均与初读一致。详见[原片核对](QUALITY.md#portrait-originals)。[全尺寸复查](../product/PORTRAIT-TRIALS.md#native-check)已从三张 RAW 直接交付七份 TIFF16。逆光 2393 加阴影后亮度回升，暗部块间起伏未增。缺摄影师的选择和纠错记录。
 
 **P-22 的桌面验收。** [#520](https://github.com/Markhhyu/ClearRoll/pull/520) 的连续精修工作台在[本次对账](DELIVERY.md#v5)时仍是合成原型。先用现版桌面建立人工基线，再让候选走同一任务。核换片后放大位置、键盘焦点、参考版本与定调来源。试印失败能回单张，修改后重审。若两栏缩小照片使肤色或发丝更难判断，保留全幅瞬切。原紧凑布局方案保留历史状态。P-22 计入本轮真实桌面修图体验的 30%。
 
@@ -92,9 +92,9 @@
 
 <a id="p44"></a>
 
-**P-44 已复验 [R-05](RESEARCH.md#v5-order) 的一个条件。** [真实桌面打样与文件](../product/P44-PROOF.md)在 PV1、50D + 2383、sRGB 下，三项 TIFF 在 8 位显示精度内逐码一致。JPEG 显示压缩前效果，Q95 编码复现了成片差异。保留精细打样和默认设置。P-17、P-24 可复用同尺寸对照方法，风格和批量跟随仍须独立验收。
+**P-44 已复验 [R-05](RESEARCH.md#v5-order) 的指定条件。** [真实桌面打样与文件](../product/P44-PROOF.md)在 PV1、50D + 2383、sRGB 下，三项 TIFF 在 8 位显示精度内逐码一致。JPEG 显示压缩前效果，Q95 编码复现了成片差异。保留精细打样和默认设置。P-17、P-24 可复用同尺寸对照方法，风格和批量跟随仍须独立验收。 [全尺寸桌面](../product/PORTRAIT-TRIALS.md#native-check)另核 7 份 sRGB 软打样整帧，均与 TIFF16 降位相同。可见画布及缩小的导出页最大差 1 码。
 
-**下一项验收。** [三张成片](../product/PORTRAIT-TRIALS.md#image)先看原亮度，再看等亮度。核逆光面部阴影和室内环境色会否改变选择，记录判断依据、无法判断和纠错。没有独立参考时不判物理准确，没有真人判断时不签体验。
+**下一项验收。** [三张成片](../product/PORTRAIT-TRIALS.md#native-check)先看原亮度，再看等亮度。核逆光面部阴影和室内环境色会否改变选择，记录判断依据、无法判断和纠错。没有独立参考时不判物理准确，没有真人判断时不签体验。
 
 以下列的是产品复现、采用与回退条件。研究记录由研究线维护，产品线不重复派发原实验。逐项核对最新主线、增加单项、撤回单项三组结果。改变成像语义的候选仍须独立准入，见 [product/ROADMAP.md:31](https://github.com/Markhhyu/ClearRoll/blob/af74e93d3f453565ee05bae02a3161218c322cb5/docs/product/ROADMAP.md#L31) 与 [9fb59147@product/ROADMAP.md:65,79–82](https://github.com/Markhhyu/ClearRoll/blob/9fb5914738629f3b8fcb694dab0809423faeda4b/docs/product/ROADMAP.md#L65)。
 
