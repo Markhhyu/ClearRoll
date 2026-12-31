@@ -88,17 +88,16 @@ def check_loss(m, row):
     assert (m["lost"] == 0) == near(row["ev"], m["up"]["ev"])
 
 
-def read(log):
+def gated(log, pattern, extra=()):
     lines = log.read_text(encoding="utf8").splitlines()
     gate, end = json.loads(lines[0]), json.loads(lines[-1])
     assert gate["event"] == "acquired" and gate["kind"] == "measure"
     assert end["event"] == "released" and gate["run"] == end["run"] and end["exit"] == 0
     assert any(s.startswith("exit 0 active 0 ") for s in lines)
-    name, = [s for s in lines if re.fullmatch(r"(win|raw)-slide_(fit|zoom|paced)_(ab|ba)-\w+", s)]
+    name, = [s for s in lines if re.fullmatch(pattern, s)]
     source, mode, _ = name.split("-")
-    _, view, order = mode.split("_")
     home = log.parent / name
-    for script in ("controller.cjs", "stream.cjs", "slide.cjs"):
+    for script in ("controller.cjs", "stream.cjs", "slide.cjs", *extra):
         assert (home/script).read_bytes() == Path(__file__).with_name(script).read_bytes()
     assert not (home/"app/slow").exists()
     with next(home.glob("activity-*.csv")).open(newline="") as f:
@@ -110,6 +109,21 @@ def read(log):
     assert all(0 <= float(v["cpu"]) < 40 and int(v["gpu"]) < 40 for v in idle)
     assert all(int(v["free"]) >= 512 and int(v["temp"]) < 85 for v in activity)
     steps = [json.loads(line) for line in (home/"steps.jsonl").read_text(encoding="utf8").splitlines()]
+    inputs = []
+    for p in ("seed.json", "target.arw" if source == "raw" else "reference.png"):
+        with (home/p).open("rb") as f:
+            inputs.append(file_digest(f, "sha256").digest())
+    return dict(home=home, source=source, mode=mode, steps=steps, inputs=inputs,
+                start=datetime.fromisoformat(gate["time"]), end=datetime.fromisoformat(end["time"]),
+                cpu=max(float(r["cpu"]) for r in idle), gpu=max(int(r["gpu"]) for r in idle),
+                entry=min(free), low=min(int(r["free"]) for r in activity),
+                temp=max(int(r["temp"]) for r in activity))
+
+
+def read(log):
+    data = gated(log, r"(win|raw)-slide_(fit|zoom|paced)_(ab|ba)-\w+")
+    mode, home, source, steps = (data[k] for k in ("mode", "home", "source", "steps"))
+    _, view, order = mode.split("_")
     assert [s["n"] for s in steps] == ["host-ready", "open", "held", *order, "release", "killed", "offer", "pass"]
     m = json.loads((home/"metrics.json").read_text(encoding="utf8"))
     assert m["mode"] == mode and m["interval"] == (80 if view == "paced" else 16)
@@ -127,15 +141,7 @@ def read(log):
     assert offer["q"] == applied["q"] == 2 and offer["ev"] == applied["saved"] == row["ev"]
     check_loss(m["kill"], row)
     recovered(home, source, row["seq"], row["ev"], process_version=2)
-    inputs = []
-    for p in ("seed.json", "target.arw" if source == "raw" else "reference.png"):
-        with (home/p).open("rb") as f:
-            inputs.append(file_digest(f, "sha256").digest())
-    return dict(view=view, order=order, metrics=m, inputs=inputs,
-                start=datetime.fromisoformat(gate["time"]), end=datetime.fromisoformat(end["time"]),
-                cpu=max(float(r["cpu"]) for r in idle), gpu=max(int(r["gpu"]) for r in idle),
-                entry=min(free), low=min(int(r["free"]) for r in activity),
-                temp=max(int(r["temp"]) for r in activity))
+    return dict(**data, view=view, order=order, metrics=m)
 
 
 def first_host(m):

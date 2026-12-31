@@ -51,6 +51,41 @@ CONTROL = r"""        if let Some(dir) = test_data_root() {
 """
 
 
+# Only the WebView experiment opts in. The original handlers run in the release arm.
+BEGIN = r"""    const w = transient();
+    if (!w) startGesture();
+    else w.begin(value, startGesture, () => {
+      drag.current = null;
+      if (rafId.current != null) cancelAnimationFrame(rafId.current);
+      rafId.current = null;
+      pendingValue.current = null;
+      latest.current.value = value;
+      latest.current.onPreview?.(value, performance.now());
+      latest.current.onCommit?.(value);
+      setPreviewValue(null);
+      if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
+    });
+    // Click on the track"""
+SLIDER = [
+    ("  const changePointer =", """  const transient = () =>
+    p.testId === 'adj-exposure' ? (window as any).__temporaryGesture : undefined;
+  const changePointer ="""),
+    ("    startGesture();\n    // Click on the track", BEGIN),
+    ("if (latest.current.onPreview?.(next, inputAt)) setPreviewValue(next);",
+     """if (latest.current.onPreview?.(next, inputAt)) {
+      setPreviewValue(next);
+      transient()?.preview(next);
+    } else if (transient()) throw Error('expected linear preview');"""),
+    ("    latest.current.onCommit?.(latest.current.value);",
+     """    transient()?.finish(latest.current.value);
+    latest.current.onCommit?.(latest.current.value);"""),
+    ("onPointerCancel={onPointerUp}\n        onLostPointerCapture={onPointerUp}",
+     """onPointerCancel={() => transient() ? transient().abandon('pointercancel') : onPointerUp()}
+        onLostPointerCapture={onPointerUp}"""),
+]
+LEAVE = "  const restoreDocument = options.variantId !== undefined || options.snapshotId !== undefined;"
+
+
 def mount(dest: Path, control=False):
     root = dest.resolve(strict=True)
     if root.name != "product" or not (root.parent / "product.tar").is_file():
@@ -68,6 +103,10 @@ def mount(dest: Path, control=False):
         ("desktop/src/app/windowClose.ts", [(entry, entry + '\n      console.info("W8-close-enter");')]),
     ]
     candidate = [
+        ("desktop/src/controls/controls.tsx", SLIDER),
+        ("desktop/src/state/session.ts", [(LEAVE,
+            "  if (path !== prior.selection && (window as any).__temporaryGesture)\n"
+            "    await (window as any).__temporaryGesture.abandon('switch');\n" + LEAVE)]),
         (rust, [("use tauri::ipc::", "mod draft_probe;\nuse tauri::ipc::"),
                 ("            sidecar_save,", "            sidecar_save,\n            draft_probe::crash_draft,"),
                 (save, HOLD)]),

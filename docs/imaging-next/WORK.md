@@ -7,11 +7,12 @@
 
 **2026-12-31 · 产品回填。** [#524](https://github.com/Markhhyu/ClearRoll/pull/524) 已合入研究线 `5e0360f3`。[产品 #525](https://github.com/Markhhyu/ClearRoll/pull/525) 由 P-26、P-28 承接。[正常关窗](R05-STYLE-EXIT.md#product)已复现并验证修复。产品和回填均已合入。
 
-**2026-12-31 · [滑块与强停](R05-DRAFT-SLIDER.md)。** [产品 #525](https://github.com/Markhhyu/ClearRoll/pull/525) 合入 `3abfa34a`，[研究 #526](https://github.com/Markhhyu/ClearRoll/pull/526) 合入 `8e75d6c1`，[研究 #527](https://github.com/Markhhyu/ClearRoll/pull/527) 合入 `61898966`，[研究 #528](https://github.com/Markhhyu/ClearRoll/pull/528) 合入 `1e06a4f2`。产品只保护正常退出。研究用本地独立桌面挂接 SQLite 草稿，未移植到产品。
+**2026-12-31 · [拖动中的临时快照](R05-DRAFT-PREVIEW.md)。** [产品 #525](https://github.com/Markhhyu/ClearRoll/pull/525) 合入 `3abfa34a`，[研究 #526](https://github.com/Markhhyu/ClearRoll/pull/526) 合入 `8e75d6c1`，[研究 #527](https://github.com/Markhhyu/ClearRoll/pull/527) 合入 `61898966`，[研究 #528](https://github.com/Markhhyu/ClearRoll/pull/528) 合入 `1e06a4f2`，[研究 #529](https://github.com/Markhhyu/ClearRoll/pull/529) 合入 `7d80dd63`。产品只保护正常退出。研究用本地独立桌面挂接 SQLite 草稿，未移植到产品。
 
 | 任务 | 实测与反例 | 状态和下一步 |
 |---|---|---|
-| [滑块与松手恢复](R05-DRAFT-SLIDER.md#results) | 单图 PV2 真滑块 16 组。快拖强停适应窗口 4/4 仅找回起点，放大 8/8 落后 1–2 笔。慢拖 2/4 找回末笔。两倍快拖 16 个计时手势中 14 个无新照片帧 | 控件响应与照片刷新分验。先核临时预览草稿和松手确认，另查放大时过时帧。未验实拍、物理显示和正式恢复 |
+| [拖动临时快照](R05-DRAFT-PREVIEW.md#results) | 松手即强停，A 一次仅起点、一次最终编辑，B 两次均救回等值的临时预览。按住段准入中止，单例可落后一笔。9 个保护用例中，取消发送前中断会再现已放弃的值 | 已验证单手势上新决定落盘后的撤销、取消与切图。优先核[确认和作废时机](R05-DRAFT-PREVIEW.md#decision)，再验跨手势和失败恢复。暂不移植产品 |
+| [滑块与松手恢复](R05-DRAFT-SLIDER.md#results) | 单图 PV2 真滑块 16 组。快拖强停适应窗口 4/4 仅找回起点，放大 8/8 落后 1–2 笔。慢拖 2/4 找回末笔。两倍快拖 16 个计时手势中 14 个无新照片帧 | 控件响应与照片刷新分验。临时快照见上行，另查放大时过时帧。未验实拍、物理显示和正式恢复 |
 | [末笔登记](R05-DRAFT-LATENCY.md#results) | 合成桌面 16 组。正常写入，逐笔与合并待发的末笔可见上界中位数分别为 103、22 ms。写前加 35 ms 为 747、57 ms。立即强停两路都可能丢末笔 | 单图同一编辑流优先验证只合并未发项。调参同步调用 P95 均 ≤0.8 ms。保留在途回执和冲突边界，真实拖动见上行，恢复交互另验，暂不移植 |
 | [强停与草稿](R05-STYLE-EXIT.md#crash) | 主线强停只剩 +0.25。研究原型立即强停只找回 +0.625，最后一笔事务提交前为 +0.875，提交后为 +1。合成桌面 10 组、11 次强停。两次 RAW 未准入，不推算概率 | 旧写入与恢复写入未确认都保留待核。已修正换图后仍返回旧草稿正文的问题。登记延迟和积压见上行，另验真实恢复交互 |
 | [实际桌面](R05-STYLE-EXIT.md#desktop) | 合成与公开 RAW 副本各 4 组。正常重开为 +1、旋转 180°。旧写前强停只剩 +0.25。保存结束回调输入 +1.125 后直接关闭只剩 +1 | 临时复查首次拦住，再次关窗保存 +1.125。产品额外刷新至多一轮，RAW 和色卡单次关窗均保留 +1.125。失败重试、冲突与新裁剪另有回归。未签普通拖动命中率 |
@@ -70,7 +71,7 @@
 
 **2026-12-30 · [第四批实拍交叉完成](R05-CROSS.md#quiet)。** [#513](https://github.com/Markhhyu/ClearRoll/pull/513) 已合入研究线 [106e3748](https://github.com/Markhhyu/ClearRoll/commit/106e37484643ce6ff1282b8ae7f7677f8008a064)。产品 `1340567b`，[采集与回放 629147d8](https://github.com/Markhhyu/ClearRoll/commit/629147d87ef25daa25c87c71ebff58fb5a02bf02)。同一张获准的 A7 IV 实拍、PV1 半幅 50D + 2383。两窗含首五点共 141 点，整卡极差 39 MiB。12 个冷进程全部通过独立准入与排空，24 次请求通过。六组按原版方向依次为 V/F、V/F、V/V、F/F、F/V、V/F。压缩前线性帧相同，差异随输出端 CAM16-UCS 色域压缩互换，撤回恢复。按[回放入口](../../scripts/v5-quality/README.md#cross)复验和独立核对通过。独占 164.28 秒，已释放，累计约 718 秒。单格归因结束，未签收六格、全幅或当前产品。
 
-**接手任务。** 保留现有打样确认和默认设置。非零放相和片边两组的单张交付已核。产品 P-24、P-44 接手单张结果时回链。P-26 至 P-28 承接[三张对账](R05-STYLE-BATCH.md#decision)、[三进程实测](R05-STYLE-WRITERS.md#decision)、[队列恢复](R05-STYLE-QUEUE.md#decision)和[持锁关窗](R05-STYLE-EXIT.md#decision)，正常关窗已有[产品复验](https://github.com/Markhhyu/ClearRoll/blob/9b328b4e0a41bbb4a57385d60c15dc0a57fc426c/docs/product/PHOTO-WORKFLOW-5.md#window-close)，[强停与草稿](R05-STYLE-EXIT.md#crash)已有桌面原型，已测[末笔等待](R05-DRAFT-LATENCY.md)，已核[真实滑块](R05-DRAFT-SLIDER.md)，待核松手登记、留存和七张边界，另作产品恢复验收并回链。独立产品 PR 未改导出确认。研究线不重复已解释的输出格。若同目标残差无法由量化、重采样或编码解释，或输出实现改变，再按[重启条件](R05-CROSS.md#何时重启)评估。下列失败和专项记录按各自发生时间保留。
+**接手任务。** 保留现有打样确认和默认设置。非零放相和片边两组的单张交付已核。产品 P-24、P-44 接手单张结果时回链。P-26 至 P-28 承接[三张对账](R05-STYLE-BATCH.md#decision)、[三进程实测](R05-STYLE-WRITERS.md#decision)、[队列恢复](R05-STYLE-QUEUE.md#decision)和[持锁关窗](R05-STYLE-EXIT.md#decision)，正常关窗已有[产品复验](https://github.com/Markhhyu/ClearRoll/blob/9b328b4e0a41bbb4a57385d60c15dc0a57fc426c/docs/product/PHOTO-WORKFLOW-5.md#window-close)，[强停与草稿](R05-STYLE-EXIT.md#crash)已有桌面原型，已测[末笔等待](R05-DRAFT-LATENCY.md)，已核[真实滑块](R05-DRAFT-SLIDER.md)，[临时预览](R05-DRAFT-PREVIEW.md)已检出作废未落盘的风险，待核完成提示、留存和七张边界，另作产品恢复验收并回链。独立产品 PR 未改导出确认。研究线不重复已解释的输出格。若同目标残差无法由量化、重采样或编码解释，或输出实现改变，再按[重启条件](R05-CROSS.md#何时重启)评估。下列失败和专项记录按各自发生时间保留。
 
 **2026-12-30 · [相对回落超线告警专项完成](R05-WARNING.md)。** [#512](https://github.com/Markhhyu/ClearRoll/pull/512) 已合入研究线 [58baebb5](https://github.com/Markhhyu/ClearRoll/commit/58baebb5c5b18a007c3b474b006f181e7ffa1d38)。按[冻结版本](https://github.com/Markhhyu/ClearRoll/commit/9726ccc5a17d741d564583eaef511bc8fb583c25)执行一次 A1、B、A2 合成图真机对照。A1 按时通过后加入 160 MiB，30 秒观察窗 68 点及 B 独立五点均在旧线之上。B 入场仍余 330 MiB，三组均通过原回收，18 份输出与同端基准逐码相同。释放后持有者恢复，整卡入场峰仍比 A1 高 30 MiB。[复验入口](../../scripts/v5-quality/README.md#warning)含异常驻留、混合来源与连续增长反例。不能放行来源未明的超时，未验排空失败后的续跑。独占 130.33 秒，累计约 554 秒，已释放。正式停批规则与三次拒收均保留。
 
@@ -334,7 +335,7 @@ B1、B2、B3、B4 分项状态及依据 / 失败编号和受限节点 / 复跑�
 
 | 相对轮次 | 实现一 | 实现二 | 独立复核 | 本轮出口 |
 | --- | --- | --- | --- | --- |
-| 首项 | [R-05 单格归因及 P-44 复验](#r05-offline)完成。[换片与复用](R05-PRINT-AB.md)已延伸至[一张非零目标](R05-STYLE-PROOF.md)及[两种片边](R05-STYLE-EDGE.md)的保存重开、打样和交付。其他条件先核 R-10、参考变换和实际分派 | [三张套用和恢复](R05-STYLE-BATCH.md)已完成候选判别，[并发写入](R05-STYLE-WRITERS.md)及[队列重开](R05-STYLE-QUEUE.md)已核受控候选，[持锁关窗](R05-STYLE-EXIT.md)已复现漏存，产品关窗修复已复验，[强停与草稿](R05-STYLE-EXIT.md#crash)、[连续调整](R05-DRAFT-LATENCY.md)及[滑块强停](R05-DRAFT-SLIDER.md)限受控原型，产品接入和留存另核。研究不另建写入服务 | 独立复核身份、尺度、质量档、故意错帧、重复误差和变换撤回 | 已收到 P-44 反馈。P-29 暂不增加写入。已解释或未见稳定差异即收尾，不可比时记录重启条件 |
+| 首项 | [R-05 单格归因及 P-44 复验](#r05-offline)完成。[换片与复用](R05-PRINT-AB.md)已延伸至[一张非零目标](R05-STYLE-PROOF.md)及[两种片边](R05-STYLE-EDGE.md)的保存重开、打样和交付。其他条件先核 R-10、参考变换和实际分派 | [三张套用和恢复](R05-STYLE-BATCH.md)已完成候选判别，[并发写入](R05-STYLE-WRITERS.md)及[队列重开](R05-STYLE-QUEUE.md)已核受控候选，[持锁关窗](R05-STYLE-EXIT.md)已复现漏存，产品关窗修复已复验，[强停与草稿](R05-STYLE-EXIT.md#crash)、[连续调整](R05-DRAFT-LATENCY.md)、[滑块强停](R05-DRAFT-SLIDER.md)及[临时快照](R05-DRAFT-PREVIEW.md)限受控原型，产品接入和留存另核。研究不另建写入服务 | 独立复核身份、尺度、质量档、故意错帧、重复误差和变换撤回 | 已收到 P-44 反馈。P-29 暂不增加写入。已解释或未见稳定差异即收尾，不可比时记录重启条件 |
 | 有需要再选一项 | 按分歧选择最小对照，显示或导出错误交产品。涉及新模型先逐路线评议 B5 | 仅准备适用的参考与反例。真实等待改变选型才核调度或传帧 | 复核负例、失败条件、整机代价和撤回 | 交保留、单项修复、候选或暂停决定。缺独立证据不晋级，不递补已停方案 |
 
 若重开 B4，测点占用独立设备时段。集成人在隔离研究环境为同一换片操作贯通编号，记录指令、入队、出队、设参、复制、桥接起止和画布提交。若需改协议，先按项目规则核准。缺测点时只报告可直接测量的范围，不能把总时长扣掉引擎时间后的余量拆算成各段，也不签收完整计时。

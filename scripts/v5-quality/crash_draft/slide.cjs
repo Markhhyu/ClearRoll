@@ -57,6 +57,7 @@ function observe({ track, enabled, kill }) {
     };
     const types = ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'lostpointercapture'];
     for (const type of types) window.addEventListener(type, listen, true);
+    if (window.__gestureTrace) window.__motionTrace = m;
     const release = () => {
         active = false;
         const current = store.getState();
@@ -65,7 +66,8 @@ function observe({ track, enabled, kill }) {
         if (kill) {
             // Send only the identity trace needed for postmortem checks.
             const { frames, images, knob, ...evidence } = m;
-            window.__releaseTrace({ ...evidence, queue: s.events });
+            const photo = window.__gestureTrace?.();
+            window.__releaseTrace({ ...evidence, queue: s.events, photo });
         }
     };
     window.addEventListener('pointerup', release, { once: true });
@@ -221,4 +223,4 @@ async function trial({ page, send, mode, image, finish, mark, sleep, latest, ver
     }
 }
 
-module.exports = { prepare, trial, validate };
+module.exports = { prepare, trial, validate, observe, track };

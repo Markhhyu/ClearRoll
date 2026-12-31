@@ -2,8 +2,9 @@ const fs = require('node:fs'), { spawn } = require('node:child_process'), { join
 const d = require('node:path').dirname(__dirname), { chromium } = require(join(d, 'product/desktop/node_modules/@playwright/test')), exe = join(d, process.argv[2].endsWith('control') ? 'control/clearroll.exe' : 'rust/debug/clearroll.exe'), run = __dirname;
 const scenario = process.argv[2], [source, mode] = scenario.split('-'), raw = source === 'raw', control = mode === 'control';
 const stream = /^(each|merge)_(normal|slow)_(0|100)$/.test(mode);
+const gesture = /^(base|temp)_/.test(mode);
 const slide = /^slide_(fit|zoom|paced)_(ab|ba)$/.test(mode);
-assert(['raw', 'win'].includes(source) && (stream || slide || ['control', 'instant', 'before', 'after', 'ack', 'published', 'rival', 'restore', 'source', 'newer'].includes(mode)));
+assert(['raw', 'win'].includes(source) && (stream || slide || gesture || ['control', 'instant', 'before', 'after', 'ack', 'published', 'rival', 'restore', 'source', 'newer'].includes(mode)));
 const { DatabaseSync } = require('node:sqlite');
 assert(!(mode === 'source' && raw), 'Only replace the disposable synthetic chart');
 const image = join(run, raw ? 'target.arw' : 'reference.png'), work = run, root = join(run, 'app'), sleep = n => new Promise(r => setTimeout(r, n));
@@ -88,6 +89,16 @@ function latest() {
     try {
         assert.equal(db.prepare("PRAGMA quick_check").get().quick_check, 'ok');
         const r = db.prepare("SELECT seq,body,closed FROM slot WHERE id=1").get();
+        if (gesture) {
+            const temp = db.prepare("SELECT * FROM gesture WHERE id=1").get();
+            if (temp) {
+                assert.equal(temp.parent, r.seq);
+                assert.equal(r.closed, 0);
+                if (temp.tick > 0)
+                    return { seq: r.seq, body: JSON.parse(temp.body), tick: temp.tick, closed: 0 };
+                assert.deepEqual([temp.tick, temp.body], [-1, null]);
+            }
+        }
         return { seq: r.seq, body: JSON.parse(r.body), closed: r.closed };
     }
     finally {
@@ -162,7 +173,7 @@ async function runTrial() {
     delete init.source;
     init.adjustments.exposure = .25;
     init.geometry.quarterTurns = 0;
-    if (slide) init.processVersion = 2;
+    if (gesture || slide) init.processVersion = 2;
     const prior = await snapshot();
     assert(!prior.raw);
     await invoke('sidecar_save', { image, sidecar: { ...init, _spkRevision: prior.token }, receipt: true });
@@ -170,7 +181,7 @@ async function runTrial() {
     const before = await snapshot();
     assert.deepEqual(await shape(), [.25, 0, false]);
     mark('open');
-    if (slide) await require('./slide.cjs').prepare(page, mode);
+    if (gesture || slide) await require('./slide.cjs').prepare(page, gesture ? 'slide_fit_ab' : mode);
     const record = before.token.key;
     const disk = () => JSON.parse(fs.readFileSync(record, 'utf8'));
     const stamp = () => { const st = fs.statSync(record, { bigint: true }); return [st.ino, st.mtimeNs, st.ctimeNs]; };
@@ -192,13 +203,15 @@ async function runTrial() {
     const earlier = mode === 'newer' ? await probe('inspect') : null;
     mark('held');
     let visible = null, check = null, live;
-    if (stream || slide) {
-        const driver = slide ? require('./slide.cjs') : require('./stream.cjs');
+    if (stream || slide || gesture) {
+        const driver = gesture ? require('./gesture.cjs') : slide ? require('./slide.cjs') : require('./stream.cjs');
         const result = await driver.trial({ mode, page, send, image, flag, finish, mark,
+            sign, probe, invoke, before, expected, close, start, open, snapshot, shape, wait,
             dbPath, latest, verify: (row, check) => verifyDraft(before.raw, row, check), sleep });
         check = result.check;
         live = result.live;
         fs.writeFileSync(join(run, 'metrics.json'), JSON.stringify(result.metrics), { flag: 'wx' });
+        if (result.switched) { mark('pass', { state: 'switched', saved: live[0] }); return; }
     } else {
         ({ live, visible } = await stopAtBarrier(before, disk, stamp, baseStamp));
     }
@@ -215,6 +228,7 @@ async function runTrial() {
         if (visible)
             assert.deepEqual(row, visible);
         v = verifyDraft(before.raw, row, check);
+        if (row.tick) v.tick = row.tick;
     }
     mark('killed', { live: live[0], saved, draft: v });
     await sleep(800);
@@ -235,26 +249,39 @@ async function runTrial() {
     delete preview._spkRevision;
     assert.deepEqual(offer.body, preview);
     assert.equal(offer.seq, row.seq);
-    assert.equal(offer.state, mode === 'published' ? 'review' : 'available');
+    assert.equal(offer.state, mode === 'published' ? 'review' : row.tick ? 'preview' : 'available');
+    assert.equal(offer.tick, row.tick);
     await sleep(700);
     assert.deepEqual(await probe('inspect'), offer);
     assert.deepEqual(stamp(), kept);
     assert.deepEqual(latest(), row);
     assert.deepEqual(await shape(), [saved, 0, false]);
     mark('offer', { state: offer.state, ev: v.ev, q: v.q });
-    if (['rival', 'source', 'published'].includes(mode)) {
+    if (['rival', 'source', 'published', 'temp_rival'].includes(mode)) {
         if (mode !== 'published') {
             // A separate process atomically replaces the file with byte-identical content.
             const target = mode === 'source' ? image : record;
             const other = require('node:child_process').spawnSync(process.execPath, ['-e',
                 "const fs=require('node:fs'),p=process.argv[1],q=p+'.copy';fs.copyFileSync(p,q,fs.constants.COPYFILE_EXCL);fs.renameSync(q,p)", target], { windowsHide: true, timeout: 5000 });
             assert.equal(other.status, 0);
-            if (mode === 'rival')
+            if (mode === 'rival' || mode === 'temp_rival')
                 assert.notDeepEqual(stamp(), kept);
         }
         const theirs = stamp();
         const refused = await probe('restore', offer.choice ?? {});
         const checked = await probe('inspect');
+        if (mode === 'temp_rival') {
+            assert(row.tick && offer.state === 'preview');
+            const prior = expected(before.raw, .6875, 2);
+            assert.deepEqual(checked, {state: 'review', body: prior, seq: row.seq});
+            assert.deepEqual(refused, checked);
+            assert.deepEqual(latest(), row);
+            await close();
+            assert.deepEqual(disk(), priorFile);
+            assert.deepEqual(stamp(), theirs);
+            mark('pass', {state: 'review', saved});
+            return;
+        }
         const review = mode === 'source' ? { state: 'review' }
             : { state: 'review', body: preview, seq: row.seq };
         assert.deepEqual(refused, review);

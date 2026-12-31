@@ -184,6 +184,26 @@ python -B "$Study/slide_report.py" $Slow1 $Slow2 $Slow3 $Slow4
 
 [手势控制器](crash_draft/slide.cjs)记录真实按下、移动、松手及编辑代次。[回放](crash_draft/slide_report.py)独立重算指针位置对应的曝光，检查帧事件、登记、旧旁车和恢复。分布按样本量、中位数、最近秩 P95、最大值、≥33 和 ≥50 ms 次数输出。首个宿主呈现限定为松手后共同的 700 ms 窗口。[实测和限制](../../docs/imaging-next/R05-DRAFT-SLIDER.md)包含对照范围与结论。
 
+<a id="draft-preview"></a>
+
+### 拖动中的临时快照
+
+复用[单图挂载与强停](#draft-slider)的全新隔离副本，重新运行本版 `mount.py` 并编译。固定产品 `3abfa34a`，不打开旧实验库。先前实验的历史回放需检出其原研究提交，回放器会逐字节比对挂载控制脚本。锁定 30 分钟总预算，准入、强停与作业排空同上。每条命令单独经过共享设备门禁，保留完整门禁日志，每个比较段任一失败都停段，不能拼接。
+
+~~~powershell
+python -B "$Study/run.py" $Lab base_move $Seed $Chart
+python -B "$Study/run.py" $Lab temp_move $Seed $Chart
+  # 依下列顺序分别完成四次后传入该段四个日志，另段单算
+python -B "$Study/preview_report.py" $Log1 $Log2 $Log3 $Log4
+  # 每个保护用例单独执行并回放
+python -B "$Study/run.py" $Lab temp_undo $Seed $Chart
+python -B "$Study/preview_report.py" $UndoLog
+~~~
+
+- 两路均打开合并待发队列，适应窗口。第一段依次为 `base_move temp_move temp_move base_move`，按住时读一次观测轨迹后强停。第二段为 `temp_up base_up base_up temp_up`，松手命令返回直接强停。判别按[手势](crash_draft/gesture.cjs)、[SQLite 事务](crash_draft/probe.rs)和[离线复核](crash_draft/preview_report.py)三处互证。区分起点、临时预览、已登记的松手值，单看曝光相等不算最终确认。
+- 独立用例为 `temp_full`、`temp_undo`、`temp_escape`、`temp_cancel`、`temp_same`、`temp_lost`、`temp_switch`、`temp_gap`、`temp_rival`，各取一个日志。仅用合成 PNG 做切图。前七项在新决定后放行一笔被扣住的旧预览。最后两项分别在取消尚未发出及外部原子替换旁车时检查恢复。指针取消为脚本注入，失去捕获由控件释放指针引发。
+- 每个目录只测一次拖动。每次预览与父草稿绑定，撤销和取消历史不得混入连续预览。重开时只读观察，明确选择后才恢复，再次打开核对。外部替换及切图组必须拒绝旧选择。[实测、停段与边界](../../docs/imaging-next/R05-DRAFT-PREVIEW.md)。 停段后仅查单次轨迹可用 `python -B "$Study/preview_report.py" --diagnostic $Log`，该模式不接受为完整对照。
+
 <a id="style-exit"></a>
 
 ### 持锁时编辑与退出
