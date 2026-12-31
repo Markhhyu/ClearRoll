@@ -1,6 +1,8 @@
 #include "cam16.hpp"
+#include "cam16_rows.hpp"
 
 #include <array>
+#include <cfenv>
 #include <cmath>
 
 namespace spk {
@@ -224,7 +226,11 @@ bool cam16_setup_for(const Colour& colour, const std::string& cs, Cam16Setup& ou
         out.h_grid[i] = -kPi + 2.0 * kPi * double(i) / double(kCmaxNH);
 
     out.c_max_table.assign(kCmaxNL * kCmaxNH, 0.0);
-    for (size_t li = 0; li < kCmaxNL; ++li) {
+    // Establish the shared inverse on the caller. Preserve the serial path
+    // when a client has selected a non-default rounding mode.
+    (void)m16_inverse();
+    const unsigned available = std::fegetround() == FE_TONEAREST ? std::thread::hardware_concurrency() : 1u;
+    detail::fill_cmax_rows(available, [&](size_t li) noexcept {
         for (size_t hi_ = 0; hi_ < kCmaxNH; ++hi_) {
             const double L = out.l_grid[li], hue = out.h_grid[hi_];
             const double cosh = std::cos(hue), sinh = std::sin(hue);
@@ -245,7 +251,7 @@ bool cam16_setup_for(const Colour& colour, const std::string& cs, Cam16Setup& ou
             }
             out.c_max_table[li * kCmaxNH + hi_] = lo;
         }
-    }
+    }, [](auto work) { return std::thread(work); });
     return true;
 }
 

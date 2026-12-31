@@ -100,6 +100,8 @@
 
 **P-44 · [普通预览](../product/PORTRAIT-TRIALS.md#ordinary-display)。** PV1 单张 sRGB 印片在主画布使用成片的色度压缩。三张人像七组 100% 共同区域逐码相同，室内适屏均差下降 45%–48%，原尺寸 TIFF16 主图与 ICC 都未改变。另修正松手后旧渲染重试可能漏掉精细帧的问题。适屏、交互中间帧和其他入口不据此签收逐码相同。 [放大平移](../product/PORTRAIT-TRIALS.md#pan-release)实测两张人像各两轮，松手至细节中位约 263 → 93 毫秒，核对同一位置、撤销状态和快导保护。
 
+**[试印到成片](../product/PORTRAIT-TRIALS.md#raw-adoption)。** 单张和六格按候选配方及实际渲染进程选择显示变换。三种光线、两种印片在 100% 所取六区与各自 TIFF16 降位相同。逆光单张采用 2393，放相从 +0.25 到 +0.75 挡，阴影 +20 保留，撤销、重做、保存和重开均核对。六格保持只读，不据此扩大组写范围。
+
 **下一项验收。** [三张成片](../product/PORTRAIT-TRIALS.md#native-check)先看原亮度，再看等亮度。核逆光面部阴影和室内环境色会否改变选择，记录判断依据、无法判断和纠错。没有独立参考时不判物理准确，没有真人判断时不签体验。
 
 以下列的是产品复现、采用与回退条件。研究记录由研究线维护，产品线不重复派发原实验。逐项核对最新主线、增加单项、撤回单项三组结果。改变成像语义的候选仍须独立准入，见 [product/ROADMAP.md:31](https://github.com/Markhhyu/ClearRoll/blob/af74e93d3f453565ee05bae02a3161218c322cb5/docs/product/ROADMAP.md#L31) 与 [9fb59147@product/ROADMAP.md:65,79–82](https://github.com/Markhhyu/ClearRoll/blob/9fb5914738629f3b8fcb694dab0809423faeda4b/docs/product/ROADMAP.md#L65)。

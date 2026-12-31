@@ -596,9 +596,12 @@ format, viewport support and film cache intact. It produces no proof stats.
 Invalid types and combining true with `export_intent: true` fail with
 `bad_request`.
 
-The editor sends the option for both live and full single PV1 sRGB prints,
-including detail tiles. It excludes scans, DI views, pairs, bypass, explicit
-proofs and Display P3. Print display-cache keys record the same choice.
+The editor sends the option for live and full single PV1 sRGB prints,
+including detail tiles. Single-photo trials and each cell of the three-photo
+comparison use the same rule for both the 800 px sample and the native tile.
+They check the candidate's recipe and the rendering host's own handshake.
+Scans, DI views, pairs, bypass, explicit proofs and Display P3 stay excluded.
+Editor print display-cache keys record the same choice.
 Without local masks Vulkan may extract the exact graded viewport before
 pointwise conversion. Fit still resizes before conversion. Use a file proof
 for a specific output size, colour space and bit depth.

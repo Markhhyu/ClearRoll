@@ -14,6 +14,10 @@
 
 [普通预览复验](../product/PORTRAIT-TRIALS.md#ordinary-display)固定片种、印片、胶片种子和白平衡。七份原尺寸文件逐一对照上轮主图及 ICC。100% 仅签收同一可见区，适屏按独立缩图报告残差。保留[松手重试反例](../../desktop/src/state/session-preview.test.ts)，分别验证旧交互失败、精细帧在途和再次拖动，检查最后调节值与画布。本机两图交替计时中，24 次正式拖动都看到新图并在松手后收到精细帧。逆光 100% 平移有一轮偏慢，保留长尾风险。 后续[中键平移](../product/PORTRAIT-TRIALS.md#pan-release)单独计松手，64 次正式落点与各自成片同区一致。程序直接平移没有松手，原长尾另留。
 
+[试印采用复核](../product/PORTRAIT-TRIALS.md#raw-adoption)分开验证 800 像素试片、原尺寸细节和确认后文件。用[独立进程的能力差异](../../desktop/src/panels/matrixSession.test.ts)和[单张直扫转负片](../../desktop/src/panels/FilmTrials.detail.test.tsx)检查请求。未来版本从无胶片入口试选时仍可看，采用前按实际宿主检查能否保存。保留[可写、只读和半格反例](../../desktop/src/panels/FilmTrials.continuity.test.tsx)。只验试印入口，未穷举异常的旧文档组合。
+
+**冷启动与画质。** [建表分区](../../engine/src/core/cam16_rows.hpp)在部分线程无法启动时由当前线程完成剩余行。[分区回归](../../engine/tests/dump_setup.cpp)和两次完整初始化数据比对通过，另对照五个空间共 230,400 个色域表值。只改试印显示时，六格中位增加 168.5 毫秒，超过限定的 100 毫秒。并行建表后独立复测增加 42.5 毫秒，P95 增加 12 毫秒。保留低并发设备和跨平台待验项。
+
 <a id="portrait-originals"></a>
 
 **原片核对已结案。** 用户确认亲自删除了 A、B 原片所在的两个目录，两份原件无法完成终检，按用户删除记录，未计入原件复核通过数。C 原件的文件标识、内容、修改时间和同名前缀文件清单与初查一致。三份隔离副本的内容校验值均与各自原片初读值一致。保留副本与试印证据，不恢复目录。

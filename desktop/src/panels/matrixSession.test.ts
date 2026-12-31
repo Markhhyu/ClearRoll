@@ -86,6 +86,22 @@ function privateWorker() {
   return worker;
 }
 
+it.each([true, false])('uses the rendering worker’s gamut capability (%s) for all six cells and both tiles', async capable => {
+  const { host, hello } = privateWorker();
+  const options = (enabled: boolean): HelloResult['view_options'] => enabled ? ['viewport_roi', 'output_gamut'] : ['viewport_roi'];
+  hello.view_options = options(capable);
+  sessionStore.getState().hello!.view_options = options(!capable);
+  const round = await startMatrix(matrixRound(paths), signal(), vi.fn());
+  const rows = await printMatrix(round, signal(), vi.fn());
+  expect(rows?.map(ok)).toEqual([true, true, true]);
+  expect(await matrixDetail(round, rows![1]!, area, signal())).toHaveLength(2);
+  expect(host.renderView).toHaveBeenCalledTimes(8);
+  for (const [, , opts] of host.renderView.mock.calls) {
+    if (capable) expect(opts.output_gamut).toBe(true);
+    else expect(opts).not.toHaveProperty('output_gamut');
+  }
+});
+
 it('sends even a colliding session id to the reserved worker for all rows and detail', async () => {
   addStroke(docs.get(paths[1])!);
   const { host } = privateWorker();

@@ -342,8 +342,9 @@ Desktop `render_view` supports per-frame timing correlation with `trace_id`.
 Hosts advertising `output_gamut` in `hello.view_options` accept that boolean
 on `render_view`. It applies the display target's output colour transform
 while retaining native viewport and RGBA16 support. The PV1 editor opts in
-for single sRGB film prints, including live adjustments. Omission preserves
-legacy behaviour. See the [display contract](desktop/HOST-PROTOCOL.md#ordinary-editor-display-output_gamut).
+for single sRGB film prints, including live adjustments, trial samples and
+their native tiles. Each trial uses its own render host's capabilities.
+Omission preserves legacy behaviour. See the [display contract](desktop/HOST-PROTOCOL.md#ordinary-editor-display-output_gamut).
 
 Desktop recipe requests can supply the top-level integer `process_version`.
 New sessions and exports opened directly from a source default to version 1.

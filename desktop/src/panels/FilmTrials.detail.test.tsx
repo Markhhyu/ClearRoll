@@ -34,7 +34,7 @@ function hello(): HelloResult {
 }
 function image(opts: RenderViewOptions) {
   const { width, height } = opts.viewport_roi ?? { width: 533, height: 800 };
-  return { width, height, colorSpace: 'Display P3', format: 'rgba8', nativeSize: source,
+  return { width, height, colorSpace: opts.display === 'srgb' ? 'sRGB' : 'Display P3', format: 'rgba8', nativeSize: source,
     tier: opts.viewport_roi ? 'full' : 'live', film: opts.params?.film_stock, data: new Uint8Array(width * height * 4) };
 }
 const views = () => Array.from(document.querySelectorAll<HTMLCanvasElement>('.trial-compare canvas'));
@@ -95,6 +95,37 @@ afterEach(async () => {
   sessionStore.setState(sessionStore.getInitialState(), true);
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it.each(['srgb', 'display-p3', 'legacy'] as const)('matches ordinary print gamut for %s samples and native tiles', async mode => {
+  const ready = hello();
+  if (mode !== 'legacy') ready.view_options = ['viewport_roi', 'output_gamut'];
+  act(() => sessionStore.setState({ displaySpace: mode === 'display-p3' ? mode : 'srgb',
+    hello: ready, hostState: { phase: 'ready', hello: ready } }));
+  await press('trigger');
+  await press('stock-' + other);
+  await press('detail');
+  expect(full()).toHaveLength(2);
+  expect(host.renderView.mock.calls.some(([, tier]) => tier === 'live')).toBe(true);
+  for (const [, , opts] of host.renderView.mock.calls) {
+    if (mode === 'srgb') expect(opts.output_gamut).toBe(true);
+    else expect(opts).not.toHaveProperty('output_gamut');
+  }
+});
+
+it('maps the chosen negative even when the opening document is a direct scan', async () => {
+  const ready = hello();
+  ready.view_options = ['viewport_roi', 'output_gamut'];
+  const { sidecar } = sessionStore.getState();
+  act(() => sessionStore.setState({ displaySpace: 'srgb', hello: ready, hostState: { phase: 'ready', hello: ready },
+    sidecar: { ...sidecar, params: { ...sidecar.params, scanFilm: true } } }));
+  await press('trigger');
+  await press('stock-' + other);
+  await press('detail');
+  const tiles = full();
+  expect(tiles).toHaveLength(2);
+  expect(tiles[1]![2]).toMatchObject({ output_gamut: true, params: { film_stock: other, scan_film: false } });
+  expect(sessionStore.getState().sidecar.params.scanFilm).toBe(true);
 });
 
 it.each(['refused', 'throw'])('discards a previously visible B on a %s paint even if its grid tile succeeded', async fault => {
