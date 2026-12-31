@@ -67,6 +67,14 @@ fn run(app: AppHandle, image: String, action: String, arg: Value) -> ResultOf<Va
     if action == "record" && root.join("slow").is_file() {
         std::thread::sleep(Duration::from_millis(35));
     }
+    // W12. Park the old message *outside* both locks, across a newer decision.
+    if action == "preview"
+        && arg["tick"].as_i64().unwrap_or_default() >= 6
+        && root.join("hold-preview").is_file()
+        && !root.join("old-preview").exists()
+    {
+        barrier(&root, "old-preview")?;
+    }
     let state = app.state::<AppState>();
     let _lease = state.workspace.enter()?;
     let db = root.join("draft.sqlite");
@@ -88,7 +96,9 @@ fn run(app: AppHandle, image: String, action: String, arg: Value) -> ResultOf<Va
         let (base, _) = current(&state, path)?;
         con.execute_batch(
             "CREATE TABLE slot (id INTEGER PRIMARY KEY CHECK(id=1),
-            base TEXT NOT NULL, seq INTEGER NOT NULL, body TEXT, closed INTEGER NOT NULL);",
+            base TEXT NOT NULL, seq INTEGER NOT NULL, body TEXT, closed INTEGER NOT NULL);
+            CREATE TABLE gesture (id INTEGER PRIMARY KEY CHECK(id=1),
+            parent INTEGER NOT NULL,tick INTEGER NOT NULL,body TEXT);",
         )
         .map_err(err)?;
         con.execute("INSERT INTO slot VALUES(1,?1,0,NULL,0)", [base.to_string()])
@@ -112,7 +122,45 @@ fn run(app: AppHandle, image: String, action: String, arg: Value) -> ResultOf<Va
         return Ok(json!({"state":"empty"}));
     }
     let (live, token) = current(&state, path)?;
+    // One gesture per isolated stream. A cancellation fences this whole parent.
+    if matches!(action.as_str(), "preview" | "discard") {
+        if arg["parent"].as_i64() != Some(seq) || live.to_string() != base {
+            return Ok(json!("stale"));
+        }
+        let mut snap: Value =
+            serde_json::from_str(body.as_deref().ok_or("missing parent")?).map_err(err)?;
+        if snap["_spkRevision"] != token {
+            return Ok(json!("stale"));
+        }
+        let (tick, temp) = if action == "discard" {
+            (-1, None)
+        } else {
+            let ev = arg["ev"]
+                .as_f64()
+                .filter(|e| (-3.0..=3.0).contains(e))
+                .ok_or("bad EV")?;
+            let tick = arg["tick"].as_i64().filter(|t| *t > 0).ok_or("bad tick")?;
+            snap["adjustments"]["exposure"] = json!(ev);
+            (tick, Some(snap.to_string()))
+        };
+        if tx
+            .execute(
+                "INSERT INTO gesture VALUES(1,?1,?2,?3)
+            ON CONFLICT(id) DO UPDATE SET tick=excluded.tick,body=excluded.body
+            WHERE gesture.parent=excluded.parent AND
+            (excluded.tick=-1 OR (gesture.tick>0 AND excluded.tick>gesture.tick))",
+                params![seq, tick, temp],
+            )
+            .map_err(err)?
+            != 1
+        {
+            return Ok(json!("stale"));
+        }
+        tx.commit().map_err(err)?;
+        return Ok(json!(tick));
+    }
     if action == "record" {
+        tx.execute("DELETE FROM gesture", []).map_err(err)?;
         let next = arg["seq"].as_i64().ok_or("missing sequence")?;
         let draft = &arg["body"];
         if next <= seq || live.to_string() != base || draft["_spkRevision"] != token {
@@ -144,7 +192,23 @@ fn run(app: AppHandle, image: String, action: String, arg: Value) -> ResultOf<Va
     if live[0][0] != original[0][0] || live[0][1] != original[0][1] {
         return Ok(json!({"state":"review"}));
     }
-    let mut doc: Value = serde_json::from_str(&encoded).map_err(err)?;
+    let mut tick = 0;
+    let mut selected = encoded;
+    if live.to_string() == base {
+        use rusqlite::OptionalExtension;
+        if let Some(pair) = tx
+            .query_row(
+                "SELECT tick,body FROM gesture WHERE id=1 AND parent=?1 AND tick>0",
+                [seq],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
+            )
+            .optional()
+            .map_err(err)?
+        {
+            (tick, selected) = pair;
+        }
+    }
+    let mut doc: Value = serde_json::from_str(&selected).map_err(err)?;
     doc.as_object_mut()
         .ok_or("bad draft")?
         .remove("_spkRevision");
@@ -152,9 +216,12 @@ fn run(app: AppHandle, image: String, action: String, arg: Value) -> ResultOf<Va
         return Ok(json!({"state":"review","body":doc,"seq":seq}));
     }
     // Bind the selection to this snapshot without returning its old writer token.
-    let bytes = serde_json::to_vec(&(&base, &encoded)).map_err(err)?;
+    let bytes = serde_json::to_vec(&(&base, tick, &selected)).map_err(err)?;
     let choice = json!([seq, Sha256::digest(bytes).to_vec()]);
     if action == "inspect" {
+        if tick > 0 {
+            return Ok(json!({"state":"preview","body":doc,"seq":seq,"tick":tick,"choice":choice}));
+        }
         return Ok(json!({"state":"available","body":doc,"seq":seq,"choice":choice}));
     }
     if action != "restore" || arg != choice {
@@ -169,6 +236,7 @@ fn run(app: AppHandle, image: String, action: String, arg: Value) -> ResultOf<Va
     if check["token"] != saved.token {
         return Err("receipt changed".into());
     }
+    tx.execute("DELETE FROM gesture", []).map_err(err)?;
     // Workspace::save also re-reads the entire applied document under its mutex.
     if tx
         .execute(
