@@ -151,3 +151,14 @@ Windows、Vulkan、WebView2、sRGB、HDR 关。沿用三张全尺寸 RAW 和种�
 **画质与恢复。** 六张缩览与原版相同，原尺寸六个同区对 TIFF16 最近值降位最大差为 0。未完成时换行、关窗重开、回看逆光都核对了画面。单张采用后 38 份画布读回、逆光 TIFF16 主图与 ICC 均与原版相同，保存重开和登记通过。宿主合成回归另发现[导出内部打开时提前清除取消标记](https://github.com/Markhhyu/ClearRoll/blob/c713c5e27df36ccdfabad3293ff961380a253d2b/docs/product/PORTRAIT-TRIALS.md#private-cancel)。修正后渲染阶段取消不落新文件，已有目标内容不变。该合成用例单列。
 
 **停止与重启。** 前轮约 30 分钟另计。本次设备上限 30 分钟，含构建、停批、四次入场负载拒绝与复验约 24 分钟。只用原三张留存的隔离工作副本。相同条件停测。不同显存容量、不同处理配置或同时编辑再次触线时先核双方时序。旧宿主、真人判断、独立物理参考和跨设备长尾仍分开验。
+
+<a id="thumbnail-order"></a>
+## R-05 · 三种光线的缩览对照（2027-01-01）
+
+[产品原始判据与六组统计](https://github.com/Markhhyu/ClearRoll/blob/0ffad3c5e7add56cf814e5b9f2f25561f0997803/docs/product/PORTRAIT-TRIALS.md#thumbnail-order)与 [本轮产品 PR](https://github.com/Markhhyu/ClearRoll/pull/554)对应。前轮 [#552](https://github.com/Markhhyu/ClearRoll/pull/552) 和 [#553](https://github.com/Markhhyu/ClearRoll/pull/553) 分别进入 main 与 research/imaging-next。只接收脱敏汇总。
+
+复用三张 PV1 RAW 试印六格与六份 TIFF16。成片全幅同方向、同 sRGB 配置、同裁切，缩到同一 533 × 800，比较原亮度和同一行共用的等亮偏移。实时画布保持不变，等亮复算逐字节一致。编码值双线性 / 面积 / 高斯三种派生图的 RGB 均差为 4.064 / 1.834 / 1.378 码，在线性光缩小后再编码为 4.064 / 1.825 / 1.410。高斯下线性光的峰值从 78 降到 52 码，平均差略增。比较方法会显著改变数字，未观察到某个转换顺序在各项上均占优。
+
+实时图在胶片模拟前缩小，成片派生图在模拟后缩小。剩余差异不能直接归为某个胶片参数。全图、脸部、暗部、亮边的印片间亮度和两项通道差，未见双方绝对值均超 1 码的方向反转。等亮后 2383 的亮边在编码值高斯下有三张更接近另一列，优势均不足 1 码，在线性光下只余两张。原尺寸六区与降位成片最大差 0。局部混淆是风险信号，缺真人误选率与物理参照。停止重复派生图实验，复核时先看原亮度、原尺寸，再由摄影师判断。出现原尺寸差异或稳定误选再开。设备预算 5 分钟，复算约 31 秒，无新增实拍、配方或默认值改动。
+
+产品另以合成 DNG 和 PNG 在真实桌面检验[后台退出与混合输入重开](https://github.com/Markhhyu/ClearRoll/blob/0ffad3c5e7add56cf814e5b9f2f25561f0997803/docs/FILM-TRIAL-MATRIX.md#worker-loss)。原版延迟通知后仍能看到旧试印，修复版收到后台不可用的回执后已撤图。单列 P-17，不并入成像样本或自然故障统计。
