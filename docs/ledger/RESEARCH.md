@@ -10,6 +10,8 @@
 
 **本轮先交三张照片的判断依据。** 按[第五版投入顺序](../product/ROADMAP-5.md#sequence)，R-05 聚焦无胶片和 50D 配 2383、2393 的同帧成像，P-44 核成片，P-17、P-22、P-24 核[真实桌面试印](../product/PHOTO-WORKFLOW-5.md#trials)。同一组照片分别回答配方有没有用对、质感有无独立物理依据、摄影师在不同光线下怎样选。参照 R-22 的许可与独立分组，避免用调参照片证明优胜。缺独立片卷时 R-32 的物理标定仍暂缓。
 
+[第一轮回填](../product/PORTRAIT-TRIALS.md)交 [R-05](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/WORK.md#r05-offline)。PV1 室内 2393 的同帧输出意图对照已复现，停止重复该条件。优先核对逆光面部阴影和室内环境色会否改变实际选择，缺独立片卷不判物理优胜。
+
 **先决定是否要改成像，再固定风格字段。** [研究线](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/REVISION-5.md#intake)先核 R-10 资源、获准输入和参考。R-05 交 P-44 的结论必须写明最后一致和首次稳定分歧的阶段，或说明预期变换、未见分歧、不可比的条件。分别交解码、胶片与印相、显示或导出负责人。只评估有证据的那一段，允许保留现状。材料切版有疑点时，受影响组合先比独立冷开，不据此否定内置材料。
 
 P-44 按[单张任务](../product/PHOTO-WORKFLOW-5.md#single)复验后，P-17、P-24 才能把已验证的效果作为 P-29 的依据。P-26 至 P-28 的存储与恢复不等画质结论。缺证时保留只读流程。旧作回放与迁移按[本阶段范围](../product/ROADMAP-5.md#scope)暂缓，历史失败和技术撤回仍保留。

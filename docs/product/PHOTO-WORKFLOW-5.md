@@ -130,7 +130,9 @@
 
 **已合入 [#493](https://github.com/Markhhyu/ClearRoll/pull/493)。** [三张试印](../FILM-TRIAL-MATRIX.md)先看整组，再逐行放大核对。[#491](https://github.com/Markhhyu/ClearRoll/pull/491) 保护单张采用，[#492](https://github.com/Markhhyu/ClearRoll/pull/492) 绑定定调时的保存修订。三张六格只读，采用和撤销走原有单张入口。
 
-Windows 实机脚本用一张公开实拍和两张合成输入，固定任务的点击从 26 次减到 13 次，部分原尺寸放大等待增加。另见[混合输入中断](../ledger/QUALITY.md#host-exits)。以下不同光线的三张人像、真人误选与肤色判断仍待验证，不能用合成输入或既有点击数签收。
+Windows 实机脚本用一张公开实拍和两张合成输入，固定任务的点击从 26 次减到 13 次，部分原尺寸放大等待增加。另见[混合输入中断](../ledger/QUALITY.md#host-exits)。
+
+**[第一轮三张人像](PORTRAIT-TRIALS.md)。** 半尺寸 RAW 验证无胶片和 50D 两种印相。另用同组无胶片 TIFF 在桌面走完只读比较、单张采用、保存重开和登记。[原片核对](../ledger/QUALITY.md#portrait-originals)已按用户确认的删除情况结案。原生大 RAW 桌面、真人误选与肤色判断仍待验证。以下保留原验收条件。
 
 [六张 JPEG 的浏览器对照](https://github.com/Markhhyu/ClearRoll/blob/0c6a503970112ce47ad566fb434d2c257ecc9fd5/docs/imaging-next/DECISION-STUDY.md)中，三张并排让指定选择从 7 次点击减至 5 次，纠错从 12 次减至 8 次，单图可见面积降到逐张的 43%。先用整组初选和单张全幅核对，保留现有单张方式。不能把点击数换算成真人用时或断言更容易判断肤色。
 
