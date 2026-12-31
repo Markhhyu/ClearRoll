@@ -8,6 +8,8 @@
 
 首批编辑、构图、交付归属和正常关窗已有主线修复。[三张恢复与争写](RESEARCH.md#storage)已有研究候选对照，产品已核[单张编辑强停](../product/PHOTO-WORKFLOW-5.md#edit-interruption)，多张接管仍待验。三张试印与印相风格比较只读，混合输入中断见[质量台账](QUALITY.md#host-exits)。[正式版 4.1.0](https://github.com/Markhhyu/ClearRoll/releases/tag/v4.1.0)不含第五版改动。
 
+出现[外部编辑警告](../product/PHOTO-WORKFLOW-5.md#close-conflict)时，取消重载可保留窗口里的调色。需要留一份时先另存预设，再决定是否重载。预设不保证保存全部编辑历史。
+
 [研究复盘与整体设计评估](ASSESSMENT.md)保留三端实测、五项设计取舍与停止理由。原始清点截至 2026-12-29 16:47 UTC+8，产品 `0aa751fc`、研究 `80f4948a`。历史反例用于复验，当前进度按后续交付判断。
 
 | 要回答的问题 | 查哪里 | 怎么用 |
