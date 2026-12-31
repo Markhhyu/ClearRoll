@@ -63,6 +63,10 @@ fn run(app: AppHandle, image: String, action: String, arg: Value) -> ResultOf<Va
     {
         return Err("not a study copy".into());
     }
+    // W10 only. Delay the service, never sleep inside the SQLite transaction.
+    if action == "record" && root.join("slow").is_file() {
+        std::thread::sleep(Duration::from_millis(35));
+    }
     let state = app.state::<AppState>();
     let _lease = state.workspace.enter()?;
     let db = root.join("draft.sqlite");

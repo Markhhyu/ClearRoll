@@ -140,6 +140,26 @@ python -B "$Study/run.py" $Lab after $Seed $Chart
 
 `$Chart` 只能是隔离合成 PNG。其余时点用 `control`、`instant`、`ack`、`published`、`restore`、`rival`、`newer`、`source` 替换 `before`。`source` 会用等字节副本替换实验中的合成图，只许合成组。实拍另用获准 ARW 副本，不改变原始文件。核对 `steps.jsonl`、入场和退出计数、SQLite 完整性、草稿代次及整份旁车。日志、路径、原文件、数据库和派生文件都留本机。
 
+<a id="draft-stream"></a>
+
+### 连续调整和末笔落盘
+
+沿用[持锁强停](#style-draft)的候选构建、专属目录与设备互斥，每轮使用同一构建的完整进程组。只测新建单张、单编辑流，旧保存仍持锁。先看[判据和实测](../../docs/imaging-next/R05-DRAFT-LATENCY.md)，再查[输入与队列](crash_draft/stream.cjs)、[回放](crash_draft/analyze.py)和[故障对照](crash_draft/stream.test.cjs)。以下每次桌面启动均须分别经本机共享门禁，在外部保存一次独立、按时间排列的完整门禁日志，包括启动器标准输出。
+
+~~~powershell
+node --test "$Study/stream.test.cjs"
+python -B "$Study/run.py" $Lab each_normal_0 $Seed $Chart
+python -B "$Study/run.py" $Lab merge_normal_0 $Seed $Chart
+~~~
+
+首段按上面顺序各执行一次，再逆序各执行一次，得到 ABBA。固定模式由三部分组成，`each` 逐笔，`merge` 仅替换未发送的一份。`normal` 无等待，`slow` 在原生登记前加 35 ms。末尾 `0` 或 `100` 是收到最后一次调参回复后到调用强停的计划等待毫秒数。四次为一段，时间和输入一致，遇失败停段，保留记录，禁止用零散结果补齐。连续使用相同素材的反序段，实拍另列。每组先核对 24 点 CPU、GPU 均低于 40%，显存和退出检查沿用上节。
+
+~~~powershell
+python -B "$Study/analyze.py" $Log1 $Log2 $Log3 $Log4
+~~~
+
+`$Log1` 等为与各自试验子目录同级的外部门禁日志。每段记录四个不同的目录。可在后面再传同素材同速度、另一种强停计划的四份完整日志。输出以毫秒计，三项分布按中位数、最近秩 P95、最大值排列。间隔计数按总数、至少 33 ms、至少 50 ms 排列。读回区间和实际强停区间分开报告。数据库忙时单独记录，无读数不得当作未写入。所有过程文件和输入只留本机。
+
 <a id="style-exit"></a>
 
 ### 持锁时编辑与退出

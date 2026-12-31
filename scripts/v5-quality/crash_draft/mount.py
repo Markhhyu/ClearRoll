@@ -11,7 +11,9 @@ CAPTURE = r"""
     if (study && !get().pair && get().selection === study.image) {
       const item = { seq: saveRevision, body: encodeSidecar(get().sidecar) };
       const image = study.image;
-      study.tail = study.tail.then(async () => {
+      if (study.push) {
+        study.push(item, owner, get().externalEditConflict);
+      } else study.tail = study.tail.then(async () => {
         const done = await (window as any).__TAURI_INTERNALS__.invoke('crash_draft',
           { image, action: 'record', arg: item });
         if (done !== item.seq) throw new Error('draft receipt');
