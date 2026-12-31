@@ -336,6 +336,28 @@ python -B "$Study/switch_group.py" next $Lab $Seed $Chart
 
 4. 退出测量锁后用对应日志在测试锁内复核，例如 `python -B "$Study/switch_report.py" next $NextLog`。先看 `early` 和 `outcome`，再验 `published`。对照应能看到 A 提前启动，候选只允许最后保留的照片发布一次。两者都须通过旧预览迟到、保存排空、强停与冷开验证。保留本机测量记录、程序和数据库，勿上传样片、路径或原始日志。
 
+<a id="raw-return"></a>
+
+### 实拍 RAW 留在原图后的高清等待
+
+从[切图等待](#switch-full)进入，先看[实拍记录与取舍](../../docs/imaging-next/R05-RAW-RETURN.md)。固定同一产品副本、原生宿主、种子与获准的本机实拍副本。所有动态命令都在统一设备门禁中执行。不要把本机照片、数据库、工作目录、散列或原始日志复制到仓库。
+
+1. 先用上一节挂载的 Release 在独立实验目录确认是否值得继续。下列子命令中 `$Raw` 是已核来源的本地副本。将 `fence-fail` 换成 `fence-back` 验证取消确认前切回。把 `watch` 换成 `edit` 验证再拖。
+
+~~~powershell
+python -B "$Study/run.py" $Lab temp_switch $Seed $Raw --profile release --switch fence-fail --raw-return watch
+~~~
+
+2. 只有观察到实际清晰度档位等待或再次输入受阻时，才在 W20 隔离挂载后执行 `python -B "$Study/return_mount.py" "$Lab/product"`，重建正式前端与 Release 并核对同一二进制。按上节受控测试方法，在三份调度夹具后再拼入 `return_cases.ts`，用同一模块运行。每例检查首次按下暂缓、实际临时落盘、过期拒绝、正式旁车与两图冷开。首拖起点固定在普通渲染结束后约 220 ms，不等线性预览就绪。
+3. 每组单独持测量锁，从头执行一对，桌面空闲至少 20 秒，执行原 RAW 24 点准入和退出排空。下例为锁内子命令。另在测试锁中用原始整组门禁日志重放。将两处场景同步改为 `fail`、`back` 或 `readback`，动作改为 `watch` 或 `edit`。不补齐中断组。
+
+~~~powershell
+python -B "$Study/return_pair.py" fail watch $Lab $Seed $Raw
+python -B "$Study/return_report.py" fail watch $GateLog
+~~~
+
+4. 约两分钟复核先看每组 `initial`、`start_ms`、`full_ms` 和 `drain_ms`。再拖组的 `full_ms` 指最终调整的高清，另外核 `first_ms`、`longest_ms`、`linear`、`ordinary`、`historyPass` 与 `upToFull_ms`。重放成功仅表示记录完整，`historyPass=false` 是撤销保护失败，另核没有更新或输入长尾的样本。不得用冷开成功覆盖这些失败。
+
 <a id="draft-decision"></a>
 
 ### 松手、撤销和取消的确认时机
