@@ -16,6 +16,8 @@
 
 **六格快速放大。** [#550](https://github.com/Markhhyu/ClearRoll/pull/550) 已合入 main，[#551](https://github.com/Markhhyu/ClearRoll/pull/551) 已合入 research/imaging-next。本轮在[首次看原尺寸之前](../product/PORTRAIT-TRIALS.md#zoom-memory)归还前台闲置缓冲，单独记录[导出取消](../product/PORTRAIT-TRIALS.md#private-cancel)反例。产品实现与研究汇总分别交付，尚未发布。
 
+**2027-01-01 · 缩览诊断和中断恢复。** [#552](https://github.com/Markhhyu/ClearRoll/pull/552) 的 `c713c5e2` 已合入 [main 的 242a1405](https://github.com/Markhhyu/ClearRoll/commit/242a14059efa49cceb5b971808fd248258b2b97a)，[#553](https://github.com/Markhhyu/ClearRoll/pull/553) 的 `6552d719` 已合入 [research/imaging-next 的 1f143f3b](https://github.com/Markhhyu/ClearRoll/commit/1f143f3be921d958e9c035cddf7f9eb2be2ff44a)。两项合并前工作流均通过，合并树与各自头提交相同。研究主线未并入产品。本轮[同尺寸复核](../product/PORTRAIT-TRIALS.md#thumbnail-order)不改配方，另修复[后台失效后还能核对旧试印](../FILM-TRIAL-MATRIX.md#worker-loss)。Windows 桌面 PV2 受控退出与重开通过。真人误选和自然中断另计，未发版。
+
 | 工作 | 已进入哪条线 | 下一步 |
 | --- | --- | --- |
 | 成片与试印 | 研究 [#514](https://github.com/Markhhyu/ClearRoll/pull/514) 定位输出差异，产品 [#515](https://github.com/Markhhyu/ClearRoll/pull/515) 核精细打样，研究 [#516](https://github.com/Markhhyu/ClearRoll/pull/516) 回填。[#517](https://github.com/Markhhyu/ClearRoll/pull/517) 至 [#519](https://github.com/Markhhyu/ClearRoll/pull/519) 单列换印片、片边和保留项 | [三种光线的人像](../product/PHOTO-WORKFLOW-5.md#trials)已有半尺寸成像与实拍衍生 TIFF 桌面验证。[原生 RAW](../product/PORTRAIT-TRIALS.md#raw-adoption)另核六格、单张采用、手改保留与 TIFF16 登记。真人判断和两种操作顺序的用时仍待验。[#520](https://github.com/Markhhyu/ClearRoll/pull/520) 已合入，合成原型不计桌面交付 |
