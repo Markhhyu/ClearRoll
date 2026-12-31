@@ -1,0 +1,88 @@
+/* Match the editor rails and canvas while the native dialog holds keyboard focus. */
+#copyDialog {
+  position:fixed; inset:0; margin:0; width:100%; height:100dvh; max-width:none; max-height:none;
+  padding:0; border:0; border-radius:0; overflow:hidden;
+  grid-template-columns:clamp(194px,17vw,18.3rem) minmax(0,1fr) clamp(262px,23vw,23.2rem);
+  grid-template-rows:var(--head-h) minmax(0,1fr) max(6.6rem,88px);
+}
+#copyDialog[open] { display:grid; }
+#copyDialog .copyTop,#copyDialog .copyBottom {
+  grid-column:1/-1; padding-inline:var(--pad); background:var(--head);
+}
+#copyDialog .copyTop { border-bottom:1px solid var(--line); gap:1.5rem; }
+#copyDialog #copyTitle { font-size:1.08rem; }
+#copyDialog #copyTitle::before { content:"ClearRoll"; color:var(--quiet); border-right:1px solid var(--line); padding-right:1rem; margin-right:.35rem; }
+#copyCount,#copyHint,#copySelected { font-size:.92rem; color:var(--quiet); }
+#cancelCopy { margin-left:auto; }
+#copyDialog .copySource,#copyDialog .copyRail { min-width:0; overflow:auto; padding:var(--pad); }
+#copyDialog .copySource { border-right:1px solid var(--line); }
+#copyDialog .copyRail { border-left:1px solid var(--line); }
+#copyDialog h3 { margin-bottom:.88rem; }
+#copyDialog .copySource button {
+  justify-content:start; width:100%; margin-bottom:.46rem; border-color:var(--line);
+  min-height:2.65rem; padding-inline:.72rem; font-size:.94rem;
+}
+#copyDialog .copySource [aria-pressed=true] { border-color:var(--accent); opacity:1; }
+#copyDialog .copySource [aria-pressed=true]::after { content:"✓"; margin-left:auto; }
+#copyDialog #copyFrom {
+  display:grid; grid-template-columns:minmax(0,1fr); text-align:center; gap:.7rem; background:none; padding:.75rem 0;
+}
+#copyDialog .copySample { display:grid; place-items:center; container-type:size; aspect-ratio:2/3; max-height:40vh; width:100%; background:#171717; }
+#copyDialog #copyMessage { display:block; line-height:1.6; }
+#copyDialog .copyCenter { display:grid; grid-template-rows:var(--bar-h) minmax(0,1fr) auto; min-height:0; }
+#copyDialog .copyBar { padding:0 .7rem; min-height:var(--bar-h); gap:.6rem; }
+#copyDialog #copyFit { padding:0; width:4.2rem; font-weight:600; }
+#copyDialog #copyFile { margin-left:.25rem; font-weight:550; }
+#copyDialog .copyBar button:not(#copyFit) { padding:0; width:2.18rem; }
+#copyPreview { display:flex; padding:7px 10px; gap:10px; background:#171717; align-items:stretch; justify-content:center; color:#ddd; }
+#copyPreview.gray { background:#777; }
+#copyPreview .copyPane { flex:0 0 calc(50% - 5px); min-width:0; display:flex; flex-direction:column; align-items:center; gap:.5rem; }
+#copyPreview .copyPane > span { padding:.15rem .62rem; border-radius:4px; font-size:.92rem; }
+#copyPreview.gray .copyPane > span { background:#252525; }
+#copyPreview > span { align-self:center; }
+#copyHint { display:flex; gap:.15rem .85rem; flex-wrap:wrap; padding:.4rem .25rem; }
+#copyDialog #options { display:grid; grid-template-columns:1fr; gap:0; margin:0; }
+#copyDialog label { display:flex; align-items:center; justify-content:start; cursor:pointer; gap:.55rem; padding:.35rem .45rem; border:0; min-height:2.32rem; color:var(--quiet); border-radius:4px; }
+#copyDialog input { margin:0; flex:none; width:1.05rem; height:1.05rem; }
+#copyDialog label:has(:checked) { color:var(--ink); border-color:transparent; background:var(--tint); }
+#copyDialog label:hover { background:var(--hover); }
+#copyDialog #options small { margin-left:auto; white-space:nowrap; }
+#copyDialog #options label:has(:checked) small { color:var(--accent); }
+#copyDialog .copyOverride { margin-top:1.1rem; font-size:.91rem; }
+#copyDialog .copyOverride:has(:checked) { color:var(--accent); }
+#copyDialog #changes { display:grid; margin:0 0 1rem; max-height:none; gap:.58rem; overflow:visible; }
+#copyDialog .change {
+  display:grid; grid-template-columns:auto minmax(0,1fr); align-items:start; text-align:left;
+  white-space:normal; padding:.68rem .58rem; gap:.34rem .6rem; border:1px solid var(--line); line-height:1.6;
+}
+#copyDialog .change[aria-current=true] { border-color:var(--accent); background:var(--tint); }
+#copyDialog .change b { color:var(--ink); }
+#copyDialog .change small { grid-column:2; }
+#copyDialog .copyBottom {
+  display:grid; grid-template-columns:minmax(8rem,1fr) minmax(0,auto) minmax(13.2rem,1fr);
+  align-items:center; gap:1rem; border-top:1px solid var(--line);
+}
+#copyDialog #copySelect { display:flex; align-items:center; flex-wrap:wrap; }
+#copyDialog #copySelect button { padding-inline:.46rem; font-size:.94rem; }
+#copyDialog .copySubmit { justify-content:flex-end; gap:.65rem; }
+#copyDialog #targets { display:flex; justify-self:center; gap:.54rem; padding:4px; overflow:auto; margin:0; max-width:100%; }
+#copyDialog .copyTile { width:clamp(50px,5.3vw,5.6rem); flex:none; }
+#copyDialog .copyTile button {
+  position:relative; display:grid; place-items:center; width:100%; height:3.78rem;
+  overflow:hidden; padding:0; container-type:size; background:#171717; border:0;
+}
+#copyDialog .copyTile button[aria-current=true] { outline:2px solid var(--accent); outline-offset:1px; }
+#copyDialog .copyTile button:focus-visible { outline:2px dashed var(--ink); }
+#copyDialog .copyTile svg { position:absolute; right:3px; top:3px; width:1rem; height:1rem; fill:#f6d6a4; color:#f6d6a4; background:#151516c9; border-radius:2px; }
+#copyDialog .copyTile label { margin-top:4px; height:1.8rem; min-height:22px; justify-content:center; padding:0; gap:.32rem; font-size:.9rem; }
+#copyDialog .copyTile label:has(:disabled) { cursor:default; }
+@media (max-height:810px), (max-width:1280px) {
+  #copyDialog { grid-template-rows:var(--head-h) minmax(0,1fr) max(6.1rem,80px); }
+  #copyDialog .copyTile button { height:3.12rem; }
+  #copyDialog .copySource,#copyDialog .copyRail { padding:.85rem; }
+  #copyDialog #options label { min-height:2.02rem; padding:.25rem .36rem; font-size:.91rem; }
+  #copyDialog .copyOverride { margin-top:.66rem; }
+  #copyDialog .copySource button { padding-inline:.45rem; font-size:.9rem; }
+  #copyDialog .copySubmit { gap:.15rem; }
+  #copyDialog .copySubmit button { padding-inline:.58rem; }
+}
