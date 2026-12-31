@@ -132,7 +132,7 @@
 
 Windows 实机脚本用一张公开实拍和两张合成输入，固定任务的点击从 26 次减到 13 次，部分原尺寸放大等待增加。另见[混合输入中断](../ledger/QUALITY.md#host-exits)。
 
-**[第一轮三张人像](PORTRAIT-TRIALS.md)。** 半尺寸 RAW 验证无胶片和 50D 两种印相。另用同组无胶片 TIFF 在桌面走完只读比较、单张采用、保存重开和登记。[原片核对](../ledger/QUALITY.md#portrait-originals)已按用户确认的删除情况结案。原生大 RAW 桌面、真人误选与肤色判断仍待验证。以下保留原验收条件。
+**[第一轮三张人像](PORTRAIT-TRIALS.md)。** 半尺寸 RAW 验证无胶片和 50D 两种印相。另用同组无胶片 TIFF 在桌面走完只读比较、单张采用、保存重开和登记。[原片核对](../ledger/QUALITY.md#portrait-originals)已按用户确认的删除情况结案。[全尺寸桌面](PORTRAIT-TRIALS.md#native-check)已从三张 RAW 核七份软打样、TIFF16 和登记，另验逆光人像阴影调整的撤销与重做。仍缺完整采用流程、真人误选与肤色判断。以下保留原验收条件。
 
 [六张 JPEG 的浏览器对照](https://github.com/Markhhyu/ClearRoll/blob/0c6a503970112ce47ad566fb434d2c257ecc9fd5/docs/imaging-next/DECISION-STUDY.md)中，三张并排让指定选择从 7 次点击减至 5 次，纠错从 12 次减至 8 次，单图可见面积降到逐张的 43%。先用整组初选和单张全幅核对，保留现有单张方式。不能把点击数换算成真人用时或断言更容易判断肤色。
 
