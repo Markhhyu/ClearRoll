@@ -2,7 +2,7 @@
 import base64
 import unittest
 
-from crash_draft.refresh_report import pixels, preview_receipt
+from crash_draft.refresh_report import no_linear, pixels, preview_receipt, zoom_release
 
 
 def item(t,code,ev=None,reference=False):
@@ -20,6 +20,15 @@ def check(draws):
 
 
 class Frames(unittest.TestCase):
+    def test_negative_control_is_not_pixel_success(self):
+        rows = [item(3,30),*fixture()[2:]]
+        with self.assertRaises(AssertionError):
+            check(rows)
+        self.assertEqual(no_linear(rows,[[2,1],[4,2]],1,5)["failure"],"no linear draws")
+        for invalid in (fixture(),[item(7,30),*fixture()[3:]]):
+            with self.assertRaises(AssertionError):
+                no_linear(invalid,[[2,1],[4,2]],1,5)
+
     def test_final_is_closest(self):
         self.assertEqual(check(fixture())["closest"],2)
 
@@ -71,3 +80,27 @@ class Frames(unittest.TestCase):
         for bad in (events[1:], events[:1], [["replace",3,0,25],*events]):
             with self.assertRaises(AssertionError):
                 preview_receipt({"events":bad},25)
+
+
+class Zoom(unittest.TestCase):
+    def setUp(self):
+        self.z = dict(before=[True,20,0],after=[False,2],t=20.5)
+        self.move = dict(start=0,end=26,samples=[[i,i] for i in range(1,26)],
+                         missing=list(range(21,26)))
+        self.info = dict(releaseView=[False,2],repairs=[27],draws=[item(20,50,1)])
+
+    def test_release_in_zoom(self):
+        zoom_release(self.z,self.move,self.info,True)
+        zoom_release(self.z,self.move,dict(self.info,repairs=[]),False)
+
+    def test_wrong_position_or_incomplete_failure(self):
+        with self.assertRaises(AssertionError):
+            zoom_release(dict(self.z,t=19),self.move,self.info,True)
+        with self.assertRaises(AssertionError):
+            zoom_release(self.z,dict(self.move,missing=[25]),self.info,True)
+
+    def test_reverted_view_or_stale_frame_or_early_repair(self):
+        for change in (dict(releaseView=[True,1]),dict(draws=[item(22,50,1)]),
+                       dict(draws=[]),dict(repairs=[25])):
+            with self.assertRaises(AssertionError):
+                zoom_release(self.z,self.move,dict(self.info,**change),True)

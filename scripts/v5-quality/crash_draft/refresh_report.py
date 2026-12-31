@@ -12,8 +12,7 @@ else:
     from decision_report import distribution, gated, near, recovered, sequenced, signals, trace
 
 
-def pixels(draws, samples, start, end, *, software=False):
-    """Exact check against a second render of the same unrounded sequence."""
+def references(draws, samples):
     ref = [d for d in draws if d["reference"]]
     live = [d for d in draws if not d["reference"]]
     assert live and ref and draws == live+ref and live[-1]["t"] < ref[0]["t"]
@@ -24,6 +23,12 @@ def pixels(draws, samples, start, end, *, software=False):
         assert len(base64.b64decode(d["pixels"],validate=True)) == 2048
     values = {d["exposure"]:d["pixels"] for d in ref}
     assert len(set(values.values())) == len(values) == len(ref)
+    return live, values, ref[0]["view"][2]
+
+
+def pixels(draws, samples, start, end, *, software=False):
+    """Exact check against a second render of the same unrounded sequence."""
+    live, values, fmt = references(draws,samples)
     linear = [d for d in live if start <= d["t"] <= end and d["exposure"] is not None]
     assert linear and linear[-1]["exposure"] == samples[-1][1]
     assert all(d["pixels"] == values[d["exposure"]] for d in linear)
@@ -37,26 +42,39 @@ def pixels(draws, samples, start, end, *, software=False):
     assert all(d["t"] >= end and d["exposure"] is None for d in settled)
     if software:
         assert not settled
-        return dict(exact=len(linear),format=ref[0]["view"][2])
+        return dict(exact=len(linear),format=fmt)
+    return dict(exact=len(linear),other=0,settled=len(settled),format=fmt,
+                **terminal(settled,values,fmt,samples[-1][1]))
+
+
+def terminal(settled, values, fmt, last):
     assert settled
     def rgb(blob):
         b = base64.b64decode(blob)
-        if ref[0]["view"][2] == "rgba16float":
+        if fmt == "rgba16float":
             return [x for p in struct.iter_unpack("<4e",b) for x in p[:3]]
-        if ref[0]["view"][2] == "rgb10a2unorm":
+        if fmt == "rgb10a2unorm":
             return [(int.from_bytes(b[i:i+4],"little") >> shift) & 1023
                     for i in range(0,len(b),4) for shift in (0,10,20)]
         return [n for i,n in enumerate(b) if i%4 != 3]
     target = rgb(settled[-1]["pixels"])
     errors = {ev:sum(abs(x-y) for x,y in zip(rgb(blob),target))/len(target) for ev,blob in values.items()}
-    last = samples[-1][1]
     assert all(errors[last] < e for v,e in errors.items() if v != last)
-    return dict(exact=len(linear),other=0,settled=len(settled),
-                closest=min(errors,key=errors.get),finalMae=round(errors[last],3),
-                undoMae=round(errors[.6875],3),format=ref[0]["view"][2])
+    return dict(closest=min(errors,key=errors.get),finalMae=round(errors[last],3),
+                undoMae=round(errors[.6875],3))
 
 
-def screen(web, info, test, eager, *, software=False):
+def no_linear(draws, samples, start, end):
+    """Separate negative control. This must never pass pixels()."""
+    live, values, fmt = references(draws,samples)
+    assert all(d["exposure"] is None for d in live)
+    settled = [d for d in live if d["t"] >= end]
+    during = [d for d in live if start <= d["t"] < end]
+    return dict(failure="no linear draws",other=len(during),settled=len(settled),format=fmt,
+                **terminal(settled,values,fmt,samples[-1][1]))
+
+
+def screen(web, info, test, eager, *, software=False, negative=False):
     move = web["moves"][1]
     start,end = move["start"],move["end"]
     samples = move["samples"]
@@ -81,11 +99,25 @@ def screen(web, info, test, eager, *, software=False):
         lags.append(draw["t"]-pointer[i][2])
     stamps = [start,*[d["t"] for d in seen],end]
     assert len(info["repairs"]) == int(eager and test == "zoom")
+    # Keep the actual second gesture separate from the warm-up and any retry.
+    gaps = [b[2]-a[2] for a,b in zip(pointer,pointer[1:])]
+    assert len(gaps) == 24 and min(gaps) >= 0
     ret = dict(interval=round(start-undo,2), ready=[round(t-undo,2) for t in ready],
+               duration=round(end-start,2), inputs=distribution(gaps),
                first=round(stamps[1]-start,2) if seen else None,
                longest=round(max(b-a for a,b in zip(stamps,stamps[1:])),2),
                missing=move["missing"], lag=distribution(lags))
-    if test == "pixels":
+    if test == "time" and not software:
+        knobs = [(t,v) for t,v in web["knob"] if start <= t <= end]
+        assert len(knobs) == len(samples)
+        assert all(near(v,s) for (_,v),(_,s) in zip(knobs,samples))
+        ret["knob"] = distribution([t-p[2] for (t,_),p in zip(knobs,pointer)])
+        drain, = [t for name,n,t,_ in web["events"] if name == "drain" and n == 3]
+        ret["firstDownToDrain"] = round(drain-web["pointer"][0][2],2)
+    if negative:
+        assert test == "pixels" and not software and move["missing"] == list(range(1,26))
+        ret["canvas"] = no_linear(draws,samples,start,end)
+    elif test == "pixels":
         ret["canvas"] = pixels(draws,samples,start,end,software=software)
     else:
         assert all("pixels" not in d and not d["reference"] for d in draws)
@@ -125,7 +157,21 @@ def lost_decision(home,data,tick):
     return dict(lost=True,tick=tick,requested=g["samples"][-1][1])
 
 
-def replay(d):
+def zoom_release(z, g, info, eager):
+    assert z["before"] == [True,20,sum(i <= 20 for i in g["missing"])]
+    assert z["before"][2] < 20 and z["after"] == info["releaseView"] == [False,2]
+    assert len(g["samples"]) == 25 and g["samples"][19][0] <= z["t"] <= g["samples"][20][0]
+    assert g["missing"][-5:] == list(range(21,26))
+    linear = [d["t"] for d in info["draws"] if d["exposure"] is not None and d["t"] >= g["start"]]
+    assert linear and max(linear) <= z["t"]
+    if eager:
+        repaired, = info["repairs"]
+        assert repaired >= g["end"]
+    else:
+        assert not info["repairs"]
+
+
+def replay(d, *, negative=False):
     home, steps, mode = d["home"],d["steps"],d["mode"]
     _,arm,test = mode.split("_")
     assert arm in ("base","eager") and test in ("pixels","time","cancel","zoom")
@@ -141,13 +187,7 @@ def replay(d):
     assert dec["status"] == web["visible"] and dec["durable"] == data["disk"]
     assert row["q"] == 2 and row["seq"] == data["disk"]["seq"] and row["ev"] == dec["candidate"]["ev"]
     if test == "zoom":
-        z,g = data["zoom"],web["moves"][1]
-        assert z["before"][0] and z["before"][1] == 20 > z["before"][2]
-        assert z["after"] == info["releaseView"] == [False,2]
-        assert g["samples"][19][0] <= z["t"] <= g["samples"][20][0]
-        assert g["missing"][-5:] == list(range(21,26))
-        linear = [d["t"] for d in info["draws"] if d["exposure"] is not None and d["t"] >= g["start"]]
-        assert linear and max(linear) <= z["t"]
+        zoom_release(data["zoom"],web["moves"][1],info,arm=="eager")
     if test == "zoom" and arm == "base":
         result = lost_decision(home,data,row["tick"])
         assert near(row["ev"],web["moves"][1]["samples"][row["tick"]-1][1])
@@ -160,7 +200,13 @@ def replay(d):
     assert offer == dict(n="offer",ev=row["ev"],q=2,state=state)
     assert applied == dict(n="pass",state="empty",saved=row["ev"],q=2)
     recovered(home,d["source"],row["seq"],row["ev"],process_version=2)
-    result.update(mode=mode,state=state,ev=row["ev"],screen=screen(web,info,test,arm=="eager"))
+    if test == "pixels":
+        assert data["settleMs"] == (4000 if d["source"] == "raw" else 1350)
+        first_ref = next(row for row in info["draws"] if row["reference"])
+        assert first_ref["t"] >= web["moves"][1]["end"] + data["settleMs"] - 1
+    result["adapter"] = info["adapter"]
+    result.update(mode=mode,state=state,ev=row["ev"],
+                  screen=screen(web,info,test,arm=="eager",negative=negative))
     return result
 
 
@@ -235,6 +281,11 @@ def batch(logs):
 if __name__ == "__main__":
     if not __debug__ or len(sys.argv)<2:
         raise SystemExit("pass complete gate logs with assertions enabled")
+    if sys.argv[1] == "--no-linear":
+        log, = map(Path,sys.argv[2:])
+        d = gated(log,r"(win|raw)-refresh_\w+-\w+",("decision.cjs","refresh.cjs"))
+        print(json.dumps(replay(d,negative=True)))
+        raise SystemExit(0)
     paths = list(map(Path,sys.argv[1:]))
     for summary in software_batch(paths[0]) if len(paths)==1 and paths[0].is_dir() else batch(paths):
         print(json.dumps(summary))

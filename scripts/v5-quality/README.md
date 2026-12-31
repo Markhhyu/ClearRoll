@@ -205,13 +205,19 @@ python -B "$Study/refresh_report.py" $DelayedDirectory
 
 **状态测试。** 在挂载副本的 `desktop` 目录完成 `npm run check`，再把本目录下的 `crash_draft/refresh_state.test.ts` 和 `crash_draft/refresh.cjs` 复制进该副本的 `src/state/`，执行 `npm run test -- src/state/refresh_state.test.ts`。这两份测试文件只供 Vitest 使用。主机和保存均为替身，验会话逻辑、撤销重做、零绘制松手以及换流保护。
 
-**完整桌面另验。** 准入、强停和清场沿用上节。逐项执行 `python -B "$Study/run.py" $Lab refresh_eager_pixels $Seed $Chart`，将模式换成下列名字。用 `python -B "$Study/refresh_report.py" $Log` 回放单例，计时段需一次传齐四份门禁日志。
+<a id="undo-desktop"></a>
+
+**完整桌面复验。** 准入、强停和清场沿用上节。逐项执行 `python -B "$Study/run.py" $Lab refresh_eager_pixels $Seed $Chart`，将模式换成下列名字。用 `python -B "$Study/refresh_report.py" $Log` 回放单例，计时段需一次传齐四份门禁日志。
 
 - `refresh_base_pixels`、`refresh_eager_pixels` 核正常拖动中心区域、末帧和冷启。读回组不签性能。
 - `refresh_base_zoom`、`refresh_eager_zoom` 在第二拖第 20 个输入后实际切到两倍。失效前须有绘制，失效后仍有输入。原方案应能复现漏登记，候选应只提交一次。另以 `refresh_base_cancel`、`refresh_eager_cancel` 检查取消后再拖。
 - 关闭读回，按 `refresh_base_time`、`refresh_eager_time`、`refresh_eager_time`、`refresh_base_time` 计时。任一失败立即停段。记录从撤销到再拖的实际间隔、首个线性提交、最长间隔、遗漏位置、末笔回执和排空。没有完整段不得拼接。
 
 [实测范围、反例与继续条件](../../docs/imaging-next/R05-UNDO-REFRESH.md)。旧实验的控制文件按当时提交回放。
+
+[桌面补验](../../docs/imaging-next/R05-UNDO-DESKTOP.md)以 `5ab58fd1` 回放首批色卡。此后的 RAW 像素组只把排空后的参考等待改为 4000 ms，色卡仍为 1350 ms。传入获准的 ARW 副本替代色卡，计时和缩放组都不等参考。缩放须在第 20 个位置后切换，至松手保持两倍，最后 5 个位置失去线性更新。若第 20 点仍未绘制，停在反例条件不足，不能签收该项。
+
+普通像素回放遇到整段没有线性更新仍应失败。仅此情况另跑 `python -B "$Study/refresh_report.py" --no-linear $Log`，须标明 `failure`，仍核首尾参考、25 个遗漏、普通末帧与冷启。命令成功表示该负例已复现。计时结果中 `screen.inputs`、`screen.knob`、`screen.lag` 依次为第二拖输入间隔、控件属性更新和成功线性绘制相对输入的耗时。各数组依次为数量、中位数、P95、最大值、至少 33 和 50 ms 的次数。空数组表示无样本。
 
 <a id="draft-decision"></a>
 
