@@ -44,7 +44,7 @@
 
 ### 选片、定调与逐张调整
 
-**P-22 从第一阶段并行。** 第五版将[修图界面重构](../product/ROADMAP-5.md#workspace)列为必做项，替代第四版的暂停决定。按[修图体验专项](../product/UX-5.md)先做左选材料、右调参数的固定双栏，保留单栏和自适应作对照。重点复核往返试印的指针距离、快捷键焦点和双图大小。产品桌面负责人复用原操作，独立复核者按[界面任务](../product/PHOTO-WORKFLOW-5.md#workspace)验焦点、范围、可见面积、完成率和审美反馈。桌面默认布局未改。
+**P-22 从第一阶段并行。** 第五版将[修图界面重构](../product/ROADMAP-5.md#workspace)列为必做项，替代第四版的暂停决定。按[修图体验专项](../product/UX-5.md)先做左选材料、右调参数的固定双栏，保留单栏和自适应作对照。旧双栏试用仍有中断。[连续修图候选](../photo-preview/README.md#p22)改为直接换印片、按需并排试印和原位精调。复核误选、焦点、放大后平移和退出时的预期。产品桌面负责人复用原操作，独立复核者按[界面任务](../product/PHOTO-WORKFLOW-5.md#workspace)验焦点、范围、可见面积、完成率和审美反馈。桌面默认布局未改。
 
 | 编号 | 目标 | 状态 | 证据 | 下一步与通过条件 |
 | --- | --- | --- | --- | --- |
@@ -56,7 +56,7 @@
 | P-19 | 组内审片与版本进度 | 会话内已实现，持久化待取证 | [#427](https://github.com/Markhhyu/ClearRoll/pull/427) [#454](https://github.com/Markhhyu/ClearRoll/pull/454) · [GROUP-REVIEW.md:5–19](https://github.com/Markhhyu/ClearRoll/blob/af74e93d3f453565ee05bae02a3161218c322cb5/docs/GROUP-REVIEW.md#L5) · [product/ROADMAP-4.md:39](https://github.com/Markhhyu/ClearRoll/blob/af74e93d3f453565ee05bae02a3161218c322cb5/docs/product/ROADMAP-4.md#L39) | 验证筛选不改分母、隐藏待审可找回、待存时安全切片。持久化先等 P-27 的修订与存储约定，再证重开丢进度的成本及审片标记与版本的对应关系。 |
 | P-20 | 参考调色保留原开关 | 已实现待核 | [#450](https://github.com/Markhhyu/ClearRoll/pull/450) · [product/PHOTO-WORKFLOW.md:14](https://github.com/Markhhyu/ClearRoll/blob/af74e93d3f453565ee05bae02a3161218c322cb5/docs/product/PHOTO-WORKFLOW.md#L14) | 核零强度、无差异、原调色关闭与正常候选。无变化时保留开关，切参考不换定调来源，肤色偏好另验。 |
 | P-21 | 单人定位、逐张微调与人像撤销 | 桌面切页、单张排除和撤销实测通过 | [#445](https://github.com/Markhhyu/ClearRoll/pull/445) [#449](https://github.com/Markhhyu/ClearRoll/pull/449) [#464](https://github.com/Markhhyu/ClearRoll/pull/464) · Q-01 至 Q-03 · [9fb59147@product/PHOTO-WORKFLOW.md:40,64](https://github.com/Markhhyu/ClearRoll/blob/9fb5914738629f3b8fcb694dab0809423faeda4b/docs/product/PHOTO-WORKFLOW.md#L40) | [面板清单](../product/PHOTO-WORKFLOW-5.md#portrait-scope)随预览保留排除项。补核手动与单脸定位、补光位置、无脸或多人转人工、层数与材料限制。保留可容纳的普通局部层，逐张核应用、撤销和跳过原因。 |
-| P-22 | 选片到交付的界面重构、视觉品质和易用性 | 第五版必做，三种离线布局已测几何、脚本路径和部分交互。真人与桌面未验 | [#413](https://github.com/Markhhyu/ClearRoll/pull/413) · [原判据](https://github.com/Markhhyu/ClearRoll/blob/9fb5914738629f3b8fcb694dab0809423faeda4b/docs/product/PHOTO-WORKFLOW.md#L85) · [#520](https://github.com/Markhhyu/ClearRoll/pull/520) · [本轮结果与缺口](../photo-preview/README.md#p22) | 桌面首段比较现版、局部调整与重排。实测首屏、跨屏、焦点与 1440×900 竖幅面积目标。首次使用、熟练操作和视觉偏好分列，按 P-33、P-34 另验整组收益。 |
+| P-22 | 选片到交付的界面重构、视觉品质和易用性 | 第五版必做，连续修图工作台 48 组显示与操作反例通过，旧版三种布局留作对照。真人与桌面未验 | [#413](https://github.com/Markhhyu/ClearRoll/pull/413) · [原判据](https://github.com/Markhhyu/ClearRoll/blob/9fb5914738629f3b8fcb694dab0809423faeda4b/docs/product/PHOTO-WORKFLOW.md#L85) · [#520](https://github.com/Markhhyu/ClearRoll/pull/520) · [本轮结果与缺口](../photo-preview/README.md#p22) | 桌面首段比较现版、局部调整与重排。实测首屏、跨屏、焦点与 1440×900 竖幅面积目标。首次使用、熟练操作和视觉偏好分列，按 P-33、P-34 另验整组收益。 |
 
 ### 同步、撤销与恢复
 
