@@ -2238,9 +2238,13 @@ export function undoBoundary() {
   resetUndoCoalescing(-Infinity);
 }
 
-export function canEditPhotoVariants(s: SessionState): boolean {
-  return !!s.selection && !!s.engineSession && !s.pair && !s.batchExporting && !s.developing && !s.redecoding
+export function canEditCurrentRecipe(s: SessionState): boolean {
+  return !!s.selection && !!s.engineSession && !s.batchExporting && !s.developing && !s.redecoding
     && !s.retouchBusy && !s.externalEditConflict && canSaveSidecar(s.sidecar, hostProcessVersions(s));
+}
+
+export function canEditPhotoVariants(s: SessionState): boolean {
+  return !s.pair && canEditCurrentRecipe(s);
 }
 
 export function createPhotoVariant(name: string): void {

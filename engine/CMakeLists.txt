@@ -79,6 +79,8 @@ add_library(spektralab_core STATIC
     src/core/spectral.cpp
 )
 target_compile_features(spektralab_core PUBLIC cxx_std_20)
+find_package(Threads REQUIRED)
+target_link_libraries(spektralab_core PUBLIC Threads::Threads)
 target_include_directories(spektralab_core PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src/core>
 )
@@ -348,10 +350,6 @@ if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
             "${CMAKE_CURRENT_SOURCE_DIR}/third_party/vma"
             "${vulkan_generated}")
         target_link_libraries(spektralab_engine PUBLIC spektralab_core spk_volk)
-        if(NOT WIN32)
-            find_package(Threads REQUIRED)
-            target_link_libraries(spektralab_engine PUBLIC Threads::Threads)
-        endif()
         add_dependencies(spektralab_engine spektralab_vulkan_resources)
 
         if(SPEKTRALAB_BUILD_NATIVE_RAW)
@@ -524,9 +522,6 @@ if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
                 "${CMAKE_CURRENT_SOURCE_DIR}/third_party/vma"
                 "${vulkan_generated}")
             target_link_libraries(spektralab_engine_shared PRIVATE spektralab_core spk_volk)
-            if(NOT WIN32)
-                target_link_libraries(spektralab_engine_shared PRIVATE Threads::Threads)
-            endif()
             add_dependencies(spektralab_engine_shared spektralab_vulkan_resources)
         endif()
 

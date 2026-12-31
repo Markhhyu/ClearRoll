@@ -1,4 +1,5 @@
 import { jsonEqual } from '@shared/params';
+import { shouldMapPrintGamut } from '@shared/printGamut';
 import type { ViewportROI } from '@shared/protocol';
 import type { Sidecar } from '@shared/sidecar';
 import type { ExportJob, FrameToExport } from '../export/exporter';
@@ -65,6 +66,8 @@ export function trialRenderer(source: SessionState, trialSession: string, prepar
         profile_roots: prepared.profileRoots,
         adjustments: frame.adjustments, geometry: frame.geometry, source_geometry: prepared.sourceGeometry,
         process_version: prepared.processVersion, params: prepared.params,
+        ...(shouldMapPrintGamut(hello, display, prepared.processVersion, frame.params, !!frame.pair, frame.noFilm)
+          ? { output_gamut: true } : {}),
         display, long_edge: region ? 0 : SAMPLE_EDGE, progress_id: progressId, generation: ++generation.current,
         ...(region ? { viewport_roi: region, format: 'rgba8', cache_display_frame: false } : {}),
       });

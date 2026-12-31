@@ -3,7 +3,8 @@ import type { WireParams } from '@shared/protocol';
 import { pairSnapshotFor, pairWithMeterReadings, type HalfFramePair } from '@shared/pair';
 import { canvasGeometryFor, geometryInNegative, sourceGeometryFor } from '@shared/filmEdge';
 import { GEOMETRY_DEFAULT } from '@shared/geometry';
-import { DEFAULT_PROCESS_VERSION, renderProcessVersion, type PackRef, type Sidecar } from '@shared/sidecar';
+import { renderProcessVersion, type PackRef, type Sidecar } from '@shared/sidecar';
+import { shouldMapPrintGamut } from '@shared/printGamut';
 import { hostPort, type HostImage } from '../ports/host';
 import { platform } from '../platform';
 import { t } from '../i18n';
@@ -66,9 +67,8 @@ export const effectiveNoFilm = (
 /** Both the render request and warm-frame identity use this decision. PV2
  * already applies output mapping. A proof owns its own target and depth. */
 export function shouldMapOutputGamut(s: SessionState, processVersion: number, bypassFilm: boolean): boolean {
-  return processVersion === DEFAULT_PROCESS_VERSION && s.displaySpace === 'srgb' &&
-    !s.pair && !bypassFilm && !s.sidecar.params.digitalIntermediate && !s.sidecar.params.scanFilm &&
-    !s.softProof.enabled && !!s.hello?.view_options?.includes('output_gamut');
+  return !s.softProof.enabled && shouldMapPrintGamut(s.hello, s.displaySpace, processVersion,
+    s.sidecar.params, !!s.pair, bypassFilm);
 }
 
 /** A pan may only expedite a request the host can satisfy with a detail tile. */

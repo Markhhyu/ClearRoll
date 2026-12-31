@@ -12,7 +12,7 @@ import { instantCaptionSettings } from '../export/captionSettings';
 import { DEFAULT_RECIPES } from '../export/recipes';
 import { hostPort } from '../ports/host';
 import { t } from '../i18n';
-import { canEditPhotoVariants, selectFilmStock, sessionStore, setParams, undoBoundary, useSession, type SessionState } from '../state/session';
+import { canEditCurrentRecipe, selectFilmStock, sessionStore, setParams, undoBoundary, useSession, type SessionState } from '../state/session';
 import { settingsStore } from '../state/settings';
 import { TrialComparison, TrialImage, type TrialDetail } from './TrialComparison';
 import { renderTrialPair, trialPair, type TrialSample as Sample } from './trialDetail';
@@ -263,7 +263,7 @@ function TrialSamples({ trial, continuous, source, close, choose, pin }: {
 
   function applyCandidate() {
     const current = sessionStore.getState();
-    if (!ready || !canInspect(source, current) || (continuous && !canEditPhotoVariants(current))) {
+    if (!ready || !canInspect(source, current) || !canEditCurrentRecipe(current)) {
       setApplyError(t('filmTrials.thePhotographOrLockedMaterialChangedReopen'));
       return;
     }

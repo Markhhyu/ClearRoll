@@ -3,6 +3,8 @@
 //
 // Usage: dump_setup <resources_dir> <out.dat> <out.idx>
 #include <cstdio>
+#include <atomic>
+#include <stdexcept>
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
@@ -11,6 +13,7 @@
 
 #include "blob.hpp"
 #include "cam16.hpp"
+#include "cam16_rows.hpp"
 #include "curves.hpp"
 #include "hanatos.hpp"
 #include "params.hpp"
@@ -28,7 +31,30 @@ static void die(const std::string& msg) {
     std::exit(1);
 }
 
+// A partial thread startup must still produce every table row exactly once.
+static void check_cmax_partition() {
+    for (unsigned available : {0u, 1u, 2u, 3u, 4u, 32u}) {
+        const unsigned count = std::clamp(available, 1u, 4u);
+        for (unsigned fail = 0; fail < count; ++fail) {
+            std::array<std::atomic<unsigned>, kCmaxNL> visits{};
+            const auto caller = std::this_thread::get_id();
+            unsigned attempts = 0;
+            spk::detail::fill_cmax_rows(available, [&](size_t li) noexcept {
+                visits[li] += std::this_thread::get_id() == caller ? 1u : 100u;
+            }, [&](auto work) {
+                if (attempts++ == fail) throw std::runtime_error("simulated startup failure");
+                return std::thread(work);
+            });
+            if (attempts != std::min(count - 1, fail + 1)) die("unexpected CAM16 worker count");
+            for (size_t li = 0; li < kCmaxNL; ++li)
+                if (visits[li] != (li < kCmaxNL * fail / count ? 100u : 1u))
+                    die("CAM16 lightness row missing, repeated or assigned to the wrong thread");
+        }
+    }
+}
+
 int main(int argc, char** argv) {
+    check_cmax_partition();
     if (argc != 4) die("usage: dump_setup <resources_dir> <out.dat> <out.idx>");
     const std::string res = argv[1];
     std::string err;

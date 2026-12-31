@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { newSidecar, decodeSidecar } from '@shared/sidecar';
+import { newHole, newPair } from '@shared/pair';
 import { StockCatalog } from '@shared/stocks';
 import type * as Exporter from '../export/exporter';
 import type * as Runtime from '../state/sessionRuntime';
@@ -13,6 +14,7 @@ import { FilmTrials } from './FilmTrials';
 
 const io = vi.hoisted(() => ({
   open: vi.fn(),
+  openPair: vi.fn(async () => ({ session: 'trial-pair' })),
   print: vi.fn(async () => {}),
   close: vi.fn(async (_session: string) => {}),
   proof: vi.fn(async (_recipe: unknown, _frame: Exporter.FrameToExport) => ({
@@ -303,6 +305,62 @@ it('keeps the latest receipt when the opening draft finishes saving during a pap
   expect(current.undo).toHaveLength(1);
   await flushSave();
   expect(platform().sidecarSave).toHaveBeenCalledWith('/mock/A.ARW', expect.objectContaining({ _spkRevision: receipt }));
+});
+
+it.each(['bypass', 'scan'])('can adopt a negative from a writable %s and undo the transition once', async mode => {
+  const source = sessionStore.getState().sidecar;
+  const sidecar = { ...source, noFilm: mode === 'bypass', params: { ...source.params, scanFilm: mode === 'scan' } };
+  act(() => sessionStore.setState({ sidecar }));
+  await press(control('trigger'));
+  await press(control('stock-film-2'));
+  await press(control('apply'));
+  const adopted = sessionStore.getState();
+  expect(adopted.sidecar.noFilm).toBe(false);
+  expect(adopted.sidecar.params).toMatchObject({ filmStock: 'film-2', scanFilm: false });
+  expect(adopted.undo).toHaveLength(1);
+  await act(async () => undo());
+  expect(sessionStore.getState().sidecar.noFilm).toBe(sidecar.noFilm);
+  expect(sessionStore.getState().sidecar.params).toEqual(sidecar.params);
+});
+
+it('keeps a future schema read-only when picking a film from a bypassed photo', async () => {
+  const sidecar = { ...sessionStore.getState().sidecar, noFilm: true, futureSchemaVersion: 999 };
+  act(() => sessionStore.setState({ sidecar }));
+  await press(control('trigger'));
+  await press(control('stock-film-2'));
+  checkPreview(1, 'film-2', paper, 0.25);
+  await press(control('apply'));
+  expect(document.querySelector('[role="alert"]')).not.toBeNull();
+  expect(sessionStore.getState().sidecar).toBe(sidecar);
+  expect(sessionStore.getState().undo).toHaveLength(0);
+  expect(sessionStore.getState().redo).toHaveLength(0);
+  expect(io.print).not.toHaveBeenCalled();
+  await flushSave();
+  expect(platform().sidecarSave).not.toHaveBeenCalled();
+});
+
+it.each([false, true])('respects pair recipe writability without changing either hole (future %s)', async future => {
+  const pair = { ...newPair('/mock'), left: newHole('/mock/A.ARW'), right: newHole('/mock/B.ARW') };
+  const info = { width: 600, height: 400, available: true, metadata: {} };
+  const sidecar = { ...sessionStore.getState().sidecar, futureSchemaVersion: future ? 999 : undefined };
+  act(() => sessionStore.setState({ selection: '/mock/test.spektrapair', pair, sidecar, pairInfo: { left: info, right: info } }));
+  const save = vi.spyOn(platform(), 'pairSave').mockResolvedValue(undefined);
+  await press(control('trigger'));
+  await tool(t('filmTrials.comparePapersLockFilm'));
+  await press(control(`paper-${alternate}`));
+  checkPreview(1, portra, alternate, 0.25);
+  await press(control('apply'));
+  const current = sessionStore.getState();
+  expect(current.pair?.left).toEqual(pair.left);
+  expect(current.pair?.right).toEqual(pair.right);
+  expect(current.sidecar.params.printStock).toBe(future ? paper : alternate);
+  expect(current.undo).toHaveLength(future ? 0 : 1);
+  await flushSave();
+  if (future) {
+    expect(document.querySelector('[role="alert"]')).not.toBeNull();
+    expect(save).not.toHaveBeenCalled();
+    expect(platform().sidecarSave).not.toHaveBeenCalled();
+  }
 });
 
 it('keeps a future schema document read-only even if the trial renders', async () => {
