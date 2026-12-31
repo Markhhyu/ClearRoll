@@ -88,11 +88,22 @@ def check_loss(m, row):
     assert (m["lost"] == 0) == near(row["ev"], m["up"]["ev"])
 
 
-def gated(log, pattern, extra=()):
+def gated(log, pattern, extra=(), *, member=None):
     lines = log.read_text(encoding="utf8").splitlines()
     gate, end = json.loads(lines[0]), json.loads(lines[-1])
     assert gate["event"] == "acquired" and gate["kind"] == "measure"
     assert end["event"] == "released" and gate["run"] == end["run"] and end["exit"] == 0
+    if member is not None:
+        # One whole paired experiment under a single device acquisition.
+        # Never manufacture per-case lock receipts or accept a partial batch.
+        index,count = member
+        assert 0 <= index < count
+        starts = [i for i,s in enumerate(lines) if re.fullmatch(pattern,s)]
+        assert len(starts)==count and len({lines[i] for i in starts})==count
+        assert sum(s.startswith("exit ") for s in lines)==count
+        assert all(s.startswith("exit 0 active 0 ") for s in lines if s.startswith("exit "))
+        lines = lines[starts[index]:(starts+[len(lines)-1])[index+1]]
+        assert sum(s.startswith("exit ") for s in lines)==1
     assert any(s.startswith("exit 0 active 0 ") for s in lines)
     name, = [s for s in lines if re.fullmatch(pattern, s)]
     source, mode, _ = name.split("-")

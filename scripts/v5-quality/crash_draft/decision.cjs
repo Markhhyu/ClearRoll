@@ -286,6 +286,11 @@ async function trial(ctx) {
         if (race) await send(require('./register.cjs').install,race);
     }
     await send(connect, { track, point, target });
+    const config = require('node:path').join(__dirname,'drag');
+    const policy = require('node:fs').existsSync(config) && require('node:fs').readFileSync(config,'ascii');
+    if (policy) await send(require('./drag.cjs').observe,{track,policy});
+    const paired = policy === 'plain' || policy === 'hold';
+    if (paired) await send(require('./hold.cjs').install,policy);
     let old;
     async function drag(reverse, cancel) {
         const xs = reverse ? path.map(pos => 2*x+span-pos) : path;
@@ -298,6 +303,12 @@ async function trial(ctx) {
             if (i) await page.mouse.move(px,y);
             else await page.mouse.down();
             calls.push([t,performance.now()]);
+            if (!reverse && i === 8 && policy === 'loss') {
+                await send(async () => {
+                    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                    window.__w19.drop();
+                });
+            }
             if (invalidate && reverse && i === 19) {
                 metrics.zoom = await send(() => {
                     const b = window.__CLEARROLL_TEST__, state = () => window.__spk.sessionStore.getState();
@@ -361,12 +372,14 @@ async function trial(ctx) {
         if (!lost) await label(endDecision,point === 'plain' ? 'plain' : 'saved');
         if (refresh) {
             // Only the post-release oracle gets extra time on a large RAW.
+            if (paired && test === 'time') await send(() => window.__w19.waitFull());
             // Never wait for a ready frame before the next input or in ABBA.
             if (test === 'pixels') {
                 metrics.settleMs = process.argv[2].startsWith('raw-') ? 4000 : 1350;
                 await sleep(metrics.settleMs);
             }
             metrics.refresh = await send(() => window.__refresh.result());
+            if (policy) metrics.capture = await send(() => window.__w19.events);
             if (gap) {
                 const before = performance.now();
                 metrics.gap = await send(() => window.__gapResult());
