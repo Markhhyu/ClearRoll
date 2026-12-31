@@ -6,7 +6,7 @@
 
 ## 第五版交付与缺口
 
-**P-22 · 修图体验专项。** 第五版从第一阶段开始[重构界面](../product/ROADMAP-5.md#workspace)。[#520](https://github.com/Markhhyu/ClearRoll/pull/520) 提供[八项评审依据](../product/UX-5.md)和[整组修图工作台与旧版对照](../photo-preview/README.md#p22)。左侧胶片、右侧参数固定。新版用合成样片复验 48 组显示组合，另走 05 定调、同步 02 和 08、逐张调整、交付清单排除 06。复核错片、跨片撤销、手改保护和临时参考。仅内存模拟。旧版三种布局的 144 组结果单列。尚缺产品接入、跨平台桌面、真实摄影师的[操作与视觉对照](../product/PHOTO-WORKFLOW-5.md#workspace)。此项不改变成像与组写的前置条件。下文保留各次对账的原截点。
+**P-22 · 修图体验专项。** 第五版从第一阶段开始[重构界面](../product/ROADMAP-5.md#workspace)。[#520](https://github.com/Markhhyu/ClearRoll/pull/520) 提供[八项评审依据](../product/UX-5.md)和[摄影工作台与旧版对照](../photo-preview/README.md#p22)。左侧胶片、右侧参数固定。新版用合成样片复验 48 组显示组合，另走 05 定调、同步 02 和 08、逐张调整、交付清单排除 06。另验 8 组大字号比选和同步大图。复核错片、跨片撤销、手改保护、同号版本、确认后待复核及最后一张撤销，独立复查网格同步和专注换片焦点。仅内存模拟。旧版三种布局的 144 组结果单列。尚缺产品接入、跨平台桌面、真实摄影师的[操作与视觉对照](../product/PHOTO-WORKFLOW-5.md#workspace)。此项不改变成像与组写的前置条件。下文保留各次对账的原截点。
 
 **本次排期核对。** 产品 [be9c7f3f](https://github.com/Markhhyu/ClearRoll/tree/be9c7f3f61e81fdb416e0f3682f41ec1413297ec) 已含 [#495](https://github.com/Markhhyu/ClearRoll/pull/495) 试印状态、[#496](https://github.com/Markhhyu/ClearRoll/pull/496) 拖动撤销、[#497](https://github.com/Markhhyu/ClearRoll/pull/497) 快速导出、[#498](https://github.com/Markhhyu/ClearRoll/pull/498) 首次点击和 [#499](https://github.com/Markhhyu/ClearRoll/pull/499) 规划提醒。研究 [dbbffab7](https://github.com/Markhhyu/ClearRoll/tree/dbbffab77f03d2a9c2371f632c6015c742af8af5) 已含 [#500](https://github.com/Markhhyu/ClearRoll/pull/500) 规划提醒。下列统计保留原截点，合入范围不等于完整验收或发布。
 

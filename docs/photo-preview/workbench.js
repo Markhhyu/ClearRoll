@@ -7,6 +7,7 @@ const filename = f=>'DSC_00'+num(f.id)+'.ARW';
 const pressed = (el,on)=>el.setAttribute('aria-pressed',String(on));
 const clamp = (n,lo,hi)=>Math.min(hi,Math.max(lo,n));
 const paths = {
+  lock:'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3m-4 4v3',
   wipe:'M3 4h18v16H3zM12 2v20M9 12H5m10 0h4',
   eye:'M2 12q10-15 20 0-10 15-20 0M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
   copy:'M7 8h13v13H7zM16 5V3H3v13h2',
@@ -83,15 +84,15 @@ const papers=[2383,2393];
 const initial=Object.fromEntries(Object.entries(fields).map(([key,f])=>[key,f[5]]));
 const frames=Array.from({length:9},(_,i)=>({
   id:i+1,panel:Math.floor(i/3),wide:[1,4,8].includes(i+1),crop:[1,1,1.45,1,1,1.4,1,1,1.35][i],
-  picked:[2,5,7].includes(i+1),pos:camera(),manual:new Set(),
+  progress:i===4?'edit':'raw',prior:null,picked:[2,5,7].includes(i+1),pos:camera(),manual:new Set(),
   values:{...initial,stock:'50D',paper:2383,...(i===4 ? {temp:5700,negative:.15,contrast:6} : {})},
 }));
 const picks=()=>frames.filter(f=>f.picked);
-const list=()=>onlyPicks ? picks() : frames;
+const list=()=>pool().filter(f=>matches(f,progressFilter));
 const shot=f=>({...f,pos:camera(),source:f});
 let current=frames[4], ref=shot(frames[6]), stylePhoto=frames[1];
 let library=false,onlyPicks=false,mode='single',proof=null, fine=false;
-let gesture=null, focusReturn, libraryScroll=0;
+let gesture=null, focusReturn, focusOwner, libraryScroll=0;
 const changedRef=()=>Object.keys(ref.values).some(key=>ref.values[key]!==ref.source.values[key]);
 
 // Illustrative CSS cue, not an emulation. Use the same crop for the stage, strip and histogram.
@@ -178,7 +179,7 @@ document.documentElement.style.setProperty('--image','url("'+$('sea').src+'")');
 function commit(key,value) {
   if (current.values[key]===value) return;
   const after={values:{...current.values,[key]:value},manual:new Set(current.manual).add(key)};
-  const changes=[changeFrame(current,after)];
+  const changes=[changeFrame(current,after,'edit')];
   record({kind:'edit',frame:current,key,changes});
   applyChanges(changes,'after');
   refresh();
@@ -219,6 +220,7 @@ function makeControls() {
     const title=add(group,'summary');
     add(title,'span',tr(zh,en));
     add(title,'small');
+    groupEye(title,keys,tr(zh,en));
     for (const key of keys) {
       const [cn,eng,min,max,step,base,unit,ramp]=fields[key];
       const name=tr(cn,eng)+(unit?' · '+unit:'');
@@ -291,36 +293,50 @@ function makeControls() {
       };
       slider.onkeydown=e=>{
         if (gesture || scope.busy()) return;
-        if (!['Home','End','ArrowRight','ArrowLeft','ArrowUp','ArrowDown','PageUp','PageDown'].includes(e.key)) return;
+        if (!['Home','End','ArrowRight','ArrowLeft','ArrowUp','ArrowDown'].includes(e.key)) return;
         e.preventDefault();
-        const sign=['ArrowLeft','ArrowDown','PageDown'].includes(e.key)?-1:1;
-        const delta=step*(e.key.startsWith('Page')?10:1);
-        const value=e.key==='Home'?min:e.key==='End'?max:current.values[key]+sign*delta;
+        const sign=['ArrowLeft','ArrowDown'].includes(e.key)?-1:1;
+        const value=e.key==='Home'?min:e.key==='End'?max:current.values[key]+sign*step;
         commit(key,clamp(+value.toFixed(2),min,max));
       };
       slider.onchange=()=>{if(!gesture) commit(key,slider.valueAsNumber);};
       // A double-click on the track also produces two pointer-up events. Undo should
       // return to the value before either click, not to the temporary track position.
       let press, firstClick;
-      slider.onpointerdown=e=>{
+      label.title=tr('左右拖动调整 · 单击输入数值','Drag to adjust · Click to type');
+      let scrubbed=false;
+      label.onclick=e=>{if (scrubbed) e.preventDefault();};
+      label.onpointerdown=slider.onpointerdown=e=>{
         if (gesture || !e.isPrimary || e.button!==0) return;
         e.preventDefault();
         slider.focus({preventScroll:true});
         press={owner:current,state:snapshot(current),redo:journal.redo,depth:journal.undo.length};
-        slider.setPointerCapture(e.pointerId);
+        const node=e.currentTarget;
+        node.setPointerCapture(e.pointerId);
+        scrubbed=false;
         const rect=slider.getBoundingClientRect();
         const grip=parseFloat(getComputedStyle(document.documentElement).fontSize)*.86;
         const pixels=rect.width-grip;
         const unit=(max-min)/pixels, value=current.values[key];
         const jump=min+unit*(e.clientX-rect.left-grip/2);
-        const start=(fine || e.shiftKey || Math.abs(value-jump)<unit*9) ? value : jump;
-        gesture={owner:current,key,node:slider,row,id:e.pointerId,x:e.clientX,raw:start,unit};
-        moveSlider(e);
+        const start=(node===label || fine || e.shiftKey || Math.abs(value-jump)<unit*9) ? value : jump;
+        gesture={owner:current,key,node,row,id:e.pointerId,x:e.clientX,raw:start,unit};
+        if (node===slider) moveSlider(e);
       };
       slider.onpointermove=moveSlider;
-      slider.onpointerup=e=>{if (gesture?.id===e.pointerId) finishSlider(true);};
-      slider.onpointercancel=slider.onlostpointercapture=e=>{
-        if (gesture?.id===e.pointerId) finishSlider(false);
+      label.onpointermove=e=>{
+        if (gesture?.node!==label || Math.abs(e.clientX-gesture.x)<3 && !scrubbed) return;
+        scrubbed=true;
+        moveSlider(e);
+      };
+      label.onpointerup=slider.onpointerup=e=>{
+        if (gesture?.id!==e.pointerId) return;
+        if (gesture.cancelled) scrubbed=true;
+        finishSlider(true);
+        slider.blur();
+      };
+      label.onpointercancel=label.onlostpointercapture=slider.onpointercancel=slider.onlostpointercapture=e=>{
+        if (gesture?.id===e.pointerId) {finishSlider(false);slider.blur();}
       };
       slider.onclick=e=>{if (e.detail===1) firstClick=press;};
       slider.ondblclick=()=>{
@@ -398,23 +414,22 @@ function stage() {
   $('stage').replaceChildren();
   $('proofBar').hidden=!proof;
   if (library) {
-    for(const f of list()) $('stage').append(thumb(f,true));
-    $('stage').scrollTop=libraryScroll;
+    showCull();
     return;
   }
   if (proof) {
     for (const paper of papers) pane(current,{...current.values,paper},proof.pos,'Kodak '+paper,true,paper);
   } else if (mode==='wipe') {
-    pane(current,null,current.pos,tr('调整前','Before'));
+    pane(current,null,viewOf(current),tr('调整前','Before'));
     const original=$('stage').querySelector('.view');
     original.tabIndex=-1;
     original.setAttribute('aria-hidden','true');
-    pane(current,current.values,current.pos,tr('当前','After'),true);
+    pane(current,current.values,viewOf(current),tr('当前','After'),true);
     installSplit();
   } else {
-    if (mode==='before') pane(current,null,current.pos,tr('调整前','Before'));
+    if (mode==='before') pane(current,null,viewOf(current),tr('调整前','Before'));
     if (mode==='ref') pane(ref,ref.values,ref.pos,tr('固定参考 · ','Pinned · ')+num(ref.id));
-    pane(current,current.values,current.pos,mode==='single'?'':tr('当前 · ','Current · ')+num(current.id),true);
+    pane(current,current.values,viewOf(current),mode==='single'?'':tr('当前 · ','Current · ')+num(current.id),true);
   }
   scope.paint();
 }
@@ -449,7 +464,7 @@ function proofLabels() {
 function startProof() {
   if (library || proof) return;
   const candidate=papers.find(p=>p!==current.values.paper);
-  proof={owner:current,candidate,pos:{...current.pos},trigger:document.activeElement};
+  proof={owner:current,candidate,pos:{...viewOf(current)},trigger:document.activeElement};
   render();
   if (!document.body.classList.contains('focus')) $('paper'+proof.candidate).focus();
   else $('stage').querySelector('.view').focus();
@@ -478,7 +493,8 @@ function thumb(f,grid) {
   n.dataset.id=f.id;
   photo(n,f);
   add(n,'em',num(f.id));
-  add(n,'span','✓','flag');
+  add(n,'span','','flag').innerHTML=icon('flag');
+  add(n,'span','','status');
   add(n,'span','','badge');
   n.onclick=e=>{
     activate(f);
@@ -509,12 +525,15 @@ function markThumbs() {
     if (stylePhoto===f) { roles.push(tr('定调','Style')); badge.innerHTML+=icon('pin'); }
     if (ref.id===f.id) { roles.push(tr('参考来源','Reference source')); badge.innerHTML+=icon('pair'); }
     badge.hidden=!roles.length;
-    node.title=[num(f.id),f.picked?tr('已入选','Picked'):tr('未入选','Not picked'),...roles].join(' · ');
-    node.setAttribute('aria-label',node.title);
+    node.dataset.description=[num(f.id),f.picked?tr('已入选','Picked'):tr('未入选','Not picked'),...roles].join(' · ');
   }
   reveal();
 }
 function focusPhoto() {
+  if (library && !onGrid()) {
+    $('stage').querySelector('.pane:last-child .view')?.focus({preventScroll:true});
+    return;
+  }
   const area=library?'stage':'strip';
   const node=document.body.classList.contains('focus') ? $('focus') : $(area).querySelector('[aria-current=true]');
   node?.focus({preventScroll:true});
@@ -523,64 +542,69 @@ function focusPhoto() {
 }
 function activate(f) {
   if (!f || f===current || gesture || scope.busy()) return;
-  const returnFocus=library || $('strip').contains(document.activeElement) || document.activeElement.type==='range';
+  if (inPair() && f===anchor) return swapPair();
+  const returnFocus=library || $('strip').contains(document.activeElement) || document.activeElement.type==='range' ||
+    !!document.activeElement.closest('aside');
   proof=null;
   current=f;
-  if (!library) stage();
+  if (!onGrid()) stage();
   updateContext();
   refresh();
   if (returnFocus) focusPhoto();
 }
 function move(by) {
-  const set=list();
+  const set=candidates();
   activate(set[set.indexOf(current)+by]);
-  if (library) $('stage').querySelector('[aria-current=true]').focus();
+  if (library) focusPhoto();
 }
 function mark(on) {
-  if (proof || current.picked===on) return;
-  const pos=list().indexOf(current);
-  const frame=current,before={frame,filter:onlyPicks};
+  if (proof) return;
+  const advance=library && autoAdvance;
+  if (current.picked===on) {
+    if (advance) move(1);
+    return;
+  }
+  const pos=candidates().indexOf(current);
+  const frame=current,before=selection();
   current.picked=on;
-  if (onlyPicks && !picks().length) {
+  if (onlyPicks && !list().length) {
     onlyPicks=false;
-    announce(tr('入选已清空，已显示全部照片','No picks left. Showing all photos.'));
+    announce(tr('筛选内没有入选片，显示全部','No matching picks. Showing all.'));
   }
   if (!list().includes(current)) {
-    const previous=current;
-    current=list()[pos]??list().at(-1);
-    announce(num(previous.id)+tr(' 已取消入选',' removed from picks'));
-  }
-  record({kind:'pick',frame,on,before,after:{frame:current,filter:onlyPicks}});
+    current=candidates()[pos] || candidates().at(-1) || list()[0];
+    announce(num(frame.id)+tr(' 已取消入选',' removed from picks'));
+  } else if (advance) current=candidates()[pos+1] || current;
+  record({kind:'pick',frame,on,before,after:selection()});
   drawStrip();
   render();
   focusPhoto();
 }
 function filter(on) {
-  if (onlyPicks===on || (on && !picks().length)) return;
+  if (on && !picks().length) return;
   onlyPicks=on;
+  if (!on || !list().length) progressFilter='all';
   proof=null;
   if (!list().includes(current)) current=list()[0];
   drawStrip();
   render();
+  if (library) focusPhoto();
 }
 function openEditor() {
   if (!library) return;
-  libraryScroll=$('stage').scrollTop;
+  if (onGrid()) libraryScroll=$('stage').scrollTop;
   library=false;
   render();
   $('edit').focus();
 }
 function openLibrary() {
-  if (library) return;
-  proof=null;
-  library=true;
-  document.body.classList.remove('focus');
-  render();
-  const selected=$('stage').querySelector('[aria-current=true]');
-  selected.focus({preventScroll:true});
-  selected.scrollIntoView({block:'nearest'});
+  if (!library) {
+    proof=null;
+    changeCull('grid');
+  }
 }
-function setReference(f) {
+function setReference(f,pinned=true) {
+  explicitRef=pinned;
   ref=shot(f);
   proof=null;
   mode='ref';
@@ -591,7 +615,10 @@ function focusMode() {
   pressed($('focus'),on);
   if (on) {
     focusReturn=document.activeElement;
+    focusOwner=current;
     $('focus').focus();
+  } else if (current!==focusOwner) {
+    focusPhoto();
   } else if (focusReturn?.isConnected && focusReturn!==document.body && focusReturn.getClientRects().length) {
     focusReturn.focus();
   } else $('focus').focus();
@@ -599,6 +626,7 @@ function focusMode() {
 }
 function updateContext() {
   $('name').textContent=filename(current);
+  $('name').dataset.id=num(current.id);
   pressed($('library'),library);
   pressed($('edit'),!library);
   pressed($('pick'),current.picked);
@@ -623,7 +651,7 @@ function updateContext() {
   pressed($('picked'),onlyPicks);
   pressed($('all'),!onlyPicks);
   $('picked').disabled=!picks().length;
-  const set=list(), index=set.indexOf(current);
+  const set=candidates(), index=set.indexOf(current);
   $('prev').disabled=index===0;
   $('next').disabled=index===set.length-1;
   $('count').textContent=num(index+1)+' / '+num(set.length);
@@ -635,6 +663,7 @@ function updateContext() {
 }
 function refresh() {
   refreshHistory();
+  reconcile();
   if (library) return;
   const v=current.values;
   $('recipe').textContent=tr('当前  ','Current  ')+v.stock+'   /   Kodak '+v.paper;
@@ -656,7 +685,7 @@ function refresh() {
   proofLabels();
   for(const [key,row] of rows) row.show(v[key]);
   for(const [id,,,keys] of sections) {
-    const count=keys.filter(k=>!favorites.has(k) && v[k]!==initial[k]).length;
+    const count=keys.filter(k=>v[k]!==initial[k]).length;
     $(id).querySelector('summary small').textContent=count?count+tr(' 项已改',' changed'):'';
   }
   paintEdits(v);
@@ -679,12 +708,13 @@ function delivery(group) {
   $('scope').classList.toggle('warning',outside);
   $('scope').textContent=outside?num(current.id)+tr(' 不在本次清单内',' is outside the delivery list'):
     tr('当前清单共 ','Delivery list · ')+items.length+tr(' 张',' photos');
+  $('scope').textContent+='　'+stageName('ok')+' '+items.filter(f=>f.progress==='ok').length+' / '+items.length;
   $('manifest').replaceChildren();
   for(const f of items) {
     const entry=add($('manifest'),'div','','manifest');
     photo(add(entry,'div','','mini'),f);
     const summary=add(entry,'div');
-    add(summary,'b',num(f.id)+'　'+f.values.stock+' / '+f.values.paper);
+    add(summary,'b',num(f.id)+'　'+f.values.stock+' / '+f.values.paper+'　'+stageName(f.progress));
     add(summary,'small',f.values.output.toFixed(2)+' EV　'+f.values.temp+' K　'+tr('颗粒 ','Grain ')+f.values.grain);
   }
 }
@@ -704,9 +734,9 @@ for(const p of papers) {
 }
 for(const f of frames) $('ref').add(new Option(num(f.id),f.id));
 $('ref').onchange=()=>setReference(frames[Number($('ref').value)-1]);
-$('refresh').onclick=()=>setReference(ref.source);
+$('refresh').onclick=()=>setReference(ref.source,explicitRef);
 $('pin').onclick=()=>setReference(current);
-$('useStyle').onclick=()=>setReference(stylePhoto);
+$('useStyle').onclick=()=>setReference(stylePhoto,false);
 $('refPicture').onclick=()=>toggleMode('ref');
 $('compare').onclick=()=>toggleMode('ref');
 $('before').onclick=()=>toggleMode('before');
@@ -719,7 +749,7 @@ $('prev').onclick=()=>move(-1);
 $('next').onclick=()=>move(1);
 $('all').onclick=()=>filter(false);
 $('picked').onclick=()=>filter(true);
-$('source').onclick=()=>{stylePhoto=current;updateContext();};
+$('source').onclick=setStyle;
 $('pick').onclick=()=>mark(!current.picked);
 $('library').onclick=openLibrary;
 $('edit').onclick=openEditor;
@@ -779,7 +809,15 @@ document.addEventListener('keydown',e=>{
     if (key==='z') $(e.shiftKey?'redo':'undo').click();
     else if (key==='b' && !library) focusMode();
     else return;
-  } else if (library && (key==='arrowup' || key==='arrowdown')) {
+  } else if (!proof && ['g','e','b'].includes(key)) {
+    changeCull(({g:'grid',e:'loupe',b:'pair'})[key]);
+  } else if (key==='x' && inPair()) swapPair();
+  else if (key==='l') toggleLock();
+  else if (key==='c' && !library) confirmPhoto();
+  else if (library && key==='enter' && (e.target===document.body || e.target.closest('.view'))) openEditor();
+  else if (key==='pageup' || key==='pagedown') {
+    if (!proof) move(key==='pageup'?-1:1);
+  } else if (onGrid() && (key==='arrowup' || key==='arrowdown')) {
     move(key==='arrowup'?-3:3);
   } else if (key==='arrowleft' || key==='arrowright') {
     if (proof) {
@@ -790,12 +828,13 @@ document.addEventListener('keydown',e=>{
     } else move(key==='arrowleft'?-1:1);
   } else if (key==='escape') {
     if (proof) exitProof();
+    else if (library && !onGrid()) changeCull('grid');
     else if (library) openEditor();
     else if (document.body.classList.contains('focus')) focusMode();
     else if (mode!=='single') toggleMode(mode);
     else scope.fit();
   } else if (key==='p' || key==='u') mark(key==='p');
-  else if (library) return;
+  else if (library && (onGrid() || !['0','+','=','-'].includes(key))) return;
   else if (key==='t') proof?exitProof():startProof();
   else if (key==='y') toggleMode('before');
   else if (key==='w') toggleMode('wipe');
@@ -811,6 +850,7 @@ document.addEventListener('keydown',e=>{
   e.preventDefault();
 });
 grainTexture();
+installWorkflow();
 installCopy();
 installPeek();
 translate();

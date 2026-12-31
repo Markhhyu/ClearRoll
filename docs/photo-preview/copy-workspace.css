@@ -24,6 +24,10 @@
 }
 #copyDialog .copySource [aria-pressed=true] { border-color:var(--accent); opacity:1; }
 #copyDialog .copySource [aria-pressed=true]::after { content:"✓"; margin-left:auto; }
+#copyDialog .copySource button span { text-align:left; white-space:normal; }
+#copyDialog .copySource button small { display:block; margin-top:.12rem; font-size:.84rem; }
+#copyDialog .copySource button:has(small) { padding-block:.36rem; }
+#copyDialog .copySource:has(button small) .copySample { max-height:28vh; }
 #copyDialog #copyFrom {
   display:grid; grid-template-columns:minmax(0,1fr); text-align:center; gap:.7rem; background:none; padding:.75rem 0;
 }

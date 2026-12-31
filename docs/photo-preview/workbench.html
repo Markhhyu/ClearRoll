@@ -4,17 +4,21 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
-<title>ClearRoll · 海风来信 · 整组修图工作台</title>
+<title>ClearRoll · 海风来信 · 摄影工作台</title>
 <link rel="stylesheet" href="workbench.css">
+<link rel="stylesheet" href="workflow.css">
+<link rel="stylesheet" href="copy-workspace.css">
 <script defer src="inspection.js"></script>
 <script defer src="roll.js"></script>
+<script defer src="copy-workspace.js"></script>
+<script defer src="workflow.js"></script>
 <script defer src="workbench.js"></script>
 </head>
 <body>
 <img id="sea" hidden src="sea.jpg" alt="">
 <header>
   <div class="brand"><svg aria-hidden="true" viewBox="0 0 32 32"><path fill="currentColor" stroke="none" d="M3 4h20l6 6v18H9l-6-6zm5 4v3h3V8zm6 0v3h3V8zm6 0v3h3V8zM8 21v3h3v-3zm6 0v3h3v-3zm6 0v3h3v-3z" fill-rule="evenodd"/><path d="M20 14a4.7 4.7 0 1 0 0 4" stroke-width="2.5" stroke="#241c12"/></svg>ClearRoll</div>
-  <span class="album" data-en="Sea breeze">海风来信</span>
+  <span class="album"><span data-en="Sea breeze">海风来信</span><small id="offline" data-en="Simulation · Not saved">模拟预览 · 不保存</small></span>
   <nav><button id="library" data-i="grid" data-en="Cull">选片</button><button id="edit" data-i="sliders" data-en="Edit">修图</button></nav>
   <div class="end">
     <button id="undo" data-i="undo"><span></span></button>
@@ -47,6 +51,13 @@
 </aside>
 <main>
   <div id="bar">
+    <div id="cullTools" class="line">
+      <button id="grid" data-i="grid" data-en="Grid" title="G">网格</button>
+      <button id="loupe" data-i="expand" data-en="Single" title="E">大图</button>
+      <button id="pair" data-i="pair" data-en="Compare" title="固定本张，比较下一张 / Fix this photo · B">比选</button>
+      <button id="swapPair" data-en="Swap" title="交换固定和候选 / Swap · X">交换</button>
+      <button id="autoNext" data-i="right" data-en="Auto advance" title="P / U 后前进一张 / Advance after P or U">自动前进</button>
+    </div>
     <div class="line identity">
       <button id="pick" data-i="flag" data-tip="入选或取消 / Toggle pick · P / U"></button>
       <b id="name" aria-live="polite"></b>
@@ -58,6 +69,7 @@
       <button id="peek" data-i="eye" data-tip="按住看参考 / Hold for reference · V"></button>
     </div>
     <div class="end" id="zoomBar">
+      <button id="lockView" data-i="lock" data-tip="锁定倍率和取景位置 / Lock zoom and position · L"></button>
       <button id="minus" data-i="minus" data-tip="缩小 / Zoom out · −"></button>
       <button id="fit" title="相对适合窗口的倍数，按 0 还原 / Zoom relative to fit · 0"></button>
       <button id="plus" data-i="plus" data-tip="放大 / Zoom in · +"></button>
@@ -83,11 +95,12 @@
     <div id="favorites" aria-label="常用 / Pinned"></div>
     <div id="groups" class="scroller"></div>
   </div>
-  <div class="foot"><span data-en="Offline study · Simulated · Not saved">离线原型 · 模拟调色 · 不保存</span></div>
+  <div class="foot"><span id="progressName"></span><button id="confirmFrame" aria-keyshortcuts="C"><span></span><kbd>C</kbd></button></div>
 </aside>
 <footer>
   <div class="line filter">
-    <button id="all"></button><button id="picked" data-i="flag"></button>
+    <div class="line"><button id="all"></button><button id="picked" data-i="flag"></button></div>
+    <select id="progress" aria-label="按修图进度筛选 / Filter by progress"></select>
   </div>
   <button id="prev" data-i="left" data-tip="上一张 / Previous · ←"></button>
   <div id="strip"></div>
@@ -95,27 +108,7 @@
   <div class="line tail"><span id="count"></span><button id="source" data-i="pin" title="标记定调片 / Set style source">设为定调</button><button id="sync"></button></div>
 </footer>
 <div role="status" id="notice"></div>
-<dialog id="copyDialog" aria-labelledby="copyTitle">
-  <form method="dialog"><h2 id="copyTitle"></h2><button data-i="close" data-tip="关闭 / Close"></button></form>
-  <div id="copyFrom"></div>
-  <div id="chooseCopy">
-    <div class="line copyHead"><b data-en="Choose photos">选择目标照片</b><button id="pickTargets" data-en="Use picks">勾选入选片</button><button id="clearTargets" data-en="Clear">清空</button></div>
-    <div id="targets"></div>
-    <b data-en="Adjustments to copy">同步项目</b>
-    <div id="options"></div>
-    <label class="overwrite"><input type="checkbox" id="override"><span data-en="Also replace manual edits in the selected fields">允许覆盖所选项目中的手动调整</span></label>
-  </div>
-  <div id="reviewCopy" hidden>
-    <div id="changes"></div>
-    <small data-en="Other fields keep their values. This is a one-time copy.">未列出的项目保持原值。这次同步只执行一次。</small>
-  </div>
-  <div class="line copyActions">
-    <small id="copyCount" role="status"></small>
-    <button id="changeCopy" data-en="Back">返回选择</button>
-    <button id="checkCopy" class="primary" data-en="Review changes">预览改动</button>
-    <button id="applyCopy" class="primary"></button>
-  </div>
-</dialog>
+<dialog id="copyDialog" aria-labelledby="copyTitle"></dialog>
 <dialog id="confirmHistory">
   <h2 id="historyTitle"></h2><p data-en="This step affects a different photo. Switch to it and continue?">这一步会改变其他照片。切换到对应照片继续？</p>
   <form method="dialog"><button data-en="Cancel">取消</button><button id="continueHistory" class="primary" data-en="Continue">切换并继续</button></form>
@@ -124,12 +117,16 @@
   <form method="dialog"><h2 data-en="View & shortcuts">显示与快捷键</h2><button data-i="close" data-tip="关闭 / Close"></button></form>
   <label>语言 / Language<select id="language"><option value="zh-CN">简体中文</option><option value="en">English</option></select></label>
   <label><span data-en="Interface size">界面缩放</span><select id="scale"><option>100%</option><option selected>115%</option><option>130%</option></select></label>
+  <label><span data-en="Filmstrip">底部缩略图</span><select id="stripSize"><option value="small" data-en="Small">小</option><option value="normal" selected data-en="Medium">中</option><option value="large" data-en="Large">大</option></select></label>
+  <label><span data-en="Compact film list">精简胶片列表</span><input type="checkbox" id="compact"></label>
   <label><span data-en="Light controls">浅色工具栏</span><input type="checkbox" id="light"></label>
+  <p data-en="G Grid · E Single · B Fix current & compare · X Swap · L Lock zoom · Enter Edit">G 网格　E 大图　B 固定本张比选　X 交换　L 锁定取景　回车修图</p>
+  <p data-en="Page Up / Down to browse. Drag a label to adjust. Hold a group eye to bypass. C confirms or reopens a photo.">Page Up / Down 换片，拖动参数名可调整，按住眼睛暂停本组效果。C 确认本张或取消确认。</p>
   <p data-en="Scroll over the photo to zoom. Drag to pan. Click to zoom or fit. 0 fits the photo.">在照片上滚轮缩放，按住拖动平移。单击放大或还原，按 0 适合窗口。</p>
   <p data-en="Hold Shift while dragging for fine control. Enter a number for precision. Double-click a slider to reset.">按住 Shift 拖动可精调，也可直接输入数值。双击滑轨复位。</p>
   <p data-en="← / → Browse　 P / U Pick or unpick　 Y Before / after　 R Reference　 Ctrl B Focus">← / → 换片　 P / U 入选或取消　 Y 前后　 R 参考　 Ctrl B 专注</p>
   <p data-en="T Proofs　← / → Choose print　Enter Apply　Esc Exit. Other edits are retained. Ctrl Z undoes one edit.">T 试印　← / → 选择印片　回车采用　Esc 退出并保留其他调整　Ctrl Z 撤销</p>
-  <p data-en="Click to select, double-click to edit. W splits before and after. Hold V for a full reference. Pin up to three controls.">选片时单击选中，双击进入修图。W 拖动分隔线看前后，按住 V 临时查看参考。参数旁的图钉可固定最多三项。</p>
+  <p data-en="In the grid, click to select, double-click to edit. W splits before and after. Hold V for a full reference. Pin up to three controls.">在网格中单击选中，双击进入修图。W 拖动分隔线看前后，按住 V 临时查看参考。参数旁的图钉可固定最多三项。</p>
   <p data-en="Undo follows the order of edits across the roll. Each sync is one step. Ctrl Shift Z redoes it.">按整组操作顺序撤销，顶部标明操作对象。同步可整步撤回，Ctrl Shift Z 重做。</p>
   <small data-en="Synthetic photos and simulated adjustments. Reload to reset.">合成样片，调色仅为示意，刷新即还原。</small>
 </dialog>

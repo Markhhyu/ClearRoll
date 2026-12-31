@@ -117,12 +117,22 @@ function installCopy() {
     pending=requireChoice;
     pressed($('copyLatest'),!pending && source===stylePhoto);
     pressed($('copyPinned'),!pending && source===ref);
-    $('copyLatest').textContent=tr('最新定调','Latest style')+' · '+num(stylePhoto.id);
-    $('copyPinned').textContent=tr('固定参考','Pinned reference')+' · '+num(ref.id);
+    const different=ref.source===stylePhoto && changedRef();
+    const keys=different?copyFields.filter(key=>ref.values[key]!==stylePhoto.values[key]):[];
+    for (const [id,title,frame] of [['copyLatest',tr('最新定调','Latest style'),stylePhoto],
+      ['copyPinned',tr('固定参考','Pinned reference'),ref]]) {
+      const option=$(id);
+      option.replaceChildren();
+      const label=add(option,'span',title+' · '+num(frame.id));
+      const material=keys.filter(key=>key==='stock'||key==='paper').map(k=>frame.values[k]).join(' / ');
+      const values=keys.filter(key=>key!=='stock'&&key!=='paper').map(k=>fieldName(k)+' '+fieldValue(k,frame.values[k]));
+      if (material) values.unshift(material);
+      option.title=values.join(' · ');
+      if (values.length) add(label,'small',values[0]+(values.length>1?'  +'+(values.length-1):''));
+    }
     $('copyFrom').replaceChildren();
     photo(add($('copyFrom'),'div','','copySample'),source);
     add($('copyFrom'),'b',(pending?tr('待选 · ','Choose · '):'')+num(source.id)+'　'+source.values.stock+' / '+source.values.paper);
-    const different=ref.source===stylePhoto && changedRef();
     $('copyMessage').classList.toggle('warning',different);
     $('copyMessage').textContent=different
       ? tr('同一张照片的两个版本不同。','The two versions differ. ')+(pending?tr('请先选择来源。','Choose one to continue.'):'')

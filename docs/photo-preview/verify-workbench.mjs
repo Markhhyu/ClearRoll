@@ -510,6 +510,200 @@ try {
   }));
   console.log('Interaction regressions passed.');
 
+  // Daily culling. The left image stays fixed, only the right one receives P/U.
+  await start();
+  const pairIds=()=>loc('#stage .view .photo').evaluateAll(ns=>ns.map(n=>n.dataset.frame));
+  const stageOf=id=>loc(thumb(id)+' .status').getAttribute('data-progress');
+  const progress=id=>p.selectOption('#progress',id);
+  const redo=()=>key('Control+Shift+z');
+  await key('b');
+  await pressed('#lockView');
+  assert.deepEqual(await pairIds(),['5','6']);
+  await hit('#autoNext');
+  await p.keyboard.down('p');
+  await p.keyboard.down('p');
+  await p.keyboard.up('p');
+  await selected(7);
+  assert.deepEqual(await pairIds(),['5','7']);
+  await undo();
+  await selected(6);
+  await pressed('#pick',false);
+  await redo();
+  await selected(7);
+  await key('x');
+  assert.deepEqual(await pairIds(),['7','5']);
+  await key('ArrowRight');
+  await key('ArrowRight');
+  assert.deepEqual(await pairIds(),['7','8']);
+  await key('p');
+  await key('p');
+  await selected(9);
+  await key('l');
+  await key('Enter');
+  assert(await loc('#left').isVisible());
+  await selected(9);
+  await hit(thumb(5));
+  await key('e');
+  await key('l');
+  await clickView();
+  await tick();
+  const lockedBounds=await bounds();
+  assert.match(await loc('#fit').innerText(),/2.5/);
+  for (const id of [6,8,5]) {
+    await hit(thumb(id));
+    await selected(id);
+    assert.match(await loc('#fit').innerText(),/2.5/);
+  }
+  assert.deepEqual(await bounds(),lockedBounds);
+  await key('l');
+  await key('Enter');
+  assert(await loc('#left').isVisible());
+  await selected(5);
+
+  // A dragged slider or label must release the arrows. A focused keyboard
+  // slider still owns them. Page Down always navigates from a slider.
+  await start();
+  const dragControl=async s=>{
+    const {x,y,width,height}=await loc(s).boundingBox();
+    await p.mouse.move(x+width/2,y+height/2);
+    await p.mouse.down();
+    await p.mouse.move(x+width/2+21,y+height/2,{steps:4});
+    await p.mouse.up();
+  };
+  for (const s of ['[data-key=output] input[type=range]','[data-key=output] label']) {
+    await dragControl(s);
+    const value=await field('output').inputValue();
+    assert(Number(value)>0);
+    await key('ArrowRight');
+    await selected(6);
+    await key('ArrowLeft');
+    await read('output',value);
+    await undo();
+    await read('output','0.00');
+  }
+  await slider('output').focus();
+  await key('ArrowRight');
+  await read('output','0.01');
+  await key('PageDown');
+  await selected(6);
+  await key('PageUp');
+  await selected(5);
+  const lit=await filter('#stage .photo');
+  await loc('#lightness .bypass').focus();
+  await p.keyboard.down('Space');
+  assert.notEqual(await filter('#stage .photo'),lit);
+  await key('ArrowRight');
+  await selected(5);
+  await p.keyboard.up('Space');
+  assert.equal(await filter('#stage .photo'),lit);
+  await undo();
+  await read('output','0.00');
+  for (const entry of [thumb(5),'[data-stock="250D"]']) {
+    await hit(thumb(5));
+    await hit(entry);
+    for (const k of ['Control+b','ArrowRight','Escape']) await key(k);
+    await focus(thumb(6));
+    await key('Enter');
+    await selected(6);
+    await pressed('[data-stock="50D"]');
+  }
+
+  // Completion is explicit, independent of picking, reversible and invalidated
+  // only on a real change. The final confirmation must leave a navigable strip.
+  await start();
+  await hit('#picked');
+  await progress('pending');
+  await p.keyboard.down('c');
+  await p.keyboard.down('c');
+  await p.keyboard.up('c');
+  await selected(7);
+  await undo();
+  await selected(5);
+  assert.equal(await stageOf(5),'edit');
+  await redo();
+  await selected(7);
+  await key('c');
+  await selected(2);
+  await key('c');
+  assert.equal(await loc('#progress').inputValue(),'all');
+  assert.equal(await loc('#strip [data-progress=ok]').count(),3);
+  await undo();
+  assert.equal(await loc('#progress').inputValue(),'pending');
+  assert.equal(await loc('#strip .thumb').count(),1);
+  await redo();
+  await number('output','0.18');
+  assert.equal(await stageOf(2),'review');
+  await undo();
+  assert.equal(await stageOf(2),'ok');
+  await hit('#deliver');
+  await hit('#many');
+  assert.match(await loc('#scope').innerText(),/已确认 3 \/ 3/);
+  await key('Escape');
+
+  // A frozen version and the editable source can have the same frame number.
+  // Compare the actual rendering, then ensure the reviewed version was applied.
+  await p.setViewportSize({width:1440,height:900});
+  await start();
+  await hit('[data-stock="250D"]');
+  await hit('#paper2393');
+  await hit('#source');
+  assert.equal(await loc('#ref').inputValue(),'5');
+  await hit('[data-stock="50D"]');
+  await hit('#paper2383');
+  await hit(thumb(2));
+  await key('c');
+  await hit('#sync');
+  assert.match(await loc('#copyLatest small').innerText(),/50D \/ 2383/);
+  assert.match(await loc('#copyPinned small').innerText(),/250D \/ 2393/);
+  await hit('#targets input[value="2"]');
+  assert(await loc('#checkCopy').isDisabled());
+  await hit('#copyLatest');
+  await hit('#override');
+  await hit('#copyPinned');
+  assert.equal(await loc('#override').isChecked(),false);
+  const copyFilters=()=>loc('#copyPreview .view .photo').evaluateAll(a=>a.map(n=>n.style.filter));
+  const frozenPair=await copyFilters();
+  assert.equal(frozenPair.length,2);
+  assert.notEqual(frozenPair[0],frozenPair[1]);
+  const copySizes=()=>loc('#copyPreview .view .photo').evaluateAll(a=>a.map(n=>n.getBoundingClientRect().width));
+  const beforeZoom=await copySizes();
+  assert(beforeZoom.every(w=>w>300));
+  await hit('#copyPlus');
+  await tick();
+  const copyZoomed=await copySizes();
+  assert(copyZoomed.every((w,i)=>w>beforeZoom[i]));
+  await hit('#checkCopy');
+  await hit('#applyCopy');
+  assert.equal(await filter('#stage .photo'),frozenPair[1]);
+  assert.equal(await stageOf(2),'review');
+  await undo();
+  assert.equal(await stageOf(2),'ok');
+  await pressed('[data-stock="50D"]');
+
+  // Sync from a filtered grid used to rebuild just the strip. The absent
+  // selected tile left Enter on a different photo from the displayed filename.
+  await start();
+  await hit('[data-stock="250D"]');
+  await hit('#source');
+  await hit(thumb(2));
+  await progress('raw');
+  await key('g');
+  await hit('#sync');
+  await hit('#targets input[value="2"]');
+  await hit('#checkCopy');
+  await hit('#applyCopy');
+  assert.equal(await loc('#stage .thumb').count(),9);
+  await focus('#stage [data-id="2"]');
+  assert.equal(await stageOf(2),'sync');
+  await undo();
+  assert.equal(await loc('#stage .thumb').count(),8);
+  assert.equal(await loc('#progress').inputValue(),'raw');
+  await redo();
+  for (const k of ['ArrowRight','ArrowRight','ArrowRight','Enter']) await key(k);
+  await selected(5);
+  assert(await loc('#left').isVisible());
+  console.log('Culling, locked zoom, focus, gesture ownership, progress, version choice and filtered sync passed.');
+
   // 4 viewports, 2 languages, 3 UI sizes and 2 themes. Test both candidate and current.
   await start();
   await p.selectOption('#ref','2');
@@ -574,6 +768,29 @@ try {
       await key('ArrowLeft');
       const landscape=await inspect(1,1.5);
       await key('ArrowRight');
+      if (size==='130%' && !light) {
+        await key('b');
+        await tick();
+        const testBar=async sel=>assert(await loc(sel).evaluate(n=>n.scrollWidth<=n.clientWidth+1),context+' '+sel);
+        await testBar('#bar');
+        await inspect(2,2/3);
+        await key('Enter');
+        await selected(6);
+        await key('ArrowLeft');
+        await key('l');
+        await selected(5);
+        await hit('#sync');
+        await hit('#pickTargets');
+        for (const action of ['#checkCopy','#changeCopy']) {
+          await tick();
+          await testBar('#copyDialog');
+          const pictures=await loc('#copyPreview .view .photo').evaluateAll(ns=>ns.map(n=>n.getBoundingClientRect().width));
+          assert.equal(pictures.length,2);
+          assert(pictures.every(w=>w>200),context+' small copy preview '+pictures);
+          await hit(action);
+        }
+        await key('Escape');
+      }
       if(lang==='zh-CN' && size==='115%' && !light) console.log(width,height,portrait,landscape,comparison);
       combinations++;
     }

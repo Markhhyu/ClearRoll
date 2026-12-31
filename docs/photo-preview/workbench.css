@@ -279,33 +279,7 @@ body.library #libraryHint { display:block; }
 .divider { position:absolute; z-index:2; left:var(--split); transform:translateX(-50%); top:6px; bottom:6px; width:26px; cursor:ew-resize; touch-action:none; background:linear-gradient(#f3f3f3,#f3f3f3) center/2px 100% no-repeat; }
 .divider::after { content:"‹ ›"; display:grid; place-items:center; position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); background:#202125; color:#f5f5f5; border:1px solid #eee; width:30px; height:30px; border-radius:50%; font:600 16px/1 sans-serif; }
 .divider:focus-visible::after { outline:2px solid #f1c180; }
-.manifest small,.change small { display:block; margin-top:.25rem; }
-#copyDialog { padding:1.25rem 1.55rem; width:min(49rem,92vw); max-height:94dvh; overflow:auto; }
-#copyTitle { font-size:1.28rem; }
-#copyFrom,.copyHead,.copyActions,.change { display:flex; align-items:center; gap:.8rem; }
-#copyFrom { background:var(--well); border-radius:6px; padding:.6rem .85rem; }
-#copyFrom small,.copyHead #pickTargets { margin-left:auto; }
-#copyFrom .mini { width:3rem; height:3.4rem; }
-.copyHead { padding:.85rem 0 .4rem; }
-.copyHead button { font-size:.95rem; }
-#targets,#options { display:grid; gap:.45rem; }
-#targets { grid-template-columns:repeat(4,1fr); margin-bottom:1.12rem; }
-#options { grid-template-columns:repeat(3,1fr); margin:.55rem 0; }
-#copyDialog label { min-width:0; padding:.32rem .54rem; display:flex; justify-content:start; cursor:pointer; border:1px solid var(--line); gap:.55rem; border-radius:5px; min-height:2.42rem; }
-#copyDialog label:hover { background:var(--hover); }
-#copyDialog label:has(:checked) { background:var(--tint); border-color:var(--accent); }
-#copyDialog .option small { margin-left:auto; white-space:nowrap; }
-#copyDialog input { margin:0; width:1.08rem; height:1.08rem; flex:none; }
-#copyDialog .overwrite { border-color:transparent; color:var(--quiet); font-size:.94rem; }
-#copyDialog .mini { background:#161616; }
-.target .mini { width:3.7rem; height:3.1rem; }
-.target { font-variant-numeric:tabular-nums; }
-#changes { max-height:49vh; margin:.38rem 0 .75rem; overflow-y:auto; }
-.change { padding:.7rem .2rem; border-bottom:1px solid var(--line); }
-.change .mini { flex:none; height:5rem; width:5.1rem; }
-.change div { line-height:1.7; }
-.copyActions { justify-content:end; margin-top:1rem; padding-top:.88rem; border-top:1px solid var(--line); }
-.copyActions small { margin-right:auto; }
+.manifest small { display:block; margin-top:.25rem; }
 @container (max-width:54rem) {
   .compareButtons button { font-size:0; padding:0; width:2.15rem; }
 }
@@ -334,14 +308,6 @@ body.library #libraryHint { display:block; }
   #groups .param { margin-bottom:.12rem; }
   #groups .param:last-child { margin-bottom:.4rem; }
   #groups .param .rowTop { min-height:24px; }
-  #copyDialog { padding-block:.65rem; }
-  #copyFrom { padding-block:.3rem; }
-  #targets { margin-bottom:.7rem; }
-  #copyDialog .target .mini { height:2.58rem; }
-  #options { gap:.32rem; }
-  #options label { min-height:2.15rem; font-size:.92rem; }
-  .copyHead { padding:.46rem 0 .25rem; }
-  .copyActions { margin-top:.52rem; padding-top:.5rem; }
 }
 @media (max-width:1050px) {
   #undo span { display:none; }

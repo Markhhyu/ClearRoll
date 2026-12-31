@@ -7,13 +7,13 @@ import { pathToFileURL } from 'node:url';
 const file=name=>new URL(name,import.meta.url);
 const source=name=>readFileSync(file(name),'utf8').trim().replaceAll('\r\n','\n');
 export function workbench() {
-  const script=['inspection.js','roll.js','workbench.js'].map(source).join('\n');
+  const script=['inspection.js','roll.js','copy-workspace.js','workflow.js','workbench.js'].map(source).join('\n');
   const hash=createHash('sha256').update(script,'utf8').digest('base64');
   const image=readFileSync(file('sea.jpg')).toString('base64');
   return source('workbench.html')
     .replace("script-src 'self'", "script-src 'sha256-"+hash+"'")
-    .replace('<link rel="stylesheet" href="workbench.css">',()=>'<style>'+source('workbench.css')+'</style>')
-    .replace(/<script defer src="(?:workbench|inspection|roll)\.js"><\/script>/g,'')
+    .replace(/<link rel="stylesheet" href="(workbench|workflow|copy-workspace)\.css">/g,(_,name)=>'<style>'+source(name+'.css')+'</style>')
+    .replace(/<script defer src="(?:workbench|inspection|roll|workflow|copy-workspace)\.js"><\/script>/g,'')
     .replace('src="sea.jpg"','src="data:image/jpeg;base64,'+image+'"')
     .replace('</body>',()=>'<script>'+script+'</script></body>');
 }
