@@ -168,6 +168,8 @@ Windows 实机脚本用一张公开实拍和两张合成输入，固定任务的
 
 **[第一轮三张人像](PORTRAIT-TRIALS.md)。** 半尺寸 RAW 验证无胶片和 50D 两种印相。另用同组无胶片 TIFF 在桌面走完只读比较、单张采用、保存重开和登记。[原片核对](../ledger/QUALITY.md#portrait-originals)已按用户确认的删除情况结案。[全尺寸桌面](PORTRAIT-TRIALS.md#native-check)已从三张 RAW 核七份软打样、TIFF16 和登记，另验逆光人像阴影调整的撤销与重做。[PV1 普通预览](PORTRAIT-TRIALS.md#ordinary-display)另核同目标精细帧、放大细节与松手后的恢复。适屏仍保留缩图差异。[后续试印采用](PORTRAIT-TRIALS.md#raw-adoption)已核六格同区、两次单张采用、撤销重做、筛选、换片、保存重开和 TIFF16 登记。[快速放大](PORTRAIT-TRIALS.md#zoom-memory)另核六格刚就绪时点脸、连续换行、取消和重开。保留以下验收条件，仍待摄影师交换两种入口的使用顺序，复核纠错与肤色判断。
 
+**怎么判断缩览。** [同条件对照](PORTRAIT-TRIALS.md#thumbnail-order)显示，采样方式足以显著改变差值。等亮可以帮忙比较，但局部亮边可能更像另一列。先回原亮度，在同一落点看原尺寸，再决定是否采用。若[后台中断](../FILM-TRIAL-MATRIX.md#worker-loss)，撤下本轮画面和差异，关闭后重新试印或回单张。
+
 [六张 JPEG 的浏览器对照](https://github.com/Markhhyu/ClearRoll/blob/0c6a503970112ce47ad566fb434d2c257ecc9fd5/docs/imaging-next/DECISION-STUDY.md)中，三张并排让指定选择从 7 次点击减至 5 次，纠错从 12 次减至 8 次，单图可见面积降到逐张的 43%。先用整组初选和单张全幅核对，保留现有单张方式。不能把点击数换算成真人用时或断言更容易判断肤色。
 
 在获准的主流微单 RAW 隔离副本中选顺光、逆光、室内混合光人像各一张，先在单张核无胶片基线。再以三张为行、Vision3 50D 配 2383 与 2393 为列。六格只读，定调来源只选一张。分别显示试片、可见、已选、获准写入范围。直扫、其他负片与自选布局以后按需要评估。

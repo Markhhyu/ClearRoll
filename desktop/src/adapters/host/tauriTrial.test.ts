@@ -92,3 +92,74 @@ it('identifies only an occupied slot on begin and preserves other errors', async
   expect(fake.invoke.mock.calls.map(([name]) => name)).toEqual(['trial_begin', 'trial_begin']);
   expect(fake.listen).not.toHaveBeenCalled();
 });
+
+const rejection = (code: string) => encodeFrame({ ok: false, error: { code, message: 'failed' } }).buffer;
+
+it.each(['not_running', 'host_exited'])('invalidates the sheet on %s without waiting for an exit event', async code => {
+  const control = new AbortController(), failed = vi.fn();
+  const worker = await beginTrial(control.signal, failed);
+  let finish!: (result: ArrayBufferLike) => void;
+  fake.invoke.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const pending = worker.host.open('A.png', {}, null, 1, 'job', { profileRoots: [] });
+  fake.invoke.mockResolvedValueOnce(rejection(code));
+  await expect(worker.host.cancel('s1', 'job')).rejects.toMatchObject({ code });
+  expect(failed).toHaveBeenCalledOnce();
+  fake.listen.mock.calls[0]![1]({ payload: 1 });
+  finish(response({ session: 's1' }));
+  await expect(pending).rejects.toThrow('Expired trial');
+  await expect(worker.host.close('s1')).rejects.toThrow('Expired trial');
+  expect(failed).toHaveBeenCalledOnce();
+  control.abort();
+  await worker.release();
+  expect(fake.invoke.mock.calls.map(([cmd, args]) => args?.method ?? cmd))
+    .toEqual(['trial_begin', 'hello', 'open', 'cancel', 'trial_end']);
+});
+
+it('ignores a fatal reply after release even when the next sheet has the same session name', async () => {
+  const failed = vi.fn(), old = await beginTrial(new AbortController().signal, failed);
+  expect(await old.host.open('A.png', {}, null, 1, 'job', { profileRoots: [] })).toEqual({ session: 's1' });
+  let finish!: (result: ArrayBufferLike) => void;
+  fake.invoke.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const pending = old.host.close('s1');
+  await old.release();
+  const current = await beginTrial(new AbortController().signal, failed);
+  expect(await current.host.open('B.png', {}, null, 1, 'job', { profileRoots: [] })).toEqual({ session: 's1' });
+  finish(rejection('host_exited'));
+  await expect(pending).rejects.toMatchObject({ code: 'host_exited' });
+  await current.host.close('s1');
+  expect(failed).not.toHaveBeenCalled();
+  await current.release();
+});
+
+it('does not treat image errors, missing frames, timeouts or cancellation as host exits', async () => {
+  const failed = vi.fn(), worker = await beginTrial(new AbortController().signal, failed);
+  for (const code of ['decode_failed', 'ipc_frame_missing', 'timeout', 'cancelled', 'busy']) {
+    fake.invoke.mockResolvedValueOnce(rejection(code));
+    await expect(worker.host.open('A.png', {}, null, 1, 'job', { profileRoots: [] })).rejects.toMatchObject({ code });
+  }
+  expect(await worker.host.open('B.png', {}, null, 1, 'job', { profileRoots: [] })).toEqual({ session: 's1' });
+  expect(failed).not.toHaveBeenCalled();
+  await worker.release();
+});
+
+it('stops requests immediately on the event and ignores the same exit in a pending reply', async () => {
+  const failed = vi.fn(), worker = await beginTrial(new AbortController().signal, failed);
+  let finish!: (result: ArrayBufferLike) => void;
+  fake.invoke.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const task = worker.host.open('A.png', {}, null, 1, 'job', { profileRoots: [] });
+  fake.listen.mock.calls[0]![1]({ payload: 1 });
+  await expect(worker.host.close('s1')).rejects.toThrow('Expired trial');
+  finish(rejection('host_exited'));
+  await expect(task).rejects.toMatchObject({ code: 'host_exited' });
+  expect(failed).toHaveBeenCalledOnce();
+  await worker.release();
+});
+
+it('releases the reservation once on a lost worker during hello', async () => {
+  fake.invoke.mockResolvedValueOnce(1).mockResolvedValueOnce(rejection('not_running'));
+  const failed = vi.fn();
+  await expect(beginTrial(new AbortController().signal, failed)).rejects.toMatchObject({ code: 'not_running' });
+  fake.listen.mock.calls[0]![1]({ payload: 1 });
+  expect(failed).toHaveBeenCalledOnce();
+  expect(fake.invoke.mock.calls.map(([cmd, args]) => args?.method ?? cmd)).toEqual(['trial_begin', 'hello', 'trial_end']);
+});

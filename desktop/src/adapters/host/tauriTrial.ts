@@ -25,11 +25,18 @@ export async function beginTrial(signal: AbortSignal, failed: () => void): Promi
   };
   function stop() { void release().catch(() => {}); }
   signal.addEventListener('abort', stop, { once: true });
-  const check = () => { if (signal.aborted || released) throw Error('Expired trial'); };
+  let interrupted = false;
+  const expired = () => signal.aborted || !!released || interrupted;
+  const check = () => { if (expired()) throw Error('Expired trial'); };
+  const interrupt = () => {
+    if (expired()) return;
+    interrupted = true;
+    failed();
+  };
   try {
     check();
     unlisten = await listen<number>('trial-failed', event => {
-      if (!signal.aborted && !released && event.payload === id) failed();
+      if (event.payload === id) interrupt();
     });
     check();
     const client = new Host({
@@ -38,7 +45,12 @@ export async function beginTrial(signal: AbortSignal, failed: () => void): Promi
       async request(method, params, options) {
         check();
         const buffer = await invoke<ArrayBuffer>('trial_request', { id, method, params, timeoutMs: options?.timeoutMs });
-        const reply = await unpackHostReply(method, buffer);
+        // Pending requests can fail before the exit event reaches this sheet.
+        // Only a lost worker invalidates every row. Image errors stay local.
+        const reply = await unpackHostReply(method, buffer).catch((error: unknown) => {
+          if (error instanceof HostCallError && (error.code === 'host_exited' || error.code === 'not_running')) interrupt();
+          throw error;
+        });
         check();
         return reply;
       },
