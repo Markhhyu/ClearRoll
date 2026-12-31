@@ -116,6 +116,7 @@ def main():
     parser.add_argument("case", choices=CASES + STREAMS + SLIDES + GESTURES + DECISIONS)
     parser.add_argument("seed", type=Path)
     parser.add_argument("image", type=Path)
+    parser.add_argument("--gap", choices=("full","reuse"))
     args = parser.parse_args()
     if os.name != "nt" or c.sizeof(c.c_void_p) != 8 or not __debug__:
         raise RuntimeError("Windows x64 with assertions required")
@@ -123,6 +124,8 @@ def main():
     if any((p / ".git").exists() for p in [lab, *lab.parents]):
         raise ValueError("use a separate lab outside checkouts")
     raw = args.image.suffix.lower() == ".arw"
+    if args.gap and (not raw or args.case not in ("refresh_eager_time","refresh_eager_pixels")):
+        raise ValueError("gap requires the isolated RAW eager refresh driver")
     if (raw and args.case == "source") or (not raw and args.image.suffix.lower() != ".png"):
         raise ValueError("expected approved ARW or synthetic PNG")
     label = ("raw-" if raw else "win-") + args.case
@@ -140,6 +143,9 @@ def main():
         shutil.copyfile(Path(__file__).with_name("gesture.cjs"), home / "gesture.cjs")
     if args.case in REFRESH:
         shutil.copyfile(Path(__file__).with_name("refresh.cjs"), home / "refresh.cjs")
+        if args.gap:
+            shutil.copyfile(Path(__file__).with_name("gap.cjs"), home / "gap.cjs")
+            (home/"gap-mode").write_text(args.gap,encoding="ascii")
     if args.case in DECISIONS:
         shutil.copyfile(Path(__file__).with_name("decision.cjs"), home / "decision.cjs")
     env = home / "tmp"

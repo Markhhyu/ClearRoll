@@ -273,6 +273,13 @@ async function trial(ctx) {
     path.push(x+span, x+span-2);
     const metrics = { mode, rect, calls:[] };
     if (refresh) await send(require('./refresh.cjs').installRefresh,{arm,test});
+    const gap = refresh && require('node:fs').existsSync(require('node:path').join(__dirname,'gap-mode'));
+    if (gap) {
+        const policy = require('node:fs').readFileSync(require('node:path').join(__dirname,'gap-mode'),'ascii');
+        const before = performance.now();
+        const pageTime = await send(require('./gap.cjs').install,policy);
+        metrics.clocks = [[before,pageTime,performance.now()]];
+    }
     await send(connect, { track, point, target });
     let old;
     async function drag(reverse, cancel) {
@@ -348,6 +355,11 @@ async function trial(ctx) {
                 await sleep(metrics.settleMs);
             }
             metrics.refresh = await send(() => window.__refresh.result());
+            if (gap) {
+                const before = performance.now();
+                metrics.gap = await send(() => window.__gapResult());
+                metrics.clocks.push([before,metrics.gap.at,performance.now()]);
+            }
         }
     } else {
         if (action === 'undo') {
