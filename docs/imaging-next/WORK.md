@@ -12,6 +12,8 @@
 | 真实桌面修图 | [P-22 原型 #520](https://github.com/Markhhyu/ClearRoll/pull/520)在本截点仍在途，[原型提交](https://github.com/Markhhyu/ClearRoll/commit/73b3285a9128e0c734a032a55c93530bd189664a)只核合成样片 | 由产品在真实桌面比较选片、试印、单张采用与纠错，回填[产品台账](https://github.com/Markhhyu/ClearRoll/blob/main/docs/ledger/PRODUCT.md#v5-progress)。原型操作不抵实拍或人评 |
 | 调度与传帧 | [注册后复核 #536](R05-RAW-REGISTER.md#results)的独立色卡读回有效，计时组拒收。[#537](https://github.com/Markhhyu/ClearRoll/pull/537)已合入研究线，[暂缓待发高清任务](https://github.com/Markhhyu/ClearRoll/blob/6fcb0218b60bbeb69ea80f2e222343d41794dc40/docs/imaging-next/R05-DRAG-HOLD.md#decision)及[切图验证 #540](R05-SWITCH-FULL.md#results)使用色卡。[实拍 RAW 返回](R05-RAW-RETURN.md#results)已在一张照片上核对等待、续拖和两图冷开，未移植 | 不重复相同色卡延时。更早续拖、一次手势一步撤销及跨样本稳定性未签收，按[调度重评条件](REVISION-5.md#desktop)处理，不阻塞独立试印 |
 
+**2027-01-01 · P-13、Q-08。** [桌面合成项目](R05-STYLE-EXIT.md#post-restore)对照了同一条路径分别对应两份当前回执的情形。不能用历史标记替代当前可用性。下一项先查编辑中换版的保存与拒绝路径，未放开自动补登或重试。
+
 ### 已有分项实测与原反例
 
 **2026-12-30 · [持锁编辑、退出与重开](R05-STYLE-EXIT.md)。** [#523](https://github.com/Markhhyu/ClearRoll/pull/523) 已合入研究线 `ed1bd578`，固定产品 `4f6d289d`。本轮未改产品或迁移旧作。
