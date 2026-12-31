@@ -1,0 +1,1006 @@
+// Test the actual standalone HTML, including its CSP, offline asset and histogram.
+import { strict as assert } from 'node:assert';
+import { createRequire } from 'node:module';
+import { mkdtempSync, writeFileSync, unlinkSync, rmdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { pathToFileURL } from 'node:url';
+import { workbench } from './build-workbench.mjs';
+
+const { chromium } = createRequire(new URL('../../desktop/package.json',import.meta.url))('@playwright/test');
+const browser=await chromium.launch({executablePath:process.env.PW_CHROMIUM,args:['--disable-gpu']});
+const folder=mkdtempSync(join(tmpdir(),'p22-'));
+const file=join(folder,'workbench.html');
+const url=pathToFileURL(file).href;
+try {
+  writeFileSync(file,workbench(),{flag:'wx'});
+  const p=await browser.newPage({viewport:{width:1440,height:900}});
+  const errors=[];
+  p.setDefaultTimeout(4000);
+  p.on('request',r=>{if(r.url()!==url) errors.push(r.url().slice(0,60));});
+  p.on('pageerror',e=>errors.push(e.message));
+  p.on('console',m=>{if(m.type()==='error') errors.push(m.text().slice(0,200));});
+  const loc=s=>p.locator(s);
+  const hit=s=>loc(s).click();
+  const key=k=>p.keyboard.press(k);
+  const tick=()=>p.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
+  const start=async()=>{
+    await p.goto(url);
+    await loc('#plot').waitFor();
+    await tick();
+  };
+  const thumb=id=>'#strip [data-id="'+id+'"]';
+  const field=k=>loc('#value-'+k);
+  const slider=k=>loc('[data-key="'+k+'"] input[type=range]');
+  const read=async(k,value)=>assert.equal(await field(k).inputValue(),value,k);
+  const number=async(k,value)=>{
+    await field(k).fill(value);
+    await key('Enter');
+    await read(k,value);
+  };
+  const pressed=async(id,v=true)=>assert.equal(await loc(id).getAttribute('aria-pressed'),String(v),id);
+  const selected=async id=>{
+    assert.equal(await loc('#strip [aria-current=true]').getAttribute('data-id'),String(id));
+    assert.equal(await loc('#name').textContent(),'DSC_00'+String(id).padStart(2,'0')+'.ARW');
+  };
+  const focus=async s=>assert(await loc(s).evaluate(n=>n===document.activeElement),s+' should have focus');
+  const undo=()=>key('Control+z');
+  const plot=()=>loc('#plot').evaluate(n=>n.toDataURL());
+  const filter=sel=>loc(sel).evaluate(n=>n.style.filter);
+
+  await start();
+  assert.equal(await loc('#tools input[type=range]').count(),10);
+  assert(await loc('#plot').evaluate(n=>{
+    const data=n.getContext('2d').getImageData(0,0,n.width,n.height).data;
+    return data.some((v,i)=>i%4===3 && v>80);
+  }),'histogram must contain data, not just grid lines');
+  const initialPlot=await plot();
+  await number('temp','5730');
+  await number('output','0.33');
+  await tick();
+  assert((await plot())!==initialPlot);
+  await field('temp').fill('9900');
+  await key('Enter');
+  assert.equal(await field('temp').getAttribute('aria-invalid'),'true');
+  await key('Escape');
+  await read('temp','5730');
+  await undo();
+  await read('output','0.00');
+  await hit('#compare');
+  const pinned=await filter('#stage .photo[data-frame="7"]');
+  await hit('[data-stock="250D"]');
+  await hit('#paper2393');
+  await hit('#paper2393');
+  await pressed('#paper2393');
+  await undo();
+  await pressed('#paper2383');
+  await pressed('[data-stock="250D"]');
+  await undo();
+  await pressed('[data-stock="50D"]');
+  await key('Control+Shift+z');
+  await pressed('[data-stock="250D"]');
+  assert.equal(await filter('#stage .photo[data-frame="7"]'),pinned);
+  await hit(thumb(7));
+  await number('output','0.40');
+  assert.equal(await filter('#stage .pane:first-child .photo'),pinned);
+  assert.equal(await loc('#refresh').isEnabled(),true);
+  await hit('#refresh');
+  assert((await filter('#stage .pane:first-child .photo'))!==pinned);
+  await hit(thumb(5));
+  await read('temp','5730');
+  await read('output','0.00');
+  await key('r');
+  await hit('#process summary');
+  await tick();
+  assert(await field('print').evaluate(n=>{
+    const r=n.getBoundingClientRect();
+    return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===n;
+  }),'opening a group should reveal its controls');
+  await number('print','0.75');
+  await hit(thumb(6));
+  await read('print','0.00');
+  await hit(thumb(5));
+  await read('print','0.75');
+  await undo();
+  await read('print','0.00');
+  await hit('#process summary');
+
+  // Inspect at a point, pan without triggering a click, and retain the camera per frame.
+  await start();
+  const view=loc('.view').last();
+  const bounds=async()=>{await tick();return view.locator('.photo').boundingBox();};
+  const clickView=async()=>view.click();
+  const close=(a,b,tolerance=1)=>assert(Math.abs(a-b)<tolerance,a+' vs '+b);
+  const fit=await bounds();
+  await clickView();
+  const zoomed=await bounds();
+  close(zoomed.height,fit.height*2.5);
+  const x=zoomed.x+zoomed.width/2+35, y=zoomed.y+zoomed.height/2+22;
+  await p.mouse.move(x,y);
+  await p.mouse.wheel(0,-130);
+  await p.waitForFunction(h=>document.querySelector('.view .photo').getBoundingClientRect().height>h+10,zoomed.height);
+  const enlarged=await bounds();
+  for(const [axis,size,pixel] of [['x','width',x],['y','height',y]]) {
+    close(enlarged[axis]+(pixel-zoomed[axis])*enlarged[size]/zoomed[size],pixel,2);
+  }
+  await p.mouse.down();
+  await p.mouse.move(x+43,y-36,{steps:4});
+  await p.mouse.up();
+  const panned=await bounds();
+  close(panned.height,enlarged.height);
+  close(panned.x,enlarged.x+43);
+  close(panned.y,enlarged.y-36);
+  await key('y');
+  await tick();
+  const before=await loc('.view').first().locator('.photo').boundingBox();
+  const after=await bounds();
+  close(before.y,after.y);
+  close(before.height,after.height);
+  await key('y');
+  await hit(thumb(6));
+  close((await bounds()).height,fit.height);
+  await hit(thumb(5));
+  assert.deepEqual(await bounds(),panned);
+  await key('Control+b');
+  assert(await loc('#left').isHidden());
+  await key('Escape');
+  assert.deepEqual(await bounds(),panned);
+
+  // Proofs isolate the pending paper. Exposure edits remain on both previews and in history.
+  await slider('output').focus();
+  await key('t');
+  await key('ArrowLeft');
+  await pressed('#paper2383');
+  await key('ArrowRight');
+  await pressed('#paper2393');
+  await focus('#paper2393');
+  const pair=()=>loc('.view .photo').evaluateAll(nodes=>nodes.map(n=>n.style.filter));
+  const unedited=await pair();
+  await number('output','0.45');
+  const edited=await pair();
+  assert.equal(edited.length,2);
+  assert(edited.every((v,i)=>v!==unedited[i]));
+  await clickView();
+  await key('Escape');
+  await pressed('#paper2383');
+  await read('output','0.45');
+  await focus('[data-key=output] input[type=range]');
+  assert.deepEqual(await bounds(),panned);
+  await undo();
+  await read('output','0.00');
+  await hit('#pick');
+  await pressed('#pick',false);
+  await key('t');
+  await number('output','0.35');
+  await clickView();
+  await p.keyboard.down('Enter');
+  await p.keyboard.down('Enter');
+  await p.keyboard.up('Enter');
+  await pressed('#pick',false);
+  await selected(5);
+  await pressed('#paper2393');
+  await undo();
+  await pressed('#paper2383');
+  await read('output','0.35');
+  await undo();
+  await read('output','0.00');
+  await key('t');
+  await hit(thumb(6));
+  assert(await loc('#proofBar').isHidden());
+  await hit(thumb(5));
+  await pressed('#paper2383');
+  await key('0');
+  assert.deepEqual(await bounds(),fit);
+  await hit('[data-stock="250D"]');
+  await number('output','0.55');
+  await key('t');
+  await hit('#undo');
+  await key('ArrowLeft');
+  await key('ArrowRight');
+  await focus('#paper2393');
+  await key('Enter');
+  await pressed('#paper2393');
+  await pressed('[data-stock="250D"]');
+  await read('output','0.00');
+  assert(await loc('#proofBar').isHidden());
+
+  await start();
+  await hit('#picked');
+  const r=await slider('output').boundingBox();
+  const dragStart=async()=>{
+    await p.mouse.move(r.x+r.width*.5,r.y+12);
+    await p.mouse.down();
+    await p.mouse.move(r.x+r.width*.76,r.y+12,{steps:4});
+  };
+  await dragStart();
+  for(const k of ['u','ArrowRight','t','Escape']) await key(k);
+  await p.mouse.up();
+  await selected(5);
+  await read('output','0.00');
+  assert(await loc('#undo').isDisabled());
+  await dragStart();
+  for(const k of ['u','ArrowRight','t']) await key(k);
+  await p.mouse.up();
+  await selected(5);
+  await pressed('#pick');
+  assert(Number(await field('output').inputValue())>1);
+  await undo();
+  await read('output','0.00');
+  assert(await loc('#undo').isDisabled());
+  await hit(thumb(7));
+  await read('output','0.00');
+  await hit(thumb(5));
+  const temp=await slider('temp').boundingBox();
+  const tx=Math.round(temp.x+temp.width/2+9),ty=temp.y+12;
+  await p.mouse.move(tx,ty);
+  await p.mouse.down();
+  await p.keyboard.down('Shift');
+  await p.mouse.move(tx+30,ty,{steps:6});
+  await read('temp','5730');
+  await p.keyboard.up('Shift');
+  await p.mouse.move(tx+31,ty);
+  const coarse=Number(await field('temp').inputValue());
+  assert(coarse>5745 && coarse<5760);
+  await p.keyboard.down('Shift');
+  await p.mouse.move(tx+32,ty);
+  await p.mouse.up();
+  await p.keyboard.up('Shift');
+  await read('temp',String(coarse+1));
+  await undo();
+  await read('temp','5700');
+  await p.mouse.dblclick(tx+62,ty);
+  await read('temp','5500');
+  await undo();
+  await read('temp','5700');
+  assert(await loc('#undo').isDisabled());
+  await key('u');
+  await selected(7);
+  await key('u');
+  await selected(2);
+  await key('u');
+  await pressed('#all');
+  assert.equal(await loc('#strip .thumb').count(),9);
+  assert(await loc('#picked').isDisabled());
+
+  // Entering Edit consumes the double-click. The second click must never hit a control.
+  for (const [id,x,y] of [[1,210,210],[3,1240,301],[5,744,400],[6,1220,460]]) {
+    await start();
+    await hit('#library');
+    const tile=loc('#stage [data-id="'+id+'"]');
+    await tile.click();
+    await selected(id);
+    assert(await loc('#left').isHidden());
+    const image=await tile.locator('.photo').boundingBox();
+    assert(x>image.x && x<image.x+image.width && y>image.y && y<image.y+image.height);
+    await p.mouse.dblclick(x,y,{delay:70});
+    await selected(id);
+    assert(await loc('#left').isVisible());
+    assert(await loc('#undo').isDisabled());
+    await pressed('[data-stock="50D"]');
+    await read('output','0.00');
+    await read('shadows','0');
+    assert.equal(await loc('#fit').innerText(),'适合');
+  }
+  await start();
+  await hit('#picked');
+  await hit(thumb(7));
+  await number('output','0.45');
+  await hit(thumb(5));
+  await key('u');
+  await selected(7);
+  await read('output','0.45');
+  assert.match(await loc('#undo').getAttribute('title'),/05.*入选/);
+  await undo();
+  await selected(5);
+  await pressed('#pick');
+  await focus(thumb(5));
+  await key('Control+Shift+z');
+  await selected(7);
+  await read('output','0.45');
+  await hit('#undo');
+  await selected(5);
+  await hit(thumb(7));
+  await read('output','0.45');
+  await hit(thumb(5));
+  await p.setViewportSize({width:1100,height:680});
+  await hit('#process summary');
+  await slider('output').focus();
+  const groupArea=await loc('#groups').boundingBox();
+  await p.mouse.move(groupArea.x+60,groupArea.y+60);
+  await p.mouse.wheel(0,600);
+  await tick();
+  await key('u');
+  await focus(thumb(7));
+  await key('ArrowLeft');
+  await selected(2);
+  await hit(thumb(7));
+  await read('output','0.45');
+  await slider('temp').focus();
+  await key('Escape');
+  await focus(thumb(7));
+  await key('t');
+  await hit(thumb(2));
+  assert(await loc('#shared').isHidden());
+  assert(await loc('#pin').isVisible());
+  await key('r');
+  await key('t');
+  await hit('#next');
+  await selected(7);
+  assert(await loc('#shared').isHidden());
+  assert.equal(await loc('.pane').count(),2);
+  await key('r');
+  await start();
+  await number('output','0.55');
+  await hit(thumb(7));
+  await slider('output').focus();
+  await undo();
+  assert(await loc('#confirmHistory').isVisible());
+  await key('Escape');
+  await selected(7);
+  await undo();
+  await hit('#continueHistory');
+  await focus(thumb(5));
+  await key('ArrowLeft');
+  await selected(4);
+  assert(await loc('#redo').isEnabled());
+
+  // A temporary reference covers the work, so even focused controls must stay read-only.
+  await start();
+  await clickView();
+  const cameraBefore=await bounds();
+  await slider('output').focus();
+  await p.keyboard.down('v');
+  assert.equal(await loc('#peekSheet .photo').getAttribute('data-frame'),'7');
+  await key('ArrowRight');
+  await key('p');
+  await hit('[data-stock="250D"]');
+  await p.keyboard.up('v');
+  await read('output','0.00');
+  await pressed('[data-stock="50D"]');
+  assert(await loc('#undo').isDisabled());
+  assert.deepEqual(await bounds(),cameraBefore);
+  await key('w');
+  const line=loc('.divider'), bar=await line.boundingBox();
+  await p.mouse.move(bar.x+13,bar.y+100);
+  await p.mouse.down();
+  await p.mouse.move(bar.x+90,bar.y+100,{steps:4});
+  await p.mouse.up();
+  assert(Number(await line.getAttribute('aria-valuenow'))>57);
+  await line.focus();
+  await key('Home');
+  assert.equal(await line.getAttribute('aria-valuenow'),'2');
+  await selected(5);
+  await key('w');
+  assert.deepEqual(await bounds(),cameraBefore);
+  await hit('[data-key=contrast] .dock');
+  assert.equal(await loc('#favorites .param').count(),3);
+  await hit('#process summary');
+  await tick();
+  await number('grain','24');
+  await key('ArrowRight');
+  await read('grain','0');
+  await key('ArrowLeft');
+  await read('grain','24');
+  for (const s of ['#plot','#value-output','#value-temp','#value-contrast']) {
+    assert(await loc(s).evaluate(n=>{
+      const r=n.getBoundingClientRect();
+      return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===n;
+    }),s+' is obscured');
+  }
+  await hit('[data-key=contrast] .dock');
+  assert.equal(await loc('#favorites .param').count(),2);
+
+  // Copy a look from 05 to 02 and 07. Preserve manual 02, skip 08 and isolate snapshots.
+  await start();
+  await hit(thumb(2));
+  await number('output','0.37');
+  await number('temp','6400');
+  await hit('#paper2393');
+  await hit('#paper2383');
+  await hit('#pin');
+  const frozen=await filter('#stage .pane:first-child .photo');
+  await hit(thumb(5));
+  await hit('[data-stock="250D"]');
+  await hit('#paper2393');
+  await hit('#process summary');
+  await number('grain','28');
+  await number('print','0.75');
+  await hit('#source');
+  await hit('#sync');
+  assert.equal(await loc('#targets [value="5"]').count(),0);
+  assert(await loc('#checkCopy').isDisabled());
+  await hit('#pickTargets');
+  await hit('#checkCopy');
+  assert.match(await textOfChanges(),/保留手改.*印片/);
+  assert.equal(await loc('#changes .change').count(),2);
+  assert(await loc('#applyCopy').isEnabled());
+  await key('Escape');
+  await hit(thumb(2));
+  await pressed('[data-stock="50D"]');
+  await read('grain','0');
+  await hit(thumb(5));
+  await hit('#sync');
+  await hit('#pickTargets');
+  await hit('#checkCopy');
+  await hit('#applyCopy');
+  assert.equal(await filter('#stage .pane:first-child .photo'),frozen);
+  await hit(thumb(2));
+  await pressed('#paper2383');
+  await pressed('[data-stock="250D"]');
+  await read('output','0.37');
+  await read('temp','6400');
+  await read('grain','28');
+  await read('print','0.00');
+  await hit(thumb(8));
+  await pressed('[data-stock="50D"]');
+  await read('grain','0');
+  await hit(thumb(7));
+  await pressed('#paper2393');
+  await read('grain','28');
+  await number('output','0.30');
+  await hit(thumb(2));
+  await undo();
+  await hit('#continueHistory');
+  await selected(7);
+  await read('output','0.00');
+  await pressed('#paper2393');
+  await undo();
+  await pressed('#paper2383');
+  await read('grain','0');
+  await hit(thumb(2));
+  await pressed('[data-stock="50D"]');
+  await read('grain','0');
+  await key('Control+Shift+z');
+  await read('grain','28');
+  await hit(thumb(7));
+  await key('Control+Shift+z');
+  await read('output','0.30');
+  await hit(thumb(8));
+  await hit('#sync');
+  await hit('#pickTargets');
+  await hit('#checkCopy');
+  assert(await loc('#applyCopy').isDisabled());
+  await hit('#changeCopy');
+  await hit('#override');
+  await hit('#checkCopy');
+  assert.match(await textOfChanges(),/覆盖手改.*印片/);
+  await hit('#applyCopy');
+  await undo();
+  assert(await loc('#confirmHistory').isVisible());
+  await hit('#continueHistory');
+  await selected(2);
+  await pressed('#paper2383');
+  await read('temp','6400');
+  await hit('#useStyle');
+  assert.equal(await loc('#ref').inputValue(),'5');
+  assert.equal(await loc('.pane:first-child .photo').getAttribute('data-frame'),'5');
+  function textOfChanges() { return loc('#changes').innerText(); }
+  console.log('Selection, keyboard ownership, history, split, hold, pinned controls and selective copy passed.');
+
+  await p.setViewportSize({width:1440,height:900});
+  // Keyboard focus, edit action and delivery preview must identify the same frame.
+  await start();
+  for(const action of ['Enter','button']) {
+    await hit(thumb(5));
+    await hit('#library');
+    await key('Shift+Tab');
+    await focus('#pick');
+    await selected(5);
+    await key('Tab');
+    await key('ArrowDown');
+    await focus('#stage [data-id="8"]');
+    await selected(8);
+    if (action==='Enter') await key('Enter');
+    else await hit('#edit');
+    await selected(8);
+    assert(await loc('#left').isVisible());
+  }
+  await hit('#deliver');
+  await hit('#many');
+  assert.match(await loc('#scope').textContent(),/08/);
+  assert.deepEqual(await loc('#manifest .photo').evaluateAll(a=>a.map(n=>n.dataset.frame)),['2','5','7']);
+  await key('Escape');
+  await hit(thumb(9));
+  await p.setViewportSize({width:1100,height:680});
+  await tick();
+  await selected(9);
+  assert(await loc(thumb(9)).evaluate(n=>{
+    const r=n.getBoundingClientRect(),b=n.parentElement.getBoundingClientRect();
+    return r.right<=b.right && r.left>=b.left;
+  }));
+  console.log('Interaction regressions passed.');
+
+  // Daily culling. The left image stays fixed, only the right one receives P/U.
+  await start();
+  const pairIds=()=>loc('#stage .view .photo').evaluateAll(ns=>ns.map(n=>n.dataset.frame));
+  const stageOf=id=>loc(thumb(id)+' .status').getAttribute('data-progress');
+  const progress=id=>p.selectOption('#progress',id);
+  const redo=()=>key('Control+Shift+z');
+  await key('b');
+  await pressed('#lockView');
+  assert.deepEqual(await pairIds(),['5','6']);
+  await hit('#autoNext');
+  await p.keyboard.down('p');
+  await p.keyboard.down('p');
+  await p.keyboard.up('p');
+  await selected(7);
+  assert.deepEqual(await pairIds(),['5','7']);
+  await undo();
+  await selected(6);
+  await pressed('#pick',false);
+  await redo();
+  await selected(7);
+  await key('x');
+  assert.deepEqual(await pairIds(),['7','5']);
+  await key('ArrowRight');
+  await key('ArrowRight');
+  assert.deepEqual(await pairIds(),['7','8']);
+  await key('p');
+  await key('p');
+  await selected(9);
+  await key('l');
+  await key('Enter');
+  assert(await loc('#left').isVisible());
+  await selected(9);
+  await hit(thumb(5));
+  await key('e');
+  await key('l');
+  await clickView();
+  await tick();
+  const lockedBounds=await bounds();
+  assert.match(await loc('#fit').innerText(),/2.5/);
+  for (const id of [6,8,5]) {
+    await hit(thumb(id));
+    await selected(id);
+    assert.match(await loc('#fit').innerText(),/2.5/);
+  }
+  assert.deepEqual(await bounds(),lockedBounds);
+  await key('l');
+  await key('Enter');
+  assert(await loc('#left').isVisible());
+  await selected(5);
+
+  // A dragged slider or label must release the arrows. A focused keyboard
+  // slider still owns them. Page Down always navigates from a slider.
+  await start();
+  const dragControl=async s=>{
+    const {x,y,width,height}=await loc(s).boundingBox();
+    await p.mouse.move(x+width/2,y+height/2);
+    await p.mouse.down();
+    await p.mouse.move(x+width/2+21,y+height/2,{steps:4});
+    await p.mouse.up();
+  };
+  for (const s of ['[data-key=output] input[type=range]','[data-key=output] label']) {
+    await dragControl(s);
+    const value=await field('output').inputValue();
+    assert(Number(value)>0);
+    await key('ArrowRight');
+    await selected(6);
+    await key('ArrowLeft');
+    await read('output',value);
+    await undo();
+    await read('output','0.00');
+  }
+  await slider('output').focus();
+  await key('ArrowRight');
+  await read('output','0.01');
+  await key('PageDown');
+  await selected(6);
+  await key('PageUp');
+  await selected(5);
+  const lit=await filter('#stage .photo');
+  await loc('#lightness .bypass').focus();
+  await p.keyboard.down('Space');
+  assert.notEqual(await filter('#stage .photo'),lit);
+  await key('ArrowRight');
+  await selected(5);
+  await p.keyboard.up('Space');
+  assert.equal(await filter('#stage .photo'),lit);
+  await undo();
+  await read('output','0.00');
+  for (const entry of [thumb(5),'[data-stock="250D"]']) {
+    await hit(thumb(5));
+    await hit(entry);
+    for (const k of ['Control+b','ArrowRight','Escape']) await key(k);
+    await focus(thumb(6));
+    await key('Enter');
+    await selected(6);
+    await pressed('[data-stock="50D"]');
+  }
+
+  // Completion is explicit, independent of picking, reversible and invalidated
+  // only on a real change. The final confirmation must leave a navigable strip.
+  await start();
+  await hit('#picked');
+  await progress('pending');
+  await p.keyboard.down('c');
+  await p.keyboard.down('c');
+  await p.keyboard.up('c');
+  await selected(7);
+  await undo();
+  await selected(5);
+  assert.equal(await stageOf(5),'edit');
+  await redo();
+  await selected(7);
+  await key('c');
+  await selected(2);
+  await key('c');
+  assert.equal(await loc('#progress').inputValue(),'all');
+  assert.equal(await loc('#strip [data-progress=ok]').count(),3);
+  await undo();
+  assert.equal(await loc('#progress').inputValue(),'pending');
+  assert.equal(await loc('#strip .thumb').count(),1);
+  await redo();
+  await number('output','0.18');
+  assert.equal(await stageOf(2),'review');
+  await undo();
+  assert.equal(await stageOf(2),'ok');
+  await hit('#deliver');
+  await hit('#many');
+  assert.match(await loc('#scope').innerText(),/已确认 3 \/ 3/);
+  await key('Escape');
+
+  // A frozen version and the editable source can have the same frame number.
+  // Compare the actual rendering, then ensure the reviewed version was applied.
+  await p.setViewportSize({width:1440,height:900});
+  await start();
+  await hit('[data-stock="250D"]');
+  await hit('#paper2393');
+  await hit('#source');
+  assert.equal(await loc('#ref').inputValue(),'5');
+  await hit('[data-stock="50D"]');
+  await hit('#paper2383');
+  await hit(thumb(2));
+  await key('c');
+  await hit('#sync');
+  assert.match(await loc('#copyLatest small').innerText(),/50D \/ 2383/);
+  assert.match(await loc('#copyPinned small').innerText(),/250D \/ 2393/);
+  await hit('#targets input[value="2"]');
+  assert(await loc('#checkCopy').isDisabled());
+  await hit('#copyLatest');
+  await hit('#override');
+  await hit('#copyPinned');
+  assert.equal(await loc('#override').isChecked(),false);
+  const copyFilters=()=>loc('#copyPreview .view .photo').evaluateAll(a=>a.map(n=>n.style.filter));
+  const frozenPair=await copyFilters();
+  assert.equal(frozenPair.length,2);
+  assert.notEqual(frozenPair[0],frozenPair[1]);
+  const copySizes=()=>loc('#copyPreview .view .photo').evaluateAll(a=>a.map(n=>n.getBoundingClientRect().width));
+  const beforeZoom=await copySizes();
+  assert(beforeZoom.every(w=>w>300));
+  await hit('#copyPlus');
+  await tick();
+  const copyZoomed=await copySizes();
+  assert(copyZoomed.every((w,i)=>w>beforeZoom[i]));
+  await hit('#checkCopy');
+  await hit('#applyCopy');
+  assert.equal(await filter('#stage .photo'),frozenPair[1]);
+  assert.equal(await stageOf(2),'review');
+  await undo();
+  assert.equal(await stageOf(2),'ok');
+  await pressed('[data-stock="50D"]');
+
+  // Sync from a filtered grid used to rebuild just the strip. The absent
+  // selected tile left Enter on a different photo from the displayed filename.
+  await start();
+  await hit('[data-stock="250D"]');
+  await hit('#source');
+  await hit(thumb(2));
+  await progress('raw');
+  await key('g');
+  await hit('#sync');
+  await hit('#targets input[value="2"]');
+  await hit('#checkCopy');
+  await hit('#applyCopy');
+  assert.equal(await loc('#stage .thumb').count(),9);
+  await focus('#stage [data-id="2"]');
+  assert.equal(await stageOf(2),'sync');
+  await undo();
+  assert.equal(await loc('#stage .thumb').count(),8);
+  assert.equal(await loc('#progress').inputValue(),'raw');
+  await redo();
+  for (const k of ['ArrowRight','ArrowRight','ArrowRight','Enter']) await key(k);
+  await selected(5);
+  assert(await loc('#left').isVisible());
+  console.log('Culling, locked zoom, focus, gesture ownership, progress, version choice and filtered sync passed.');
+
+  // The source and target are deliberately separated by other, unselected
+  // photos. Check the rendered workflow, including both ways of starting a series.
+  await start();
+  await hit('[data-stock="250D"]');
+  await hit('#paper2393');
+  await hit('#source');
+  await hit('#sync');
+  await hit('#pickTargets');
+  const copyFrame=async id=>assert.equal(await loc('#copyFile').innerText(),'DSC_000'+id+'.ARW');
+  await copyFrame(2);
+  await key('ArrowRight');
+  await copyFrame(7);
+  await hit('#copyPrev');
+  await copyFrame(2);
+  await hit('#copyNext');
+  await copyFrame(7);
+  await hit('#targets button[data-id="4"]');
+  assert(!await loc('#targets input[value="4"]').isChecked());
+  await key('ArrowLeft');
+  await copyFrame(2);
+  await hit('#copyAll');
+  await key('ArrowRight');
+  await copyFrame(3);
+  await hit('#copyChecked');
+  await hit('#checkCopy');
+  assert.equal(await loc('#copyCommon [data-key=stock]').count(),1);
+  assert.equal(await loc('#copyCommon [data-key=paper]').count(),1);
+  assert.equal(await loc('#changes .change').count(),2);
+  await hit('#applyCopy');
+  await hit('#picked');
+  await progress('sync');
+  const members=()=>loc('#strip .thumb').evaluateAll(ns=>ns.map(n=>Number(n.dataset.id)));
+  assert.deepEqual(await members(),[2,7]);
+  const track=await slider('output').boundingBox();
+  await p.mouse.dblclick(track.x+track.width*.75,track.y+track.height/2,{delay:55});
+  await read('output','0.00');
+  assert.equal(await stageOf(2),'sync');
+  assert(await loc('#seriesInfo').isHidden());
+  assert.deepEqual(await members(),[2,7]);
+  await number('output','0.34');
+  await selected(2);
+  assert.deepEqual(await members(),[2,7]);
+  assert(await loc('#seriesInfo').isVisible());
+  await key('c');
+  await selected(7);
+  await undo();
+  await selected(2);
+  await read('output','0.34');
+  assert.equal(await stageOf(2),'edit');
+  await redo();
+  await selected(7);
+  await key('c');
+  assert.match(await loc('#seriesCount').innerText(),/2 \/ 2/);
+  await undo();
+  await selected(7);
+  assert.equal(await stageOf(7),'sync');
+  await redo();
+  await hit('#stopSeries');
+  assert.deepEqual(await members(),[2,5,7]);
+  await hit(thumb(5));
+  assert.equal(await stageOf(5),'edit');
+  await read('output','0.00');
+
+  await start();
+  await hit('#picked');
+  await hit('#startSeries');
+  await field('output').fill('9');
+  await hit('#confirmFrame');
+  await selected(5);
+  await focus('#value-output');
+  await read('output','9');
+  assert.equal(await field('output').getAttribute('aria-invalid'),'true');
+  assert.equal(await stageOf(5),'edit');
+  assert(await loc('#undo').isDisabled());
+  await key('Escape');
+  await read('output','0.00');
+  await p.keyboard.down('s');
+  await p.keyboard.down('s');
+  await p.keyboard.up('s');
+  await selected(7);
+  await undo();
+  await selected(5);
+  assert(await loc('#revisit').isDisabled());
+  await redo();
+  await selected(7);
+  await hit('#revisit');
+  await selected(5);
+  await key('ArrowRight');
+  await selected(7);
+  await key('c');
+  await selected(2);
+  await key('c');
+  await selected(5);
+  await pressed('#pick');
+  assert.equal(await stageOf(5),'edit');
+  await hit('#confirmFrame');
+  assert.match(await loc('#seriesCount').innerText(),/3 \/ 3/);
+  await number('output','0.31');
+  assert.equal(await stageOf(5),'review');
+  await undo();
+  assert.equal(await stageOf(5),'ok');
+  await hit('#stopSeries');
+  assert.deepEqual(await members(),[2,5,7]);
+
+  // Each keep action is atomic. Even a held shortcut must advance only once.
+  await start();
+  await key('b');
+  const transforms=async()=>{
+    await tick();
+    return loc('#stage .view .photo').evaluateAll(ns=>ns.map(n=>[n.style.transform,n.style.width]));
+  };
+  await loc('#stage .view').first().click();
+  await key('d');
+  await pressed('#linkZoom');
+  await pressed('#linkPan',false);
+  const aligned=await transforms();
+  await dragControl('#stage .pane:last-child .view');
+  const adjusted=await transforms();
+  assert.deepEqual(aligned[0],adjusted[0]);
+  assert.notEqual(aligned[1][0],adjusted[1][0]);
+  await key('d');
+  assert.deepEqual(await transforms(),adjusted);
+  await key('l');
+  await pressed('#linkPan');
+  await pressed('#linkZoom',false);
+  await key('l');
+  assert.deepEqual(await transforms(),adjusted);
+  await dragControl('#stage .pane:last-child .view');
+  const shifted=await transforms();
+  assert.notEqual(shifted[0][0],adjusted[0][0]);
+  assert.notEqual(shifted[1][0],adjusted[1][0]);
+  await p.keyboard.down('2');
+  await p.keyboard.down('2');
+  await p.keyboard.up('2');
+  assert.deepEqual(await pairIds(),['6','7']);
+  const winning=await transforms();
+  assert(await loc(thumb(5)+' .flag').isHidden());
+  assert(await loc(thumb(6)+' .flag').isVisible());
+  await undo();
+  assert.deepEqual(await pairIds(),['5','6']);
+  assert.deepEqual(await transforms(),shifted);
+  assert(await loc(thumb(5)+' .flag').isVisible());
+  assert(await loc(thumb(6)+' .flag').isHidden());
+  await redo();
+  assert.deepEqual(await pairIds(),['6','7']);
+  assert.deepEqual(await transforms(),winning);
+  await hit('#keepBoth');
+  assert.deepEqual(await pairIds(),['6','8']);
+  assert(await loc(thumb(7)+' .flag').isVisible());
+  await key('x');
+  await key('1');
+  assert.deepEqual(await pairIds(),['8','9']);
+  await hit('#keepRight');
+  assert.deepEqual(await pairIds(),['9']);
+  await undo();
+  assert.deepEqual(await pairIds(),['8','9']);
+  await redo();
+  await key('Enter');
+  await selected(9);
+  console.log('Fixed series, skipped frames, compare decisions, independent framing and selected-only sync passed.');
+
+  // Equalize the actual picture areas for a portrait/landscape pair, in both orders.
+  await start();
+  await p.setViewportSize({width:1100,height:680});
+  await hit('#pin');
+  await hit(thumb(8));
+  for (const order of [['5','8'],['8','5']]) {
+    await tick();
+    const measured=await loc('#stage .view .photo').evaluateAll(ns=>ns.map(n=>{
+      const b=n.getBoundingClientRect(),v=n.parentElement.getBoundingClientRect();
+      return [n.dataset.frame,b.width,b.height,b.left>=v.left-1 && b.right<=v.right+1 && b.top>=v.top-1 && b.bottom<=v.bottom+1];
+    }));
+    assert.deepEqual(measured.map(x=>x[0]),order);
+    for (const [id,w,h,inside] of measured) {
+      assert(inside && Math.min(w,h)>200);
+      close(w/h,id==='5'?2/3:1.5,.001);
+    }
+    const areas=measured.map(([,w,h])=>w*h);
+    close(areas[0]/areas[1],1,.01);
+    if (order[0]==='5') {
+      await hit('#pin');
+      await hit(thumb(5));
+    }
+  }
+
+  // 4 viewports, 2 languages, 3 UI sizes and 2 themes. Test both candidate and current.
+  await start();
+  await p.selectOption('#ref','2');
+  await hit('#compare');
+  let combinations=0;
+  for(const [width,height] of [[1100,680],[1280,720],[1440,900],[1920,1080]]) {
+    await p.setViewportSize({width,height});
+    for(const lang of ['zh-CN','en']) for(const size of ['100%','115%','130%']) for(const light of [false,true]) {
+      const context=[width,height,lang,size,light].join('/');
+      await hit('#settings');
+      await p.selectOption('#language',lang);
+      await p.selectOption('#scale',size);
+      await loc('#light').setChecked(light);
+      await key('Escape');
+      await tick();
+      const failures=await p.evaluate(()=>{
+        const fail=[];
+        const $=s=>document.querySelector(s);
+        const box=s=>$(s).getBoundingClientRect();
+        if (document.querySelectorAll('#tools input[type=range]').length!==10) fail.push('duplicate parameters');
+        for(const s of ['body','#bar','#strip','#left .scroller','#tools','#groups','#left .railhead','#right .railhead']) {
+          if ($(s).scrollWidth>$(s).clientWidth+1) fail.push('overflow '+s);
+        }
+        if (document.documentElement.scrollHeight>innerHeight) fail.push('page overflow');
+        if (box('#left').right>box('main').left+1 || box('main').right>box('#right').left+1) fail.push('rails');
+        for(const s of ['.identity','.compareButtons','.filter','#next','.brand','.album','nav']) {
+          if (box(s).right>$(s).nextElementSibling.getBoundingClientRect().left+1) fail.push('overlap '+s);
+        }
+        for(const s of ['#trial','#stocks button[aria-pressed=true]','#paper2383','#paper2393','#value-output',
+          '#value-temp','[data-key=temp] input[type=range]','#before','#compare','#wipe','#peek','#focus','#fine','#plot',
+          '#sync','#source','#useStyle','#pin','#startSeries','#confirmFrame','#strip [data-id="9"]']) {
+          const r=box(s);
+          if ($(s).closest('#tools') && r.bottom>box('#tools').bottom+1) fail.push('partial '+s);
+          if (r.width<23.9 || r.height<23.9 || !$(s).contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))) fail.push('occluded '+s);
+        }
+        const flag=box('#strip [data-id="2"] .flag'),badge=box('#strip [data-id="2"] .badge');
+        if (badge.right>flag.left) fail.push('badges');
+        return fail;
+      });
+      assert.deepEqual(failures,[],context);
+      const inspect=async(count,ratio)=>{
+        await tick();
+        const dims=await loc('#stage .photo').evaluateAll(images=>images.map(n=>{
+          const b=n.getBoundingClientRect(),v=n.parentNode.getBoundingClientRect();
+          return [b.width,b.height,b.x>=v.x-1 && b.y>=v.y-1 && b.right<=v.right+1 && b.bottom<=v.bottom+1];
+        }));
+        assert.equal(dims.length,count,context);
+        for(const [w,h,inside] of dims) {
+          assert(inside && w>200 && h>200,context+' clipped or tiny '+dims);
+          close(w/h,ratio,.001);
+        }
+        return dims.map(([w,h])=>Math.round(w)+'x'+Math.round(h)).join('/');
+      };
+      const portrait=await inspect(1,2/3);
+      await key('r');
+      const comparison=await inspect(2,2/3);
+      await key('t');
+      await inspect(2,2/3);
+      assert(await loc('#apply').isEnabled());
+      await key('Escape');
+      await key('r');
+      await key('ArrowLeft');
+      const landscape=await inspect(1,1.5);
+      await key('ArrowRight');
+      if (size==='130%' && !light) {
+        await key('b');
+        await tick();
+        const testBar=async sel=>assert(await loc(sel).evaluate(n=>n.scrollWidth<=n.clientWidth+1),context+' '+sel);
+        await testBar('#bar');
+        await testBar('#decide');
+        for (const id of ['keepLeft','keepRight','keepBoth','linkZoom','linkPan']) {
+          assert(await loc('#'+id).evaluate(n=>{
+            const b=n.getBoundingClientRect();
+            return b.height>=24 && n.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2));
+          }),context+' '+id);
+        }
+        await inspect(2,2/3);
+        await key('Enter');
+        await selected(6);
+        await key('ArrowLeft');
+        await key('l');
+        await selected(5);
+        await hit('#startSeries');
+        await testBar('#right .foot');
+        await testBar('footer');
+        await hit('#stopSeries');
+        await hit('#sync');
+        await hit('#pickTargets');
+        for (const action of ['#checkCopy','#changeCopy']) {
+          await tick();
+          await testBar('#copyDialog');
+          const pictures=await loc('#copyPreview .view .photo').evaluateAll(ns=>ns.map(n=>n.getBoundingClientRect().width));
+          assert.equal(pictures.length,2);
+          assert(pictures.every(w=>w>200),context+' small copy preview '+pictures);
+          await hit(action);
+        }
+        await key('Escape');
+      }
+      if(lang==='zh-CN' && size==='115%' && !light) console.log(width,height,portrait,landscape,comparison);
+      combinations++;
+    }
+  }
+  assert.equal(combinations,48);
+  await p.setViewportSize({width:1301,height:811});
+  await tick();
+  const next=await loc('#next').boundingBox();
+  assert(next.x+next.width<=(await loc('.tail').boundingBox()).x,'next and sync controls overlap');
+  assert(await loc('#left .scroller').evaluate(n=>n.clientHeight>=n.scrollHeight-1));
+  assert.deepEqual(errors,[]);
+  console.log('48 workbench display combinations passed, standalone offline.');
+} finally {
+  await browser.close();
+  unlinkSync(file);
+  rmdirSync(folder);
+}

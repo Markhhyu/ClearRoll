@@ -44,7 +44,11 @@
 | P-12 | P0 逐张与队列导出对账 | 已实现待核 | [#422](https://github.com/Markhhyu/ClearRoll/pull/422) [#440](https://github.com/Markhhyu/ClearRoll/pull/440) [#463](https://github.com/Markhhyu/ClearRoll/pull/463) · [product/ROADMAP-4.md:23](https://github.com/Markhhyu/ClearRoll/blob/af74e93d3f453565ee05bae02a3161218c322cb5/docs/product/ROADMAP-4.md#L23) | 缺字节回执的 [#463](https://github.com/Markhhyu/ClearRoll/pull/463) 和 [#467](https://github.com/Markhhyu/ClearRoll/pull/467) 分别覆盖桌面及 Node、原生 CLI 及 MCP。桌面与 Node 对缺失或非法字节数返回未确认，即使有内容摘要也不登记或自动重试。Node 与原生入口在登记前对比回执与磁盘长度。5 字节文件曾被 4 字节回执误确认。合成回归覆盖比实际长度少一或多一，原生普通及 Cineon 导出即使摘要正确也返回未知。继续复核晚到同名文件与内容归属。核当前、所选、拼图与隐藏项，再测同名、取消、丢回执、重试。文件可读，版本和配方对应，登记失败保留文件，零误覆盖或重复导出。 |
 | P-13 | 项目登记、草稿和发布记录 | 主线按内容核对，安装版待验 | [#485](https://github.com/Markhhyu/ClearRoll/pull/485) [交付用例](../product/PHOTO-WORKFLOW-5.md#artifact) · [#453](https://github.com/Markhhyu/ClearRoll/pull/453) · [product/PHOTO-WORKFLOW.md:16–18](https://github.com/Markhhyu/ClearRoll/blob/af74e93d3f453565ee05bae02a3161218c322cb5/docs/product/PHOTO-WORKFLOW.md#L16) | [同名替换反例](https://github.com/Markhhyu/ClearRoll/blob/0c6a503970112ce47ad566fb434d2c257ecc9fd5/docs/imaging-next/DECISION-STUDY.md)。保留历史交付，缺证或替换后不认领。已覆盖写成后登记前中断、两次重开和本地标记。进程退出后未知项须对账，另核 Q-08。 |
 
+<a id="p22"></a>
+
 ### 选片、定调与逐张调整
+
+**P-22 从第一阶段并行。** 第五版将[修图界面重构](../product/ROADMAP-5.md#workspace)列为必做项，替代第四版的暂停决定。按[修图体验专项](../product/UX-5.md)先做左选材料、右调参数的固定双栏，保留单栏和自适应作对照。[连续精修工作台](../photo-preview/README.md#p22)保留原位精调与试印，补齐合成样片的选择性同步、手改保护与按序撤销。新增大图比选、锁定取景、同号版本选择、同步大图和独立确认进度。已复核双击、自动换片焦点、参考遮挡、试印残留、筛选后同步与退出专注。本轮依次核对直接保留胜出片、两图独立定位、勾选项导航、手调例外、固定本组和跳过回看。混合画幅用较小一张的面积做对照。产品桌面负责人复用原操作，独立复核者按[界面任务](../product/PHOTO-WORKFLOW-5.md#workspace)验焦点、范围、可见面积、完成率和审美反馈。桌面默认布局未改。
 
 | 编号 | 目标 | 状态 | 证据 | 下一步与通过条件 |
 | --- | --- | --- | --- | --- |
@@ -56,7 +60,7 @@
 | P-19 | 组内审片与版本进度 | 会话内已实现，持久化待取证 | [#427](https://github.com/Markhhyu/ClearRoll/pull/427) [#454](https://github.com/Markhhyu/ClearRoll/pull/454) · [GROUP-REVIEW.md:5–19](https://github.com/Markhhyu/ClearRoll/blob/af74e93d3f453565ee05bae02a3161218c322cb5/docs/GROUP-REVIEW.md#L5) · [product/ROADMAP-4.md:39](https://github.com/Markhhyu/ClearRoll/blob/af74e93d3f453565ee05bae02a3161218c322cb5/docs/product/ROADMAP-4.md#L39) | 验证筛选不改分母、隐藏待审可找回、待存时安全切片。持久化先等 P-27 的修订与存储约定，再证重开丢进度的成本及审片标记与版本的对应关系。 |
 | P-20 | 参考调色保留原开关 | 已实现待核 | [#450](https://github.com/Markhhyu/ClearRoll/pull/450) · [product/PHOTO-WORKFLOW.md:14](https://github.com/Markhhyu/ClearRoll/blob/af74e93d3f453565ee05bae02a3161218c322cb5/docs/product/PHOTO-WORKFLOW.md#L14) | 核零强度、无差异、原调色关闭与正常候选。无变化时保留开关，切参考不换定调来源，肤色偏好另验。 |
 | P-21 | 单人定位、逐张微调与人像撤销 | 桌面切页、单张排除和撤销实测通过 | [#445](https://github.com/Markhhyu/ClearRoll/pull/445) [#449](https://github.com/Markhhyu/ClearRoll/pull/449) [#464](https://github.com/Markhhyu/ClearRoll/pull/464) · Q-01 至 Q-03 · [9fb59147@product/PHOTO-WORKFLOW.md:40,64](https://github.com/Markhhyu/ClearRoll/blob/9fb5914738629f3b8fcb694dab0809423faeda4b/docs/product/PHOTO-WORKFLOW.md#L40) | [面板清单](../product/PHOTO-WORKFLOW-5.md#portrait-scope)随预览保留排除项。补核手动与单脸定位、补光位置、无脸或多人转人工、层数与材料限制。保留可容纳的普通局部层，逐张核应用、撤销和跳过原因。 |
-| P-22 | 紧凑单图与固定参考布局 | 只读原型，重构暂停 | [#413](https://github.com/Markhhyu/ClearRoll/pull/413) · [photo-preview/README.md:5–17](https://github.com/Markhhyu/ClearRoll/blob/af74e93d3f453565ee05bae02a3161218c322cb5/docs/photo-preview/README.md#L5) · [9fb59147@product/PHOTO-WORKFLOW.md:85–103](https://github.com/Markhhyu/ClearRoll/blob/9fb5914738629f3b8fcb694dab0809423faeda4b/docs/product/PHOTO-WORKFLOW.md#L85) | 有常见瓶颈再比较相同任务。核中英文、键盘、跨屏与多档缩放，1440×900 竖幅可见面积增加 30% 是旧目标，未据此改默认。 |
+| P-22 | 选片到交付的界面重构、视觉品质和易用性 | 第五版必做，连续精修工作台 48 组显示、8 组比选及同步专项、三张合成图流程通过，旧版三种布局留作对照。真人与桌面未验 | [#413](https://github.com/Markhhyu/ClearRoll/pull/413) · [原判据](https://github.com/Markhhyu/ClearRoll/blob/9fb5914738629f3b8fcb694dab0809423faeda4b/docs/product/PHOTO-WORKFLOW.md#L85) · [#520](https://github.com/Markhhyu/ClearRoll/pull/520) · [本轮结果与缺口](../photo-preview/README.md#p22) | 先验保留与跳过的操作预期、同号版本选择、自动固定范围、横竖幅取舍和跨片撤销。桌面首段比较现版、局部调整与重排。实测首屏、跨屏、焦点与 1440×900 竖幅面积目标。首次使用、熟练操作和视觉偏好分列，按 P-33、P-34 另验整组收益。 |
 
 ### 同步、撤销与恢复
 

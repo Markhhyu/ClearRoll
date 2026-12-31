@@ -25,7 +25,7 @@
 
 **项目进度**　[第五版交付与缺口](ledger/DELIVERY.md#v5) · [统一项目台账](ledger/README.md) · [产品待办](ledger/PRODUCT.md) · [成像研究](ledger/RESEARCH.md) · [架构遗留](ledger/LEGACY.md) · [质量与验收](ledger/QUALITY.md)
 
-**产品开发**　[第五版产品与架构总规划](product/ROADMAP-5.md) · [摄影任务与验收](product/PHOTO-WORKFLOW-5.md) · [实时巡片与并发编辑保护](product/LIVE-DRAFT-GUARD.md) · [CLI / MCP 命令](../desktop/AGENTS-CLI.md)
+**产品开发**　[第五版产品与架构总规划](product/ROADMAP-5.md) · [修图界面重构](product/ROADMAP-5.md#workspace) · [修图体验专项与评审依据](product/UX-5.md) · [连续精修工作台与旧版对照](photo-preview/README.md#p22) · [摄影任务与验收](product/PHOTO-WORKFLOW-5.md) · [实时巡片与并发编辑保护](product/LIVE-DRAFT-GUARD.md) · [CLI / MCP 命令](../desktop/AGENTS-CLI.md)
 
 **历史对照**　[第四版计划](product/ROADMAP-4.md) · [第四版写入与交付判据](product/PHOTO-WORKFLOW-4.md) · [第三版产品计划](product/ROADMAP.md) · [第三版工作流与原始验收条件](product/PHOTO-WORKFLOW.md)
 
