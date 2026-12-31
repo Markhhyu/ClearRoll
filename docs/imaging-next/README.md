@@ -1,6 +1,8 @@
 # ClearRoll 下一代成像引擎研发规划
 
-先看[第五版研究顺序](REVISION-5.md#intake)和[研究台账](WORK.md#product-feedback)。R-05 先查同帧差异，再交产品 P-44 确认成片。以下第二版内容供历史核对，其中旧作回放与迁移按[本阶段范围](REVISION-5.md#scope)暂缓。[六项实测结论](DECISION-STUDY.md)汇总作品交付、手调保护、成像状态、整组试片、曝光与完整并行解包的验证结果及适用范围。
+先看[第五版研究顺序](REVISION-5.md#intake)和[本轮台账](WORK.md#r05-offline)。R-05 已核一格同帧差异与打样，下一项是[三张人像试印](https://github.com/Markhhyu/ClearRoll/blob/main/docs/product/PHOTO-WORKFLOW-5.md#trials)。恢复与调度分别交接。
+
+以下第二版内容供历史核对，其中旧作回放与迁移按[本阶段范围](REVISION-5.md#scope)暂缓。[六项实测结论](DECISION-STUDY.md)汇总作品交付、手调保护、成像状态、整组试片、曝光与完整并行解包的验证结果及适用范围。
 
 **第二版（终版）· 2026-12-16 · 研究分支 `research/imaging-next` · 成像候选仍待前置验证，技术栈五阶段已合入研究线**
 
