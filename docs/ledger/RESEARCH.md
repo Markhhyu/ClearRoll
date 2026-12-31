@@ -28,6 +28,8 @@ P-44 按[单张任务](../product/PHOTO-WORKFLOW-5.md#single)复验后，P-17、
 
 <a id="storage"></a>
 
+**P-28 → R-05 · 切图。** [实测与回执](../product/PHOTO-WORKFLOW-5.md#switch-save)分别核对缩略图选框、编辑器、保存凭据与实际文件。主线失败后的提示和候选结果分开登记。回填[退出研究记录](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/R05-STYLE-EXIT.md)，不改变草稿、接管和组写的验收条件。
+
 **恢复交 P-26 至 P-28。** [三张中断](https://github.com/Markhhyu/ClearRoll/blob/6fcb0218b60bbeb69ea80f2e222343d41794dc40/docs/imaging-next/R05-STYLE-BATCH.md)主批与补批共 15 次中断、62 次重复请求零新增写入。SQLite 能证明同一事务的库内提交，无法单凭这一点确认旁车。[#522](https://github.com/Markhhyu/ClearRoll/pull/522)、[#523](https://github.com/Markhhyu/ClearRoll/pull/523) 另验争写和队列，[#526](https://github.com/Markhhyu/ClearRoll/pull/526) 回填正常关窗，[#527](https://github.com/Markhhyu/ClearRoll/pull/527) 至 [#531 草稿确认](https://github.com/Markhhyu/ClearRoll/blob/6fcb0218b60bbeb69ea80f2e222343d41794dc40/docs/imaging-next/R05-DRAFT-DECISION.md)分出预览、松手、撤销和取消。提交前强停仍可能丢失最后输入。产品补验真实编辑器接管、历史留存和条件撤销，未知结果先核实，不自动重写。
 
 **调度交 P-07、P-22。** [#532](https://github.com/Markhhyu/ClearRoll/pull/532) 至 [#536](https://github.com/Markhhyu/ClearRoll/pull/536) 定位撤销再拖时整次预览漏更。[高清暂缓](https://github.com/Markhhyu/ClearRoll/blob/6fcb0218b60bbeb69ea80f2e222343d41794dc40/docs/imaging-next/R05-DRAG-HOLD.md#decision)仅在合成色卡改善本组漏更，完整时间改善方向不一，慢切图仍可能重启旧任务，未回迁。停止同条件复跑。只有常用流程出现可复现阻塞、明确影响采用决定的新证据或安全反例时再评，累计同题投入。不能占用画质验证的优先顺序。
