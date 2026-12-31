@@ -8,6 +8,8 @@
 
 **2026-12-31 16:04 UTC+8 · 本轮截点。** 产品 [3abfa34a](https://github.com/Markhhyu/ClearRoll/commit/3abfa34a195af0234ff8aebcb842cb90118894ab) 与研究 [6fcb0218](https://github.com/Markhhyu/ClearRoll/commit/6fcb0218b60bbeb69ea80f2e222343d41794dc40)。从 [#475](https://github.com/Markhhyu/ClearRoll/pull/475)、[#476](https://github.com/Markhhyu/ClearRoll/pull/476) 合入后分别沿第一父提交计 26、41 次合并，含既有分支与文档。进度按下面的验收范围判断。[正式版 4.1.0](https://github.com/Markhhyu/ClearRoll/releases/tag/v4.1.0) 不含这些改动。
 
+**2027-01-01 · 成片换件与部分登记。** [三张换件对照](../product/PHOTO-WORKFLOW-5.md#registration-swap)从产品 `8808372d` 独立验证。研究汇总从 `3b771a00` 单独交付。两端均未合入、未发布。仅以 [#566](https://github.com/Markhhyu/ClearRoll/pull/566) 的 `3448b19e` 另做两次重开对照，未带入其改动。该对照的跨进程提示不属于本次独立候选。
+
 **试印增量。** 规划分别随 [#538](https://github.com/Markhhyu/ClearRoll/pull/538) 与 [#539](https://github.com/Markhhyu/ClearRoll/pull/539) 合入各自主线。[第一轮人像](../product/PORTRAIT-TRIALS.md)基于产品 39b76c79，证据与原规划分开记录。
 
 **后续核对。** 产品 [#546](https://github.com/Markhhyu/ClearRoll/pull/546) 与 [#520](https://github.com/Markhhyu/ClearRoll/pull/520) 已合入 main。研究 [#547](https://github.com/Markhhyu/ClearRoll/pull/547) 与 [#545](https://github.com/Markhhyu/ClearRoll/pull/545) 已合入研究主线。P-22 原型的比选、撤销与重做在分文件和单文件两种加载方式下复核通过，仍待接入桌面。P-44 后续的[手动平移验证](../product/PORTRAIT-TRIALS.md#pan-release)与原型分开。

@@ -59,6 +59,7 @@ vi.mock('../controls/controls', () => ({
 }));
 import * as batchRunner from './batchRunner';
 import { ExportPage } from './ExportPage';
+import { projectExports } from './projectExports';
 import { DEFAULT_RECIPES } from './recipes';
 import { sessionStore } from '../state/session';
 import { endPhotoFlow, flowStore } from '../state/photoFlow';
@@ -354,6 +355,45 @@ describe('export progress and completion', () => {
     return receiptRows();
   };
 
+  it('identifies a rejected project file without changing the original write count or retrying', async () => {
+    fake.saveProjectOutputs.mockImplementationOnce(async (photos, checks) => {
+      checks.set(photos[1].path, 'rejected');
+      checks.set(photos[0].path, 'verified');
+      return 'unconfirmed';
+    });
+    await mount(); await click(run()); await settle();
+    const rows = await openReceipt();
+    expect(rows.map(row => row.getAttribute('data-result'))).toEqual(['written', 'written']);
+    expect(rows[0]?.textContent).toContain('Project entry verified');
+    expect(rows[1]?.textContent).toContain('not registered');
+    expect(rows[1]?.textContent).toContain(fake.request.mock.calls[1]![1].path);
+    expect(fake.request).toHaveBeenCalledTimes(2);
+    expect(fake.saveProjectOutputs).toHaveBeenCalledOnce();
+  });
+
+  it('does not transfer a project check to an older result at the same destination', async () => {
+    const batch = projectExports();
+    const s = newSidecar();
+    const frame = { path: 'D:/a.NEF', params: s.params, noFilm: false, decode: s.decode, geometry: s.geometry,
+      filmGeometry: s.geometry, filmSourceGeometry: s.geometry, adjustments: s.adjustments, gate: structuredClone(ALL_FEATURES),
+      native: { width: 1, height: 1 }, variant: { id: 'a', name: 'A' } };
+    const older = { kind: 'written' as const, path: 'D:/out/a.png', width: 1, height: 1, carriesEdits: true };
+    const latest = { ...older, path: 'd:/OUT/a.png' };
+    const unrelated = { ...older, path: 'D:/out/c.png' };
+    batch.add(frame, older);
+    batch.add(frame, latest);
+    batch.add({ ...frame, path: 'D:/c.NEF' }, unrelated);
+    fake.saveProjectOutputs.mockImplementationOnce(async (_photos, checks) => {
+      checks.set(latest.path, 'verified');
+      return 'saved';
+    });
+    expect(await batch.flush()).toBe('saved');
+    expect(batch.check(latest)).toBe('verified');
+    expect(batch.check(older)).toBeUndefined();
+    expect(batch.check({ ...latest })).toBeUndefined();
+    expect(batch.check(unrelated)).toBeUndefined();
+  });
+
   it('keeps the original order and distinguishes a cancelled job from the unstarted tail after reopening', async () => {
     const paths = ['D:/first/a.NEF', 'D:/photos/a.NEF', 'D:/last/a.NEF'];
     sessionStore.setState({ picked: paths });
@@ -419,7 +459,7 @@ describe('export progress and completion', () => {
     expect(fake.message.mock.calls[0]![1]).toContain('1 written, 0 skipped, 0 failed.');
     expect(fake.message.mock.calls[0]![1]).toContain('1 unconfirmed');
     expect(fake.message.mock.calls[0]![1]).toContain(lost);
-    expect(fake.saveProjectOutputs).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({ path: confirmed })]);
+    expect(fake.saveProjectOutputs).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({ path: confirmed })], expect.any(Map));
     expect(div.textContent).toContain('A file is present');
     expect(sessionStore.getState().batchExporting).toBe(false);
     await click([...div.querySelectorAll('button')].find(b => b.textContent === 'Show in folder')!);
@@ -493,7 +533,7 @@ describe('export progress and completion', () => {
     await click(div.querySelector('[data-testid=reviewed-export]')!);
     expect(run().disabled).toBe(false);
     expect(fake.request).toHaveBeenCalledOnce();
-    expect(fake.saveProjectOutputs).toHaveBeenCalledExactlyOnceWith([]);
+    expect(fake.saveProjectOutputs).toHaveBeenCalledExactlyOnceWith([], expect.any(Map));
     expect(fake.workspaceBegin).toHaveBeenCalledOnce();
     expect(fake.storeWrite).not.toHaveBeenCalled();
   });
@@ -574,7 +614,7 @@ describe('export progress and completion', () => {
     await click([...div.querySelectorAll('button')].find(b => b.textContent === 'Stop')!); await settle();
     expect(fake.message.mock.calls[0]![1]).toContain('No file visible yet');
     expect(fake.request).toHaveBeenCalledOnce();
-    expect(fake.saveProjectOutputs).toHaveBeenCalledExactlyOnceWith([]);
+    expect(fake.saveProjectOutputs).toHaveBeenCalledExactlyOnceWith([], expect.any(Map));
     expect(sessionStore.getState().batchExporting).toBe(false);
   });
 

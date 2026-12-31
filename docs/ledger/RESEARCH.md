@@ -32,6 +32,8 @@ P-44 按[单张任务](../product/PHOTO-WORKFLOW-5.md#single)复验后，P-17、
 
 **调度交 P-07、P-22。** [#532](https://github.com/Markhhyu/ClearRoll/pull/532) 至 [#536](https://github.com/Markhhyu/ClearRoll/pull/536) 定位撤销再拖时整次预览漏更。[高清暂缓](https://github.com/Markhhyu/ClearRoll/blob/6fcb0218b60bbeb69ea80f2e222343d41794dc40/docs/imaging-next/R05-DRAG-HOLD.md#decision)仅在合成色卡改善本组漏更，完整时间改善方向不一，慢切图仍可能重启旧任务，未回迁。停止同条件复跑。只有常用流程出现可复现阻塞、明确影响采用决定的新证据或安全反例时再评，累计同题投入。不能占用画质验证的优先顺序。
 
+**P-12、P-13 → R-05 · 换件与部分登记。** [三张换件对照](../product/PHOTO-WORKFLOW-5.md#registration-swap)分别核对写入回执、项目记录和可用成片。研究侧由[退出与恢复记录](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/R05-STYLE-EXIT.md)承接本次独立验证。批量套用权限不变，自动补登仍未开放。
+
 **此前交接。** 核至产品 [f61935cd](https://github.com/Markhhyu/ClearRoll/tree/f61935cdc31f29ecd624aa44f25d4b7a1991b729) 与[研究 0c0335da](https://github.com/Markhhyu/ClearRoll/blob/0c0335dae53ee8bfd4ffd7e8006c7a96bc0931d9/docs/imaging-next/REVISION-5.md#intake)。[六项验证 #480](https://github.com/Markhhyu/ClearRoll/blob/0c6a503970112ce47ad566fb434d2c257ecc9fd5/docs/imaging-next/DECISION-STUDY.md)中的反例已交[产品主线](PRODUCT.md#v5-progress)。拒绝编辑后恢复见 [#483](https://github.com/Markhhyu/ClearRoll/pull/483)，构图见 P-39，文件归属见 P-13。产品负责剩余缺口和[宿主异常](QUALITY.md#host-exits)。研究保留原对照，不重复扩样。三张试印和印相比较只读，不能代替色彩验证或放行组写。
 
 **R-05 → P-26、P-28 · 2026-12-31。** [研究 #524](https://github.com/Markhhyu/ClearRoll/pull/524) 已合入研究线。保存结束回调中的新编辑能被正常退出丢掉。[产品关窗复验](../product/PHOTO-WORKFLOW-5.md#window-close)在 Windows RAW 上重现并保住了最后一笔。研究中的[分段草稿登记](https://github.com/Markhhyu/ClearRoll/blob/5e0360f37bfdb4dd4399f1b32a85ef1cfdf85bcf/docs/imaging-next/R05-STYLE-EXIT.md#storage)仍是候选。强停时没有登记的输入不保证能找回，不能据此放行组写。

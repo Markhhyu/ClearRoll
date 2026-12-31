@@ -555,38 +555,60 @@ export async function previewOutput(id: string, output: FinishedPhoto,
 
 // Keep batches in receipt order even when file checks finish out of order.
 let registrations = Promise.resolve();
-export function saveProjectOutputs(outputs: readonly FinishedPhoto[]) {
-  const result = registrations.then(() => registerProjectOutputs(outputs));
+// One batch's observations for its receipt only. Never use them as permission
+// to inspect a path later or as input to the next project save.
+export type ProjectCheck = 'verified' | 'rejected' | 'unverified' | 'changed' | 'uncertain';
+export function saveProjectOutputs(outputs: readonly FinishedPhoto[], checks?: Map<string, ProjectCheck>) {
+  const result = registrations.then(() => registerProjectOutputs(outputs, checks));
   registrations = result.then(() => {}, () => {});
   return result;
 }
 
-async function registerProjectOutputs(outputs: readonly FinishedPhoto[]) {
+async function registerProjectOutputs(outputs: readonly FinishedPhoto[], checks?: Map<string, ProjectCheck>) {
   const { catalog } = store();
   const members = new Set(catalog.collections.flatMap(c => c.project ? c.paths : []));
   const files = availableMedia([...outputs].reverse());
   const latest = new Map(files.map(o => [pathKey(o.path), o]));
   const linked = outputs.filter(o => members.has(o.source) && sameReceipt(o, latest.get(pathKey(o.path))));
   if (!linked.length) return 'unchanged' as const;
+  for (const o of linked) checks?.set(o.path, 'uncertain');
 
   // Check the writer's receipt before replacing any previous association.
   // Never fall back to an earlier lane at a conflicting destination.
   const pending = await inspectOutputs(null, availableMedia(linked));
   if (store().catalog !== catalog) return 'unconfirmed' as const;
   const accepted = linked.filter(o => pending.get(o.path) === 'matched');
+  for (const o of linked) {
+    const state = pending.get(o.path);
+    if (state !== 'matched') checks?.set(o.path, state === 'changed' ? 'rejected' : 'unverified');
+  }
   if (!accepted.length) return 'unconfirmed' as const;
   const next = recordOutputs(catalog, accepted);
   const result = await saveProjects(next);
   if (result === 'unconfirmed') return result;
   // Do not treat a previous optimistic save or a file changed during persistence as confirmed.
-  const keys = new Set(accepted.map(o => o.path));
+  // A file linked to several projects must pass in every one. Keep a
+  // mismatch even if a later check of the same path succeeds.
+  const readback = new Map<string, ContentStatus>();
   for (const c of next.collections) {
-    if (!c.project || !accepted.some(o => c.paths.includes(o.source))) continue;
+    if (!c.project) continue;
+    const sources = new Set(c.paths);
+    const keys = new Set(accepted.filter(o => sources.has(o.source)).map(o => o.path));
+    if (!keys.size) continue;
     const registered = availableMedia(c.project.outputs).filter(o => keys.has(o.path) &&
       o.contentSha256 === latest.get(pathKey(o.path))?.contentSha256);
-    if (!registered.length || !await verifyMedia(c.id, c.project, registered)) return 'unconfirmed' as const;
+    const states = await inspectOutputs(c.id, registered);
+    for (const path of keys) {
+      const prior = readback.get(path);
+      const state = states.get(path) ?? 'unknown';
+      if (!prior || prior === 'matched' || state === 'changed') readback.set(path, state);
+    }
   }
-  return accepted.length === linked.length ? result : 'unconfirmed' as const;
+  for (const [path, state] of readback) {
+    if (state !== 'unknown') checks?.set(path, state === 'matched' ? 'verified' : 'changed');
+  }
+  return accepted.length === linked.length && accepted.every(o => readback.get(o.path) === 'matched')
+    ? result : 'unconfirmed' as const;
 }
 
 /** Import the given files or folders (folders are expanded by the platform). */
