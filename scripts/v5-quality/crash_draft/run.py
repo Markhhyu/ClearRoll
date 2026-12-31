@@ -119,6 +119,7 @@ def main():
     parser.add_argument("--gap", choices=("full","reuse"))
     parser.add_argument("--profile", choices=("debug","release"))
     parser.add_argument("--window", choices=("attached","detached"))
+    parser.add_argument("--race", choices=("early","late","retry"))
     args = parser.parse_args()
     if os.name != "nt" or c.sizeof(c.c_void_p) != 8 or not __debug__:
         raise RuntimeError("Windows x64 with assertions required")
@@ -130,8 +131,10 @@ def main():
         raise ValueError("profile requires --gap")
     if args.window and (args.profile != "release" or args.case != "refresh_eager_time"):
         raise ValueError("window requires the release timing driver")
-    if args.gap and (not raw or args.case not in ("refresh_eager_time","refresh_eager_pixels")):
-        raise ValueError("gap requires the isolated RAW eager refresh driver")
+    if args.race and (raw or args.window or args.profile != "release" or args.gap != "full"):
+        raise ValueError("race requires the isolated Release PNG full-transfer driver")
+    if args.gap and (not (raw or args.race) or args.case not in ("refresh_eager_time","refresh_eager_pixels")):
+        raise ValueError("gap requires the isolated eager refresh driver")
     if (raw and args.case == "source") or (not raw and args.image.suffix.lower() != ".png"):
         raise ValueError("expected approved ARW or synthetic PNG")
     label = ("raw-" if raw else "win-") + args.case
@@ -154,6 +157,9 @@ def main():
             (home/"gap-mode").write_text(args.gap,encoding="ascii")
             if args.profile:
                 (home/"profile").write_text(args.profile,encoding="ascii")
+            if args.race:
+                (home/"race").write_text(args.race,encoding="ascii")
+                shutil.copyfile(Path(__file__).with_name("register.cjs"),home/"register.cjs")
             if args.window:
                 (home/"window-mode").write_text(args.window,encoding="ascii")
                 for name in ("window.cjs","window_drag.py"):

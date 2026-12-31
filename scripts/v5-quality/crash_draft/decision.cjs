@@ -249,6 +249,9 @@ async function trial(ctx) {
         assert(await page.locator('#decision-status').isVisible());
     };
     await send(install,{ image, policy:'merge', ack:latest().seq });
+    const raceFile = require('node:path').join(__dirname,'race');
+    const race = require('node:fs').existsSync(raceFile) && require('node:fs').readFileSync(raceFile,'ascii');
+    if (race) await send(() => window.__CLEARROLL_TEST__.setSettings({previewLongEdge:1080}));
     await send(async () => {
         const b = window.__CLEARROLL_TEST__, s = window.__draftStudy;
         b.setGeometry({quarterTurns:2});
@@ -280,6 +283,7 @@ async function trial(ctx) {
         const before = performance.now();
         const pageTime = await send(require('./gap.cjs').install,policy);
         metrics.clocks = [[before,pageTime,performance.now()]];
+        if (race) await send(require('./register.cjs').install,race);
     }
     await send(connect, { track, point, target });
     let old;

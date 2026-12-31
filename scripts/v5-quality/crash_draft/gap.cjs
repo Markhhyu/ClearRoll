@@ -22,9 +22,14 @@ function install(policy) {
     let generation;
     const register = refresh.registered;
     refresh.registered = () => {
+        // W18 also records the entry assigned inside registerLinearViewport.
+        // Require adjacency and the same generation, never scan past a gap.
         const last = events.at(-1);
-        if (last?.[0] !== 'register') throw Error('registration not traced');
-        generation = last[2];
+        const entry = last?.[0] === 'active' ? last : undefined;
+        const prior = entry ? events.at(-2) : last;
+        if (prior?.[0] !== 'register' || (entry && entry[3] !== prior[2]))
+            throw Error('registration not traced');
+        generation = prior[2];
         register();
     };
     refresh.encoded = (device,enc,target,ev) => {
