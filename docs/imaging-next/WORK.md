@@ -1,7 +1,18 @@
 # 研发任务台账与并行派单
 <a id="r05-offline"></a>
 
-## 第五版 · R-05 同帧交叉实验与离线复核
+## 第五版 · R-05 成像与产品交接
+
+**2026-12-31 · 本轮对账。** [产品 3abfa34a](https://github.com/Markhhyu/ClearRoll/tree/3abfa34a195af0234ff8aebcb842cb90118894ab) 与[研究 6fcb0218](https://github.com/Markhhyu/ClearRoll/tree/6fcb0218b60bbeb69ea80f2e222343d41794dc40)。按[研究顺序](REVISION-5.md#intake)分项交接。原报告的 R-05 编号和停批记录保留。本次只调整规划，未新增实测。
+
+| 承接 | 已核范围 | 待验与停止条件 |
+| --- | --- | --- |
+| R-05 → P-44、P-17、P-24 | [同帧归因与打样](R05-CROSS.md#p44)限指定条件。[非零放相](R05-STYLE-PROOF.md)与[片边和 EDR](R05-STYLE-EDGE.md)已有单张对照 | 先核许可、R-10 余量与参考，再按[三种光线六格试印](https://github.com/Markhhyu/ClearRoll/blob/main/docs/product/PHOTO-WORKFLOW-5.md#trials)分别报告数值、物理与盲评结果。已解释的单格停止复跑。缺证不改默认值或扩大跟随字段 |
+| P-26 至 P-28 → P-29 | [三张候选](R05-STYLE-BATCH.md#scope)使用一张实拍、两张合成图。产品已修复[正常关窗漏存](R05-STYLE-EXIT.md#product) | 正式入口仍需验证手改保护、多入口提交、强停恢复、撤销与历史留存。回执不明不续写。成片、恢复与授权缺一，批量套用保持只读预览 |
+| 真实桌面修图 | [P-22 原型 #520](https://github.com/Markhhyu/ClearRoll/pull/520)在本截点仍在途，[原型提交](https://github.com/Markhhyu/ClearRoll/commit/73b3285a9128e0c734a032a55c93530bd189664a)只核合成样片 | 由产品在真实桌面比较选片、试印、单张采用与纠错，回填[产品台账](https://github.com/Markhhyu/ClearRoll/blob/main/docs/ledger/PRODUCT.md#v5-progress)。原型操作不抵实拍或人评 |
+| 调度与传帧 | [注册后复核 #536](R05-RAW-REGISTER.md#results)的独立色卡读回有效，计时组拒收。[#537](https://github.com/Markhhyu/ClearRoll/pull/537)已合入研究线，[暂缓待发高清任务](https://github.com/Markhhyu/ClearRoll/blob/6fcb0218b60bbeb69ea80f2e222343d41794dc40/docs/imaging-next/R05-DRAG-HOLD.md#decision)只在受控色卡验证，未移植 | 不重复相同色卡延时。实拍中的命中率、切图等待与高清恢复未签收，按[调度重评条件](REVISION-5.md#desktop)处理，不阻塞独立试印 |
+
+### 已有分项实测与原反例
 
 **2026-12-30 · [持锁编辑、退出与重开](R05-STYLE-EXIT.md)。** [#523](https://github.com/Markhhyu/ClearRoll/pull/523) 已合入研究线 `ed1bd578`，固定产品 `4f6d289d`。本轮未改产品或迁移旧作。
 
@@ -110,7 +121,7 @@
 
 ## 第五版 · 执行顺序与研究准入
 
-**现行次序见[研究与产品交接](REVISION-5.md#intake)。** 接手先查 [R-05 已完成单格](R05-CROSS.md#quiet)、输入许可、R-10 资源余量和可比参考。先定位同帧差异，按解码、胶片与印相、显示和导出的实际分歧决定下一步。缺证只暂停相应结论，产品可继续修错、只读试片与恢复设计。[P-44 反馈](R05-CROSS.md#p44)仅支持单张输出对照方法。P-17、P-24 可复用[单张非零目标证据](R05-STYLE-PROOF.md)，按[片边及 EDR 反例](R05-STYLE-EDGE.md)逐张核联动与实际印相，才能限定 P-29 可用范围。写入还要通过 P-26 至 P-28 并获授权。
+**先查[本轮对账](#r05-offline)与[研究顺序](REVISION-5.md#intake)。** 复用 [P-44 打样方法](R05-CROSS.md#p44)，逐张核实际印相和保留项。若三张人像出现新的同帧差异，按解码、胶片与印相、显示和导出的首个稳定分歧决定下一步。缺证只暂停相应结论，产品可继续修错、只读试片与恢复设计。
 
 **当前作品与历史记录。** 按[第五版范围](REVISION-5.md#scope)暂缓旧作品兼容。本次调整替代原 B1、A 线和 G2 对旧作回放、历史版本隔离的要求。原 A 线缺获准旧作副本的记录保留，未补测也未签收。新任务先登记当前构建、隔离输入、适用版本和独立复核人。既有工具或冻结批次若仍要求旧作证据，保留原结果，不伪填通过或据此放行。
 
@@ -338,7 +349,7 @@ B1、B2、B3、B4 分项状态及依据 / 失败编号和受限节点 / 复跑�
 
 ### 第五版获准后的研究顺序
 
-原两轮先排构图与计时，后排印相与光谱。构图问题已转产品回归，当前按[第五版](REVISION-5.md#intake)安排。以下仅表示依赖，不新增授权或重置累计投入。先核在途批次，重负载和复验同机串行，另一实现位限独立准备。
+原两轮先排构图与计时，后排印相与光谱。构图问题已转产品回归，当前按[第五版](REVISION-5.md#intake)优先补[三张人像试印](#r05-offline)，恢复与调度分开交接。下表保留已做工作及依赖，不新增授权或重置累计投入。先核在途批次，重负载和复验同机串行，另一实现位限独立准备。
 
 | 相对轮次 | 实现一 | 实现二 | 独立复核 | 本轮出口 |
 | --- | --- | --- | --- | --- |

@@ -1,8 +1,8 @@
 # 第五版研究计划 · 画质、响应与架构选型
 
-**2026-12-30 · 研究前置修订**　[产品与架构总规划](https://github.com/Markhhyu/ClearRoll/blob/main/docs/product/ROADMAP-5.md) · [摄影任务与验收](https://github.com/Markhhyu/ClearRoll/blob/main/docs/product/PHOTO-WORKFLOW-5.md) · [看板](BOARD.md) · [研究台账](WORK.md#product-feedback) · [第四版原文](REVISION-4.md)
+**2026-12-31 · [三张人像试印与分项交接](#intake)**　[产品与架构总规划](https://github.com/Markhhyu/ClearRoll/blob/main/docs/product/ROADMAP-5.md#sequence) · [摄影任务与验收](https://github.com/Markhhyu/ClearRoll/blob/main/docs/product/PHOTO-WORKFLOW-5.md#trials) · [看板](BOARD.md) · [研究台账](WORK.md#r05-offline) · [第四版原文](REVISION-4.md)
 
-原对账按[产品 f61935cd](https://github.com/Markhhyu/ClearRoll/tree/f61935cdc31f29ecd624aa44f25d4b7a1991b729) 与[研究 0c0335da](https://github.com/Markhhyu/ClearRoll/tree/0c0335dae53ee8bfd4ffd7e8006c7a96bc0931d9)核对。首批产品修复已合入，研究不重复派单。[同帧画质对照](#quality)先核准入。各项实测沿用原报告的构建、设备和终点。此次同步没有新采样，不授权实验、产品移植、扩大写入或发布。
+**R-05 回到成像问题。** [一张照片的打样与文件](R05-CROSS.md#p44)已核对，还要判断三种光线下换印片能否看准肤色、高光和质感。保存与恢复交 P-26 至 P-28，滑块调度单独评估。按[本轮台账](WORK.md#r05-offline)区分在途与已合入，实测沿用原报告的构建、设备和终点。此次调整没有新采样，不授权实验、产品移植、扩大写入或发布。
 
 **先做会改变下一项产品决定的研究。** [产品第五版](https://github.com/Markhhyu/ClearRoll/blob/main/docs/product/ROADMAP-5.md)把同帧定位和可靠编辑排在第一阶段。研究先于成像默认值、风格字段和高成本架构选型给出依据。产品同时修复会改变作品的错误。F2 作为生产对照，允许最小修正、模块重写或整体技术替换。延续[第四版](REVISION-4.md)的预算、停批、独立复核与更严格的专项判据。DIR 局部优化、预读和异步缩略图的旧方案继续停止。
 
@@ -38,18 +38,26 @@
 
 ## 研究如何先于产品决策
 
+**本轮工作量。** 按[产品顺序](https://github.com/Markhhyu/ClearRoll/blob/main/docs/product/ROADMAP-5.md#sequence)估算，画质与胶片质感 35%、编辑安全与恢复 25%、真实桌面修图体验 30%、性能与底层技术研究 10%。原先研究与成像验证 50%、可靠性与基础架构 30%、摄影流程与体验 20%。单格首差已解释，最近的反拖排查仍未回答真人能否选准印片，因此把桌面修图和底层研究分开核算。比例不分配设备时间，不追加实验预算。双周复盘按产品决定和未验风险调整，保留原判据与失败记录。
+
+### R-05 下一项交付给 P-44、P-17 和 P-24
+
+1. **先定对照。** 核对[样本许可与用途](data/README.md)、R-10 资源和独立参考。按[产品试印用例](https://github.com/Markhhyu/ClearRoll/blob/main/docs/product/PHOTO-WORKFLOW-5.md#trials)选顺光、逆光、室内混合光人像各一张。先在单张核无胶片基线，三张各用 Vision3 50D 配 2383、2393，共六格。保留原亮度，等亮度副本只供比较，记下补偿，不写回作品。
+2. **分开报告三种结果。** 数值对照核实际材料、印相路径、有效滤色、绝对放相亮度与保留项，同一修订、尺度、输出变换下核精细打样、TIFF16 和 JPEG，压缩差异另列。物理判断按[材料与光谱路线](WORK.md#route-signoff)核独立参考。盲评遮住配方，先看全图再看 100% 的肤色、高光、发丝、暗部纹理与颗粒。缺参考或缺人评就标明对应项未验，三张不能证明新模型优胜。
+3. **交回实际选择。** 产品在真实桌面对比逐张和六格的误选、纠错与等待，核单张采用、撤销、保存重开和成片。整组只读预览，逐张确认手改、隐藏项和未选项保持原状。研究按实测范围交保留、修正或暂停决定。未见稳定分歧或预期变换已解释就结束该条件。证据不足保留单张确认、精细打样和现有默认值。
+
+### 哪些决定仍需证据
+
 | 先回答的问题 | 必须交回的证据 | 哪项产品决定要等 |
 | --- | --- | --- |
 | 1 · R-05 同帧对照 | [PV1 半幅 50D + 2383](R05-CROSS.md#quiet) 已解释普通预览差异，[P-44](R05-CROSS.md#p44)已核桌面打样与文件。其他条件仍核 R-10 资源与样片许可。交出最后一致和首次稳定分歧的阶段，或说明预期变换、未见稳定分歧或不可比的条件 | [P-44 单张画质](https://github.com/Markhhyu/ClearRoll/blob/main/docs/product/PHOTO-WORKFLOW-5.md#single)限定可评价的范围。证据不足时不据此改默认曝光、色彩或自动配光 |
 | 2 · 哪一段值得改 | 按[首差位置](#quality)只比较有关的 RAW、胶片与印相、显示或导出。[换片与复用](R05-PRINT-AB.md)已核中灰与请求，[单张真机](R05-STYLE-PROOF.md)已核非零目标的打样与导出，并覆盖[片边和 EDR](R05-STYLE-EDGE.md)。区分材料身份与实际命中的表、曝光字段与生效值、近似反馈与精确帧。只在真实等待影响使用时评估[调度和画布](#desktop) | [P-17、P-24](https://github.com/Markhhyu/ClearRoll/blob/main/docs/product/PHOTO-WORKFLOW-5.md#trials) 可继续只读试片。确定实际印相、预览与文件一致的范围后，再把这些效果用作 P-29 的跟随规则。不能凭参数名相同承诺成片相同 |
 | 3 · 是否值得回迁 | 记录保留基线、交产品修错、评估替换或因缺证暂停的理由。新成像候选另过[逐路线签收](WORK.md#route-signoff)和[采用条件](WORK.md#v1-conditions) | 产品验证当前修订的单张与三张效果。P-26 至 P-28 的[存储和中断恢复](https://github.com/Markhhyu/ClearRoll/blob/main/docs/product/PHOTO-WORKFLOW-5.md#recovery)已有[三张候选对照](R05-STYLE-BATCH.md#matrix)，已验[并发提交](R05-STYLE-WRITERS.md#race)和[队列、草稿重开](R05-STYLE-QUEUE.md#restart)的受控候选。[桌面退出](R05-STYLE-EXIT.md#desktop)已见迟到编辑丢失。产品已复验[正常关窗](R05-STYLE-EXIT.md#product)，研究已接入隔离桌面验证[强停与草稿](R05-STYLE-EXIT.md#crash)。[逐笔与合并待发](R05-DRAFT-LATENCY.md)已做受控对照。[滑块实验](R05-DRAFT-SLIDER.md)已区分控件响应、画面更新和可恢复性。[临时快照](R05-DRAFT-PREVIEW.md#protection)发现取消记录发出前仍会找回旧值。[撤销、取消及松手](R05-DRAFT-DECISION.md#results)均以事务提交为界。[撤销后快速再拖](R05-UNDO-DESKTOP.md#results)已验独立桌面。两倍缩放后的末笔与画面分开验收。[实拍反转对照](R05-RAW-GAP.md#results)已定位首段漏更和输入长间隔的共同影响因素。[Release 断开连接](R05-RAW-RELEASE.md#results)仍有长间隔，断连反转和像素核对受显存阻断。[高清渲染与首更竞争](R05-RAW-REGISTER.md#results)已有受控证据。[暂缓候选](R05-DRAG-HOLD.md#results)限研究，实拍直接归因、复用失效、提交前旧值和提示失联仍待验证，暂不接入正式恢复。产品另验恢复提示和七张范围。两边证据齐备且获准后才扩大批量套用，之后再验 100 选 24 |
 
-按[产品规划](https://github.com/Markhhyu/ClearRoll/blob/main/docs/product/ROADMAP-5.md)估算前两阶段工作量，研究与成像验证 50%、可靠性与基础架构 30%、摄影流程与体验 20%。双周按实际阻断调整，不追加设备或实验预算。结论足以支持保留现状就结束，未得到新模型也能推进已验证的产品范围。
-
-**胶片质感要单独判断。** 同帧一致只能说明两条路径给出了可比结果。定风格字段前，还要分清换纸与曝光补偿、首次局部加光与整图换底色。涉及物理还原时，按[光谱、印相和材料路线](WORK.md#route-signoff)核独立参考与适用片种。涉及肤色和质感偏好时，用[获准样本](data/README.md)按相同条件盲评。先复用已有证据，缺少片卷或独立组就限定结论，不据此启用新模型或重开已停批次。
+**恢复和调度分别交接。** P-26 至 P-28 按[恢复用例](https://github.com/Markhhyu/ClearRoll/blob/main/docs/product/PHOTO-WORKFLOW-5.md#recovery)核写入归属、强停、重开、撤销与历史留存，未知结果先只读核实，保留单张旁车退路。P-29 在成片与恢复均验收且获准前只读。调度按[桌面对照](#desktop)单列，不作为试印前置。沿用原编号追溯既有报告。
 
 - **没有聊天记录也能接手。** 从[看板](BOARD.md)、[任务台账](WORK.md)查任务、提交和在途负责人。根据原报告找到复核入口，说明哪条反例会推翻结论、影响哪个产品决定、缺什么证据。入口缺失先补原记录。仅纸面核对不得记为已复现。
-- **首个独立研究问题是画质差异从哪里开始。** 先按[同帧对照](#quality)核许可、资源余量和可比较的输出，暂不改算法。交付一份能定位到首个稳定分歧的对照，或记录无法比较、未发现分歧的条件。若差异由预期输出变换解释，记录后结束。若发现显示或导出错误，交对应模块修复。若保护项失败、参考或预算不足，停止受影响批次。
+- **发现新差异先定位。** 按[同帧对照](#quality)查首个稳定分歧，分清换纸与曝光补偿、首次局部加光与整图换底色。显示或导出错误交对应模块修复。保护项失败、参考或预算不足就停止受影响批次，不借此重开已停方案。
 - **研究按产品需要启动。** 先完成或明确停止在途批次。每轮只占一个主要设备时段，危及作品安全的复验优先，随后保障同帧对照。已有证据足够时不占设备。响应、传帧和桌面整体替换按[已有对照](#desktop)判断是否值得重开，不因画质研究受阻自动递补。静态核对和独立验收设计可并行。
 
 ## 其他历史证据与未验范围
@@ -126,6 +134,8 @@
 <a id="desktop"></a>
 
 ## 桌面与计算架构怎样选
+
+**反拖漏更按独立交互问题处理。** [实拍等待](R05-RAW-RELEASE.md#results)和[受控色卡](R05-RAW-REGISTER.md#results)分列。先核[在途证据](WORK.md#r05-offline)，停止重复相同延时、同图传帧或局部跑分。只有新反例、路径变化或可改变产品决定的真机对照才重评，累计前轮成本。输入不可重复时不判提速。核常用操作的命中率、首更与长尾、松手到末笔落盘、高清恢复和队列排空。若收益不能复现，或出现串图、错帧、末笔丢失、历史污染、高清长期不恢复，停用候选并撤回到原调度。
 
 ### 既有窗口对照的范围
 
