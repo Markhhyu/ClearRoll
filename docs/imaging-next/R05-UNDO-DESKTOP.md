@@ -2,6 +2,8 @@
 
 2026-12-31 · [第五版](REVISION-5.md#intake) · [研究台账](WORK.md#r05-offline) · [软件反例](R05-UNDO-REFRESH.md) · [复验命令](../../scripts/v5-quality/README.md#undo-desktop)
 
+**后续进展。** [实拍分段计时与反转对照](R05-RAW-GAP.md)已补足下文要求的时间戳。结论限于独立桌面研究构建，重启条件见[后续取舍](R05-RAW-GAP.md#decision)。
+
 **建议保留同图松手补交，暂不全局取消预览等待。** 实拍上，提前准备让第二次拖动后半程能看到调整，但开头仍等约 0.23 秒。切到两倍后，最后五次输入没有对应的线性画面，候选仍能把最后一个值登记为正式草稿。只验证研究副本，产品 [#525](https://github.com/Markhhyu/ClearRoll/pull/525) 的正常退出保护未改。
 
 <a id="results"></a>

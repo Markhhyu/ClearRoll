@@ -219,6 +219,25 @@ python -B "$Study/refresh_report.py" $DelayedDirectory
 
 普通像素回放遇到整段没有线性更新仍应失败。仅此情况另跑 `python -B "$Study/refresh_report.py" --no-linear $Log`，须标明 `failure`，仍核首尾参考、25 个遗漏、普通末帧与冷启。命令成功表示该负例已复现。计时结果中 `screen.inputs`、`screen.knob`、`screen.lag` 依次为第二拖输入间隔、控件属性更新和成功线性绘制相对输入的耗时。各数组依次为数量、中位数、P95、最大值、至少 33 和 50 ms 的次数。空数组表示无样本。
 
+<a id="raw-gap"></a>
+
+### 实拍 RAW 撤销后首帧与输入间隔
+
+[研究记录](../../docs/imaging-next/R05-RAW-GAP.md)沿用上节设备门禁和隔离。用固定产品 `3abfa34a` 的全新副本，将挂载入口改为 `python -B "$Study/gap_mount.py" "$Lab/product"`，它已调用前两层挂载。重新构建前端和带嵌入资源的桌面，勿混用上一轮程序。仅用本地已获准的公开 ARW 副本，按上节配置宿主和各环境变量。不得在产品工作树运行挂载。
+
+以下每条桌面命令须**分别**通过设备互斥门禁执行并保留完整日志。每次自动创建独立试验目录，任一失败即停止该段。首组按 A、B、B、A 执行，随后另跑两例像素组。
+
+~~~powershell
+python -B "$Study/run.py" $Lab refresh_eager_time $Seed $Raw --gap full
+python -B "$Study/run.py" $Lab refresh_eager_time $Seed $Raw --gap reuse
+python -B "$Study/run.py" $Lab refresh_eager_time $Seed $Raw --gap reuse
+python -B "$Study/run.py" $Lab refresh_eager_time $Seed $Raw --gap full
+python -B "$Study/run.py" $Lab refresh_eager_pixels $Seed $Raw --gap full
+python -B "$Study/run.py" $Lab refresh_eager_pixels $Seed $Raw --gap reuse
+~~~
+
+用 `python -B "$Study/gap_report.py" $A1 $B1 $B2 $A2` 回放完整计时段，另以同一命令传像素组的两份门禁日志。保留 `full` 全段和 `inside` 实际反拖内的分段，均为毫秒。原生计时嵌套在页面等待中，不重复累加。无绘制时不能用注册时间替代首帧。像素组另外核两进程参考画面逐字节相同。用 `python -B "$Study/gap_guard.py"` 以 rustc 独立核对编号不符、内容变化、缺少前件等合成反例。旧版控制文件须按原提交回放。
+
 <a id="draft-decision"></a>
 
 ### 松手、撤销和取消的确认时机

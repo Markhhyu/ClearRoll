@@ -1,0 +1,41 @@
+// One isolated desktop. Keep all WebView timestamps on the performance clock.
+function install(policy) {
+    if (!['full','reuse'].includes(policy)) throw Error('unknown gap policy');
+    const events = [], tasks = [];
+    const mark = (name, value, size) => {
+        if (name.includes(':') && !/:(render_linear_print|prepare_linear_view|render_view)$/.test(name)) return;
+        events.push([name,performance.now(),Number.isSafeInteger(value) ? value : null,size ?? null]);
+    };
+    window.__gapMark = mark;
+    const record = rows => {
+        for (const e of rows) tasks.push([e.startTime,e.duration]);
+    };
+    const observer = new PerformanceObserver(list => record(list.getEntries()));
+    observer.observe({type:'longtask'});
+    const refresh = window.__refresh;
+    const undo = refresh.undo;
+    refresh.undo = () => {
+        window.__gapPolicy = policy;
+        undo();
+    };
+    const original = refresh.encoded;
+    let generation;
+    const register = refresh.registered;
+    refresh.registered = () => {
+        const last = events.at(-1);
+        if (last?.[0] !== 'register') throw Error('registration not traced');
+        generation = last[2];
+        register();
+    };
+    refresh.encoded = (device,enc,target,ev) => {
+        mark(ev == null ? 'normal' : 'linear',generation);
+        original(device,enc,target,ev);
+    };
+    window.__gapResult = () => {
+        record(observer.takeRecords());
+        observer.disconnect();
+        return {policy,events,tasks,at:performance.now()};
+    };
+    return performance.now();
+}
+module.exports = { install };
