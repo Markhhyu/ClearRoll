@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { ScrubSlider, Section, signed } from '../../../controls/controls';
 import { t } from '../../../i18n';
 import {
-  commitLinearAdjustment, layer2NeutralBlockedReason, previewLinearAdjustment, setTool, startLayer2NeutralPick,
+  commitLinearAdjustment, gradeDragGuard, layer2NeutralBlockedReason, previewLinearAdjustment, setTool, startLayer2NeutralPick,
 } from '../../../state/session';
 import { shownAdjustments, setAdjustments, useSession } from '../../../state/session';
 import { PresetSection } from '../../PresetSection';
@@ -47,6 +47,7 @@ function GradePresets() {
 function gradeSlider(update: (a: Adjustments, value: number) => Adjustments) {
   return {
     onChange: (value: number) => setAdjustments((a) => update(a, value), { full: false }),
+    dragGuard: () => gradeDragGuard(),
     onPreview: (value: number, at: number) => previewLinearAdjustment((a) => update(a, value), at),
     onCommit: (value: number) => commitLinearAdjustment((a) => update(a, value)),
   };

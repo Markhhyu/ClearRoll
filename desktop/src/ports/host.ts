@@ -52,6 +52,8 @@ export interface RenderViewOptions {
   readonly progress_id?: string;
   readonly no_film?: boolean;
   readonly format?: 'rgba8' | 'rgba16';
+  /** Display-target gamut compression, without proof statistics or format changes. */
+  readonly output_gamut?: boolean;
   /** Live Develop-canvas soft-proofing: route through the CAM16-UCS export intent. */
   readonly export_intent?: boolean;
   readonly color_space?: TargetColorSpace;

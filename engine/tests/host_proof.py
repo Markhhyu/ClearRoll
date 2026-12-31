@@ -75,6 +75,51 @@ def exercise_local_clipping(host, directory):
     good(host, "close", {"session": opened["session"]})
 
 
+def check_display_gamut(host, directory, base, hello):
+    """PV1 can reuse output colour without a proof frame or its readbacks."""
+    assert "output_gamut" in hello["view_options"]
+    args = {**base, "long_edge": 0, "process_version": 1}
+    view = {k: args[k] for k in ("session", "geometry", "adjustments", "process_version")}
+    view.update(tier="full", generation=54, display="srgb", format="rgba16")
+    _, old = good(host, "render_view", view)
+    mapped = {**view, "output_gamut": True}
+    result, rgba = good(host, "render_view", mapped)
+    assert result["image"]["format"] == "rgba16" and result["print_cached"]
+    assert "proof_stats" not in result and "proof_color_space" not in result
+    assert rgba != old, "fixture must distinguish PV1 matrix-only display"
+    path = directory / "display-gamut.tif"
+    good(host, "export_frame", {**args, "color_space": "sRGB", "format": "tiff16", "path": str(path)})
+    rgb = b"".join(rgba[i:i+6] for i in range(0, len(rgba), 8))
+    assert rgb == tiff_pixels(path), "native RGB16 display changed file codes"
+    _, live = good(host, "render_view", {**mapped, "tier": "live", "format": "rgba8"})
+    assert live == bytes((v + 128) // 257 for v, in struct.iter_unpack("<H", rgba))
+    if "viewport_roi" in hello["view_options"]:
+        roi = {"x": 3, "y": 7, "width": 17, "height": 19}
+        region, tile = good(host, "render_view", {**mapped, "format": "rgba8", "viewport_roi": roi})
+        assert region["viewport_roi"] == roi and region["image"]["format"] == "rgba8"
+        stride = result["image"]["width"] * 8
+        crop = b"".join(rgba[y*stride+3*8:y*stride+20*8] for y in range(7, 26))
+        _, tile16 = good(host, "render_view", {**mapped, "viewport_roi": roi})
+        assert tile16 == crop
+        assert tile == bytes((v + 128) // 257 for v, in struct.iter_unpack("<H", crop))
+        # A local adjustment must retain the original mask coordinates.
+        layers = [{"kind": "radial", "cx": 0.3, "cy": 0.2, "radius": 0.18, "exposure": -2}]
+        masked = {**mapped, "adjustments": {**mapped["adjustments"], "localAdjustments": layers}}
+        _, full = good(host, "render_view", masked)
+        _, part = good(host, "render_view", {**masked, "viewport_roi": roi})
+        assert part != crop
+        assert part == b"".join(full[y*stride+3*8:y*stride+20*8] for y in range(7, 26))
+        edge = {"x": result["image"]["width"]-1, "y": result["image"]["height"]-1,
+                "width": 1, "height": 1}
+        _, pixel = good(host, "render_view", {**mapped, "viewport_roi": edge})
+        assert pixel == rgba[-8:]
+    _, restored = good(host, "render_view", {**view, "output_gamut": False})
+    assert restored == old
+    for invalid in ({"output_gamut": 1}, {"output_gamut": True, "export_intent": True}):
+        header, payload = host.call("render_view", {**view, **invalid})
+        assert not header["ok"] and not payload
+
+
 def exercise(host, directory):
     source = directory / "source.png"
     write_png(str(source), 96, 64)
@@ -92,6 +137,7 @@ def exercise(host, directory):
             "adjustments": {"saturation": 24, "exposure": 0.4},
             "geometry": {"quarterTurns": 1, "crop": {"x": 0.1, "y": 0.1, "width": 0.8, "height": 0.8}},
             "long_edge": 53, "proof_long_edge": 128, "display": "srgb", "generation": 42}
+    check_display_gamut(host, directory, base, hello)
     for space in spaces:
         for fmt in ("tiff8", "tiff16"):
             request = {**base, "color_space": space, "format": fmt}

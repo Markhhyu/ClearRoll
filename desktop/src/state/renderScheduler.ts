@@ -165,12 +165,13 @@ export class RenderScheduler {
   }
 
   /** The quiet full frame; replacing an earlier timer keeps one in flight. */
-  scheduleFull(run: (gen: number) => void, gen = this.generation): void {
+  scheduleFull(run: (gen: number) => void, gen = this.generation, releasedAt?: number): void {
     this.clearFull();
+    const elapsed = releasedAt === undefined ? 0 : Math.max(0, performance.now() - releasedAt);
     this.fullTimer = setTimeout(() => {
       this.fullTimer = null;
       run(gen);
-    }, FULL_DELAY_MS);
+    }, Math.max(0, FULL_DELAY_MS - elapsed));
   }
 
   schedulePair(run: () => void): void {

@@ -20,6 +20,14 @@ uint encoded16(uint sampleIndex){
 uint to8(uint value){return (value*255u+32767u)/65535u;}
 void main(){
  uint i=index1D();
+ if(m.v[2]==32u && m.v[3]==3u && m.v[4]!=0u){
+   // Internal RGB32F viewport extraction. Preserve every graded code, including
+   // negative and above-white values, until the output transform runs.
+   if(i>=m.v[0])return;
+   uint at=m.v[6]+(i/m.v[4])*m.v[5]+i%m.v[4];
+   for(uint c=0u;c<3u;++c)dst.v[3u*i+c]=floatBitsToUint(src.v[3u*at+c]);
+   return;
+ }
  if(m.v[3]==0u){
    // In-place RGB float codes for proofing: every thread owns its pixel.
    // Quantise at the file's size before any proof downsample or conversion.

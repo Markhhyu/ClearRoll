@@ -2699,7 +2699,7 @@ bool spk::view::render(spk_session* session, const Request& request, Result& res
     bool pair_layered = false; double pair_print_ms = 0, pair_post_ms = 0;
     if (!no_film && !working_linear && !pair_layers(session, *tier, source, request, di_lut, print, pair_layered,
                      pair_print_ms, pair_post_ms, error)) return false;
-    if (request.export_intent || working_linear) {
+    if (request.uses_output_transform()) {
         char* text = nullptr;
         // PV1 applied the lightness shoulder during printing. PV2 uses the
         // full delivery transform on the graded print for view and export.

@@ -121,6 +121,7 @@ export type ViewOption =
   | 'viewport_roi'
   | 'no_film'
   | 'export_intent'
+  | 'output_gamut'
   | 'optical_dodge_burn'
   | (string & Record<never, never>);
 

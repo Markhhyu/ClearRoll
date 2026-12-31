@@ -109,6 +109,86 @@ afterEach(() => {
 });
 
 describe('live develop soft-proofing', () => {
+  it('maps single-photo PV1 sRGB previews without changing fit precision or reusing matrix-only cache entries', async () => {
+    const { cachedDisplayDescriptor } = await import('./displayRecipe');
+    session.sessionStore.setState({ hello: { ...hello, view_formats: ['rgba8', 'rgba16'] } });
+    const original = cachedDisplayDescriptor('original', state());
+    const old = cachedDisplayDescriptor('print', state());
+    const oldLive = cachedDisplayDescriptor('print', state(), 'live');
+    const capable: HelloResult = { ...hello, view_formats: ['rgba8', 'rgba16'],
+      view_options: [...hello.view_options!, 'output_gamut'] };
+    session.sessionStore.setState({ hello: capable });
+    const sc = state().sidecar;
+    expect(cachedDisplayDescriptor('original', state())).toEqual(original);
+    expect(cachedDisplayDescriptor('print', state())).not.toEqual(old);
+    expect(cachedDisplayDescriptor('print', state(), 'live')).not.toEqual(oldLive);
+    await session.requestPrint({ full: false });
+    expect(fake.render).toHaveBeenCalledWith('s1', 'live',
+      expect.objectContaining({ output_gamut: true, format: 'rgba8' }));
+    expect(fake.render).toHaveBeenCalledTimes(1);
+    await session.requestPrint();
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(fake.render).toHaveBeenCalledWith('s1', 'full',
+      expect.objectContaining({ output_gamut: true, format: 'rgba16' }));
+    expect(fake.render.mock.calls.every(([, , req]) => !req.export_intent)).toBe(true);
+    for (const tier of ['live', 'full'] as const) {
+      expect(cachedDisplayDescriptor('print', state(), tier)?.configuration).toMatchObject({ outputGamut: true });
+    }
+    session.setSoftProof({ enabled: true, targetColorSpace: 'adobe-rgb' });
+    await settle();
+    expect(fake.render.mock.calls.at(-1)?.[2]).toMatchObject({ export_intent: true, color_space: 'adobe-rgb' });
+    expect(fake.render.mock.calls.at(-1)?.[2]).not.toHaveProperty('output_gamut');
+    expect(cachedDisplayDescriptor('print', state())?.configuration).not.toHaveProperty('outputGamut');
+    session.toggleSoftProof();
+    await settle();
+    expect(fake.render.mock.calls.at(-1)?.[2]).toMatchObject({ output_gamut: true });
+    expect(state().sidecar).toBe(sc);
+    expect(fake.save).not.toHaveBeenCalled();
+  });
+
+  it('invalidates pending slider positions after a new edit, a switch or an export', async () => {
+    session.sessionStore.setState({ hello: { ...hello, view_options: ['output_gamut'] } });
+    session.sessionStore.setState({ engineSession: null });
+    expect(session.gradeDragGuard()?.()).toBe('stale');
+    session.sessionStore.setState({ engineSession: 's1' });
+    const before = session.gradeDragGuard()!;
+    const sidecar = state().sidecar;
+    session.sessionStore.setState({ sidecar: { ...sidecar, document: {
+      ...sidecar.document!, activeVariantId: 'other',
+    } } });
+    expect(before()).toBe('stale');
+    session.sessionStore.setState({ sidecar });
+    session.setAdjustments(a => ({ ...a, shadows: 12 }), { full: false });
+    const guard = session.gradeDragGuard()!;
+    expect(guard()).toBe('busy');
+    await settle();
+    expect(guard()).toBe('ready');
+    session.sessionStore.setState({ batchExporting: true });
+    expect(guard()).toBe('stale');
+    session.sessionStore.setState({ batchExporting: false, selection: '/owned/b.ARW' });
+    expect(guard()).toBe('stale');
+    session.sessionStore.setState({ selection: '/owned/a.ARW' });
+    session.setAdjustments(a => ({ ...a, shadows: 8 }), { full: false });
+    expect(guard()).toBe('stale');
+    await settle();
+  });
+
+  it('keeps legacy hosts, PV2, P3, pairs and film bypass out of the PV1 mapping', async () => {
+    const { shouldMapOutputGamut } = await import('./sessionRuntime');
+    const s = state();
+    expect(shouldMapOutputGamut(s, 1, false)).toBe(false);
+    const capable = { ...s, hello: { ...hello, view_options: ['output_gamut'] } };
+    expect(shouldMapOutputGamut(capable, 1, false)).toBe(true);
+    expect(shouldMapOutputGamut(capable, 2, false)).toBe(false);
+    expect(shouldMapOutputGamut({ ...capable, displaySpace: 'display-p3' }, 1, false)).toBe(false);
+    expect(shouldMapOutputGamut({ ...capable, pair: {} as NonNullable<typeof s.pair> }, 1, false)).toBe(false);
+    expect(shouldMapOutputGamut(capable, 1, true)).toBe(false);
+    for (const mode of [{ digitalIntermediate: true }, { scanFilm: true }]) {
+      const sidecar = { ...s.sidecar, params: { ...s.sidecar.params, ...mode } };
+      expect(shouldMapOutputGamut({ ...capable, sidecar }, 1, false)).toBe(false);
+    }
+  });
+
   it('routes renderView with export_intent and target color_space while keeping Sidecar and undo completely untouched', async () => {
     const sidecarRefBefore = state().sidecar;
     const sidecarBefore = encodeSidecar(sidecarRefBefore);

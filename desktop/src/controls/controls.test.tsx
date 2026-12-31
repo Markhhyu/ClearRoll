@@ -124,3 +124,40 @@ it('coalesces 30 same-frame pointermove drags into at most 1 rAF onChange and fl
   expect(commit).toHaveBeenLastCalledWith(4);
   expect(rafMap.size).toBe(0);
 });
+
+it.each(['ready', 'busy', 'stale'] as const)('keeps one pending slider value and handles a %s owner', async (end) => {
+  let raf: FrameRequestCallback | undefined;
+  vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { raf = cb; return 1; });
+  vi.stubGlobal('cancelAnimationFrame', () => { raf = undefined; });
+  const change = vi.fn(), commit = vi.fn();
+  let state: 'ready' | 'busy' | 'stale' = 'busy';
+  function Slider() {
+    const [value, setValue] = React.useState(0);
+    return <ScrubSlider label="Shadows" value={value} range={[-100, 100]}
+      onChange={v => { change(v); setValue(v); }} onCommit={commit} dragGuard={() => () => state} />;
+  }
+  await act(async () => root.render(<Slider />));
+  const track = div.querySelector('.scrub') as HTMLDivElement;
+  track.setPointerCapture = vi.fn();
+  track.getBoundingClientRect = () => new DOMRect(0, 0, 100, 20);
+  const pointer = (name: string, clientX: number) => act(async () => {
+    track.dispatchEvent(new PointerEvent(name, { bubbles: true, button: 0, clientX, pointerId: 1 }));
+  });
+  const tick = () => act(async () => { const run = raf!; raf = undefined; run(16); });
+  await pointer('pointerdown', 50);
+  await pointer('pointermove', 60);
+  await tick();
+  await pointer('pointermove', 75);
+  await tick();
+  expect(track.getAttribute('aria-valuenow')).toBe('50');
+  expect(change.mock.calls).toEqual([[0]]);
+  state = end;
+  if (end === 'ready') {
+    await tick();
+    expect(change.mock.calls).toEqual([[0], [50]]);
+  }
+  await pointer('pointerup', 75);
+  expect(change.mock.calls).toEqual(end === 'stale' ? [[0]] : [[0], [50]]);
+  expect(commit.mock.calls).toEqual(end === 'stale' ? [] : [[50]]);
+  expect(raf).toBeUndefined();
+});

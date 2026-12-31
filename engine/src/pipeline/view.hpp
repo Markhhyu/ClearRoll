@@ -77,7 +77,11 @@ struct Request {
     struct { uint32_t x=0, y=0, width=0, height=0; } viewport;
     uint32_t long_edge = 0;  // after crop; zero retains native output size
     std::string target_space = "sRGB";
-    bool export_intent = false; // CAM16 for files; matrix-only for display
+    bool export_intent = false; // File/proof semantics, incompatible with a viewport.
+    bool output_gamut = false;  // Match the display target's output mapping without proofing.
+    bool uses_output_transform() const {
+        return process_version == ProcessVersion::Linear || export_intent || output_gamut;
+    }
     bool rgba16 = false;
     bool linear_output = false; // RGB32F file output, or a display proof of that output.
     uint32_t output_channels = 4; // 3: encoder RGB; 4: display/public-style RGBA
