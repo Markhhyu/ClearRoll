@@ -382,6 +382,56 @@ describe('saving before leaving a frame', () => {
     expect(fake.save.mock.calls.at(-1)![1]).toMatchObject({ _spkRevision: 'r1', adjustments: { exposure: 1.125 } });
   });
 
+  it('clears only the resolved write error when the same editor saves again', async () => {
+    session.setAdjustments(a => ({ ...a, exposure: 0.75 }), { render: false });
+    fake.save.mockRejectedValueOnce(new Error('blocked file'));
+    expect(await session.prepareWindowClose()).toBe(false);
+    expect(state().lastError).toContain('blocked file');
+    expect(state().status).toContain('blocked file');
+    fake.save.mockRejectedValueOnce(new Error('still blocked'));
+    expect(await session.flushSave()).toBe(false);
+    expect(state().lastError).toContain('still blocked');
+    expect(await session.flushSave()).toBe(true);
+    expect(state()).toMatchObject({ lastError: null, status: '' });
+  });
+
+  it.each([false, true])('keeps newer editor feedback when retry succeeds (new error %s)', async newerError => {
+    session.setAdjustments(a => ({ ...a, exposure: 0.75 }), { render: false });
+    fake.save.mockRejectedValueOnce(new Error('save denied'));
+    expect(await session.flushSave()).toBe(false);
+    let finish!: () => void;
+    fake.save.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve('/owned/sidecar.json'); }));
+    session.setAdjustments(a => ({ ...a, exposure: 1.25 }), { render: false });
+    const retry = session.flushSave();
+    await Promise.resolve();
+    expect(state().lastError).toContain('save denied');
+    session.sessionStore.setState({ status: 'new status', ...(newerError ? { lastError: 'preview failed' } : {}) });
+    finish();
+    expect(await retry).toBe(true);
+    expect(state()).toMatchObject({ lastError: newerError ? 'preview failed' : null, status: 'new status' });
+  });
+
+  it.each(['disk full', 'EXTERNAL_EDIT_CONFLICT'])('retains the error until the whole retry succeeds (%s)', async error => {
+    session.setAdjustments(a => ({ ...a, exposure: 0.75 }), { render: false });
+    fake.save.mockRejectedValueOnce(new Error('blocked file'));
+    expect(await session.flushSave()).toBe(false);
+    const observed: (string | null)[] = [];
+    fake.save.mockImplementationOnce(async () => {
+      session.setAdjustments(a => ({ ...a, exposure: 1 }), { render: false });
+      return { token: 'retry' };
+    }).mockRejectedValueOnce(new Error(error));
+    const stop = session.sessionStore.subscribe(s => observed.push(s.lastError));
+    try {
+      expect(await session.flushSave()).toBe(false);
+    } finally { stop(); }
+    expect(fake.save).toHaveBeenCalledTimes(3);
+    expect(observed).not.toContain(null);
+    expect(state().externalEditConflict).toBe(error === 'EXTERNAL_EDIT_CONFLICT');
+    expect(state().lastError).toBeTruthy();
+    expect(state().lastError).not.toContain('blocked file');
+    expect(session.hasPendingEdits()).toBe(true);
+  });
+
   it('reports a failed close and lets the next close retry the same edit', async () => {
     session.setAdjustments((a) => ({ ...a, exposure: 0.75 }));
     fake.save.mockRejectedValueOnce(new Error('disk write failed'));

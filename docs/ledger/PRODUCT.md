@@ -64,7 +64,7 @@
 
 ### 同步、撤销与恢复
 
-正常关窗、异常退出和整组恢复分别判定。旧作迁移按[本阶段范围](../product/ROADMAP-5.md#scope)暂缓。
+正常关窗、异常退出和整组恢复分别判定。[P-28 拒写关窗](../product/PHOTO-WORKFLOW-5.md#close-undo)已核正常关窗、两种应用退出入口和强停。重试后恢复定调片功能的修复已在桌面复验。旧作迁移按[本阶段范围](../product/ROADMAP-5.md#scope)暂缓。
 
 - **P-27 · 当前批次历史。** [研究已完成候选对照](RESEARCH.md#storage)，保留[三张中断用例](../product/PHOTO-WORKFLOW-5.md#recovery)验证产品接入。评审[恢复方案](../BATCH-UNDO-PREVIEW.md#接入前待评审的历史与恢复方案)时先确认谁能写、怎样认领同一笔操作和保留未决记录。
 - **P-28 · [撤销稿遇到外改](../product/PHOTO-WORKFLOW-5.md#close-conflict)。** 已核受阻关窗和重载续写。主线仍会误亮已保存，单独跟踪 [#558](https://github.com/Markhhyu/ClearRoll/pull/558)。
