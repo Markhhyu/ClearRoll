@@ -2,6 +2,33 @@
 
 [研究规划](../../docs/imaging-next/REVISION-5.md#quality) · [原生全幅限制](../../docs/imaging-next/STAGE1-INPUT.md#31-预算严格余量与归属) · [配方基准](../../engine/tests/imaging_next/raw01d_probe/recipe.py)
 
+<a id="r48"></a>
+
+## R-48 · 50D 纹理和亮边
+
+[预登记与结果](../../docs/imaging-next/R48-TEXTURE.md#freeze) · [探针](r48/probe.cpp) · [采集](r48/capture.py) · [空间统计](r48/analysis.py) · [相位反例](r48/phase.py)。沿用 [R-46](#r46) 的环境和锁内命令约定。以下三条各在 test 锁内离线运行。核四组反例、三档两域逐通道判读、四格边缘及亮盘、36 个同谱反例。回放只重算摘要可支持的判断。
+
+~~~powershell
+python -B scripts/v5-quality/r48/controls.py
+python -B scripts/v5-quality/r48/analysis.py scripts/v5-quality/r48/evidence.json
+python -B scripts/v5-quality/r48/phase.py scripts/v5-quality/r48/phase.json
+~~~
+
+重新准入后才用新目录上机。配置和编译使用 build，整批 capture 使用 measure 双锁，其他用 test。采集失败立即停止，保留原件。汇总命令各写一个新文件，已有结果不得覆盖。恢复现场时按上面的文件模式回放。
+
+~~~powershell
+cmake -G Ninja -S scripts/v5-quality/r48 -B "$lab/build" -DCMAKE_BUILD_TYPE=Release "-DSPEKTRALAB_VULKAN_HEADERS=$headers" "-DSPEKTRALAB_GLSLANG=$glslang"
+cmake --build "$lab/build" --target r48 -j 5
+python -B scripts/v5-quality/r48/controls.py
+python -B scripts/v5-quality/r48/capture.py "$lab/build" "$lab/run" "$gateRecord"
+python -B scripts/v5-quality/r48/analysis.py "$lab/run"
+python -B scripts/v5-quality/r48/phase.py "$lab/run"
+~~~
+
+`flat` 分 negative、linear 及种子，依次是暗、中、亮。每通道三项依次为低频占比、横向和纵向邻接，输出第四项通道为 Y。E 为斜边，D 为亮盘，H0/H1 分别固定眩光关/开，V0/V1 分别固定背反射关/开。E 暗侧距离分界为 0、4、16、64、128、512、1024 px，D 环半径分界为 0、5、9、21、48、96 px。像素保留于本地合成原件。
+
+[R-47 等亮度补测](../../docs/imaging-next/R47-DETAIL.md#matched)仅在持有原批合成平面时用 test 锁执行 `python -B scripts/v5-quality/r47/matched.py "$r47/run" "$lab/matched.json"`。只认原批八个平面哈希，不混入重建或其他图像。核对[逐格参照](r47/matched.json)中的最大原编码误差、亮度差、相位反转和线性颜色比。
+
 <a id="r47"></a>
 
 ## R-47 · 阴影调整与原有纹理
