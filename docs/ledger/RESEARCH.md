@@ -12,11 +12,11 @@
 
 ### 独立研发与产品采用 · 2027-01-01
 
-研究集成人在[研究台账](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/WORK.md#independent)维护问题、排期、预算、实验状态和复核。下表只标产品可能受影响的决定。对照产品 [#592](https://github.com/Markhhyu/ClearRoll/pull/592) 与研究 [#593](https://github.com/Markhhyu/ClearRoll/pull/593)，四项均为规划，尚无新候选交产品试接。
+研究集成人在[研究台账](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/WORK.md#independent)维护问题、排期、预算、实验状态和复核。下表只标产品可能受影响的决定。第五版分工已随产品 [#595](https://github.com/Markhhyu/ClearRoll/pull/595) 和研究 [#594](https://github.com/Markhhyu/ClearRoll/pull/594) 合入。R-46 已交付首轮限定结论，R-47 至 R-49 仍为规划，尚无新候选交产品试接。
 
 | 研究问题 | 产品接收什么证据 | 当前边界 |
 | --- | --- | --- |
-| R-46 · 50D 换印片，哪些因素影响最终颜色 | P-44 核固定负片、实际滤色和处理路径下的成片对照。P-17、P-24 再判哪些字段适合跟随 | [中灰结果](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/R05-PRINT-AB.md#path)只解释局部环节。沿用逐张确认，暂不改配方 |
+| R-46 · 50D 换印片，哪些因素影响最终颜色 | P-44 核固定负片、实际滤色和处理路径下的成片对照。P-17、P-24 再判哪些字段适合跟随 | [四组光学对照](https://github.com/Markhhyu/ClearRoll/blob/9fa0459cab9e7f58168db519f423860096025c83/docs/imaging-next/R46-PRINT.md#result)（[研究 #596](https://github.com/Markhhyu/ClearRoll/pull/596)）中，暗灰和中暖色由材料主导，[中灰](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/R05-PRINT-AB.md#path)的排序不能外推全图。仅合成输入，未验默认路径、实拍或人眼偏好。未提名、未采用，保留逐张确认及现有配方 |
 | R-47 · 逆光人像的高光、肤色和暗部 | P-44 分别核真实细节、近黑层次和肤色副作用 | 阴影提亮不证明恢复纹理。R-09 短曝与 R-10 资源限制保留 |
 | R-48 · 50D 颗粒与光晕 | P-44 分别核纹理统计、亮边扩散和人眼偏好 | [固定取样](../product/P44-BATCH-PROOF.md#ui-grain-seed)只验证复现，R-32 缺独立片卷不签物理标定 |
 | R-49 · A7 IV 机身识别和跨光源校色 | 先核实际配置、关闭旁路与误识别，再看独立光源下的颜色得失 | R-06 识别未过，R-15 仍受阻，保留默认配置 |
