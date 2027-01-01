@@ -1,5 +1,26 @@
 # 机型选择的独立检查
 
+<a id="split"></a>
+
+## R-49 第九轮 · 机身输入与理想输入的误差分离
+
+[预登记与结果](../../../../docs/imaging-next/R49-SPLIT.md#freeze) · [原生入口](split/probe.cpp) · [光谱与场景](split/inputs.py) · [采集](split/capture.py) · [判定](split/study.py) · [归档](split/evidence.json)
+
+仓库根用 Python 3.11+ 和 NumPy 执行 `python -B engine/tests/imaging_next/camera/split/study.py replay`。只读归档核原生基准、两路输入回执、曝光、显影平面和交互项，拒绝四种篡改。预期 2 个光源各 99 色样，410 个输入 × 3，优先检查理想输入路径，合成反例成立。回放无法重验外部光谱、模板来源或仪器精度。[署名与 CC BY-SA 4.0 适用范围](../../../../docs/imaging-next/R49-SPLIT.md#source)同归档交接。
+
+重建使用 Windows MinGW、Ninja 和可用的 Vulkan 构建头及 glslang，独立目录内只构建 CPU 目标。前两条命令用 build 锁，第三条用 test 锁。最后两条分别用 measure 和 test 锁，仅有新证据且通过重新准入时才采集。采集先读 `$previous` 中的[上轮上游原件](../../../../docs/imaging-next/R49-SPECTRUM.md#source)，以旧反射谱查重，Weta 表合成相机响应。新数据放 `$external`，不联机。输出须用全新目录。
+
+~~~powershell
+$s = 'engine/tests/imaging_next/camera/split'
+cmake -G Ninja -S $s -B "$lab/build" -DCMAKE_BUILD_TYPE=Release "-DSPEKTRALAB_VULKAN_HEADERS=$headers" "-DSPEKTRALAB_GLSLANG=$glslang"
+cmake --build "$lab/build" --target r49w -j 5
+ctest --test-dir "$lab/build" -R '^split_' --no-tests=error --output-on-failure
+python -B "$s/capture.py" "$lab/build" "$external" "$previous" "$lab/run"
+python -B "$s/study.py" analyze "$lab/run" "$external" "$previous"
+~~~
+
+保留程序指纹、链接图、源片段、模型、标准流、平面及失败现场。来源、编译链或 #604 原生基准改变须另审，不自动更新归档指纹。
+
 <a id="spectrum"></a>
 
 ## R-49 第八轮 · ILCE-7M4 相对响应与 50D 留出色样
