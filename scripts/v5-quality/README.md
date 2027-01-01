@@ -48,6 +48,19 @@ python -B scripts/v5-quality/r48/phase.py "$lab/run"
 
 [R-47 等亮度补测](../../docs/imaging-next/R47-DETAIL.md#matched)仅在持有原批合成平面时用 test 锁执行 `python -B scripts/v5-quality/r47/matched.py "$r47/run" "$lab/matched.json"`。只认原批八个平面哈希，不混入重建或其他图像。核对[逐格参照](r47/matched.json)中的最大原编码误差、亮度差、相位反转和线性颜色比。
 
+<a id="r47-pair"></a>
+
+## R-47 · 短曝参照的合成保护检查
+
+[匿名结论与停止边界](../../docs/imaging-next/R47-PAIR.md#result) · [四平面判读](r47/reference.py)。从研究仓库根目录用 Python 3.11+ 与 NumPy，在测试锁内运行。
+
+~~~powershell
+python -B scripts/v5-quality/r47/check_reference.py -v
+python -B scripts/v5-quality/r47/review_reference.py
+~~~
+
+第一条应通过 7 个用例。第二条是独立复核人提供的合成对照，改为导入同目录实现，预期 28 项通过及 `R47P-RV1 OK`。已知平移的完整图应达 provisional，留出绿面另移则拒绝。搜索边界的合成反例说明匹配失败不能否定真实对应。两条都不读取照片。实拍的私有来源与监控仅限本地，不能由这些测试重建或签收。
+
 <a id="r47"></a>
 
 ## R-47 · 阴影调整与原有纹理
