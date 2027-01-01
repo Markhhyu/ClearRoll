@@ -143,7 +143,7 @@
 
 ### 作品、风格与交付
 
-**正常关窗的末笔已在产品复验。** [研究 #524](https://github.com/Markhhyu/ClearRoll/pull/524) 复现旧保存完成后仍有新输入。[#525](https://github.com/Markhhyu/ClearRoll/pull/525) 在现有旁车队列多给迟到输入一轮保存机会，仍未保存就保留窗口。[关窗和重开](PHOTO-WORKFLOW-5.md#window-close)已核文件与界面。不能用等待时间推断已保存，也不能把新裁剪当成确认。P-28 的[单张强停和续写](PHOTO-WORKFLOW-5.md#edit-interruption)已验证正式替换前后和临时名冲突。未落盘输入、跨进程争写和多张撤销仍分别验收。P-29 新增组写继续只读预览。
+**正常关窗的末笔已在产品复验。** [研究 #524](https://github.com/Markhhyu/ClearRoll/pull/524) 复现旧保存完成后仍有新输入。[#525](https://github.com/Markhhyu/ClearRoll/pull/525) 在现有旁车队列多给迟到输入一轮保存机会，仍未保存就保留窗口。[关窗和重开](PHOTO-WORKFLOW-5.md#window-close)已核文件与界面。不能用等待时间推断已保存，也不能把新裁剪当成确认。P-28 的[单张强停和续写](PHOTO-WORKFLOW-5.md#edit-interruption)已验证正式替换前后和临时名冲突。[连修三张](PHOTO-WORKFLOW-5.md#edit-chain)逐张重开与续写已核。下一步查切图时在途保存的回执归属。未落盘输入、跨进程争写和多张撤销仍分别验收。P-29 新增组写继续只读预览。
 
 **本轮存储决策。** [三张中断对照](https://github.com/Markhhyu/ClearRoll/blob/20cda2d8a842f47a36527483ef2f1732ecf12169/docs/imaging-next/R05-STYLE-BATCH.md)已比较只读预览、旁车加操作记录和 SQLite 修订库加旁车。丢回执时，独立日志无法判明谁写的。同一事务能证明库内提交，旁车仍须另核。保留单张旁车退路，先验证所有入口能否共用写入规则，再由 P-27 比较开发、复验、占用、保留和清理成本。[原用例](PHOTO-WORKFLOW-5.md#recovery)留作产品复验，研究不重复跑同一组。
 
