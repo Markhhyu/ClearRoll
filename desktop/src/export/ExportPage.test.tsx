@@ -12,6 +12,7 @@ import { EMPTY_CATALOG } from '@shared/stocks';
 
 const libState = vi.hoisted(() => ({ entries: [] as unknown[], open: false }));
 const fake = vi.hoisted(() => ({
+  pending: vi.fn(),
   currentPrintDrawn: vi.fn(),
   select: vi.fn(), request: vi.fn(), renderProof: vi.fn(), cancel: vi.fn(), probe: vi.fn(), sidecarLoad: vi.fn(), pairLoad: vi.fn(),
   ensureDir: vi.fn(), pathExists: vi.fn(), log: vi.fn(), storeRead: vi.fn(), storeWrite: vi.fn(), pickFolder: vi.fn(), paint: vi.fn(),
@@ -23,7 +24,7 @@ vi.mock('../state/session', async () => {
   const { createStore } = await import('zustand/vanilla');
   const { useStore } = await import('zustand');
   const sessionStore = createStore<SessionState>(() => ({} as SessionState));
-  return { sessionStore, select: fake.select, setPages: vi.fn(), canQuickExportCurrent: fake.currentPrintDrawn,
+  return { sessionStore, select: fake.select, setPages: vi.fn(), canQuickExportCurrent: fake.currentPrintDrawn, hasPendingEdits: fake.pending,
     useSession: <T,>(selector: (s: SessionState) => T) => useStore(sessionStore, selector) };
 });
 vi.mock('../state/settings', () => {
@@ -59,6 +60,7 @@ vi.mock('../controls/controls', () => ({
 }));
 import * as batchRunner from './batchRunner';
 import { ExportPage } from './ExportPage';
+import { projectExports } from './projectExports';
 import { DEFAULT_RECIPES } from './recipes';
 import { sessionStore } from '../state/session';
 import { endPhotoFlow, flowStore } from '../state/photoFlow';
@@ -182,6 +184,10 @@ describe('export page batch integration', () => {
       adjustments: { exposure: 1.25 }, geometry: { quarterTurns: 1, crop: { width: .7 } },
       source_geometry: { quarterTurns: 0, crop: { width: 1 } } });
     expect(sessionStore.getState().batchExporting).toBe(false);
+    await click(div.querySelector('[data-testid=last-export]')!);
+    const rows = document.querySelectorAll('[data-testid=export-receipt] li');
+    expect(rows[1]?.textContent).toContain('Output exposure (EV) · 1.25');
+    expect(rows[1]?.textContent).toContain('Shadows · 0');
   });
   it('freezes the selected unsaved grade, exports sequentially and never selects another photo', async () => {
     sessionStore.getState().sidecar.adjustments.exposure = 1.5;
@@ -354,6 +360,60 @@ describe('export progress and completion', () => {
     return receiptRows();
   };
 
+  it('keeps the captured shadows when a new edit arrives before dispatch, then recaptures on a new run', async () => {
+    const first = structuredClone(newSidecar());
+    Object.assign(first.adjustments, { enabled: true, exposure: 0.25, shadows: 20 });
+    sessionStore.setState({ picked: [], sidecar: first });
+    const lease = deferred<number>();
+    fake.workspaceBegin.mockReturnValueOnce(lease.promise);
+    await mount(); await click(run());
+    expect(fake.workspaceBegin).toHaveBeenCalledOnce();
+    expect(fake.request).not.toHaveBeenCalled();
+    const later = structuredClone(first);
+    later.adjustments.shadows = 62;
+    await act(async () => sessionStore.setState({ sidecar: later }));
+    await act(async () => lease.resolve(71)); await settle();
+    expect(fake.request.mock.calls[0]![1].adjustments).toMatchObject({ exposure: 0.25, shadows: 20 });
+    const [old] = await openReceipt();
+    expect(old?.textContent).toContain('Shadows · 20');
+    expect(old?.textContent).not.toContain('Shadows · 62');
+    await click(document.querySelector('[data-testid=export-receipt] button')!);
+    await click(run()); await settle();
+    expect(fake.request.mock.calls[1]![1].adjustments).toMatchObject({ exposure: 0.25, shadows: 62 });
+    const [next] = await openReceipt();
+    expect(next?.textContent).toContain('Shadows · 62');
+    expect(next?.textContent).not.toContain('Shadows · 20');
+  });
+
+  it('does not label disabled exposure and shadows as applied adjustments', async () => {
+    const bypass = structuredClone(newSidecar());
+    Object.assign(bypass.adjustments, { enabled: false, exposure: 1.125, shadows: 62 });
+    sessionStore.setState({ picked: [], sidecar: bypass });
+    await mount(); await click(run()); await settle();
+    expect(fake.request.mock.calls[0]![1].adjustments).toMatchObject({ enabled: false });
+    const [row] = await openReceipt();
+    expect(row?.textContent).not.toContain('1.125');
+    expect(row?.textContent).not.toContain('Shadows · 62');
+    expect(row?.textContent).toContain('Output exposure (EV) · Off');
+    expect(row?.textContent).toContain('Shadows · Off');
+  });
+
+  it('omits post-development settings from a Cineon file even when grading is enabled', async () => {
+    const di = DEFAULT_RECIPES.find(r => r.format === 'di')!;
+    fake.storeRead.mockImplementation(async (_area, file) => file === 'recipes.json' ? [di] : di.id);
+    const graded = structuredClone(newSidecar());
+    Object.assign(graded.adjustments, { enabled: true, exposure: 1.125, shadows: 62 });
+    sessionStore.setState({ picked: [], sidecar: graded,
+      hello: { methods: ['export_frame', 'export_cineon'] } as SessionState['hello'] });
+    await mount(); await click(run()); await settle();
+    expect(fake.request.mock.calls[0]![0]).toBe('export_cineon');
+    const [row] = await openReceipt();
+    expect(row?.getAttribute('data-result')).toBe('written');
+    expect(row?.textContent).toContain('Cineon');
+    expect(row?.textContent).not.toContain('Output exposure');
+    expect(row?.textContent).not.toContain('Shadows');
+  });
+
   it('keeps the original order and distinguishes a cancelled job from the unstarted tail after reopening', async () => {
     const paths = ['D:/first/a.NEF', 'D:/photos/a.NEF', 'D:/last/a.NEF'];
     sessionStore.setState({ picked: paths });
@@ -376,6 +436,45 @@ describe('export progress and completion', () => {
     expect(receiptRows()[0]?.textContent).toContain('D:/last/a.NEF');
     expect(fake.request).toHaveBeenCalledTimes(2);
     expect(fake.message).not.toHaveBeenCalled();
+  });
+
+  it('identifies a rejected project file without changing the original write count or retrying', async () => {
+    fake.saveProjectOutputs.mockImplementationOnce(async (photos, checks) => {
+      checks.set(photos[1].path, 'rejected');
+      checks.set(photos[0].path, 'verified');
+      return 'unconfirmed';
+    });
+    await mount(); await click(run()); await settle();
+    const rows = await openReceipt();
+    expect(rows.map(row => row.getAttribute('data-result'))).toEqual(['written', 'written']);
+    expect(rows[0]?.textContent).toContain('Project entry verified');
+    expect(rows[1]?.textContent).toContain('not registered');
+    expect(rows[1]?.textContent).toContain(fake.request.mock.calls[1]![1].path);
+    expect(fake.request).toHaveBeenCalledTimes(2);
+    expect(fake.saveProjectOutputs).toHaveBeenCalledOnce();
+  });
+
+  it('does not transfer a project check to an older result at the same destination', async () => {
+    const batch = projectExports();
+    const s = newSidecar();
+    const frame = { path: 'D:/a.NEF', params: s.params, noFilm: false, decode: s.decode, geometry: s.geometry,
+      filmGeometry: s.geometry, filmSourceGeometry: s.geometry, adjustments: s.adjustments, gate: structuredClone(ALL_FEATURES),
+      native: { width: 1, height: 1 }, variant: { id: 'a', name: 'A' } };
+    const older = { kind: 'written' as const, path: 'D:/out/a.png', width: 1, height: 1, carriesEdits: true };
+    const latest = { ...older, path: 'd:/OUT/a.png' };
+    const unrelated = { ...older, path: 'D:/out/c.png' };
+    batch.add(frame, older);
+    batch.add(frame, latest);
+    batch.add({ ...frame, path: 'D:/c.NEF' }, unrelated);
+    fake.saveProjectOutputs.mockImplementationOnce(async (_photos, checks) => {
+      checks.set(latest.path, 'verified');
+      return 'saved';
+    });
+    expect(await batch.flush()).toBe('saved');
+    expect(batch.check(latest)).toBe('verified');
+    expect(batch.check(older)).toBeUndefined();
+    expect(batch.check({ ...latest })).toBeUndefined();
+    expect(batch.check(unrelated)).toBeUndefined();
   });
 
   it('shows all selected photos as unstarted when stopped while reading the first sidecar', async () => {
@@ -419,7 +518,7 @@ describe('export progress and completion', () => {
     expect(fake.message.mock.calls[0]![1]).toContain('1 written, 0 skipped, 0 failed.');
     expect(fake.message.mock.calls[0]![1]).toContain('1 unconfirmed');
     expect(fake.message.mock.calls[0]![1]).toContain(lost);
-    expect(fake.saveProjectOutputs).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({ path: confirmed })]);
+    expect(fake.saveProjectOutputs).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({ path: confirmed })], expect.any(Map));
     expect(div.textContent).toContain('A file is present');
     expect(sessionStore.getState().batchExporting).toBe(false);
     await click([...div.querySelectorAll('button')].find(b => b.textContent === 'Show in folder')!);
@@ -474,6 +573,94 @@ describe('export progress and completion', () => {
     expect(fake.storeWrite).not.toHaveBeenCalled();
   });
 
+  it('shows a queued photo separately and releasing it does not restart the batch', async () => {
+    const rows = ['a','b','c'].map((name, i) => ({
+      id: name, source: 'D:/photos/' + name + '.NEF', path: 'D:/out/' + name + '.jpg',
+      recipeSnapshot: 'PV2 · ' + i, overwrite: false,
+      ...(i === 0 ? { digest: 'd'.repeat(64) } : i === 2 ? { waiting: true } : {}),
+    }));
+    Object.assign(fake, { kind: 'tauri' });
+    try {
+      let saved = rows;
+      fake.storeWrite.mockImplementation(async (_area, _file, value) => { saved = value; });
+      fake.storeRead.mockImplementation(async (_area, file) => file === 'pending-review.json' ? saved : null);
+      sessionStore.setState({ picked: rows.map(r => r.source) });
+      await mount();
+      const items = div.querySelectorAll('.export-review-item');
+      expect(items).toHaveLength(3);
+      expect(items[0]?.textContent).toContain('Recorded SHA-256');
+      expect(items[1]?.textContent).toContain('no file receipt');
+      expect(items[2]?.textContent).toContain('Not dispatched');
+      expect(run().disabled).toBe(true);
+      await click(items[2]!.querySelector('button')!);
+      expect(saved).toEqual(rows.slice(0, 2));
+      expect(run().disabled).toBe(true);
+      await act(async () => sessionStore.setState({ picked: [rows[2]!.source] }));
+      // A lone pick cannot redirect the single-photo control from the open photo.
+      expect(run().disabled).toBe(true);
+      await act(async () => sessionStore.setState({ selection: rows[2]!.source }));
+      expect(run().disabled).toBe(false);
+      expect(fake.request).not.toHaveBeenCalled();
+      expect(fake.saveProjectOutputs).not.toHaveBeenCalled();
+    } finally {
+      Reflect.deleteProperty(fake, 'kind');
+    }
+  });
+
+  it('does not silently start a selection larger than the review list can protect', async () => {
+    Object.assign(fake, { kind: 'tauri' });
+    try {
+      sessionStore.setState({ picked: Array.from({ length: 33 }, (_, i) => 'D:/photos/' + i + '.NEF') });
+      fake.confirm.mockResolvedValueOnce(false);
+      await mount();
+      await click(run());
+      expect(fake.confirm.mock.calls[0]?.[1]).toContain('32');
+      expect(fake.workspaceBegin).not.toHaveBeenCalled();
+      expect(fake.request).not.toHaveBeenCalled();
+      expect(fake.storeWrite).not.toHaveBeenCalled();
+      expect(sessionStore.getState().batchExporting).toBe(false);
+    } finally {
+      Reflect.deleteProperty(fake, 'kind');
+    }
+  });
+
+  it('restores text only and blocks a quick or ordinary retry until explicit review', async () => {
+    const reminder = { id: crypto.randomUUID(), source: 'd:/Photos/A.NEF', path: 'D:/out/A-2.jpg',
+      recipeSnapshot: 'PV2 · +0.25', overwrite: false, digest: 'f'.repeat(64) };
+    Object.assign(fake, { kind: 'tauri' });
+    try {
+      let saved = [reminder];
+      fake.storeWrite.mockImplementation(async (_area, _file, value) => { saved = value; });
+      fake.storeRead.mockImplementation(async (_area, file) =>
+        file === 'pending-review.json' ? saved : file === 'last-used.json' ? DEFAULT_RECIPES[0]!.id : null);
+      sessionStore.setState({ exportOpen: false, picked: [] });
+      await mount();
+      expect(div.querySelector('[data-testid=review-exports]')).not.toBeNull();
+      await click(div.querySelector('[data-testid=quick-current]')!);
+      await act(async () => sessionStore.setState({ exportOpen: true }));
+      expect(run().disabled).toBe(true);
+      const review = div.querySelector('[data-testid=export-review]')!;
+      expect(review.textContent).toContain(reminder.recipeSnapshot);
+      expect(review.textContent).toContain(reminder.path);
+      expect(review.textContent).toContain(reminder.digest);
+      expect(review.querySelectorAll('button')).toHaveLength(1);
+      expect(fake.request).not.toHaveBeenCalled();
+      expect(fake.pathExists).not.toHaveBeenCalledWith(reminder.path);
+      expect(fake.reveal).not.toHaveBeenCalled();
+      expect(fake.saveProjectOutputs).not.toHaveBeenCalled();
+      fake.storeWrite.mockRejectedValueOnce(new Error('disk full'));
+      await click(div.querySelector('[data-testid=reviewed-export]')!);
+      expect(run().disabled).toBe(true);
+      await click(div.querySelector('[data-testid=reviewed-export]')!);
+      expect(fake.storeWrite).toHaveBeenLastCalledWith('Export', 'pending-review.json', []);
+      expect(run().disabled).toBe(false);
+      expect(fake.request).not.toHaveBeenCalled();
+      expect(fake.workspaceEnd).toHaveBeenCalledTimes(2);
+    } finally {
+      Reflect.deleteProperty(fake, 'kind');
+    }
+  });
+
   it('keeps quick export receipts available for review without sending another request', async () => {
     fake.storeRead.mockImplementation(async (_area, file) => file === 'last-used.json' ? DEFAULT_RECIPES[0]!.id : null);
     sessionStore.setState({ exportOpen: false });
@@ -493,7 +680,7 @@ describe('export progress and completion', () => {
     await click(div.querySelector('[data-testid=reviewed-export]')!);
     expect(run().disabled).toBe(false);
     expect(fake.request).toHaveBeenCalledOnce();
-    expect(fake.saveProjectOutputs).toHaveBeenCalledExactlyOnceWith([]);
+    expect(fake.saveProjectOutputs).toHaveBeenCalledExactlyOnceWith([], expect.any(Map));
     expect(fake.workspaceBegin).toHaveBeenCalledOnce();
     expect(fake.storeWrite).not.toHaveBeenCalled();
   });
@@ -502,6 +689,7 @@ describe('export progress and completion', () => {
     const first = copyPhotoVariant(structuredClone(newSidecar()), 'scan', 'Morning scan');
     first.params.scanFilm = true;
     first.adjustments.exposure = 1.25;
+    first.adjustments.shadows = -35;
     sessionStore.setState({ picked: [], sidecar: first,
       hello: { methods: ['export_frame'], process_versions: [1, 2] } as SessionState['hello'] });
     fake.request.mockRejectedValueOnce(new Error('lost reply'));
@@ -530,6 +718,7 @@ describe('export progress and completion', () => {
     expect(review).toContain('A file is present');
     expect(review).toContain(original);
     expect(review).toContain('1.25');
+    expect(review).toContain('Shadows · -35');
     expect(review).toContain(DEFAULT_RECIPES[0]!.name + ' · JPEG');
     expect(review).not.toContain('Evening print');
     expect(review).not.toContain('PNG');
@@ -574,7 +763,7 @@ describe('export progress and completion', () => {
     await click([...div.querySelectorAll('button')].find(b => b.textContent === 'Stop')!); await settle();
     expect(fake.message.mock.calls[0]![1]).toContain('No file visible yet');
     expect(fake.request).toHaveBeenCalledOnce();
-    expect(fake.saveProjectOutputs).toHaveBeenCalledExactlyOnceWith([]);
+    expect(fake.saveProjectOutputs).toHaveBeenCalledExactlyOnceWith([], expect.any(Map));
     expect(sessionStore.getState().batchExporting).toBe(false);
   });
 
@@ -776,10 +965,12 @@ describe('export progress and completion', () => {
     const corrected = structuredClone(conflict);
     corrected.params.filmEdge.pair = false;
     corrected.adjustments.exposure = 1.25;
+    corrected.adjustments.shadows = 31;
     fake.sidecarLoad.mockResolvedValue(encodeSidecar(corrected));
     await click(refresh()); await settle();
     expect(fake.confirm.mock.calls[0]![1]).toMatch(/D:\/photos\/b\.NEF[\s\S]*PV2[\s\S]*JPEG[\s\S]*ClearRoll\/b.*\.jpg[\s\S]*Add a number/);
     expect(fake.confirm.mock.calls[0]![1]).toContain('1.25');
+    expect(fake.confirm.mock.calls[0]![1]).toContain('Shadows · 31');
     expect(fake.ensureDir).toHaveBeenCalledOnce();
     expect(fake.request).toHaveBeenCalledOnce();
     expect(sessionStore.getState().batchExporting).toBe(false);
@@ -793,7 +984,9 @@ describe('export progress and completion', () => {
     await act(async () => pending.resolve(true)); await settle();
     expect(fake.request).toHaveBeenCalledTimes(2);
     expect(fake.request.mock.calls[1]![1]).toMatchObject({ source_path: 'D:/photos/b.NEF', process_version: 2,
-      params: { overscan_pair: false }, adjustments: { exposure: 1.25 } });
+      params: { overscan_pair: false }, adjustments: { exposure: 1.25, shadows: 31 } });
+    const [confirmed] = await openReceipt();
+    expect(confirmed?.textContent).toContain('Shadows · 31');
     expect(div.textContent).toContain('a.NEF: →');
     expect(div.textContent).toContain('b.NEF: →');
     expect(refresh()).toBeNull();
@@ -986,6 +1179,37 @@ describe('export recipe proof', () => {
     expect(fake.renderProof).toHaveBeenCalledTimes(2);
     expect(proofCanvas().style.display).not.toBe('none');
     expect(fake.request).not.toHaveBeenCalled();
+  });
+
+  it('distinguishes a draft export from a saved recipe when the current revision is still valid', async () => {
+    fake.pending.mockReturnValue(true);
+    await mount();
+    expect(div.querySelector('.export-proof [role="status"]')?.textContent).toContain('unsaved');
+    expect(div.querySelector('[data-testid=proof-stats]')).toBeNull();
+    expect(div.querySelector('.export-proof [role="alert"]')).toBeNull();
+    expect(div.querySelector<HTMLButtonElement>('[data-testid=export-run]')?.disabled).toBe(false);
+    fake.pending.mockReturnValue(false);
+    act(() => sessionStore.setState({ savingEdits: false }));
+    expect(div.querySelector('.export-proof')?.textContent).not.toContain('unsaved');
+  });
+
+  it('identifies the window draft on conflict without starting an export', async () => {
+    vi.useFakeTimers();
+    sessionStore.setState({ hello: { methods: ['export_frame', 'render_proof'] } as SessionState['hello'] });
+    fake.renderProof.mockImplementation(async ({ generation }: { generation: number }) => proofReply(generation));
+    await mount(); await act(async () => { await vi.advanceTimersByTimeAsync(210); });
+    expect(div.querySelector('[data-testid=proof-stats]')).not.toBeNull();
+    const warning = () => div.querySelector('.export-proof [role="alert"]');
+    expect(warning()).toBeNull();
+    try {
+      act(() => sessionStore.setState({ externalEditConflict: true }));
+      expect(warning()?.textContent).toContain('unsaved');
+      expect(div.querySelector('[data-testid=proof-stats]')).not.toBeNull();
+      expect(fake.request).not.toHaveBeenCalled();
+    } finally {
+      act(() => sessionStore.setState({ externalEditConflict: false }));
+    }
+    expect(warning()).toBeNull();
   });
 
   it('hides a stale proof after losing PV2 support without blocking a mixed batch', async () => {

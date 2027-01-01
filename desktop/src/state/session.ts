@@ -82,6 +82,7 @@ import { createPairController, type PairController } from './pairController';
 import { createAdjustmentActions, type AdjustmentActions } from './adjustments';
 import { createMaskActions, hasDrawableMask, MASK_INITIAL, type MaskState } from './masks';
 import { createSidecarPersistence, sidecarContent } from './sidecarPersistence';
+import { createEditorFailures } from './editorFailures';
 import { createSessionRuntime, effectiveNoFilm, printViewport, profileRefKey, profileRefs, shouldMapOutputGamut, type PrintOptions, type RenderSyncState } from './sessionRuntime';
 export { effectiveNoFilm };
 import { createHostLifecycle } from './hostLifecycle';
@@ -584,7 +585,7 @@ function queueImportPreviews() {
 let agentRevision: string | undefined;
 let agentPolling = false;
 let agentPollTimer: ReturnType<typeof setInterval> | null = null;
-const pendingExternalPaths = new Set<string>();
+let pendingExternalPaths = new Set<string>();
 const pairSourceSidecars = new Map<string, Sidecar>();
 let originalInFlight = false;
 let lastOriginalKey: string | null = null;
@@ -602,10 +603,13 @@ export function notePreviewDrawn(showingPrint = true, nativePrint = false, drawn
     && navigation.active.session === s.engineSession && !s.redecoding && (detailFor(frameImages.print)?.image === image || viewLongEdge(s) === 0));
 }
 
-function noteError(op: string, e: unknown) {
+const editorFailures = createEditorFailures();
+function noteError(op: string, e: unknown, retry?: 'save' | 'live' | 'full') {
   const msg = e instanceof HostCallError ? `${hostMessage(e.message)} (${e.code})` : e instanceof Error ? hostMessage(e.message) : String(e);
   platform().log('error', `${op}: ${msg}`);
-  set({ lastError: `${op}: ${msg}`, status: t('session.failed', { op, msg }) });
+  const issue = { lastError: `${op}: ${msg}`, status: t('session.failed', { op, msg }) };
+  if (retry) editorFailures.record(retry, get(), issue);
+  set(issue);
 }
 
 function wireParams(p: FilmParams) {
@@ -760,6 +764,7 @@ const sessionRuntime = createSessionRuntime({
   notePrintCommitted(sid, image) {
     navigation.engine(sid, image, image.ms, get().displaySpace, !get().nativeSizePending);
     commitPrint(image, sid, get().selection);
+    return editorFailures.recover(image.tier === 'full' ? 'full' : 'live', get());
   },
   notePairExposure, noteError, refreshExposureReading, resolvePendingPlacement,
   upgradeDecode: () => { void redecodeNow('full-resolution'); },
@@ -1076,7 +1081,8 @@ const sidecarPersistence = createSidecarPersistence({
   canSave: (state) => !hasUnsupportedProcessVersion(state.sidecar, hostProcessVersions(state)),
   pendingPairDecodes,
   writePairDecode,
-  noteError,
+  noteError: (op, error) => noteError(op, error, 'save'),
+  failures: editorFailures,
 });
 
 function scheduleDerivedSave() {
@@ -1117,27 +1123,48 @@ export async function pollAgentChanges(): Promise<void> {
     const journal = await platform().agentChanges();
     if (agentRevision === undefined) { agentRevision = journal?.revision ?? ''; return; }
     if (journal && journal.revision !== agentRevision) {
-      agentRevision = journal.revision;
-      for (const path of journal.paths) pendingExternalPaths.add(journalPath(path));
-      const s = get(), geometry = { ...s.savedGeometry };
-      if (journal.all && s.selection) {
-        // A burst can exceed the journal's bounded path list. Compare the
-        // saved snapshots, including both pair sources, before reloading.
-        const baseline = sidecarPersistence.documentContent(s.selection) ?? sidecarContent(encodeSidecar(s.sidecar));
-        const raw = await platform().sidecarLoad(s.selection);
-        if (sidecarContent(raw) !== baseline) pendingExternalPaths.add(journalPath(s.selection));
-        if (s.pair) {
-          const diskPair = decodePair(await platform().pairLoad(s.selection));
-          if (!diskPair || JSON.stringify(encodePair(diskPair)) !== sidecarPersistence.pairContent(s.selection)) pendingExternalPaths.add(journalPath(s.selection));
-          for (const side of PAIR_SIDES) {
-            const hole = s.pair[side]; if (!hole) continue;
-            const source = pairSourceSidecars.get(hole.path);
-            const disk = await platform().sidecarLoad(hole.path);
-            if (!source || sidecarContent(disk) !== sidecarContent(encodeSidecar(source))) pendingExternalPaths.add(journalPath(hole.path));
+      const pending = new Set(pendingExternalPaths);
+      for (const path of journal.paths) pending.add(journalPath(path));
+      const s = get(), generation = frameOpen.current;
+      // The journal retains older paths. Another photo's write must not
+      // invalidate the current undo stack or pause a still-current draft.
+      const path = s.selection, receipt = s.sidecar.raw._spkRevision;
+      const stamp = (receipt as { stamp?: unknown } | null)?.stamp;
+      if (path && !s.pair && !isPairPath(path) && typeof stamp === 'string' && stamp.trim()
+        && (journal.all || pending.has(journalPath(path)))) {
+        if (sidecarPersistence.activeWrite) return;
+        const disk = await readPreviewSnapshot(path).catch(() => null);
+        // A local save can publish before its receipt arrives, or advance
+        // the receipt after the read. Retry the whole notification at idle.
+        if (sidecarPersistence.activeWrite || !matchesPreviewRevision(receipt, get().sidecar.raw._spkRevision)) return;
+        if (disk && matchesPreviewRevision(disk.token, receipt)) pending.delete(journalPath(path));
+        else pending.add(journalPath(path));
+      } else if (journal.all && path) {
+        // Without a single-photo receipt, compare the saved snapshots,
+        // including both pair sources. A failed read cannot clear a warning.
+        try {
+          const baseline = sidecarPersistence.documentContent(path) ?? sidecarContent(encodeSidecar(s.sidecar));
+          const raw = await platform().sidecarLoad(path);
+          if (sidecarContent(raw) !== baseline) pending.add(journalPath(path));
+          if (s.pair) {
+            const diskPair = decodePair(await platform().pairLoad(path));
+            if (!diskPair || JSON.stringify(encodePair(diskPair)) !== sidecarPersistence.pairContent(path)) pending.add(journalPath(path));
+            for (const side of PAIR_SIDES) {
+              const hole = s.pair[side]; if (!hole) continue;
+              const source = pairSourceSidecars.get(hole.path);
+              const disk = await platform().sidecarLoad(hole.path);
+              if (!source || sidecarContent(disk) !== sidecarContent(encodeSidecar(source))) pending.add(journalPath(hole.path));
+            }
           }
+        } catch (e) {
+          pending.add(journalPath(path));
+          platform().log('warn', `external edits: ${String(e)}`);
         }
       }
-      if (get().selection !== s.selection || get().frames !== s.frames) return;
+      if (frameOpen.current !== generation || get().selection !== s.selection || get().frames !== s.frames) return;
+      pendingExternalPaths = pending;
+      agentRevision = journal.revision;
+      const geometry = { ...get().savedGeometry };
       for (const frame of s.frames) {
         // Any source change can affect an unopened pair's thumbnail.
         if (!journal.all && !pendingExternalPaths.has(journalPath(frame.path)) && !isPairPath(frame.path)) continue;

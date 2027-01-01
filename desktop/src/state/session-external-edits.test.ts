@@ -1,29 +1,37 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { decodeSidecar, encodeSidecar, newSidecar } from '@shared/sidecar';
 import { resolveFilmEdgeParams } from '@shared/filmEdge';
+import { createLocalAdjustment } from '@shared/localAdjust';
 import type { HelloResult } from '@shared/protocol';
 import type * as SessionModule from './session';
-const fake = vi.hoisted(() => ({ changes: vi.fn(), load: vi.fn(), save: vi.fn(), open: vi.fn(), close: vi.fn(),
+const fake = vi.hoisted(() => ({ changes: vi.fn(), load: vi.fn(), snapshot: vi.fn(), save: vi.fn(), open: vi.fn(), close: vi.fn(),
   solve: vi.fn(), setRoots: vi.fn(), confirm: vi.fn(), message: vi.fn(), invalidate: vi.fn() }));
 vi.mock('../ports/packs', () => ({ packPort: () => ({
   list: async () => ({ packs: [] }), profileRoots: async () => ['/owned/retained'],
 }) }));
 vi.mock('../platform', () => ({ platform: () => ({ agentChanges: fake.changes, sidecarLoad: fake.load, sidecarSave: fake.save,
+  sidecarSnapshot: fake.snapshot.getMockImplementation() ? fake.snapshot : undefined,
   confirm: fake.confirm, message: fake.message, log: vi.fn(), setTitle: vi.fn() }), baseName: (p: string) => p.split('/').pop(), dirName: () => '/owned' }));
 vi.mock('./thumbs', () => ({ thumbs: { invalidate: fake.invalidate, setPrint: vi.fn() } }));
 vi.mock('./displayCache', () => ({ displayCacheKey: async () => null, readDisplayCache: async () => null, writeDisplayCache: async () => true,
   forgetDisplayMemoryCache: vi.fn(), peekDisplayCache: vi.fn(() => null) }));
 vi.mock('../ports/host', () => ({ HostCallError: class extends Error {}, hostPort: () => ({ open: fake.open, close: fake.close, solve: fake.solve,
   setProfileRoots: fake.setRoots,
-  setParams: async () => ({}), renderView: async (_sid: string, tier: string) => ({ width: 2, height: 1, data: new Uint8Array(8), tier, ms: 1 }),
+  setParams: async () => ({}), renderView: async (_sid: string, tier: string) => {
+    if (renderFailure) throw new Error(renderFailure);
+    return { width: 2, height: 1, data: new Uint8Array(8), tier, ms: 1 };
+  },
   thumbnail: async () => { throw new Error('No embedded preview'); } }) }));
 let session: typeof SessionModule;
+let renderFailure = '';
 const path = '/owned/a.NEF', other = '/owned/b.NEF';
 const hello = { methods: ['render_view'] } as HelloResult;
 const saved = () => { const s = structuredClone(newSidecar()); s.params.filmEdge.seeded = true; s.state = 'processed'; return s; };
 const state = () => session.sessionStore.getState();
 beforeEach(async () => {
+  renderFailure = '';
   vi.useFakeTimers(); vi.resetModules(); vi.clearAllMocks();
+  fake.snapshot.mockReset();
   fake.changes.mockResolvedValue({ revision: '1', paths: [path] });
   fake.save.mockReset().mockResolvedValue('/owned/sidecar.json'); fake.confirm.mockResolvedValue(false);
   fake.load.mockResolvedValue(encodeSidecar(saved())); fake.close.mockResolvedValue(undefined);
@@ -332,6 +340,20 @@ describe('saving before leaving a frame', () => {
     expect(fake.save.mock.calls.map(([, sidecar]) => sidecar.adjustments.exposure)).toEqual([0.5, 0.75]);
   });
 
+  it('retires the previous save indicator as soon as another edit is scheduled', async () => {
+    session.setAdjustments((a) => ({ ...a, exposure: 0.25 }));
+    expect(await session.flushSave()).toBe(true);
+    expect(state().lastSavedAt).not.toBeNull();
+    session.setAdjustments((a) => ({ ...a, exposure: 1.125 }));
+    expect(state().lastSavedAt).toBeNull();
+    await vi.advanceTimersByTimeAsync(130);
+    expect(fake.save).toHaveBeenCalledOnce();
+    expect(state().lastSavedAt).toBeNull();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(fake.save).toHaveBeenCalledTimes(2);
+    expect(state().lastSavedAt).not.toBeNull();
+  });
+
   const editAtSaveEnd = (count: number) => session.sessionStore.subscribe((next, prev) => {
     if (prev.savingEdits && !next.savingEdits && count-- > 0) {
       session.setAdjustments((a) => ({ ...a, exposure: a.exposure + 0.125 }));
@@ -377,9 +399,134 @@ describe('saving before leaving a frame', () => {
     } finally { stop(); }
     const conflict = error === 'EXTERNAL_EDIT_CONFLICT';
     expect(state().externalEditConflict).toBe(conflict);
+    expect(state().lastSavedAt).toBeNull();
     expect(await session.prepareWindowClose()).toBe(!conflict);
+    expect(state().lastSavedAt !== null).toBe(!conflict);
     expect(fake.save).toHaveBeenCalledTimes(conflict ? 2 : 3);
     expect(fake.save.mock.calls.at(-1)![1]).toMatchObject({ _spkRevision: 'r1', adjustments: { exposure: 1.125 } });
+  });
+
+  it.each(['save first', 'print first'])('recovers a blocked render and save only on their own confirmations (%s)', async order => {
+    renderFailure = 'render busy';
+    session.setAdjustments(a => ({ ...a, exposure: 0.875 }), { render: false });
+    await session.requestPrint();
+    expect(state().lastError).toContain('render busy');
+    fake.save.mockRejectedValueOnce(new Error('writer busy'));
+    expect(await session.flushSave()).toBe(false);
+    expect(state().lastError).toContain('writer busy');
+    renderFailure = '';
+    if (order === 'save first') {
+      expect(await session.flushSave()).toBe(true);
+      expect(state().lastError).toContain('render busy');
+      await session.requestPrint();
+    } else {
+      await session.requestPrint();
+      expect(state().lastError).toContain('writer busy');
+      expect(state().status).toContain('writer busy');
+      expect(await session.flushSave()).toBe(true);
+    }
+    expect(state().lastSavedAt).not.toBeNull();
+    expect(state().lastError).toBeNull();
+    expect(state().status).not.toContain('writer busy');
+  });
+
+  it.each(['save first', 'print first'])('keeps both failures when the save fails before rendering (%s)', async order => {
+    session.setAdjustments(a => ({ ...a, exposure: 0.875 }), { render: false });
+    fake.save.mockRejectedValueOnce(new Error('writer busy'));
+    expect(await session.flushSave()).toBe(false);
+    renderFailure = 'render busy';
+    await session.requestPrint();
+    expect(state().lastError).toContain('render busy');
+    renderFailure = '';
+    if (order === 'save first') {
+      expect(await session.flushSave()).toBe(true);
+      expect(state().lastError).toContain('render busy');
+      await session.requestPrint();
+    } else {
+      await session.requestPrint();
+      expect(state().lastError).toContain('writer busy');
+      expect(state().status).toContain('writer busy');
+      expect(session.hasPendingEdits()).toBe(true);
+      expect(await session.flushSave()).toBe(true);
+    }
+    expect(state().lastError).toBeNull();
+  });
+
+  it('keeps the saving warning during first subject detection until a successful write', async () => {
+    session.setAdjustments(a => ({ ...a, local: [createLocalAdjustment('subject')] }), { render: false });
+    fake.save.mockRejectedValueOnce(new Error('writer busy'));
+    expect(await session.flushSave()).toBe(false);
+    const seen: string[] = [];
+    const stop = session.sessionStore.subscribe(next => { if (next.subjectDetecting) seen.push(next.status); });
+    try { await session.requestPrint(); } finally { stop(); }
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every(text => text.includes('writer busy'))).toBe(true);
+    expect(state().subjectDetecting).toBe(false);
+    expect(state().status).toContain('writer busy');
+    expect(await session.flushSave()).toBe(true);
+    expect(state().status).toBe('');
+    expect(state().lastError).toBeNull();
+  });
+
+  it('keeps a newer error or status when the same draft is saved again', async () => {
+    for (const lastError of [null, 'unrelated read failure']) {
+      session.setAdjustments(a => ({ ...a, exposure: a.exposure + 0.25 }), { render: false });
+      fake.save.mockRejectedValueOnce(new Error('writer busy'));
+      expect(await session.flushSave()).toBe(false);
+      session.sessionStore.setState({ status: 'newer notice', ...(lastError && { lastError }) });
+      expect(await session.flushSave()).toBe(true);
+      expect(state()).toMatchObject({ lastError, status: 'newer notice' });
+    }
+  });
+
+  it('clears only the resolved write error when the same editor saves again', async () => {
+    session.setAdjustments(a => ({ ...a, exposure: 0.75 }), { render: false });
+    fake.save.mockRejectedValueOnce(new Error('blocked file'));
+    expect(await session.prepareWindowClose()).toBe(false);
+    expect(state().lastError).toContain('blocked file');
+    expect(state().status).toContain('blocked file');
+    fake.save.mockRejectedValueOnce(new Error('still blocked'));
+    expect(await session.flushSave()).toBe(false);
+    expect(state().lastError).toContain('still blocked');
+    expect(await session.flushSave()).toBe(true);
+    expect(state()).toMatchObject({ lastError: null, status: '' });
+  });
+
+  it.each([false, true])('keeps newer editor feedback when retry succeeds (new error %s)', async newerError => {
+    session.setAdjustments(a => ({ ...a, exposure: 0.75 }), { render: false });
+    fake.save.mockRejectedValueOnce(new Error('save denied'));
+    expect(await session.flushSave()).toBe(false);
+    let finish!: () => void;
+    fake.save.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve('/owned/sidecar.json'); }));
+    session.setAdjustments(a => ({ ...a, exposure: 1.25 }), { render: false });
+    const retry = session.flushSave();
+    await Promise.resolve();
+    expect(state().lastError).toContain('save denied');
+    session.sessionStore.setState({ status: 'new status', ...(newerError ? { lastError: 'preview failed' } : {}) });
+    finish();
+    expect(await retry).toBe(true);
+    expect(state()).toMatchObject({ lastError: newerError ? 'preview failed' : null, status: 'new status' });
+  });
+
+  it.each(['disk full', 'EXTERNAL_EDIT_CONFLICT'])('retains the error until the whole retry succeeds (%s)', async error => {
+    session.setAdjustments(a => ({ ...a, exposure: 0.75 }), { render: false });
+    fake.save.mockRejectedValueOnce(new Error('blocked file'));
+    expect(await session.flushSave()).toBe(false);
+    const observed: (string | null)[] = [];
+    fake.save.mockImplementationOnce(async () => {
+      session.setAdjustments(a => ({ ...a, exposure: 1 }), { render: false });
+      return { token: 'retry' };
+    }).mockRejectedValueOnce(new Error(error));
+    const stop = session.sessionStore.subscribe(s => observed.push(s.lastError));
+    try {
+      expect(await session.flushSave()).toBe(false);
+    } finally { stop(); }
+    expect(fake.save).toHaveBeenCalledTimes(3);
+    expect(observed).not.toContain(null);
+    expect(state().externalEditConflict).toBe(error === 'EXTERNAL_EDIT_CONFLICT');
+    expect(state().lastError).toBeTruthy();
+    expect(state().lastError).not.toContain('blocked file');
+    expect(session.hasPendingEdits()).toBe(true);
   });
 
   it('reports a failed close and lets the next close retry the same edit', async () => {
@@ -388,11 +535,111 @@ describe('saving before leaving a frame', () => {
     expect(await session.prepareWindowClose()).toBe(false);
     expect(fake.message).toHaveBeenCalledWith(expect.any(String), expect.stringContaining('disk write failed'), 'warning');
     expect(await session.prepareWindowClose()).toBe(true);
+    expect(state().lastError).toBeNull();
+    expect(state().status).not.toContain('disk write failed');
     expect(fake.save).toHaveBeenCalledTimes(2);
   });
 });
 
 describe('external edit journal', () => {
+  it('keeps undo and autosave when another photo changes and this receipt is still current', async () => {
+    const token = { stamp: 'one' };
+    await session.pollAgentChanges();
+    fake.save.mockResolvedValueOnce({ token });
+    session.setAdjustments((a) => ({ ...a, exposure: 0.625 }));
+    expect(await session.flushSave()).toBe(true);
+    fake.snapshot.mockResolvedValue({ raw: {}, token: { stamp: 'one', previewOnly: true } });
+    session.setAdjustments((a) => ({ ...a, exposure: 1.125 }));
+    const undo = state().undo;
+    fake.changes.mockResolvedValue({ revision: '2', paths: [path, other] });
+    await session.pollAgentChanges();
+    await vi.advanceTimersByTimeAsync(700);
+    expect(state().externalEditConflict).toBe(false);
+    expect(state().undo).toBe(undo);
+    expect(fake.open).not.toHaveBeenCalled();
+    expect(fake.invalidate).toHaveBeenCalledWith(other);
+    expect(fake.snapshot).toHaveBeenCalledWith(path, 'preview');
+    expect(fake.save.mock.calls[1]?.[1]._spkRevision).toEqual(token);
+    expect(fake.save.mock.calls[1]?.[1].adjustments.exposure).toBe(1.125);
+  });
+
+  it.each(['snapshot first', 'save first'])('rechecks an overlapping local save (%s)', async order => {
+    await session.pollAgentChanges();
+    const one = { stamp: 'one' }, two = { stamp: 'two' };
+    fake.save.mockResolvedValueOnce({ token: one });
+    session.setAdjustments((a) => ({ ...a, exposure: 0.25 }));
+    await session.flushSave();
+    session.setAdjustments((a) => ({ ...a, exposure: 0.625 }));
+    const undo = state().undo;
+    let finishRead!: (raw: unknown) => void, finishWrite!: (saved: unknown) => void;
+    fake.load.mockImplementationOnce(() => new Promise(resolve => { finishRead = resolve; }));
+    fake.save.mockImplementationOnce(() => new Promise(resolve => { finishWrite = resolve; }));
+    fake.changes.mockResolvedValue({ revision: '2', paths: [path, other] });
+    const poll = session.pollAgentChanges();
+    await vi.advanceTimersByTimeAsync(510);
+    const saving = session.flushSave();
+    if (order === 'snapshot first') {
+      finishWrite({ token: two });
+      await saving;
+      finishRead({ _spkRevision: one });
+    } else {
+      finishRead({ _spkRevision: two });
+      await poll;
+      finishWrite({ token: two });
+    }
+    await poll;
+    expect(await saving).toBe(true);
+    fake.load.mockResolvedValue({ ...encodeSidecar(state().sidecar), _spkRevision: two });
+    await session.pollAgentChanges();
+    expect(state().sidecar.raw._spkRevision).toEqual(two);
+    expect(state().externalEditConflict).toBe(false);
+    expect(state().undo).toBe(undo);
+    expect(fake.open).not.toHaveBeenCalled();
+    expect(fake.invalidate).toHaveBeenCalledWith(other);
+  });
+
+  it('still invalidates the changed neighbour after navigating during receipt lookup', async () => {
+    const third = '/owned/c.NEF';
+    session.sessionStore.setState({ frames: [...state().frames, { path: third, name: third, size: 1, mtime_ms: 0 }] });
+    await session.pollAgentChanges();
+    fake.save.mockResolvedValueOnce({ token: { stamp: 'one' } });
+    session.setAdjustments((a) => ({ ...a, exposure: 0.25 }));
+    await session.flushSave();
+    let finish!: (raw: unknown) => void;
+    fake.load.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    fake.changes.mockResolvedValue({ revision: '2', paths: [path, other] });
+    const poll = session.pollAgentChanges();
+    await vi.advanceTimersByTimeAsync(1);
+    await session.select(third);
+    session.setAdjustments((a) => ({ ...a, exposure: 0.625 }));
+    const undo = state().undo;
+    finish({ _spkRevision: { stamp: 'one' } });
+    await poll;
+    await session.pollAgentChanges();
+    expect(fake.invalidate).toHaveBeenCalledWith(other);
+    expect(state().selection).toBe(third);
+    expect(state().sidecar.adjustments.exposure).toBe(0.625);
+    expect(state().externalEditConflict).toBe(false);
+    expect(state().undo).toBe(undo);
+  });
+
+  it.each(['changed', 'missing', 'empty', 'unreadable'])('protects a draft when the receipt is %s', async kind => {
+    await session.pollAgentChanges();
+    fake.save.mockResolvedValueOnce({ token: { stamp: 'one' } });
+    session.setAdjustments((a) => ({ ...a, exposure: 0.25 }));
+    expect(await session.flushSave()).toBe(true);
+    if (kind === 'unreadable') fake.snapshot.mockRejectedValue(new Error('read failure'));
+    else fake.snapshot.mockResolvedValue({ raw: {}, token: kind === 'missing' ? undefined : { stamp: kind === 'empty' ? ' ' : 'two' } });
+    session.setAdjustments((a) => ({ ...a, exposure: 1.125 }));
+    fake.changes.mockResolvedValue({ revision: '2', paths: [path] });
+    await session.pollAgentChanges();
+    await vi.advanceTimersByTimeAsync(700);
+    expect(state().externalEditConflict).toBe(true);
+    expect(state().lastSavedAt).toBeNull();
+    expect(state().sidecar.adjustments.exposure).toBe(1.125);
+    expect(fake.save).toHaveBeenCalledOnce();
+  });
+
   it('takes the first journal as a cursor, then refreshes a clean selected frame and invalidates other thumbnails', async () => {
     await session.pollAgentChanges(); expect(fake.load).not.toHaveBeenCalled(); expect(fake.open).not.toHaveBeenCalled();
     const next = saved(); next.adjustments.exposure = 1.75;
@@ -445,6 +692,37 @@ describe('external edit journal', () => {
     expect(state().externalEditConflict).toBe(true); expect(state().sidecar.adjustments.exposure).toBe(2);
     await session.flushSave(); expect(fake.save).toHaveBeenCalledOnce();
   });
+  it('keeps explicit changes and protects the draft if an overflow read fails repeatedly', async () => {
+    await session.pollAgentChanges();
+    session.setAdjustments((a) => ({ ...a, exposure: 0.625 }));
+    fake.load.mockRejectedValue(new Error('disk unavailable'));
+    fake.changes.mockResolvedValue({ revision: '2', paths: [path, other], all: true });
+    await session.pollAgentChanges();
+    await session.pollAgentChanges();
+    await vi.advanceTimersByTimeAsync(700);
+    expect(state().externalEditConflict).toBe(true);
+    expect(state().sidecar.adjustments.exposure).toBe(0.625);
+    expect(fake.save).not.toHaveBeenCalled();
+    expect(fake.invalidate).toHaveBeenCalledWith(other);
+  });
+
+  it('detects an omitted photo replaced with identical settings by its native stamp', async () => {
+    await session.pollAgentChanges();
+    fake.save.mockResolvedValueOnce({ token: { stamp: 'one' } });
+    session.setAdjustments((a) => ({ ...a, exposure: 0.25 }));
+    await session.flushSave();
+    const raw = encodeSidecar(state().sidecar);
+    fake.load.mockResolvedValue(raw);
+    fake.snapshot.mockResolvedValue({ raw, token: { stamp: 'two' } });
+    session.setAdjustments((a) => ({ ...a, exposure: 1.125 }));
+    fake.changes.mockResolvedValue({ revision: '2', paths: [other], all: true });
+    await session.pollAgentChanges();
+    expect(fake.snapshot).toHaveBeenCalledWith(path, 'preview');
+    expect(fake.load).not.toHaveBeenCalledWith(path);
+    expect(state().externalEditConflict).toBe(true);
+    expect(fake.save).toHaveBeenCalledOnce();
+  });
+
   it('checks the saved selected snapshot when a bounded journal overflow omits its path', async () => {
     await session.pollAgentChanges();
     const next = saved(); next.adjustments.exposure = 1;

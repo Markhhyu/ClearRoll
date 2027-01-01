@@ -8,15 +8,21 @@
 
 [三张试印](../product/PHOTO-WORKFLOW-5.md#trials)用同一组获准照片，分别留下三项判断。现有证据均不足以签收整组。
 
+[导出页精细打样](../product/P44-PROOF.md#proof-order)单列普通帧、打样原始缓冲、画布内存和文件解码值。比较前核对同一会话、尺寸、色彩空间与位深，另验 ICC。自动刷新的画布不能代替按下导出前的画布。
+
 [第一轮记录](../product/PORTRAIT-TRIALS.md)分开列出半尺寸 RAW 的 9 份文件、实拍衍生 TIFF 桌面操作和未验项。室内 2393 在同一条件下切换输出意图能重复消除显示精度差异。
 
 [桌面复查](../product/PORTRAIT-TRIALS.md#native-check)中，切换软打样会改变画布的可见范围。100% 比较按照片坐标取交集并核对错开一像素的反例。三张全尺寸 RAW 的七份软打样整帧均与 TIFF16 按最近值降至 8 位的结果相同。实际可见区域合计 45 个通道值差 1 码，缩小的导出卡片另计。HDR 扩展轮中止，不签默认 HDR、实屏或 JPEG。
+
+[同修订打样与后台批量](../product/P44-BATCH-PROOF.md)须同时查原生回执、源文件、完整配方、ICC 和像素。默认组的差异可用首次取样复现。关颗粒或显式指定不同种子时，两个独立对照组的 48 份批量成片与打样逐码相同。本轮观察到回执乱序，继续按请求编号及路径核对。
 
 [普通预览复验](../product/PORTRAIT-TRIALS.md#ordinary-display)固定片种、印片、胶片种子和白平衡。七份原尺寸文件逐一对照上轮主图及 ICC。100% 仅签收同一可见区，适屏按独立缩图报告残差。保留[松手重试反例](../../desktop/src/state/session-preview.test.ts)，分别验证旧交互失败、精细帧在途和再次拖动，检查最后调节值与画布。本机两图交替计时中，24 次正式拖动都看到新图并在松手后收到精细帧。逆光 100% 平移有一轮偏慢，保留长尾风险。 后续[中键平移](../product/PORTRAIT-TRIALS.md#pan-release)单独计松手，64 次正式落点与各自成片同区一致。程序直接平移没有松手，原长尾另留。
 
 [试印采用复核](../product/PORTRAIT-TRIALS.md#raw-adoption)分开验证 800 像素试片、原尺寸细节和确认后文件。用[独立进程的能力差异](../../desktop/src/panels/matrixSession.test.ts)和[单张直扫转负片](../../desktop/src/panels/FilmTrials.detail.test.tsx)检查请求。未来版本从无胶片入口试选时仍可看，采用前按实际宿主检查能否保存。保留[可写、只读和半格反例](../../desktop/src/panels/FilmTrials.continuity.test.tsx)。只验试印入口，未穷举异常的旧文档组合。
 
 **[立即放大的显存保护](../product/PORTRAIT-TRIALS.md#zoom-memory)。** 六格可点时仍有约 856 MiB 前台空闲缓冲。合入版首次放大触发 512 MiB 停批线。用[原尺寸缓存回读](../../engine/tests/host_view_tier_cache.py)和[宿主专项](../../engine/tests/host_memory.py)核对释放范围、重复回收、缓存命中与恢复像素。切行、关窗、宿主替换、超时和迟到回复另有[队列反例](../../desktop/src/panels/matrixSession.test.ts)。候选快速四轮 16 次未触线，最低观测空闲 1290 MiB。原版快速组已中止，速度仅比较另批稳定顺序。保留旧版宿主没有回收能力的限制。
+
+**[同图重复与跨路线](../product/PORTRAIT-TRIALS.md#grain-glare)。** 复验记录实际预取、解码和显示档位。比较 PNG 时分别核对文件字节、ICC 和解码像素。固定种子的诊断结果单列，不能代替默认行为。
 
 **[三张人像的缩览](../product/PORTRAIT-TRIALS.md#thumbnail-order)。** 原成片派生图的采样核对均差影响明显，转换顺序影响极值。等亮后 2383 局部亮边存在轻微混淆，核不同会改变结论。原尺寸六区与成片降位相同。真人交换入口时另记是否误选与回看次数。
 
@@ -49,9 +55,25 @@
 
 **P-17 · 2027-01-01 [混合输入受控退出](../FILM-TRIAL-MATRIX.md#worker-loss)。** 真实 Windows 桌面与合成 DNG、PNG，PV2。原版延迟通知后收到 `not_running`，仍能退回六格查看差异。修复版原尺寸请求收到回执后直接提示中断，画布和差异为零。正常通知、延迟通知各一次，原前台继续编辑和保存，两次手动重开均换新后台。受控终止未改三份输入和已存编辑，不等于自然中断复现或整机强停恢复。保留 #494 的缺口。
 
+**P-28 · [撤销拒写后遇到外改](../product/PHOTO-WORKFLOW-5.md#close-conflict)。** Windows 实测分开核对先关窗、先收到变更、只改邻片及取消后强停。原生拒绝、窗口保留和保存图标分别判定。主线图标仍会误报，不能据此强停。
+
 **另查 P-07。** [试印计时预跑](../FILM-TRIAL-MATRIX.md)混用相机与合成图元数据时，只切图也会重算片幅、边框和日期参数并更新版本。该预跑已剔除。以元数据匹配与错配、只切图与打开六格分别对照，核对配方和修订，区分必要适配与意外保存。该现象不能归因于六格写入。
 
+**P-28 · [保存中撤销](../product/PHOTO-WORKFLOW-5.md#undo-save)。** 已确认的撤销在切回和重开后保持。写入被拒时留在 B，画布为撤销稿，正式文件仍为上版。主线的旧绿点可能与失败提示并存，不能用作成功依据。解除占用后重新点邻片并核对正式文件。
+
+**P-28 · 2027-01-01 [连修三张](../product/PHOTO-WORKFLOW-5.md#edit-chain)。** A 已确认，B 从阴影 20 改到 49，C 无手调。正常关闭对照与五个强停时点均按 B 的正式文件恢复。只改 B 曝光再重开仍区分这两版。A 的文件和画面不变，C 的默认配方与手调分开判。下一项查保存时切向邻片，防止迟到回执认错照片。整组接管和断电另验。
+
+**P-28 · 2027-01-01 [多入口与调色稿](../product/PHOTO-WORKFLOW-5.md#multi-editor)。** 原版拒绝过期写入后仍亮绿，邻片写入也能误停当前图。修复后 130 ms 待写与冲突均不显示已保存，原生回执相同才排除历史路径。两版各 6 组隔离 Windows 实测。回执逆序、切换、溢出和读失败另有单测。未确认为正式版本的窗口稿强停可丢失，预存预设只验证调色取回。
+
+**P-28 · 2027-01-01 [窗口稿、试印和文件版本](../product/PHOTO-WORKFLOW-5.md#export-conflict)。** 合成 DNG 实测。已知冲突仍能点采用并反复要求重开，修复后标明草稿并禁用采用。正式文件版本过期时拒绝导出。普通保存失败且基线有效时，校样和同版 PNG 像素一致。重开后的默认颗粒均差 0.597 级、峰值 7 级，固定种子后零差。不同版对照可分，不外推实拍画质。
+
+**P-28 · 2027-01-01 [排队、执行和重试](../product/PHOTO-WORKFLOW-5.md#export-queue)。** Windows 合成 DNG，锁前可保存新手调，持锁时另一窗口写入被拒。自动换名保留原任务，过期稿重提零写入，确认重载后按新版出片。仅改阴影的两版均差 4.216 级，原摘要无法区分。修复摘要和解锁后固定来源失败，20 对同条件校样与文件均逐字节一致。全局手调关闭、Cineon 及首次主体识别提示仅作界面和状态回归。待验文件落盘后丢回执。
+
+**P-28 · [快速切图与保存](../product/PHOTO-WORKFLOW-5.md#switch-save)。** Windows 隔离三张 DNG。原生保存失败后，主线仍显示上次成功的绿点。错误文字、内存稿和正式文件须分别查。解锁再点邻片可续写。未发现 B 回执把 C 标为已保存。画布按实际显示代次与配方核对，默认颗粒与眩光开启时另记不同打开路线的差异。
+
 **P-28 · 2027-01-01 [编辑进程强停](../product/PHOTO-WORKFLOW-5.md#edit-interruption)。** 单张合成 DNG 复验正常关闭和七个异常退出窗口。临时文件只写一半或同步完毕都不应取代正式配方。替换已完成而前台未收到确认时，重开应读新配方。另构造进程号和序号复用，原版报文件存在，修复后在不改旧文件的情况下保存。与试印后台中断、自然退出原因、系统断电和多张恢复分开验收。
+
+**P-28 · [拒写后的关窗与重试](../product/PHOTO-WORKFLOW-5.md#close-undo)。** 警告关闭后保留编辑器。保存重试虽成功，旧错误仍可能阻止设置定调片。候选只清理已解决的保存错误。主线失败时沿用上次绿点的风险仍跟 [#558](https://github.com/Markhhyu/ClearRoll/pull/558) 走，两个问题分开验收。
 
 ## 先查可能改变用户照片的路径
 
@@ -64,9 +86,15 @@
 | Q-05 | 并行测试是否误连旧前端 | 有历史反例 | [服务配置](../../desktop/playwright.config.ts#L36) · [记录](../VERIFY-CHECKLIST.md#L570) | 两工作树分别构建，核服务端口、目录与版本归属。已有服务来源不明即停，隔离 Storage 及后端。 |
 | Q-06 | 验收报告可追溯 | 编辑模式已核执行，构建来源仍需复核 | [#488](https://github.com/Markhhyu/ClearRoll/pull/488) [适用范围](../VERIFY-CHECKLIST.md#edit-regressions) · [统一脚本](../../scripts/agent-verify.mjs) · [模板](../../.github/PULL_REQUEST_TEMPLATE.md) | 编辑模式核实际宿主、回执、跳过和零用例。摘要不能证明已按当前提交重编。核对源码、构建、作业与脱敏报告，另验桌面和实拍。其他模式仍须逐项检查跳过原因。 |
 | Q-07 | 产品路径改动后的组合回归 | 多项交叉 | [#441](https://github.com/Markhhyu/ClearRoll/pull/441) [#456](https://github.com/Markhhyu/ClearRoll/pull/456) [#460](https://github.com/Markhhyu/ClearRoll/pull/460) [#461](https://github.com/Markhhyu/ClearRoll/pull/461) [#462](https://github.com/Markhhyu/ClearRoll/pull/462) [#466](https://github.com/Markhhyu/ClearRoll/pull/466) · [比较与写入](../product/PHOTO-WORKFLOW-4.md#single) | [人像批次反例](../../desktop/src/app/desktopControl-portrait-undo.test.ts)覆盖全部跳过时消耗预览并保留上次撤销、部分写入只撤销确认行。模拟端口不证明真实通信可靠。分开测服务端生成、客户端接收、桌面回信、撤权、无变化、换图和手改。先锁定组合提交，检查每个入口的计划失效与重新比较。 |
-| Q-08 | 同名导出、回执及登记 | 内容核对已修，回执边界待验 | [#485](https://github.com/Markhhyu/ClearRoll/pull/485) [#467](https://github.com/Markhhyu/ClearRoll/pull/467) · [#440](https://github.com/Markhhyu/ClearRoll/pull/440) [#453](https://github.com/Markhhyu/ClearRoll/pull/453) [#463](https://github.com/Markhhyu/ClearRoll/pull/463) [#465](https://github.com/Markhhyu/ClearRoll/pull/465) · P-12、P-13 | 任务开始后才出现同名目标，再模拟写成但回执缺失、字节数不明及登记冲突。先核原路径再决定，文件数、版本、配方、登记逐一相符。 |
+| Q-08 | 同名导出、回执及登记 | 内容核对已修，[单张](../product/PHOTO-WORKFLOW-5.md#export-interruption)与[三张回执边界](../product/PHOTO-WORKFLOW-5.md#batch-interruption)已核，大批待验 | [#485](https://github.com/Markhhyu/ClearRoll/pull/485) [#467](https://github.com/Markhhyu/ClearRoll/pull/467) · [#440](https://github.com/Markhhyu/ClearRoll/pull/440) [#453](https://github.com/Markhhyu/ClearRoll/pull/453) [#463](https://github.com/Markhhyu/ClearRoll/pull/463) [#465](https://github.com/Markhhyu/ClearRoll/pull/465) · P-12、P-13 | 任务开始后才出现同名目标，再模拟写成但回执缺失、字节数不明及登记冲突。先核原路径再决定，文件数、版本、配方、登记逐一相符。 |
 
-**Q-08 · [同名文件复位](../product/PHOTO-WORKFLOW-5.md#post-restore)。** 只看路径会混淆两个项目的当前成片和历史记录。先核每个项目自己的回执，再查标记、可选项和草稿顺序。原版重开仍保存错误封面，候选另验编辑过程中同路径新旧引用的调序。尚未验证该状态下跨入口显式保存与冲突提示。
+**Q-08 · [三张换件对照](../product/PHOTO-WORKFLOW-5.md#registration-swap)。** 已核相同长度和时间、相同字节不同身份、移走和两张独立登记。仍逐一核文件数、版本、配方与登记。
+
+**Q-08 · [编辑草稿时另一入口换版](../product/PHOTO-WORKFLOW-5.md#post-conflict)。** 拒绝旧请求后仍需保留窗口里的文案和原封面位置。对照无冲突保存、保存前换版、核验后提交前换版、先保存后换版及重开。确认预览仅更新本地选择，随后保存才允许写库。关闭前未保存的内存文案不保证恢复。
+
+**Q-08 · [同渠道冲突与跨渠道保存](../product/PHOTO-WORKFLOW-5.md#post-channel)。** 核查当前窗口、另一入口的项目凭据、原生拒写、重读后的请求和落库结果。旧确认不能套到后来更新的文案，重试不得重复写入。保持成片、封面引用和各自的本地发布标记可查。
+
+**Q-08 · [同名文件复位](../product/PHOTO-WORKFLOW-5.md#post-restore)。** 先核每个项目自己的回执，再查标记、可选项和草稿顺序。原版重开仍保存错误封面。集成回归同时检查原件复位、[跨入口换版](../product/PHOTO-WORKFLOW-5.md#post-conflict)时保留未提交稿、明确确认后只存新回执。旧版已经存错的顺序仍需手动纠正。
 
 ### 批量确认与写后核对
 

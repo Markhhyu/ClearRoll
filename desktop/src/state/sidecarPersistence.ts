@@ -5,6 +5,7 @@ import { t } from '../i18n';
 import { platform } from '../platform';
 import { notifyLibraryRecipeSaved } from '../app/libraryActions';
 import type { SessionState } from './session';
+import type { createEditorFailures } from './editorFailures';
 
 type PersistenceState = Pick<SessionState,
   'sidecar' | 'pair' | 'selection' | 'hello' | 'savedGeometry' | 'lastSavedAt' |
@@ -17,10 +18,11 @@ interface SidecarPersistenceDependencies {
   pendingPairDecodes: Map<string, DecodeSettings>;
   writePairDecode(path: string, decode: DecodeSettings, current: () => boolean): Promise<void>;
   noteError(label: string, error: unknown): void;
+  failures: ReturnType<typeof createEditorFailures>;
 }
 
 export function createSidecarPersistence({
-  get, set, canSave, pendingPairDecodes, writePairDecode, noteError,
+  get, set, canSave, pendingPairDecodes, writePairDecode, noteError, failures,
 }: SidecarPersistenceDependencies) {
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
   let savePending = false;
@@ -48,8 +50,9 @@ export function createSidecarPersistence({
     saveRevision++;
     pinnedSave = undefined;
     clearSaveTimer();
-    if (get().externalEditConflict) return;
-    saveTimer = setTimeout(() => void flushSave(), 500);
+    if (!get().externalEditConflict) saveTimer = setTimeout(() => void flushSave(), 500);
+    // The top bar reports the current draft, including the debounce window.
+    if (get().lastSavedAt !== null) set({ lastSavedAt: null });
   }
 
   /** All callers wait on the same write, including edits made while it is in flight. */
@@ -62,6 +65,7 @@ export function createSidecarPersistence({
     saveTask = Promise.resolve().then(async () => {
       if (!current()) return false;
       set({ savingEdits: true });
+      let writtenRevision: number | undefined;
       try {
         while (current() && (savePending || pendingPairDecodes.size)) {
           clearSaveTimer();
@@ -76,6 +80,7 @@ export function createSidecarPersistence({
           if (!savePending) continue;
           if (!s.selection) return false;
           if (!canSave(s)) {
+            if (failures.has('save')) return false;
             savePending = false;
             continue;
           }
@@ -107,6 +112,7 @@ export function createSidecarPersistence({
           }
           void notifyLibraryRecipeSaved(path, s.sidecar);
           if (revision === saveRevision) {
+            writtenRevision = revision;
             if (pinnedSave && !s.pair && typeof saved !== 'string') {
               const stamp = (saved.token as { stamp?: unknown } | null)?.stamp;
               if (typeof stamp === 'string' && stamp.trim()) pinnedSave.stamp = stamp;
@@ -117,7 +123,10 @@ export function createSidecarPersistence({
           set({ savedGeometry: { ...get().savedGeometry, [path]: s.sidecar.geometry } });
         }
         if (!current()) return false;
-        set({ lastSavedAt: Date.now() });
+        // A skipped write or a partial pair is not a successful retry. Never
+        // clear an unrelated message published while a save was in flight.
+        const recovery = writtenRevision === saveRevision ? failures.recover('save', get()) : undefined;
+        set({ lastSavedAt: Date.now(), ...recovery });
         return true;
       } catch (e) {
         if (!current()) return false;
@@ -135,6 +144,7 @@ export function createSidecarPersistence({
 
   function retireOwner() {
     owner++;
+    failures.reset();
     pinnedSave = undefined;
     clearSaveTimer();
     savePending = false;
@@ -148,7 +158,7 @@ export function createSidecarPersistence({
   function markExternalConflict() {
     clearSaveTimer();
     const message = t('sidecarPersistence.thisPhotoWasEditedExternallyYourCurrent');
-    set({ externalEditConflict: true, status: message, lastError: message });
+    set({ externalEditConflict: true, lastSavedAt: null, status: message, lastError: message });
   }
 
   return {

@@ -3,10 +3,12 @@ import { useState } from 'react';
 import { t, type StringKey } from '../i18n';
 import { hostMessage } from '../i18n/hostMessages';
 import type { ExportOutcome } from './exporter';
+import type { ProjectCheck } from '../state/library';
 
 export type ReceiptRow = {
   source: string;
   recipeSnapshot?: string;
+  projectCheck?: ProjectCheck;
   outcome: ExportOutcome | { kind: 'notStarted' } | { kind: 'interrupted' };
 };
 
@@ -60,11 +62,12 @@ export function BatchReceiptDialog({ receipt, onClose }: { receipt: BatchReceipt
           <Dialog.Close className="btn">{t('collageDialog.close')}</Dialog.Close>
         </div>
         <ol key={filter}>
-          {rows.map(({ source, recipeSnapshot, outcome }, index) => (!filter || filter === outcome.kind) && (
+          {rows.map(({ source, recipeSnapshot, outcome, projectCheck }, index) => (!filter || filter === outcome.kind) && (
             <li key={index} value={index + 1} data-result={outcome.kind}>
               <strong>{t(labels[outcome.kind])}</strong> · {source}
               {recipeSnapshot && <div style={{ whiteSpace: 'pre-line' }}>{recipeSnapshot}</div>}
               <div>{detail(outcome)}</div>
+              {projectCheck && <div>{t(`exportPage.registration.${projectCheck}`)}</div>}
             </li>
           ))}
         </ol>

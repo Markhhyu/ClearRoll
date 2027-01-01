@@ -49,9 +49,9 @@ interface SessionRuntimeDeps {
   resolveCurrentFilmEdge(): void;
   adoptPairMeterReadings(pair: HalfFramePair, info: NonNullable<SessionState['pairInfo']> | undefined, method: FilmParams['autoExposureMethod']): void;
   refreshOriginal(): void;
-  notePrintCommitted(session: string, image: NonNullable<typeof frameImages.print>): void;
+  notePrintCommitted(session: string, image: NonNullable<typeof frameImages.print>): Partial<Pick<SessionState, 'lastError' | 'status'>> | undefined;
   notePairExposure(state: SessionState): void;
-  noteError(operation: string, reason: unknown): void;
+  noteError(operation: string, reason: unknown, tier: RenderTier): void;
   refreshExposureReading(generation: number): Promise<void>;
   resolvePendingPlacement(): Promise<boolean>;
   upgradeDecode(): void;
@@ -241,12 +241,14 @@ export function createSessionRuntime({
     foregroundWork();
     renderScheduler.inFlight = true;
     let attemptedGen = renderScheduler.current;
+    let attemptedTier: RenderTier = 'live';
     let lastReqOpts = pendingPrintOpts;
     let triggeredFullDecode = false;
     try {
       for (;;) {
         const gen = renderScheduler.current;
         attemptedGen = gen;
+        attemptedTier = 'live';
         const reqOpts = pendingPrintOpts;
         const scheduledAt = printScheduledAt;
         lastReqOpts = reqOpts;
@@ -318,9 +320,10 @@ export function createSessionRuntime({
         const subjectKey = hasSubjectMask ? subjectDetectionKey(sid, s) : null;
         const detectingSubject = !!subjectKey && !detectedSubjectKeys.has(subjectKey);
         if (detectingSubject) {
-          set({ subjectDetecting: true, status: t('masksAndFrameTab.detectingSubject') });
+          set({ subjectDetecting: true, ...(!get().lastError && { status: t('masksAndFrameTab.detectingSubject') }) });
         }
-        const r = await renderForView(sid, detail ? 'full' : 'live', gen, scheduledAt, reprint, detail ? edge : reqOpts.longEdge);
+        attemptedTier = detail ? 'full' : 'live';
+        const r = await renderForView(sid, attemptedTier, gen, scheduledAt, reprint, detail ? edge : reqOpts.longEdge);
         if (get().engineSession !== sid) {
           finishRender(r, 'stale');
           if (get().subjectDetecting) set({ subjectDetecting: false });
@@ -336,8 +339,12 @@ export function createSessionRuntime({
             break; // let the ordinary full pass request the visible region
           }
           if (detail) detailedGeneration = gen;
-          notePrintCommitted(sid, r);
-          set({ imageVersion: get().imageVersion + 1, badge: detail ? 'full' : 'preview', status: '', subjectDetecting: false });
+          const recovered = notePrintCommitted(sid, r);
+          const now = get();
+          const clearStatus = !now.lastError && (now.status === current.status ||
+            (detectingSubject && now.status === t('masksAndFrameTab.detectingSubject')));
+          set({ imageVersion: now.imageVersion + 1, badge: detail ? 'full' : 'preview', subjectDetecting: false,
+            ...(clearStatus && { status: '' }), ...recovered });
           if (sync.pendingFullDecode === sid) {
             sync.pendingFullDecode = null;
             triggeredFullDecode = true;
@@ -352,7 +359,7 @@ export function createSessionRuntime({
       }
     } catch (e) {
       if (get().subjectDetecting) set({ subjectDetecting: false });
-      if (get().engineSession === sid && attemptedGen === renderScheduler.current) noteError(t('session.render'), e);
+      if (get().engineSession === sid && attemptedGen === renderScheduler.current) noteError(t('session.render'), e, attemptedTier);
     } finally {
       if (get().subjectDetecting) set({ subjectDetecting: false });
       renderScheduler.inFlight = false;
@@ -447,13 +454,13 @@ export function createSessionRuntime({
         if (!renderScheduler.zoomDetailPending()) scheduleFull();
         return;
       }
-      notePrintCommitted(sid, r);
+      const recovered = notePrintCommitted(sid, r);
       platform().log('info', `session: full render ${r.width}x${r.height} landed in ${Math.round(performance.now() - t0)} ms`);
-      set({ imageVersion: get().imageVersion + 1, badge: 'full' });
+      set({ imageVersion: get().imageVersion + 1, badge: 'full', ...recovered });
       await refreshThumb();
       scheduleLatitudeRefresh();
     } catch (e) {
-      if (gen === renderScheduler.current && get().engineSession === sid) noteError(t('session.fullRender'), e);
+      if (gen === renderScheduler.current && get().engineSession === sid) noteError(t('session.fullRender'), e, 'full');
     } finally {
       renderScheduler.inFlight = false;
       resumePreviewsWhenIdle();

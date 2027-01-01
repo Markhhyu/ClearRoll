@@ -1,11 +1,11 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { HostImage } from '../ports/host';
 import { useOutputReview } from './useOutputReview';
 import type { FinishedPhoto, ProjectCollection } from '@shared/creativeProject';
 import { CHANNELS, MOODS, moveMedia, postText, type Channel, type Mood, type PostDraft, type PostDrafts } from '@shared/publication';
 import { t } from '../i18n';
 import { baseName, platform } from '../platform';
-import { previewOutput, savePostDrafts, savePublication } from '../state/library';
+import { type PostConflict, previewOutput, reloadPostDrafts, savePostDrafts, savePublication } from '../state/library';
 import { useSession } from '../state/session';
 import { suggestPost } from './postCopy';
 
@@ -67,7 +67,9 @@ function LayoutPreview({ projectId, media, channel, onSelect, invalidate }: {
   </>;
 }
 
-function ExportPreview({ projectId, file, invalidate }: { projectId: string; file: FinishedPhoto; invalidate: Invalidate }) {
+function ExportPreview({ projectId, file, invalidate, accept }: {
+  projectId: string; file: FinishedPhoto; invalidate: Invalidate; accept?: () => void;
+}) {
   const [image, setImage] = useState<HostImage | null>();
   useEffect(() => {
     let disposed = false;
@@ -75,10 +77,15 @@ function ExportPreview({ projectId, file, invalidate }: { projectId: string; fil
       .catch(() => { if (!disposed) setImage(null); });
     return () => { disposed = true; };
   }, [projectId, file, invalidate]);
-  return <div className="post-preview">
-    {image ? <OutputCanvas image={image} label={baseName(file.path)} />
-      : image === null ? t('post.missing') : '…'}
-  </div>;
+  return <>
+    <div className="post-preview">
+      {image ? <OutputCanvas image={image} label={baseName(file.path)} />
+        : image === null ? t('post.missing') : '…'}
+    </div>
+    {image && accept && <button className="library-btn" data-testid="post-accept" onClick={accept}>
+      {t('post.acceptVersion')}
+    </button>}
+  </>;
 }
 
 export function PostDesk({ collection, dirty, onDirty }: { collection: ProjectCollection; dirty: boolean; onDirty: (dirty: boolean) => void }) {
@@ -89,6 +96,9 @@ export function PostDesk({ collection, dirty, onDirty }: { collection: ProjectCo
   }, [collection.project.drafts, dirty]);
   const [notice, notify] = useState('');
   const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [conflict, setConflict] = useState<PostConflict>();
+  const [planned, setPlanned] = useState<Partial<Record<Channel, PostDraft['media']>>>({});
   const [focus, setFocus] = useState('');
   const stocks = useSession((s) => s.catalog);
   const review = useOutputReview(collection);
@@ -97,11 +107,21 @@ export function PostDesk({ collection, dirty, onDirty }: { collection: ProjectCo
   const files = useMemo(() => receipts.filter(o => status(o.path) === 'matched'), [receipts, status]);
   const byPath = useMemo(() => new Map(files.map(o => [o.path, o])), [files]);
   // Keep unavailable references in storage, but never present them as current files.
-  const active = useMemo(() => saved.media.filter(f => byPath.get(f.path)?.exportedAt === f.exportedAt), [saved.media, byPath]);
+  const visible = useCallback((f: PostDraft['media'][number]) => byPath.get(f.path)?.exportedAt === f.exportedAt, [byPath]);
+  const active = useMemo(() => saved.media.filter(visible), [saved.media, visible]);
   const layout = useMemo(() => active.map(f => byPath.get(f.path)!), [active, byPath]);
   const draft = { ...saved, media: active };
   const selected = new Set(draft.media.map((f) => f.path));
-  const preview = files.find((o) => o.path === focus) ?? files.find((o) => o.path === draft.media[0]?.path) ?? files[0];
+  const current = useMemo(() => new Map(receipts.map(o => [o.path, o.exportedAt])), [receipts]);
+  const outdated = (ref: PostDraft['media'][number]) => current.get(ref.path) !== ref.exportedAt;
+  const pending = CHANNELS.find(ch => drafts[ch]?.media.some(outdated));
+  const replacement = saved.media.find(outdated);
+  // A focus check can invalidate a photo before the first save attempt. Do
+  // not promote another cover or allow a reorder to move the hidden slot.
+  const lost = planned[channel]?.some(f => !visible(f));
+  const held = dirty && (failed || !!pending || !!lost);
+  const preview = files.find(o => o.path === focus) ?? files.find(o => o.path === replacement?.path)
+    ?? files.find(o => o.path === draft.media[0]?.path) ?? files[0];
   const marked = preview?.publishedOn?.includes(channel);
   const platformName = t(`post.${channel}`);
   const record = async (media: PostDraft['media'], published: boolean) => {
@@ -115,14 +135,15 @@ export function PostDesk({ collection, dirty, onDirty }: { collection: ProjectCo
   const patch = (change: Partial<PostDraft>) => {
     notify('');
     onDirty(true);
+    // Track only photos the user could see, but edit the full stored order.
+    if (change.media || !planned[channel]) setPlanned({ ...planned, [channel]: change.media?.filter(visible) ?? active });
     setDrafts({ ...drafts, [channel]: { ...saved, ...change } });
   };
   const move = (from: number, to: number) => {
-    // Reorder only visible slots. A temporarily unavailable cover still belongs at the front.
     const reordered = moveMedia(active, from, to);
-    const visible = new Set(active);
     let next = 0;
-    patch({ media: saved.media.map(file => visible.has(file) ? reordered[next++]! : file) });
+    // Fill only visible slots. A missing cover keeps its place until verified.
+    patch({ media: saved.media.map(f => visible(f) ? reordered[next++]! : f) });
   };
   const generate = async () => {
     if ((draft.title || draft.body || draft.tags)
@@ -132,12 +153,31 @@ export function PostDesk({ collection, dirty, onDirty }: { collection: ProjectCo
     const film = grades.length === 1 && grades[0]!.grade.film;
     patch(suggestPost(channel, collection.name, draft.mood, draft.detail, film ? stocks.stock(film)?.name : undefined));
   };
+  const reload = async (accepted?: PostConflict) => {
+    setSaving(true);
+    try {
+      let changed: PostConflict | undefined;
+      const next = await reloadPostDrafts(collection.id, drafts, {
+        accepted, inspect: value => { changed = value; },
+      }).catch(() => null);
+      setConflict(changed);
+      if (!next) {
+        notify(t(changed ? 'post.conflict' : 'post.reloadFailed'));
+        return;
+      }
+      setDrafts(next);
+      setFocus('');
+      setFailed(false);
+      notify(t(accepted ? 'post.keepConfirmed' : 'post.reloaded'));
+    } finally { setSaving(false); }
+  };
   const save = async () => {
     setSaving(true);
     try {
-      const ok = await savePostDrafts(collection.id, drafts, files);
-      notify(t(ok ? 'post.saved' : 'post.fail'));
-      if (ok) onDirty(false);
+      const ok = await savePostDrafts(collection.id, drafts, files, dirty ? setDrafts : undefined);
+      setFailed(!ok && dirty);
+      notify(t(ok ? 'post.saved' : dirty ? 'post.checkDraft' : 'post.fail'));
+      if (ok) { setPlanned({}); onDirty(false); }
       else review.refresh();
     } finally { setSaving(false); }
   };
@@ -154,10 +194,12 @@ export function PostDesk({ collection, dirty, onDirty }: { collection: ProjectCo
       }}>
         {CHANNELS.map((value) => <option key={value} value={value}>{t(`post.${value}`)}</option>)}
       </select>
-      <button className="library-btn" data-testid="post-save" disabled={!review.checked && !!receipts.length} onClick={save}>{t('post.save')}</button>
+      {held && <button className="library-btn" data-testid="post-reload" onClick={() => reload()}>{t('post.reload')}</button>}
+      <button className="library-btn" data-testid="post-save" disabled={!!conflict || !!pending || (!review.checked && !!receipts.length)} onClick={save}>{t('post.save')}</button>
       <button className="library-btn is-primary" disabled={!postText(draft)} data-testid="post-copy" onClick={copy}>{t('post.copy')}</button>
     </div>
-    <div role="status">{notice || t('post.local')}</div>
+    <div role="status">{conflict ? t('post.conflict') : pending ? t('post.reviewVersion', { channel: t(`post.${pending}`) })
+      : notice || t(held ? 'post.checkDraft' : 'post.local')}</div>
     {!review.checked && !!review.files.length && <small>{t('project.checking')}</small>}
     {review.checked && review.files.filter(o => review.status(o.path) !== 'matched').map(o =>
       <small data-testid="post-unavailable" key={o.path} title={o.path}>
@@ -165,10 +207,24 @@ export function PostDesk({ collection, dirty, onDirty }: { collection: ProjectCo
       </small>)}
     <div className="project-board">
       <section className="post-column">
-        <h3>{t('post.order')} · {draft.media.length}</h3>
-        <p>{t(`post.layout.${channel}`)}</p>
+        <h3>{t('post.order')} · {held ? saved.media.length : draft.media.length}</h3>
+        {held && <div data-testid="post-held-order">
+          {saved.media.map((file, i) => <small key={file.path} title={file.path}>
+            {i === 0 ? t('post.cover') : i + 1} · {baseName(file.path)}
+            {(!active.includes(file) || !review.checked) && ' · ' + t('post.previousVersion')}
+          </small>)}
+        </div>}
+        {!held && <p>{t(`post.layout.${channel}`)}</p>}
         {preview ? <>
-          <ExportPreview key={preview.path + preview.exportedAt} invalidate={review.invalidate} projectId={collection.id} file={preview} />
+          <ExportPreview key={preview.path + preview.exportedAt} invalidate={review.invalidate} projectId={collection.id} file={preview}
+            accept={replacement?.path === preview.path ? () => {
+              const media = saved.media.map(f => f === replacement
+                ? { path: preview.path, exportedAt: preview.exportedAt } : f);
+              setDrafts({ ...drafts, [channel]: { ...saved, media } });
+              setPlanned({ ...planned, [channel]: media });
+              setFocus('');
+              notify(t('post.chosen'));
+            } : undefined} />
           <div className="project-line">
             <select value={preview.path} aria-label={t('project.outputs')} data-testid="post-file"
               onChange={(e) => setFocus(e.target.value)}>
@@ -176,26 +232,26 @@ export function PostDesk({ collection, dirty, onDirty }: { collection: ProjectCo
                 {baseName(o.path)} · {o.grade.name || t('photoVersions.original')} · {publicationLabel(o.publishedOn)}
               </option>)}
             </select>
-            <button className="library-btn" data-testid="post-add" disabled={selected.has(preview.path)} onClick={() => {
+            <button className="library-btn" data-testid="post-add" disabled={held || selected.has(preview.path)} onClick={() => {
               patch({ media: [...saved.media, { path: preview.path, exportedAt: preview.exportedAt }] });
               setFocus(files.find((o) => o.path !== preview.path && !selected.has(o.path))?.path ?? preview.path);
             }}>{t('post.add')}</button>
           </div>
           <div className="project-line">
             <strong data-testid="post-publication">{publicationLabel(preview.publishedOn)}</strong>
-            <button className="library-btn" data-testid="post-mark" onClick={() => record([preview], !marked)}>
+            <button className="library-btn" data-testid="post-mark" disabled={held} onClick={() => record([preview], !marked)}>
               {t(marked ? 'post.undo' : 'post.mark', { channel: platformName })}
             </button>
           </div>
           <small>{t('post.reminder')}</small>
-          {draft.media.length > 1 && <button className="library-btn" data-testid="post-mark-all"
+          {!held && draft.media.length > 1 && <button className="library-btn" data-testid="post-mark-all"
             disabled={draft.media.every((file) => byPath.get(file.path)?.publishedOn?.includes(channel))}
             onClick={() => record(draft.media, true)}>
             {t('post.batch', { count: draft.media.length, channel: platformName })}
           </button>}
-          {draft.media.length ? <LayoutPreview invalidate={review.invalidate} projectId={collection.id} media={layout} channel={channel} onSelect={setFocus} />
+          {held ? null : draft.media.length ? <LayoutPreview invalidate={review.invalidate} projectId={collection.id} media={layout} channel={channel} onSelect={setFocus} />
             : <small>{t('post.pick')}</small>}
-          {draft.media.map((file, i) => <div key={file.path} className="post-item" data-testid="post-item">
+          {!held && draft.media.map((file, i) => <div key={file.path} className="post-item" data-testid="post-item">
             <button className="project-row" title={file.path} aria-pressed={preview.path === file.path}
               onClick={() => setFocus(file.path)}>{i === 0 ? t('post.cover') : i + 1} · {baseName(file.path)}
               <small>{publicationLabel(byPath.get(file.path)?.publishedOn)}</small>
@@ -205,18 +261,39 @@ export function PostDesk({ collection, dirty, onDirty }: { collection: ProjectCo
             <button className="library-btn" aria-label={t('post.later')} disabled={i === draft.media.length - 1}
               onClick={() => move(i, i + 1)}>↓</button>
             <button className="library-btn" aria-label={t('post.drop')}
-              onClick={() => patch({ media: saved.media.filter((f) => f !== file) })}>×</button>
+              onClick={() => patch({ media: saved.media.filter(f => f !== file) })}>×</button>
           </div>)}
         </> : <p>{t('post.noPhotos')}</p>}
       </section>
       <section className="post-column">
+        {conflict && <div className="post-conflict" data-testid="post-conflict">
+          {conflict.channels.map(ch => {
+            const remote = conflict.saved[ch];
+            return <div key={ch}>
+              <strong>{t('post.savedElsewhere', { channel: t(`post.${ch}`) })}</strong>
+              {remote ? <>
+                {(['title', 'body', 'tags', 'activity', 'detail', 'music', 'mood'] as const).map(field =>
+                  remote[field] && <p key={field}>
+                    <strong>{t(field === 'music' ? 'post.soundtrack' : `post.${field}`)}</strong>{'\n'}
+                    {field === 'mood' ? t(`post.${remote.mood}`) : remote[field]}
+                  </p>)}
+                <ol>{remote.media.map((f, i) => <li key={f.path} title={f.path}>
+                  {i === 0 && t('post.cover') + ' · '}{baseName(f.path)}
+                </li>)}</ol>
+              </> : <p>{t('post.noDraft')}</p>}
+            </div>;
+          })}
+          <button className="library-btn" data-testid="post-keep" onClick={() => reload(conflict)}>
+            {t('post.keepLocal')}
+          </button>
+        </div>}
         <label>{t('post.detail')}<input value={draft.detail} data-testid="post-detail"
           placeholder={t('post.example')} onChange={(e) => patch({ detail: e.target.value })} /></label>
         <div className="project-line">
           <select aria-label={t('post.mood')} data-testid="post-mood" value={draft.mood} onChange={(e) => patch({ mood: e.target.value as Mood })}>
             {MOODS.map((value) => <option key={value} value={value}>{t(`post.${value}`)}</option>)}
           </select>
-          <button className="library-btn" data-testid="post-generate" onClick={generate}>{t('post.generate')}</button>
+          <button className="library-btn" disabled={held} data-testid="post-generate" onClick={generate}>{t('post.generate')}</button>
         </div>
         {(channel === 'douyin' || draft.music !== undefined) && <label>{t('post.soundtrack')}
           <textarea rows={2} data-testid="post-music-notes" value={draft.music ?? ''}

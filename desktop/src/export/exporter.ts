@@ -323,6 +323,8 @@ export interface ExportControl {
   outputFormats?: readonly OutputFormat[];
   cancelled?: () => boolean;
   active?: (job: ExportJob | null) => void;
+  /** Persist the actual candidate name before final source validation, including suffix retries. */
+  beforeWrite?: (target: { path: string; overwrite: boolean }) => Promise<void>;
   /** Where to send the job. A batch lane passes one of its pool workers;
    * ordinary exports use the interactive host. */
   transport?: ExportEndpoint;
@@ -486,6 +488,10 @@ export async function exportFrame(
         if (cancelled()) return { kind: 'cancelled' };
         // Revalidate inside the writer queue and on every suffix retry,
         // after all waits for destination names, before any write request.
+        if (control.beforeWrite) {
+          await control.beforeWrite(target);
+          if (cancelled()) return { kind: 'cancelled' };
+        }
         if (platform().kind === 'tauri') {
           await verifySource(f);
           if (cancelled()) return { kind: 'cancelled' };
