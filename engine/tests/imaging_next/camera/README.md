@@ -1,5 +1,21 @@
 # 机型选择的独立检查
 
+<a id="white"></a>
+
+## R-49 第十一轮 · 固定原生曝光，单独替换白参照
+
+[判据与来源](../../../../docs/imaging-next/R49-WHITE.md#freeze) · [诊断](light/white.py) · [原始量和逐通道差](light/white.json)
+
+在仓库根用 Python 3.11+ 和 NumPy 回放 `python -B engine/tests/imaging_next/camera/light/white.py replay`。应见两光原生均为 on，替代后 D55 为 on、A 为 off，`not replicated protected: False 4 mutations rejected`。归档完整性通过与替代分母未过保护是两项独立结果。两轮回放也登记在下方 CTest 命令中。多解释器机器配置 CMake 时用 `"-DPython3_EXECUTABLE=$((Get-Command python).Source)"` 选含 NumPy 的解释器。
+
+现批已停。以下为留档采集入口，需另行准入和全新目录。沿用[第十轮](#light)构建、互斥和参数，`$tenth` 指向原五个文本。新 `$selected` 含相同波长和带宽表及 [NEW](light/white.py) 对应三个原始文本。示例要求保持相同引擎设置与指纹。
+
+~~~powershell
+$s = 'engine/tests/imaging_next/camera/light'
+python -B "$s/white.py" capture "$lab/build" "$lab/run" "$selected" "$eighth" "$ninth" "$tenth"
+python -B "$s/white.py" analyze "$lab/run" "$selected" "$eighth" "$ninth" "$tenth"
+~~~
+
 <a id="light"></a>
 
 ## R-49 第十轮 · 同一反射谱的参考光、重建和适配窗

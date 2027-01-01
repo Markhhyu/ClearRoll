@@ -13,8 +13,8 @@ IDS = ("GDS371", "GDS376", "GDS525")
 LIGHTS = ("D55", "A")
 
 
-def collect(root, *external):
-    payload = sources(*external)
+def collect(root, *external, prepare=sources, ids=IDS):
+    payload = prepare(*external)
     pins = json.loads((root / "pins.json").read_bytes())
     need(pins["input"] == {k: digest(v) for k, v in payload.items()}, "pins")
     for key, value in payload.items():
@@ -51,15 +51,15 @@ def collect(root, *external):
     direct = [(np.vstack(powers) @ np.array(planes[r["weights"]])).tolist() for r in rows[1::-1]]
     return {"pins": pins, "trace": digest(trace), "rows": rows, "planes": planes,
             "work": scene.tolist(), "spectra": read(root, "spectra", 12, 81).tolist(),
-            "direct": direct, "samples": list(IDS)}
+            "direct": direct, "samples": list(ids)}
 
 
-def binding(data):
+def binding(data, ids=IDS):
     baseline = (HERE.parent / "resource/evidence.json").read_bytes()
     need(digest(baseline) == "eb30733228d74a358212ee5590e0a196d3246eb03183de0345a51dbbb50d3431", "#604")
     ref = json.loads(baseline)["rows"][0]
     rows = data["rows"]
-    need(len(rows) == 3 and data["samples"] == list(IDS), "batch")
+    need(len(rows) == 3 and data["samples"] == list(ids), "batch")
     for k, v in data["planes"].items():
         need(digest(binary(v)) == k and np.isfinite(v).all(), "plane")
     for i, r in enumerate(rows):
