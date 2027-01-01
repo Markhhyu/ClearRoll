@@ -4,11 +4,11 @@
 
 [重开同图时颗粒是否变化](../product/PORTRAIT-TRIALS.md#grain-glare)已在合成 DNG 上分开验证普通预览与 PNG。跨打开路线的纹理变化与三张实拍的缩览判断分别记录。
 
-**从这里接手第五版。** 在[交付表](DELIVERY.md#v5)核对最新对账提交及在途 PR，再按[产品进展](PRODUCT.md#v5-progress)或[研究任务](RESEARCH.md)找到证据。开工前对照远端目标与正在修改的文件，不能把下方统计快照当成实时状态。
+**从这里接手第五版。** 在[交付表](DELIVERY.md#v5)核对最新对账提交及在途 PR，再按[产品进展](PRODUCT.md#v5-progress)或[研究交接](RESEARCH.md#independent)找到证据。开工前对照远端目标与正在修改的文件，不能把下方统计快照当成实时状态。
 
 [精细打样与成片](../product/P44-PROOF.md#proof-order)已补颗粒开启、交换顺序和重开。实拍人像的观感判断与这次合成图验证分开。
 
-**先看[第五版顺序](../product/ROADMAP-5.md#sequence)。** [P-22 修图界面重构](PRODUCT.md#p22)与可靠性修复并行。[R-05](RESEARCH.md#v5-order) 先定位同帧画质差异，P-44 核对成片。P-26 至 P-28 先评审[三张恢复用例](../product/PHOTO-WORKFLOW-5.md#recovery)。成像依据或恢复证据不足时，新增批量风格同步保持只读。旧作品兼容[暂缓](../product/ROADMAP-5.md#scope)，仍保护原片、现有文件和当前编辑。
+**按[第五版分工](../product/ROADMAP-5.md#sequence)接手。** 产品并行做 [P-22 桌面首段](PRODUCT.md#p22)和三张实拍选择。P-26 至 P-28 处理[整组恢复前置](../product/PHOTO-WORKFLOW-5.md#recovery)，成片、恢复或授权缺一，P-29 保持只读。研究从[独立研发任务](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/WORK.md#independent)选题，R-05 保留既有证据。这里的[研究索引](RESEARCH.md#independent)只跟踪跨线决定。旧作品兼容[暂缓](../product/ROADMAP-5.md#scope)，仍保护原片、现有文件和当前编辑。
 
 出现[外部编辑警告](../product/PHOTO-WORKFLOW-5.md#close-conflict)时，取消重载可保留窗口里的调色。需要留一份时先另存预设，再决定是否重载。预设不保证保存全部编辑历史。
 
@@ -26,8 +26,8 @@
 
 | 要回答的问题 | 查哪里 | 怎么用 |
 | --- | --- | --- |
-| 还有什么要做 | [产品工作流](PRODUCT.md) | 47 条，含现版验收、选片、单张、同步、交付和暂停项。先搜 P0，再查前置条件。 |
-| 试过什么，为什么停止 | [成像研究](RESEARCH.md) | 45 条，覆盖旧工作包、RAW、画质、性能和回迁。已有失败不能作为新一轮授权。 |
+| 还有什么要做 | [产品工作流](PRODUCT.md) | 47 条，含现版验收、选片、单张、同步、交付和暂停项。先看本轮交付，再核 P0 风险与前置条件。 |
+| 试过什么，为什么停止 | [成像研究](RESEARCH.md#independent) | 原 45 条覆盖旧工作包、RAW、画质、性能和回迁。另列 R-46 至 R-49 交接索引。已有失败不能作为新一轮授权。 |
 | 老规划是否漏项 | [架构遗留](LEGACY.md) | 12 项跟进决定，另有 F2 全部 30 条原始明细的索引。 |
 | 质量风险在哪里 | [代码与验收缺口](QUALITY.md) | 结合原反例与新增稳定性记录，区分已观察症状、根因和未覆盖路径。 |
 | 谁在改，已合入什么，证据够吗 | [分支与交付](DELIVERY.md#v5) | 先看第五版增量，再查第四版统计。PR 检查、主线 CI 与安装包分别判断。 |
