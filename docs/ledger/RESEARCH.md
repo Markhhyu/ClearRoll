@@ -30,7 +30,7 @@ P-44 按[单张任务](../product/PHOTO-WORKFLOW-5.md#single)复验后，P-17、
 
 **恢复交 P-26 至 P-28。** [三张中断](https://github.com/Markhhyu/ClearRoll/blob/6fcb0218b60bbeb69ea80f2e222343d41794dc40/docs/imaging-next/R05-STYLE-BATCH.md)主批与补批共 15 次中断、62 次重复请求零新增写入。SQLite 能证明同一事务的库内提交，无法单凭这一点确认旁车。[#522](https://github.com/Markhhyu/ClearRoll/pull/522)、[#523](https://github.com/Markhhyu/ClearRoll/pull/523) 另验争写和队列，[#526](https://github.com/Markhhyu/ClearRoll/pull/526) 回填正常关窗，[#527](https://github.com/Markhhyu/ClearRoll/pull/527) 至 [#531 草稿确认](https://github.com/Markhhyu/ClearRoll/blob/6fcb0218b60bbeb69ea80f2e222343d41794dc40/docs/imaging-next/R05-DRAFT-DECISION.md)分出预览、松手、撤销和取消。提交前强停仍可能丢失最后输入。产品补验真实编辑器接管、历史留存和条件撤销，未知结果先核实，不自动重写。
 
-**P-28 → R-05 · [撤销与迟到回执](../product/PHOTO-WORKFLOW-5.md#undo-save)。** 暂挂回执只推进当前作品的写入依据。撤销回到同样字节仍有新修订。退出边界按正式替换判断，回填[中断研究](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/R05-STYLE-EXIT.md)。未扩大整组撤销或恢复范围。
+**P-13 回填 R-05。** [编辑时换版](../product/PHOTO-WORKFLOW-5.md#post-conflict)暴露出拒绝写入后封面错位的问题。由[研究线退出记录](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/R05-STYLE-EXIT.md)承接。合成样本只验证交付归属，不评定画质或胶片观感。
 
 **调度交 P-07、P-22。** [#532](https://github.com/Markhhyu/ClearRoll/pull/532) 至 [#536](https://github.com/Markhhyu/ClearRoll/pull/536) 定位撤销再拖时整次预览漏更。[高清暂缓](https://github.com/Markhhyu/ClearRoll/blob/6fcb0218b60bbeb69ea80f2e222343d41794dc40/docs/imaging-next/R05-DRAG-HOLD.md#decision)仅在合成色卡改善本组漏更，完整时间改善方向不一，慢切图仍可能重启旧任务，未回迁。停止同条件复跑。只有常用流程出现可复现阻塞、明确影响采用决定的新证据或安全反例时再评，累计同题投入。不能占用画质验证的优先顺序。
 
@@ -38,9 +38,19 @@ P-44 按[单张任务](../product/PHOTO-WORKFLOW-5.md#single)复验后，P-17、
 
 **R-05 → P-26、P-28 · 2026-12-31。** [研究 #524](https://github.com/Markhhyu/ClearRoll/pull/524) 已合入研究线。保存结束回调中的新编辑能被正常退出丢掉。[产品关窗复验](../product/PHOTO-WORKFLOW-5.md#window-close)在 Windows RAW 上重现并保住了最后一笔。研究中的[分段草稿登记](https://github.com/Markhhyu/ClearRoll/blob/5e0360f37bfdb4dd4399f1b32a85ef1cfdf85bcf/docs/imaging-next/R05-STYLE-EXIT.md#storage)仍是候选。强停时没有登记的输入不保证能找回，不能据此放行组写。
 
+**P-28 → R-05 · [撤销与迟到回执](../product/PHOTO-WORKFLOW-5.md#undo-save)。** 暂挂回执只推进当前作品的写入依据。撤销回到同样字节仍有新修订。退出边界按正式替换判断，回填[中断研究](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/R05-STYLE-EXIT.md)。未扩大整组撤销或恢复范围。
+
+**P-28 → R-05 · 连续编辑。** [三张 Windows 实测](../product/PHOTO-WORKFLOW-5.md#edit-chain)按每张正式旁车恢复。目录可核对项目、照片及配方索引，不能单凭「已修改」确认手调。回填[退出研究记录](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/R05-STYLE-EXIT.md)。维持整组接管与有条件撤销的独立门槛。
+
 **P-28 → R-05 · 2027-01-01。** [单张产品强停](../product/PHOTO-WORKFLOW-5.md#edit-interruption)复验文件写入前、临时写入中、替换后未回执和已确认再编辑。修复临时文件名复用阻断保存。回填[退出研究记录](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/R05-STYLE-EXIT.md)。产品仍按正式旁车重开，未引入草稿数据库，未扩大多张写入。
 
+**P-44 → R-05 · [先打样还是先导出](../product/P44-PROOF.md#proof-order)。** 已核单张同会话交付。印相缓存与预取源图分开核对，跨路线颗粒变化留在[研究记录](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/R05-STYLE-PROOF.md)中，未改默认取样。
+
 **R-05 → P-44 · 2026-12-30。** [#514](https://github.com/Markhhyu/ClearRoll/pull/514) 已合入研究线。[六组交叉](https://github.com/Markhhyu/ClearRoll/blob/e2a61a0b89c263b010ff91959d13fb1e6df90050/docs/imaging-next/R05-CROSS.md#quiet)确认 PV1 半幅 50D + 2383 在目标矩阵后、色域压缩前一致，普通预览跳过、文件执行 CAM16-UCS 色域压缩。交换和撤回均符合预期。[P-44 桌面复验](../product/P44-PROOF.md)在产品 `f0da6213` 以全源缩图另验导出页。TIFF 同尺寸降至显示精度后零差，JPEG Q95 差异可由编码复现。保留默认，结束此项。其他配方、原尺寸输出和观感仍缺证。
+
+<a id="pool-grain"></a>
+
+**P-44 → R-05 · 2027-01-01。** [后台颗粒复核](../product/P44-BATCH-PROOF.md)把[单会话证据](https://github.com/Markhhyu/ClearRoll/pull/589)拓展到独立批量宿主。按每条新管线的共同初值预测，精确复现默认组 24 个文件。不能由此推断不同照片调用了同一份作品。研究线在 [R-05 交接](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/WORK.md#r05-offline)另提记录，互链见本轮两份 PR。
 
 **第一轮补记。** [R-05 半幅实拍](https://github.com/Markhhyu/ClearRoll/blob/c754e91d3c2d096e85da3302103483c1941d54b4/docs/imaging-next/R05-HALF.md)两批均停在空载准入。首批 PV1 在三种配方下的软打样与同目标量化文件一致，普通预览与文件有差；PV2 尚未启动。当时待核输出变换，后续只解决了上面这一格。稳定时段、资源与预算不具备时不继续开批，保留全幅阻断。
 
