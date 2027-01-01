@@ -36,6 +36,8 @@
 
 **2027-01-01 · 单张编辑恢复。** [#554](https://github.com/Markhhyu/ClearRoll/pull/554) 的 `0ffad3c5` 已合入 [main 的 cce11f9b](https://github.com/Markhhyu/ClearRoll/commit/cce11f9b210dd4ce52a529682b2dac6157c54db8)，[#555](https://github.com/Markhhyu/ClearRoll/pull/555) 的 `d35379e2` 已合入 [research/imaging-next 的 e788e49b](https://github.com/Markhhyu/ClearRoll/commit/e788e49bbcb8a34bd9f9ab96b9e9b3e183cb7a80)。两项合并前已触发工作流均成功，各自合入树与头提交相同。本轮[编辑器强停](../product/PHOTO-WORKFLOW-5.md#edit-interruption)另验未写、写入中断和回执丢失，修复同名临时文件阻断续写。未合并研究主线，未发版。
 
+**2027-01-01 · 单张导出中断。** [研究 #563](https://github.com/Markhhyu/ClearRoll/pull/563) 已合入 [研究线 3b771a00](https://github.com/Markhhyu/ClearRoll/commit/3b771a00e898f4426edeb8bde7dce0b8e353198a)。[P-12、P-13、Q-08 独立候选](../product/PHOTO-WORKFLOW-5.md#export-interruption)从产品 `8808372d` 出发，不含 #558、#560 或 #562。实测范围是隔离合成库与 Windows 桌面。未发布，未授权扩大组写。
+
 **2027-01-01 · P-13 发布草稿。** [跨入口换版候选](../product/PHOTO-WORKFLOW-5.md#post-conflict)从 `8808372d` 独立验证，未合入。与 [#570](https://github.com/Markhhyu/ClearRoll/pull/570) 都修改发布页，集成时须同时复测隐藏位置和换版冲突。未打包。
 
 **2027-01-01 · P-13 渠道并发。** [候选实测](../product/PHOTO-WORKFLOW-5.md#post-channel)接在 [#572](https://github.com/Markhhyu/ClearRoll/pull/572) 的 `2dbe3252`，复用其现有数据库读取及成片复核。未合入 main，未组合其他候选，未打包。

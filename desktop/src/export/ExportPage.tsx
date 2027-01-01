@@ -30,6 +30,7 @@ import {
 } from './recipes';
 import { checkTarget, pathKey, type UnconfirmedExport } from './exportDelivery';
 import { projectExports } from './projectExports';
+import { dismissReminder, ExportRecovery, loadReminders, type Reminder } from './exportRecovery';
 import {
   captureExportFrames, diMaskRefusal, exportCube, exportFrame, ExportTargets, renderProof, hostWrites,
   missingBorderMessage, outputFor, pv2OutputRefusal, targetFor, type ExportJob, type ExportOutcome, type FrameToExport,
@@ -50,6 +51,7 @@ type ExportLogItem = {
   source?: string;
   recipeSnapshot?: string;
   refreshPath?: string;
+  reminderId?: string;
 };
 
 function outcomeText(outcome: ExportOutcome) {
@@ -188,6 +190,8 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
   const [receipt, setReceipt] = useState<BatchReceipt | null>(null);
   const [showReceipt, setShowReceipt] = useState(false);
   const [log, setLog] = useState<ExportLogItem[]>([]);
+  const [reminders, setReminders] = useState<Reminder[]>([]);
+  const [reviewing, setReviewing] = useState(false);
   // Only a fresh batch replaces its reservations. A retry after editing a
   // refused photo must keep the original inputs and every claimed destination.
   const reservations = useRef<ExportTargets | null>(null);
@@ -203,6 +207,14 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
   const laneJobs = useRef(new Map<number, ExportJob>());
   const laneCount = useRef(0);
   const proof = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    if (batch || reviewing) return;
+    let live = true;
+    void loadReminders().then(rows => { if (live) setReminders(rows); })
+      .catch(() => { if (live) setNotice({ message: t('exportPage.reviewUnavailable') }); });
+    return () => { live = false; };
+  }, [open, batch, reviewing]);
 
   useEffect(() => {
     let live = true;
@@ -379,7 +391,9 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
   const framePaths = useMemo(() => new Set(frames), [frames]);
   const pending = log.filter((row): row is ExportLogItem & { source: string; outcome: UnconfirmedExport } =>
     row.source !== undefined && row.outcome.kind === 'unconfirmed');
-  const pendingSources = new Set(pending.map(row => pathKey(row.source)));
+  const restored = reminders.filter(item => !pending.some(row => row.reminderId === item.id));
+  const reviewCount = pending.length + restored.length;
+  const pendingSources = new Set([...pending, ...restored].map(row => pathKey(row.source)));
   const needsReview = (paths: readonly string[]) => pendingSources.size > 0 && paths.some(path => pendingSources.has(pathKey(path)));
   const writesEdits = hostWrites(hello?.methods as string[] | undefined);
   const spaceSupported = ['sRGB', 'display-p3', 'prophoto'].includes(r.colorSpace) || !!hello?.export_spaces?.includes(r.colorSpace);
@@ -394,7 +408,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
 
   const run = async (paths = [...frames], refresh?: ExportLogItem) => {
     if (!recipesReady || !paths.length || sessionStore.getState().batchExporting) return;
-    if (needsReview(paths)) return;
+    if (reviewing || needsReview(paths)) return;
     const retryTargets = refresh && reservations.current;
     if (refresh && (!supported || !retryTargets || !log.includes(refresh) || !refresh.refreshPath ||
         paths.length !== 1 || paths[0] !== refresh.refreshPath || !framePaths.has(refresh.refreshPath))) return;
@@ -424,6 +438,14 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
     sessionStore.setState({ batchExporting: true });
     const outputs = projectExports();
     let projectWarning = '';
+    const recovery = new ExportRecovery(setReminders);
+    const protectSingle = platform().kind === 'tauri' && paths.length === 1;
+    let flushed = false;
+    const register = async () => {
+      flushed = true;
+      if (await outputs.flush() === 'unconfirmed') projectWarning = t('exportPage.projectUnconfirmed');
+      return !projectWarning;
+    };
     // Snapshot the full selection before preparation. Stop can truncate even
     // the list of prepared frames, and lanes can finish out of order.
     const rows: ReceiptRow[] = paths.map(source => ({ source, outcome: { kind: 'notStarted' } }));
@@ -495,8 +517,16 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
           shutdown: () => pool.shutdown(),
           transport: (lane) => pool.exportWorker(lane),
         },
-        beginLease: () => platform().workspaceBegin(),
-        endLease: (lease) => lease === null ? Promise.resolve() : platform().workspaceEnd(lease),
+        beginLease: () => recovery.begin(paths, targets),
+        endLease: async lease => {
+          if (lease === null) return;
+          try {
+            // Keep the same workspace lock through registration and cleanup.
+            if (recovery.current) await recovery.finish(rows[0]!, register);
+          } finally {
+            await platform().workspaceEnd(lease);
+          }
+        },
         onWorkers: (workers) => {
           laneCount.current = workers;
           platform().log('info', `render pool: ${workers} worker(s) for ${prepared.length} frame(s)`);
@@ -511,6 +541,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
           const name = baseName(item.path);
           const outcome: ExportOutcome = 'error' in item ? { kind: 'failed', message: item.error }
             : await exportFrame(recipe, item.frame, state.catalog, methods, {
+              beforeWrite: protectSingle ? target => recovery.prepare(item.path, receiptRow.recipeSnapshot!, target) : undefined,
               processVersions,
               tiffOptions: state.hello?.tiff_options,
               frameOptions: state.hello?.frame_options,
@@ -533,6 +564,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
           if ('frame' in item) outputs.add(item.frame, outcome);
           tracker.settle(lane, outcome.kind === 'cancelled');
           const row = { name, outcome, source: item.path, recipeSnapshot: receiptRow.recipeSnapshot,
+            reminderId: recovery.current?.id,
             refreshPath: 'error' in item && (item.incompatible || refresh) ? item.path : undefined };
           setLog((rows) => refresh ? rows.map((entry) => entry === refresh ? row : entry) : [...rows, row]);
           return outcome;
@@ -545,7 +577,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
       platform().log('error', `export batch: ${batchError}`);
     } finally {
       unsubscribe?.();
-      if (await outputs.flush() === 'unconfirmed') projectWarning = t('exportPage.projectUnconfirmed');
+      if (!flushed) await register();
       active.current = null;
       batchAbort.current = null;
       laneJobs.current.clear();
@@ -594,6 +626,21 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
         (skipped ? t('exportPage.skipped', { skipped }) : '');
       setNotice({ message: [summary, projectWarning].filter(Boolean).join(' '), path: written[0]?.path });
       if (open && fromEditor.current && !refresh) setPages({ exportOpen: false });
+    }
+  };
+
+  const dismiss = async (id?: string, row?: ExportLogItem) => {
+    if (reviewing || sessionStore.getState().batchExporting) return;
+    try {
+      if (id) {
+        setReviewing(true);
+        setReminders(await dismissReminder(id));
+      }
+      if (row) setLog(rows => rows.filter(entry => entry !== row && (!id || entry.reminderId !== id)));
+    } catch {
+      setNotice({ message: t('exportPage.reviewUnavailable') });
+    } finally {
+      setReviewing(false);
     }
   };
 
@@ -647,9 +694,9 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
     const summary = [r.format.toUpperCase(), r.colorSpace, [destination, r.subfolder].filter(Boolean).join('/')].join(' · ');
     return <><div className="quick-export">
       {batch ? <><span role="status">{progress ? <ProgressText progress={progress} /> : t('exportPage.exporting')}</span><button className="btn" onClick={cancel}>{t('exportPage.stop')}</button></> : <>
-        {pending.length > 0
+        {reviewCount > 0
           ? <button className="btn" data-testid="review-exports" onClick={() => configure('selected')}>
-              {t('exportPage.reviewPending', { count: pending.length })}
+              {t('exportPage.reviewPending', { count: reviewCount })}
             </button>
           : lastRecipe && <span className="quick-summary" title={summary}>{summary}</span>}
         <button className="btn" disabled={disabled} onClick={() => quick('current')} data-testid="quick-current">{currentLabel}</button>
@@ -689,7 +736,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
             <button className="btn" onClick={() => setPages({ exportOpen: false })} style={{ marginRight: 8 }}>
               {t('collageDialog.close')}
             </button>
-            <button className="btn primary" disabled={!recipesReady || !frames.length || !canExport(frames) || needsReview(frames)} onClick={() => void run()} data-testid="export-run">
+            <button className="btn primary" disabled={!recipesReady || reviewing || !frames.length || !canExport(frames) || needsReview(frames)} onClick={() => void run()} data-testid="export-run">
               {frames.length > 1 ? selectedLabel : currentLabel}
             </button>
           </>
@@ -704,9 +751,20 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
       <div className="export-body">
         <aside className="rail left" style={{ pointerEvents: batch ? 'none' : undefined }}>
           <div className="rail-scroll">
-            {pending.length > 0 && <div className="export-review" data-testid="export-review">
-              <strong>{t('exportPage.reviewPending', { count: pending.length })}</strong>
+            {reviewCount > 0 && <div className="export-review" data-testid="export-review">
+              <strong>{t('exportPage.reviewPending', { count: reviewCount })}</strong>
               <div className="caption">{t('exportPage.reviewHint')}</div>
+              {restored.map(item => <div key={item.id} className="export-review-item">
+                <div className="caption mono">{item.source}</div>
+                <div style={{ whiteSpace: 'pre-line' }}>{item.recipeSnapshot}</div>
+                <div role="status">{item.digest ? t('exportPage.receivedReview') : t('exportPage.interruptedReview')}</div>
+                {item.digest && <div className="caption mono">{item.digest}</div>}
+                <div className="caption mono">{item.path}</div>
+                <div className="export-review-actions">
+                  <button className="btn" data-testid="reviewed-export" disabled={batch || reviewing}
+                    onClick={() => void dismiss(item.id)}>{t('exportPage.reviewed')}</button>
+                </div>
+              </div>)}
               {pending.map(row => {
                 const { outcome } = row;
                 return <div key={outcome.path} className="export-review-item">
@@ -717,8 +775,8 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
                     <button className="btn" disabled={batch} onClick={() => void recheck(row)}>{t('exportPage.checkAgain')}</button>
                     {(outcome.observation === 'present' || outcome.observation === 'existing') &&
                       <button className="btn" onClick={() => void platform().reveal(outcome.path)}>{t('exportPage.showInFolder')}</button>}
-                    <button className="btn" data-testid="reviewed-export" disabled={batch}
-                      onClick={() => setLog(rows => rows.filter(entry => entry !== row))}>{t('exportPage.reviewed')}</button>
+                    <button className="btn" data-testid="reviewed-export" disabled={batch || reviewing}
+                      onClick={() => void dismiss(row.reminderId, row)}>{t('exportPage.reviewed')}</button>
                   </div>
                 </div>;
               })}

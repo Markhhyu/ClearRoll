@@ -365,7 +365,42 @@ async fn frame_cache_clear(state: State<'_, AppState>) -> Result<(),String> {
 #[tauri::command]
 fn store_read(app: AppHandle, area: String, name: String) -> Result<Option<Value>, String> {
     let p = store_path(&app, &area, &name)?;
+    if area == "Export" && name == "pending-review.json" {
+        return read_export_review(&p);
+    }
     Ok(std::fs::read(&p).ok().and_then(|b| serde_json::from_slice(&b).ok()))
+}
+
+// Only absence means there are no reminders. Do not overwrite an unreadable
+// review list on the next export. Ordinary preferences keep their fallback.
+fn read_export_review(path: &std::path::Path) -> Result<Option<Value>, String> {
+    use std::io::{ErrorKind, Read};
+    let file = match std::fs::File::open(path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        other => other.map_err(|e| e.to_string())?,
+    };
+    const LIMIT: u64 = 1024 * 1024;
+    let mut bytes = Vec::new();
+    file.take(LIMIT + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > LIMIT {
+        return Err("Export review list too large".into());
+    }
+    let list: Vec<Value> = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    Ok(Some(Value::Array(list)))
+}
+
+#[test]
+fn export_review_only_missing_is_absent() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pending-review.json");
+    assert_eq!(read_export_review(&path).unwrap(), None);
+    for invalid in ["null", "[", "{}", &format!("[]{}", " ".repeat(1024 * 1024))] {
+        std::fs::write(&path, invalid).unwrap();
+        assert!(read_export_review(&path).is_err());
+    }
+    std::fs::write(&path, "[]").unwrap();
+    assert_eq!(read_export_review(&path).unwrap(), Some(json!([])));
+    assert!(read_export_review(dir.path()).is_err());
 }
 
 #[tauri::command]
