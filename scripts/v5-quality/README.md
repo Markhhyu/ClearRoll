@@ -48,6 +48,18 @@ python -B scripts/v5-quality/r48/phase.py "$lab/run"
 
 [R-47 等亮度补测](../../docs/imaging-next/R47-DETAIL.md#matched)仅在持有原批合成平面时用 test 锁执行 `python -B scripts/v5-quality/r47/matched.py "$r47/run" "$lab/matched.json"`。只认原批八个平面哈希，不混入重建或其他图像。核对[逐格参照](r47/matched.json)中的最大原编码误差、亮度差、相位反转和线性颜色比。
 
+<a id="r47-bracket"></a>
+
+## R-47 · 四倍曝光和空间覆盖
+
+[公开来源与诊断范围](../../docs/imaging-next/R47-BRACKET.md#source) · [计数与反向对照](r47/bracket.py)。在下节相同环境和锁内执行。
+
+~~~powershell
+python -B scripts/v5-quality/r47/check_bracket.py -v
+~~~
+
+预期 5 项通过。已知位移的正控应同时支持亮暗区，错倍率在固定几何下无稳定窗。九个内点在两象限会停在拟合，分散到三象限后独立检查仍需至少八点。此命令只用合成信号，不访问网络或读取照片，不能重建公开场景的像素结果。
+
 <a id="r47-pair"></a>
 
 ## R-47 · 短曝参照的合成保护检查
