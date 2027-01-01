@@ -508,6 +508,35 @@ export async function assignProjectPhotos(target: ProjectTarget, paths = store()
   await saveProjects(linkShot(store().catalog, target, paths));
 }
 
+/** Explicit refresh while a post is dirty. Do not replay a stale catalogue or
+ * overwrite text changed by another editor. Keep local references at their old
+ * versions until the user inspects and chooses each replacement. */
+export async function reloadPostDrafts(id: string, local: PostDrafts): Promise<PostDrafts | null> {
+  const { catalog } = store();
+  const clean = () => store().ready && !store().busy && store().catalog === catalog &&
+    store().persistedCatalog === catalog;
+  const previous = catalog.collections.find(c => c.id === id)?.project;
+  const port = catalogPort();
+  if (!previous || !clean() || !port.agentRevision) return null;
+  const revision = await port.agentRevision();
+  if (!clean() || !revision || revision <= (catalog.agentRevision ?? 0)) return null;
+  const next = await port.load('existing');
+  const latest = next.collections.find(c => c.id === id)?.project;
+  if (!latest || next.agentRevision !== revision || !clean()) return null;
+
+  // Re-registering an output archives old links, but does not edit the copy.
+  const expected = readDrafts(previous.drafts, latest.outputs);
+  const merged = { ...latest.drafts };
+  for (const channel of CHANNELS) {
+    const draft = local[channel];
+    if (!draft || draft === previous.drafts?.[channel]) continue;
+    if (JSON.stringify(expected[channel]) !== JSON.stringify(latest.drafts?.[channel])) return null;
+    merged[channel] = draft;
+  }
+  set({ catalog: next, persistedCatalog: next, browseResult: null, error: null });
+  return merged;
+}
+
 export async function savePostDrafts(id: string, drafts: PostDrafts, visible?: FinishedPhoto[]) {
   const prior = store().catalog.collections.find(c => c.id === id)?.project?.drafts;
   const shown = visible && new Map(visible.map(o => [o.path, o.exportedAt]));
