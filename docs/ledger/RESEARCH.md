@@ -40,7 +40,7 @@ P-44 按[单张任务](../product/PHOTO-WORKFLOW-5.md#single)复验后，P-17、
 
 **P-13 回填 R-05。** [编辑时换版](../product/PHOTO-WORKFLOW-5.md#post-conflict)暴露出拒绝写入后封面错位的问题。由[研究线退出记录](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/R05-STYLE-EXIT.md)承接。合成样本只验证交付归属，不评定画质或胶片观感。
 
-**P-13 回填 R-05。** [草稿渠道并发](../product/PHOTO-WORKFLOW-5.md#post-channel)用相同成片检查文案、次序与发布标记，结果回填[研究线实测记录](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/R05-STYLE-EXIT.md)。不扩大交付及发布权限。
+**P-13 回填 R-05。** [草稿渠道并发](../product/PHOTO-WORKFLOW-5.md#post-channel)用相同成片检查文案、次序与发布标记，结果回填[研究线实测记录](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/R05-STYLE-EXIT.md)。不扩大交付及发布权限。 [组合补验](../product/PHOTO-WORKFLOW-5.md#post-restore-channel)另核暂不可用封面复位后与另一渠道更新共存。
 
 **P-12、P-13 → R-05 · 换件与部分登记。** [三张换件对照](../product/PHOTO-WORKFLOW-5.md#registration-swap)分别核对写入回执、项目记录和可用成片。研究侧由[退出与恢复记录](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/R05-STYLE-EXIT.md)承接本次独立验证。批量套用权限不变，自动补登仍未开放。
 
@@ -74,7 +74,7 @@ P-44 按[单张任务](../product/PHOTO-WORKFLOW-5.md#single)复验后，P-17、
 
 <a id="pool-grain"></a>
 
-**P-44 → R-05 · 2027-01-01。** [后台颗粒复核](../product/P44-BATCH-PROOF.md)把[单会话证据](https://github.com/Markhhyu/ClearRoll/pull/589)拓展到独立批量宿主。按每条新管线的共同初值预测，精确复现默认组 24 个文件。不能由此推断不同照片调用了同一份作品。研究线在 [R-05 交接](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/WORK.md#r05-offline)另提记录，互链见本轮两份 PR。
+**P-44 → R-05 · 2027-01-01。** [后台颗粒复核](../product/P44-BATCH-PROOF.md)把[单会话证据](https://github.com/Markhhyu/ClearRoll/pull/589)拓展到独立批量宿主。按每条新管线的共同初值预测，精确复现默认组 24 个文件。不能由此推断不同照片调用了同一份作品。[界面固定与恢复默认](../product/P44-BATCH-PROOF.md#ui-grain-seed)另核五次手调、八帧打样和六件后台交付。研究线在 [R-05 交接](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/WORK.md#r05-offline)另提记录，互链见本轮两份 PR。
 
 **第一轮补记。** [R-05 半幅实拍](https://github.com/Markhhyu/ClearRoll/blob/c754e91d3c2d096e85da3302103483c1941d54b4/docs/imaging-next/R05-HALF.md)两批均停在空载准入。首批 PV1 在三种配方下的软打样与同目标量化文件一致，普通预览与文件有差；PV2 尚未启动。当时待核输出变换，后续只解决了上面这一格。稳定时段、资源与预算不具备时不继续开批，保留全幅阻断。
 

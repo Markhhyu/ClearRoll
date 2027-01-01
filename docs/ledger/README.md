@@ -16,7 +16,7 @@
 
 [快速切图时保存的是哪一张](../product/PHOTO-WORKFLOW-5.md#switch-save)已有主线实测。写入失败仍可能亮绿，需看错误提示并核对文件。[#558](https://github.com/Markhhyu/ClearRoll/pull/558) 的提示修复仅在隔离候选验证。
 
-[精细打样与后台批量](../product/P44-BATCH-PROOF.md)列出三图交错顺序、文件核验和可复现的颗粒差异。需要精确复交时保留已核对的文件。
+[精细打样与后台批量](../product/P44-BATCH-PROOF.md)列出三图交错顺序、文件核验和可复现的颗粒差异。[打样前固定颗粒](../product/P44-BATCH-PROOF.md#ui-grain-seed)补充实际操作与恢复默认的差别。需要精确复交时保留已核对的文件。
 
 [撤销后立即切图](../product/PHOTO-WORKFLOW-5.md#undo-save)已分开核对画布、正式文件和保存回执。临时文件写完仍可能在重开后读到撤销前的版本。
 
