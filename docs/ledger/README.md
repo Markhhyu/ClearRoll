@@ -4,6 +4,8 @@
 
 **从这里接手第五版。** 在[交付表](DELIVERY.md#v5)核对最新对账提交及在途 PR，再按[产品进展](PRODUCT.md#v5-progress)或[研究任务](RESEARCH.md)找到证据。开工前对照远端目标与正在修改的文件，不能把下方统计快照当成实时状态。
 
+[精细打样与成片](../product/P44-PROOF.md#proof-order)已补颗粒开启、交换顺序和重开。实拍人像的观感判断与这次合成图验证分开。
+
 **先看[第五版顺序](../product/ROADMAP-5.md#sequence)。** [P-22 修图界面重构](PRODUCT.md#p22)与可靠性修复并行。[R-05](RESEARCH.md#v5-order) 先定位同帧画质差异，P-44 核对成片。P-26 至 P-28 先评审[三张恢复用例](../product/PHOTO-WORKFLOW-5.md#recovery)。成像依据或恢复证据不足时，新增批量风格同步保持只读。旧作品兼容[暂缓](../product/ROADMAP-5.md#scope)，仍保护原片、现有文件和当前编辑。
 
 首批编辑、构图、交付归属和正常关窗已有主线修复。[三张恢复与争写](RESEARCH.md#storage)已有研究候选对照，产品已核[单张编辑强停](../product/PHOTO-WORKFLOW-5.md#edit-interruption)，[连修三张](../product/PHOTO-WORKFLOW-5.md#edit-chain)也已按各自的正式配方重开。整组接管仍待验。三张试印与印相风格比较只读，混合输入中断见[质量台账](QUALITY.md#host-exits)。[正式版 4.1.0](https://github.com/Markhhyu/ClearRoll/releases/tag/v4.1.0)不含第五版改动。

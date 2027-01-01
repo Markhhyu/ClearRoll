@@ -12,6 +12,8 @@
 
 [半幅首批实拍](https://github.com/Markhhyu/ClearRoll/blob/20cda2d8a842f47a36527483ef2f1732ecf12169/docs/imaging-next/R05-HALF.md)两次因入场负载停批，后续[同帧定位与桌面复验](../ledger/RESEARCH.md#v5-order)解释了其中一项差异。已有证据支持保留精细打样。原尺寸输出、不同光线下的肤色与质感、真人误选和纠错仍需分开验。[占用和释放](../ledger/QUALITY.md#host-exits)有桌面对照，真实异常退出与混合输入中断还未解决。保留单张入口。
 
+[精细打样顺序对照](P44-PROOF.md#proof-order)已核默认颗粒下同一会话的单张交付。下一项分开验证后台重新打开照片时的结果。继续保护原图，不改配方与默认种子。
+
 ## 现在确定什么
 
 | 决定 | 开发中允许调整的部分 |
