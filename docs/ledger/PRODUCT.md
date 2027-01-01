@@ -79,6 +79,8 @@
 | P-28 | P0 中断恢复与条件撤销 | [单张关窗与强停](../product/PHOTO-WORKFLOW-5.md#edit-interruption)、[三张逐张恢复](../product/PHOTO-WORKFLOW-5.md#edit-chain)已核，整组接管仍为研究候选 | [#525](https://github.com/Markhhyu/ClearRoll/pull/525) · [草稿与重开](RESEARCH.md#storage) · [#412](https://github.com/Markhhyu/ClearRoll/pull/412) [#443](https://github.com/Markhhyu/ClearRoll/pull/443) · [BATCH-UNDO-PREVIEW.md:46–55,68](https://github.com/Markhhyu/ClearRoll/blob/af74e93d3f453565ee05bae02a3161218c322cb5/docs/BATCH-UNDO-PREVIEW.md#L46) | [正常关窗](../product/PHOTO-WORKFLOW-5.md#window-close)与强停分开核对。单张以正式替换为界，未写入的内存调整不保证找回。已核对同名残留不被覆盖且能续写。桌面回执丢失时保留上次确认写入清单，实测只撤回 A，未确认的 B 需单独核对。限当前会话。实时工具的 [#466](https://github.com/Markhhyu/ClearRoll/pull/466)、锁释放和 Q-02 写后读回分别核对。获准后用隔离副本演示取消、崩溃、丢回执、跨进程接管及撤销中断。未知先读回，只恢复本批成功且后续未变项。 |
 | P-29 | 风格、同光线、自定义及二次同步 | 只读，待成片、恢复验收及写入授权 | [product/ROADMAP-4.md:32,38](https://github.com/Markhhyu/ClearRoll/blob/af74e93d3f453565ee05bae02a3161218c322cb5/docs/product/ROADMAP-4.md#L32) · [9fb59147@product/PHOTO-WORKFLOW.md:47–53](https://github.com/Markhhyu/ClearRoll/blob/9fb5914738629f3b8fcb694dab0809423faeda4b/docs/product/PHOTO-WORKFLOW.md#L47) | 逐字段列依赖与生效值，区分风格和曝光，允许纠正误分组。首次写入与再次同步须分别验收，缺可信历史停在预览。 |
 
+**P-28 · [切图中的回执](../product/PHOTO-WORKFLOW-5.md#switch-save)。** 选框先移到 C 时仍由 B 占用编辑器。保存迟到、追加手调、点回 B 和真实写入拒绝均按原照片核对。主线同图新稿仍会沿用旧的「已保存」，[候选 #558](https://github.com/Markhhyu/ClearRoll/pull/558) 隔离复验消除此误报。未放行整组写入。
+
 ### 摄影自动化与整组验证
 
 | 编号 | 目标 | 状态 | 证据 | 下一步与通过条件 |
