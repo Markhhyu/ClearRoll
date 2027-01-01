@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { HostImage } from '../ports/host';
 import { useOutputReview } from './useOutputReview';
 import type { FinishedPhoto, ProjectCollection } from '@shared/creativeProject';
@@ -107,7 +107,8 @@ export function PostDesk({ collection, dirty, onDirty }: { collection: ProjectCo
   const files = useMemo(() => receipts.filter(o => status(o.path) === 'matched'), [receipts, status]);
   const byPath = useMemo(() => new Map(files.map(o => [o.path, o])), [files]);
   // Keep unavailable references in storage, but never present them as current files.
-  const active = useMemo(() => saved.media.filter(f => byPath.get(f.path)?.exportedAt === f.exportedAt), [saved.media, byPath]);
+  const visible = useCallback((f: PostDraft['media'][number]) => byPath.get(f.path)?.exportedAt === f.exportedAt, [byPath]);
+  const active = useMemo(() => saved.media.filter(visible), [saved.media, visible]);
   const layout = useMemo(() => active.map(f => byPath.get(f.path)!), [active, byPath]);
   const draft = { ...saved, media: active };
   const selected = new Set(draft.media.map((f) => f.path));
@@ -117,7 +118,7 @@ export function PostDesk({ collection, dirty, onDirty }: { collection: ProjectCo
   const replacement = saved.media.find(outdated);
   // A focus check can invalidate a photo before the first save attempt. Do
   // not promote another cover or allow a reorder to move the hidden slot.
-  const lost = planned[channel]?.some(f => byPath.get(f.path)?.exportedAt !== f.exportedAt);
+  const lost = planned[channel]?.some(f => !visible(f));
   const held = dirty && (failed || !!pending || !!lost);
   const preview = files.find(o => o.path === focus) ?? files.find(o => o.path === replacement?.path)
     ?? files.find(o => o.path === draft.media[0]?.path) ?? files[0];
@@ -134,11 +135,15 @@ export function PostDesk({ collection, dirty, onDirty }: { collection: ProjectCo
   const patch = (change: Partial<PostDraft>) => {
     notify('');
     onDirty(true);
-    if (change.media || !planned[channel]) setPlanned({ ...planned, [channel]: change.media ?? active });
-    // Preserve unavailable references until an explicit re-registration.
-    const omitted = saved.media.filter(f => !active.includes(f));
-    setDrafts({ ...drafts, [channel]: { ...saved, ...change,
-      ...(change.media && { media: [...change.media, ...omitted] }) } });
+    // Track only photos the user could see, but edit the full stored order.
+    if (change.media || !planned[channel]) setPlanned({ ...planned, [channel]: change.media?.filter(visible) ?? active });
+    setDrafts({ ...drafts, [channel]: { ...saved, ...change } });
+  };
+  const move = (from: number, to: number) => {
+    const reordered = moveMedia(active, from, to);
+    let next = 0;
+    // Fill only visible slots. A missing cover keeps its place until verified.
+    patch({ media: saved.media.map(f => visible(f) ? reordered[next++]! : f) });
   };
   const generate = async () => {
     if ((draft.title || draft.body || draft.tags)
@@ -228,7 +233,7 @@ export function PostDesk({ collection, dirty, onDirty }: { collection: ProjectCo
               </option>)}
             </select>
             <button className="library-btn" data-testid="post-add" disabled={held || selected.has(preview.path)} onClick={() => {
-              patch({ media: [...draft.media, { path: preview.path, exportedAt: preview.exportedAt }] });
+              patch({ media: [...saved.media, { path: preview.path, exportedAt: preview.exportedAt }] });
               setFocus(files.find((o) => o.path !== preview.path && !selected.has(o.path))?.path ?? preview.path);
             }}>{t('post.add')}</button>
           </div>
@@ -252,11 +257,11 @@ export function PostDesk({ collection, dirty, onDirty }: { collection: ProjectCo
               <small>{publicationLabel(byPath.get(file.path)?.publishedOn)}</small>
             </button>
             <button className="library-btn" aria-label={t('post.forward')} disabled={!i}
-              onClick={() => patch({ media: moveMedia(draft.media, i, i - 1) })}>↑</button>
+              onClick={() => move(i, i - 1)}>↑</button>
             <button className="library-btn" aria-label={t('post.later')} disabled={i === draft.media.length - 1}
-              onClick={() => patch({ media: moveMedia(draft.media, i, i + 1) })}>↓</button>
+              onClick={() => move(i, i + 1)}>↓</button>
             <button className="library-btn" aria-label={t('post.drop')}
-              onClick={() => patch({ media: draft.media.filter((f) => f !== file) })}>×</button>
+              onClick={() => patch({ media: saved.media.filter(f => f !== file) })}>×</button>
           </div>)}
         </> : <p>{t('post.noPhotos')}</p>}
       </section>

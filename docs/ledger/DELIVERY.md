@@ -44,13 +44,15 @@
 
 **2027-01-01 · 单张编辑恢复。** [#554](https://github.com/Markhhyu/ClearRoll/pull/554) 的 `0ffad3c5` 已合入 [main 的 cce11f9b](https://github.com/Markhhyu/ClearRoll/commit/cce11f9b210dd4ce52a529682b2dac6157c54db8)，[#555](https://github.com/Markhhyu/ClearRoll/pull/555) 的 `d35379e2` 已合入 [research/imaging-next 的 e788e49b](https://github.com/Markhhyu/ClearRoll/commit/e788e49bbcb8a34bd9f9ab96b9e9b3e183cb7a80)。两项合并前已触发工作流均成功，各自合入树与头提交相同。本轮[编辑器强停](../product/PHOTO-WORKFLOW-5.md#edit-interruption)另验未写、写入中断和回执丢失，修复同名临时文件阻断续写。未合并研究主线，未发版。
 
+**2027-01-01 · P-13 草稿恢复。** [同名换件与复位](../product/PHOTO-WORKFLOW-5.md#post-restore)首轮基于 `8808372d`，随后在 `f76181de` 上整合换版保护与渠道并发检查。合入与检查结果见 [#570](https://github.com/Markhhyu/ClearRoll/pull/570)。研究记录 [#571](https://github.com/Markhhyu/ClearRoll/pull/571) 已进入研究线。未打包。
+
 **2027-01-01 · 单张导出中断。** [研究 #563](https://github.com/Markhhyu/ClearRoll/pull/563) 已合入 [研究线 3b771a00](https://github.com/Markhhyu/ClearRoll/commit/3b771a00e898f4426edeb8bde7dce0b8e353198a)。[P-12、P-13、Q-08 独立候选](../product/PHOTO-WORKFLOW-5.md#export-interruption)从产品 `8808372d` 出发，不含 #558、#560 或 #562。实测范围是隔离合成库与 Windows 桌面。未发布，未授权扩大组写。
 
 **2027-01-01 · 多张导出中断。** [P-12、P-13、Q-08 三张候选](../product/PHOTO-WORKFLOW-5.md#batch-interruption)依赖 [产品 #564](https://github.com/Markhhyu/ClearRoll/pull/564) 的 `2c586162`，同步父分支至 `ef4e2c56`。[研究 #565](https://github.com/Markhhyu/ClearRoll/pull/565) 的 `12155bcb` 已随[研究线 f0fe539c](https://github.com/Markhhyu/ClearRoll/commit/f0fe539ca15ddc1d801e8fc45790ddc66156f778)合入。三张中断仍为候选，未引入 #558、#560 或 #562。未发布。
 
-**2027-01-01 · P-13 发布草稿。** [跨入口换版候选](../product/PHOTO-WORKFLOW-5.md#post-conflict)从 `8808372d` 独立验证，未合入。与 [#570](https://github.com/Markhhyu/ClearRoll/pull/570) 都修改发布页，集成时须同时复测隐藏位置和换版冲突。未打包。
+**2027-01-01 · P-13 发布草稿。** [跨入口换版](../product/PHOTO-WORKFLOW-5.md#post-conflict)从 `8808372d` 独立验证，经 [#572](https://github.com/Markhhyu/ClearRoll/pull/572) 合入 `cb6a87af`。保留核对新版本、明确选择与另行保存三个步骤。未打包。
 
-**2027-01-01 · P-13 渠道并发。** [候选实测](../product/PHOTO-WORKFLOW-5.md#post-channel)接在 [#572](https://github.com/Markhhyu/ClearRoll/pull/572) 的 `2dbe3252`，复用其现有数据库读取及成片复核。未合入 main，未组合其他候选，未打包。
+**2027-01-01 · P-13 渠道并发。** [渠道实测](../product/PHOTO-WORKFLOW-5.md#post-channel)接在 [#572](https://github.com/Markhhyu/ClearRoll/pull/572) 的 `2dbe3252`，复用现有数据库读取及成片复核。经 [#574](https://github.com/Markhhyu/ClearRoll/pull/574) 合入 `ec960abe`。未打包。
 
 | 工作 | 已进入哪条线 | 下一步 |
 | --- | --- | --- |

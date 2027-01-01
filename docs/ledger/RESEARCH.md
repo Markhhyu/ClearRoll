@@ -32,6 +32,8 @@ P-44 按[单张任务](../product/PHOTO-WORKFLOW-5.md#single)复验后，P-17、
 
 **恢复交 P-26 至 P-28。** [三张中断](https://github.com/Markhhyu/ClearRoll/blob/6fcb0218b60bbeb69ea80f2e222343d41794dc40/docs/imaging-next/R05-STYLE-BATCH.md)主批与补批共 15 次中断、62 次重复请求零新增写入。SQLite 能证明同一事务的库内提交，无法单凭这一点确认旁车。[#522](https://github.com/Markhhyu/ClearRoll/pull/522)、[#523](https://github.com/Markhhyu/ClearRoll/pull/523) 另验争写和队列，[#526](https://github.com/Markhhyu/ClearRoll/pull/526) 回填正常关窗，[#527](https://github.com/Markhhyu/ClearRoll/pull/527) 至 [#531 草稿确认](https://github.com/Markhhyu/ClearRoll/blob/6fcb0218b60bbeb69ea80f2e222343d41794dc40/docs/imaging-next/R05-DRAFT-DECISION.md)分出预览、松手、撤销和取消。提交前强停仍可能丢失最后输入。产品补验真实编辑器接管、历史留存和条件撤销，未知结果先核实，不自动重写。
 
+**P-13 回填 R-05。** [同路径恢复](../product/PHOTO-WORKFLOW-5.md#post-restore)发现可选状态恢复后封面仍会改变。由[研究线交付记录](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/R05-STYLE-EXIT.md)承接，区分项目的当前回执和存档。合成成片仅用于核对归属，画质与胶片观感仍按实拍验收。
+
 **P-12、P-13 → R-05 · 2027-01-01。** [产品单张导出中断](../product/PHOTO-WORKFLOW-5.md#export-interruption)保留人工核对提示。文件发布、写入回执和登记提交分别核验，原进程的登记凭证不能由提示重建。回填[退出研究记录](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/R05-STYLE-EXIT.md)。未引入跨进程补写或自动补登。
 
 **多张导出 → R-05。** [三张实测](../product/PHOTO-WORKFLOW-5.md#batch-interruption)分别核对已回执、未确认与未派发。双通道能在 B 未回执时先完成 C。回填接在[研究 #565](https://github.com/Markhhyu/ClearRoll/pull/565)之后，由研究侧[退出记录](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/R05-STYLE-EXIT.md)承接。未将提示当作登记权限。
