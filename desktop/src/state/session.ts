@@ -82,6 +82,7 @@ import { createPairController, type PairController } from './pairController';
 import { createAdjustmentActions, type AdjustmentActions } from './adjustments';
 import { createMaskActions, hasDrawableMask, MASK_INITIAL, type MaskState } from './masks';
 import { createSidecarPersistence, sidecarContent } from './sidecarPersistence';
+import { createEditorFailures } from './editorFailures';
 import { createSessionRuntime, effectiveNoFilm, printViewport, profileRefKey, profileRefs, shouldMapOutputGamut, type PrintOptions, type RenderSyncState } from './sessionRuntime';
 export { effectiveNoFilm };
 import { createHostLifecycle } from './hostLifecycle';
@@ -602,12 +603,13 @@ export function notePreviewDrawn(showingPrint = true, nativePrint = false, drawn
     && navigation.active.session === s.engineSession && !s.redecoding && (detailFor(frameImages.print)?.image === image || viewLongEdge(s) === 0));
 }
 
-function noteError(op: string, e: unknown) {
+const editorFailures = createEditorFailures();
+function noteError(op: string, e: unknown, retry?: 'save' | 'live' | 'full') {
   const msg = e instanceof HostCallError ? `${hostMessage(e.message)} (${e.code})` : e instanceof Error ? hostMessage(e.message) : String(e);
   platform().log('error', `${op}: ${msg}`);
-  const notice = { lastError: `${op}: ${msg}`, status: t('session.failed', { op, msg }) };
-  set(notice);
-  return notice;
+  const issue = { lastError: `${op}: ${msg}`, status: t('session.failed', { op, msg }) };
+  if (retry) editorFailures.record(retry, get(), issue);
+  set(issue);
 }
 
 function wireParams(p: FilmParams) {
@@ -762,6 +764,7 @@ const sessionRuntime = createSessionRuntime({
   notePrintCommitted(sid, image) {
     navigation.engine(sid, image, image.ms, get().displaySpace, !get().nativeSizePending);
     commitPrint(image, sid, get().selection);
+    return editorFailures.recover(image.tier === 'full' ? 'full' : 'live', get());
   },
   notePairExposure, noteError, refreshExposureReading, resolvePendingPlacement,
   upgradeDecode: () => { void redecodeNow('full-resolution'); },
@@ -1078,7 +1081,8 @@ const sidecarPersistence = createSidecarPersistence({
   canSave: (state) => !hasUnsupportedProcessVersion(state.sidecar, hostProcessVersions(state)),
   pendingPairDecodes,
   writePairDecode,
-  noteError,
+  noteError: (op, error) => noteError(op, error, 'save'),
+  failures: editorFailures,
 });
 
 function scheduleDerivedSave() {

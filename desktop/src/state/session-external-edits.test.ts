@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { decodeSidecar, encodeSidecar, newSidecar } from '@shared/sidecar';
 import { resolveFilmEdgeParams } from '@shared/filmEdge';
+import { createLocalAdjustment } from '@shared/localAdjust';
 import type { HelloResult } from '@shared/protocol';
 import type * as SessionModule from './session';
 const fake = vi.hoisted(() => ({ changes: vi.fn(), load: vi.fn(), snapshot: vi.fn(), save: vi.fn(), open: vi.fn(), close: vi.fn(),
@@ -16,14 +17,19 @@ vi.mock('./displayCache', () => ({ displayCacheKey: async () => null, readDispla
   forgetDisplayMemoryCache: vi.fn(), peekDisplayCache: vi.fn(() => null) }));
 vi.mock('../ports/host', () => ({ HostCallError: class extends Error {}, hostPort: () => ({ open: fake.open, close: fake.close, solve: fake.solve,
   setProfileRoots: fake.setRoots,
-  setParams: async () => ({}), renderView: async (_sid: string, tier: string) => ({ width: 2, height: 1, data: new Uint8Array(8), tier, ms: 1 }),
+  setParams: async () => ({}), renderView: async (_sid: string, tier: string) => {
+    if (renderFailure) throw new Error(renderFailure);
+    return { width: 2, height: 1, data: new Uint8Array(8), tier, ms: 1 };
+  },
   thumbnail: async () => { throw new Error('No embedded preview'); } }) }));
 let session: typeof SessionModule;
+let renderFailure = '';
 const path = '/owned/a.NEF', other = '/owned/b.NEF';
 const hello = { methods: ['render_view'] } as HelloResult;
 const saved = () => { const s = structuredClone(newSidecar()); s.params.filmEdge.seeded = true; s.state = 'processed'; return s; };
 const state = () => session.sessionStore.getState();
 beforeEach(async () => {
+  renderFailure = '';
   vi.useFakeTimers(); vi.resetModules(); vi.clearAllMocks();
   fake.snapshot.mockReset();
   fake.changes.mockResolvedValue({ revision: '1', paths: [path] });
@@ -400,6 +406,79 @@ describe('saving before leaving a frame', () => {
     expect(fake.save.mock.calls.at(-1)![1]).toMatchObject({ _spkRevision: 'r1', adjustments: { exposure: 1.125 } });
   });
 
+  it.each(['save first', 'print first'])('recovers a blocked render and save only on their own confirmations (%s)', async order => {
+    renderFailure = 'render busy';
+    session.setAdjustments(a => ({ ...a, exposure: 0.875 }), { render: false });
+    await session.requestPrint();
+    expect(state().lastError).toContain('render busy');
+    fake.save.mockRejectedValueOnce(new Error('writer busy'));
+    expect(await session.flushSave()).toBe(false);
+    expect(state().lastError).toContain('writer busy');
+    renderFailure = '';
+    if (order === 'save first') {
+      expect(await session.flushSave()).toBe(true);
+      expect(state().lastError).toContain('render busy');
+      await session.requestPrint();
+    } else {
+      await session.requestPrint();
+      expect(state().lastError).toContain('writer busy');
+      expect(state().status).toContain('writer busy');
+      expect(await session.flushSave()).toBe(true);
+    }
+    expect(state().lastSavedAt).not.toBeNull();
+    expect(state().lastError).toBeNull();
+    expect(state().status).not.toContain('writer busy');
+  });
+
+  it.each(['save first', 'print first'])('keeps both failures when the save fails before rendering (%s)', async order => {
+    session.setAdjustments(a => ({ ...a, exposure: 0.875 }), { render: false });
+    fake.save.mockRejectedValueOnce(new Error('writer busy'));
+    expect(await session.flushSave()).toBe(false);
+    renderFailure = 'render busy';
+    await session.requestPrint();
+    expect(state().lastError).toContain('render busy');
+    renderFailure = '';
+    if (order === 'save first') {
+      expect(await session.flushSave()).toBe(true);
+      expect(state().lastError).toContain('render busy');
+      await session.requestPrint();
+    } else {
+      await session.requestPrint();
+      expect(state().lastError).toContain('writer busy');
+      expect(state().status).toContain('writer busy');
+      expect(session.hasPendingEdits()).toBe(true);
+      expect(await session.flushSave()).toBe(true);
+    }
+    expect(state().lastError).toBeNull();
+  });
+
+  it('keeps the saving warning during first subject detection until a successful write', async () => {
+    session.setAdjustments(a => ({ ...a, local: [createLocalAdjustment('subject')] }), { render: false });
+    fake.save.mockRejectedValueOnce(new Error('writer busy'));
+    expect(await session.flushSave()).toBe(false);
+    const seen: string[] = [];
+    const stop = session.sessionStore.subscribe(next => { if (next.subjectDetecting) seen.push(next.status); });
+    try { await session.requestPrint(); } finally { stop(); }
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every(text => text.includes('writer busy'))).toBe(true);
+    expect(state().subjectDetecting).toBe(false);
+    expect(state().status).toContain('writer busy');
+    expect(await session.flushSave()).toBe(true);
+    expect(state().status).toBe('');
+    expect(state().lastError).toBeNull();
+  });
+
+  it('keeps a newer error or status when the same draft is saved again', async () => {
+    for (const lastError of [null, 'unrelated read failure']) {
+      session.setAdjustments(a => ({ ...a, exposure: a.exposure + 0.25 }), { render: false });
+      fake.save.mockRejectedValueOnce(new Error('writer busy'));
+      expect(await session.flushSave()).toBe(false);
+      session.sessionStore.setState({ status: 'newer notice', ...(lastError && { lastError }) });
+      expect(await session.flushSave()).toBe(true);
+      expect(state()).toMatchObject({ lastError, status: 'newer notice' });
+    }
+  });
+
   it('clears only the resolved write error when the same editor saves again', async () => {
     session.setAdjustments(a => ({ ...a, exposure: 0.75 }), { render: false });
     fake.save.mockRejectedValueOnce(new Error('blocked file'));
@@ -456,6 +535,8 @@ describe('saving before leaving a frame', () => {
     expect(await session.prepareWindowClose()).toBe(false);
     expect(fake.message).toHaveBeenCalledWith(expect.any(String), expect.stringContaining('disk write failed'), 'warning');
     expect(await session.prepareWindowClose()).toBe(true);
+    expect(state().lastError).toBeNull();
+    expect(state().status).not.toContain('disk write failed');
     expect(fake.save).toHaveBeenCalledTimes(2);
   });
 });

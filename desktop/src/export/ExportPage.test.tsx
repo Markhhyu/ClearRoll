@@ -184,6 +184,10 @@ describe('export page batch integration', () => {
       adjustments: { exposure: 1.25 }, geometry: { quarterTurns: 1, crop: { width: .7 } },
       source_geometry: { quarterTurns: 0, crop: { width: 1 } } });
     expect(sessionStore.getState().batchExporting).toBe(false);
+    await click(div.querySelector('[data-testid=last-export]')!);
+    const rows = document.querySelectorAll('[data-testid=export-receipt] li');
+    expect(rows[1]?.textContent).toContain('Output exposure (EV) · 1.25');
+    expect(rows[1]?.textContent).toContain('Shadows · 0');
   });
   it('freezes the selected unsaved grade, exports sequentially and never selects another photo', async () => {
     sessionStore.getState().sidecar.adjustments.exposure = 1.5;
@@ -355,6 +359,60 @@ describe('export progress and completion', () => {
     await click(div.querySelector<HTMLButtonElement>('[data-testid=last-export]')!);
     return receiptRows();
   };
+
+  it('keeps the captured shadows when a new edit arrives before dispatch, then recaptures on a new run', async () => {
+    const first = structuredClone(newSidecar());
+    Object.assign(first.adjustments, { enabled: true, exposure: 0.25, shadows: 20 });
+    sessionStore.setState({ picked: [], sidecar: first });
+    const lease = deferred<number>();
+    fake.workspaceBegin.mockReturnValueOnce(lease.promise);
+    await mount(); await click(run());
+    expect(fake.workspaceBegin).toHaveBeenCalledOnce();
+    expect(fake.request).not.toHaveBeenCalled();
+    const later = structuredClone(first);
+    later.adjustments.shadows = 62;
+    await act(async () => sessionStore.setState({ sidecar: later }));
+    await act(async () => lease.resolve(71)); await settle();
+    expect(fake.request.mock.calls[0]![1].adjustments).toMatchObject({ exposure: 0.25, shadows: 20 });
+    const [old] = await openReceipt();
+    expect(old?.textContent).toContain('Shadows · 20');
+    expect(old?.textContent).not.toContain('Shadows · 62');
+    await click(document.querySelector('[data-testid=export-receipt] button')!);
+    await click(run()); await settle();
+    expect(fake.request.mock.calls[1]![1].adjustments).toMatchObject({ exposure: 0.25, shadows: 62 });
+    const [next] = await openReceipt();
+    expect(next?.textContent).toContain('Shadows · 62');
+    expect(next?.textContent).not.toContain('Shadows · 20');
+  });
+
+  it('does not label disabled exposure and shadows as applied adjustments', async () => {
+    const bypass = structuredClone(newSidecar());
+    Object.assign(bypass.adjustments, { enabled: false, exposure: 1.125, shadows: 62 });
+    sessionStore.setState({ picked: [], sidecar: bypass });
+    await mount(); await click(run()); await settle();
+    expect(fake.request.mock.calls[0]![1].adjustments).toMatchObject({ enabled: false });
+    const [row] = await openReceipt();
+    expect(row?.textContent).not.toContain('1.125');
+    expect(row?.textContent).not.toContain('Shadows · 62');
+    expect(row?.textContent).toContain('Output exposure (EV) · Off');
+    expect(row?.textContent).toContain('Shadows · Off');
+  });
+
+  it('omits post-development settings from a Cineon file even when grading is enabled', async () => {
+    const di = DEFAULT_RECIPES.find(r => r.format === 'di')!;
+    fake.storeRead.mockImplementation(async (_area, file) => file === 'recipes.json' ? [di] : di.id);
+    const graded = structuredClone(newSidecar());
+    Object.assign(graded.adjustments, { enabled: true, exposure: 1.125, shadows: 62 });
+    sessionStore.setState({ picked: [], sidecar: graded,
+      hello: { methods: ['export_frame', 'export_cineon'] } as SessionState['hello'] });
+    await mount(); await click(run()); await settle();
+    expect(fake.request.mock.calls[0]![0]).toBe('export_cineon');
+    const [row] = await openReceipt();
+    expect(row?.getAttribute('data-result')).toBe('written');
+    expect(row?.textContent).toContain('Cineon');
+    expect(row?.textContent).not.toContain('Output exposure');
+    expect(row?.textContent).not.toContain('Shadows');
+  });
 
   it('keeps the original order and distinguishes a cancelled job from the unstarted tail after reopening', async () => {
     const paths = ['D:/first/a.NEF', 'D:/photos/a.NEF', 'D:/last/a.NEF'];
@@ -631,6 +689,7 @@ describe('export progress and completion', () => {
     const first = copyPhotoVariant(structuredClone(newSidecar()), 'scan', 'Morning scan');
     first.params.scanFilm = true;
     first.adjustments.exposure = 1.25;
+    first.adjustments.shadows = -35;
     sessionStore.setState({ picked: [], sidecar: first,
       hello: { methods: ['export_frame'], process_versions: [1, 2] } as SessionState['hello'] });
     fake.request.mockRejectedValueOnce(new Error('lost reply'));
@@ -659,6 +718,7 @@ describe('export progress and completion', () => {
     expect(review).toContain('A file is present');
     expect(review).toContain(original);
     expect(review).toContain('1.25');
+    expect(review).toContain('Shadows · -35');
     expect(review).toContain(DEFAULT_RECIPES[0]!.name + ' · JPEG');
     expect(review).not.toContain('Evening print');
     expect(review).not.toContain('PNG');
@@ -905,10 +965,12 @@ describe('export progress and completion', () => {
     const corrected = structuredClone(conflict);
     corrected.params.filmEdge.pair = false;
     corrected.adjustments.exposure = 1.25;
+    corrected.adjustments.shadows = 31;
     fake.sidecarLoad.mockResolvedValue(encodeSidecar(corrected));
     await click(refresh()); await settle();
     expect(fake.confirm.mock.calls[0]![1]).toMatch(/D:\/photos\/b\.NEF[\s\S]*PV2[\s\S]*JPEG[\s\S]*ClearRoll\/b.*\.jpg[\s\S]*Add a number/);
     expect(fake.confirm.mock.calls[0]![1]).toContain('1.25');
+    expect(fake.confirm.mock.calls[0]![1]).toContain('Shadows · 31');
     expect(fake.ensureDir).toHaveBeenCalledOnce();
     expect(fake.request).toHaveBeenCalledOnce();
     expect(sessionStore.getState().batchExporting).toBe(false);
@@ -922,7 +984,9 @@ describe('export progress and completion', () => {
     await act(async () => pending.resolve(true)); await settle();
     expect(fake.request).toHaveBeenCalledTimes(2);
     expect(fake.request.mock.calls[1]![1]).toMatchObject({ source_path: 'D:/photos/b.NEF', process_version: 2,
-      params: { overscan_pair: false }, adjustments: { exposure: 1.25 } });
+      params: { overscan_pair: false }, adjustments: { exposure: 1.25, shadows: 31 } });
+    const [confirmed] = await openReceipt();
+    expect(confirmed?.textContent).toContain('Shadows · 31');
     expect(div.textContent).toContain('a.NEF: →');
     expect(div.textContent).toContain('b.NEF: →');
     expect(refresh()).toBeNull();

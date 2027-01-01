@@ -2,22 +2,29 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { newPair } from '@shared/pair';
 import { newSidecar } from '@shared/sidecar';
 import { createSidecarPersistence } from './sidecarPersistence';
+import { createEditorFailures } from './editorFailures';
 
 const { save, pairSave } = vi.hoisted(() => ({ save: vi.fn(), pairSave: vi.fn() }));
 vi.mock('../platform', () => ({ platform: () => ({ sidecarSave: save, pairSave }) }));
 vi.mock('../app/libraryActions', () => ({ notifyLibraryRecipeSaved: vi.fn() }));
 
-function editor() {
+function editor(canSave = () => true) {
+  const failures = createEditorFailures();
   let state: ReturnType<Parameters<typeof createSidecarPersistence>[0]['get']> = {
     selection: 'photo', sidecar: newSidecar(), pair: null, hello: null, savedGeometry: {},
     savingEdits: false, externalEditConflict: false, lastSavedAt: null, status: '', lastError: null,
   };
   const queue = createSidecarPersistence({
-    get: () => state, set: patch => { state = { ...state, ...patch }; }, canSave: () => true,
-    pendingPairDecodes: new Map(), writePairDecode: vi.fn(), noteError: vi.fn(),
+    get: () => state, set: patch => { state = { ...state, ...patch }; }, canSave,
+    pendingPairDecodes: new Map(), writePairDecode: vi.fn(), failures,
+    noteError(label, error) {
+      const issue = { lastError: String(error), status: label };
+      failures.record('save', state, issue);
+      state = { ...state, ...issue };
+    },
   });
   return {
-    queue, read: () => state,
+    queue, failures, read: () => state,
     pair() { state = { ...state, pair: newPair('/roll') }; },
     edit(y: number) {
       const sc = state.sidecar;
@@ -39,6 +46,56 @@ function deferred() {
 }
 
 beforeEach(() => { save.mockReset(); pairSave.mockReset(); });
+
+it('does not confirm a rejected retry or carry its error ownership into a reopened photo', async () => {
+  let allowed = true;
+  const { queue, edit, read, failures, reopen } = editor(() => allowed);
+  edit(1);
+  save.mockRejectedValueOnce(new Error('busy'));
+  expect(await queue.flushSave()).toBe(false);
+  allowed = false;
+  expect(await queue.flushSave()).toBe(false);
+  expect(save).toHaveBeenCalledOnce();
+  expect(read().lastError).toContain('busy');
+  expect(read().lastSavedAt).toBeNull();
+  expect(queue.hasPendingWrites).toBe(true);
+  reopen();
+  expect(failures.has('save')).toBe(false);
+  expect(queue.hasPendingWrites).toBe(false);
+});
+
+it('keeps the latest failure if a new edit fails after the first retry wrote successfully', async () => {
+  const { queue, edit, read } = editor();
+  edit(1);
+  save.mockRejectedValueOnce(new Error('busy'));
+  expect(await queue.flushSave()).toBe(false);
+  const first = deferred();
+  const retry = queue.flushSave();
+  await Promise.resolve();
+  edit(2);
+  save.mockRejectedValueOnce(new Error('disk full'));
+  first.complete('older');
+  expect(await retry).toBe(false);
+  expect(read().lastError).toContain('disk full');
+  expect(read().lastSavedAt).toBeNull();
+  expect(queue.hasPendingWrites).toBe(true);
+  save.mockResolvedValueOnce({ token: 'latest' });
+  expect(await queue.flushSave()).toBe(true);
+  expect(read().lastError).toBeNull();
+  expect(read().sidecar.raw._spkRevision).toBe('latest');
+});
+
+it('does not resolve a failed full render on a live print or lose an earlier read error', () => {
+  const errors = createEditorFailures();
+  const first = { lastError: 'read failure', status: '' };
+  const full = { lastError: 'detail unavailable', status: 'detail failed' };
+  const write = { lastError: 'disk full', status: 'save failed' };
+  errors.record('full', first, full);
+  errors.record('save', full, write);
+  expect(errors.recover('live', write)).toBeUndefined();
+  expect(errors.recover('save', write)).toEqual(full);
+  expect(errors.recover('full', full)).toEqual(first);
+});
 
 it('observes just one draft stamp without starting a save or sharing the write receipt', async () => {
   const { queue, edit } = editor();

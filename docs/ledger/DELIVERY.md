@@ -38,6 +38,8 @@
 
 **2027-01-01 · 试印和成片的归属。** 本轮基于 [#558](https://github.com/Markhhyu/ClearRoll/pull/558) 的 `9d21a0ba`，面向 main，合入状态以该 PR 为准。[#559](https://github.com/Markhhyu/ClearRoll/pull/559) 的 `75a4c78f` 已合入 [research/imaging-next 的 ce5b5321](https://github.com/Markhhyu/ClearRoll/commit/ce5b53211047596a0cca8b9911366078568f46d2)，合入树与头提交相同。两项 PR 的已触发工作流均成功。本轮产品修复[试印采用和窗口稿提示](../product/PHOTO-WORKFLOW-5.md#export-conflict)，研究只记录验证结论。未合并研究主线，未发布。
 
+**2027-01-01 · [任务捕获和重试](../product/PHOTO-WORKFLOW-5.md#export-queue)。** 本次产品候选接在 [#560](https://github.com/Markhhyu/ClearRoll/pull/560) 的 `aeeaf8e8`，共同依赖 [#558](https://github.com/Markhhyu/ClearRoll/pull/558)。三者均未计入 main。串联目标不在常规产品 CI 的触发范围，合入前须按届时的提交和目标重核。[研究 #561](https://github.com/Markhhyu/ClearRoll/pull/561) 的 `31d31bea` 已合入 [研究线 c80fb630](https://github.com/Markhhyu/ClearRoll/commit/c80fb630af36427179d23e9976b8a68d2d11bc63)，文件树相同，PR 和合入后的规划检查通过。未发布。
+
 **2027-01-01 · 切图与保存。** [产品实测](../product/PHOTO-WORKFLOW-5.md#switch-save)基于 main 的 `8808372d`，接续[连续编辑记录 #576](https://github.com/Markhhyu/ClearRoll/pull/576)与[研究回填 #577](https://github.com/Markhhyu/ClearRoll/pull/577)。另在 [#558](https://github.com/Markhhyu/ClearRoll/pull/558) 的 `9d21a0ba` 独立复验同图误报。本轮只交付验证记录，未移入在审代码，未发布。
 
 **2027-01-01 · 单张编辑恢复。** [#554](https://github.com/Markhhyu/ClearRoll/pull/554) 的 `0ffad3c5` 已合入 [main 的 cce11f9b](https://github.com/Markhhyu/ClearRoll/commit/cce11f9b210dd4ce52a529682b2dac6157c54db8)，[#555](https://github.com/Markhhyu/ClearRoll/pull/555) 的 `d35379e2` 已合入 [research/imaging-next 的 e788e49b](https://github.com/Markhhyu/ClearRoll/commit/e788e49bbcb8a34bd9f9ab96b9e9b3e183cb7a80)。两项合并前已触发工作流均成功，各自合入树与头提交相同。本轮[编辑器强停](../product/PHOTO-WORKFLOW-5.md#edit-interruption)另验未写、写入中断和回执丢失，修复同名临时文件阻断续写。未合并研究主线，未发版。
