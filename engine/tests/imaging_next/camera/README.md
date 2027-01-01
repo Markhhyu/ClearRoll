@@ -1,5 +1,28 @@
 # 机型选择的独立检查
 
+<a id="resource"></a>
+
+## R-49 第七轮 · 从隔离资源加载到线性曝光与显影
+
+[冻结判据与结果](../../../../docs/imaging-next/R49-RESOURCE.md#freeze) · [原生入口](resource/resource.cpp) · [夹具](resource/fixtures.py) · [判读](resource/study.py) · [归档](resource/evidence.json)
+
+在仓库根目录用 Python 3.11+ 和 NumPy 回放。它核对固定资源、矩阵、68 点输入及各对曝光与密度的归档数值，拒绝八种篡改。原生文件、完整 LUT 和缓存命中须在实测时另核。仅归档检查可由 CTest 启动。
+
+~~~powershell
+python -B engine/tests/imaging_next/camera/resource/study.py replay
+~~~
+
+重建使用独立目录、Windows MinGW GCC 和 Ninja，复用已配置的 Vulkan 头文件路径和 glslang，实际目标只链接核心库。前两条在 build 互斥执行，第三条用 test 锁。预期 resource_replay 通过。
+
+~~~powershell
+$s = 'engine/tests/imaging_next/camera/resource'
+cmake -G Ninja -S $s -B "$lab/build" -DCMAKE_BUILD_TYPE=Release "-DSPEKTRALAB_VULKAN_HEADERS=$headers" "-DSPEKTRALAB_GLSLANG=$glslang"
+cmake --build "$lab/build" --target r49u -j 5
+ctest --test-dir "$lab/build" -R '^resource_' --no-tests=error --output-on-failure
+~~~
+
+仅有新依据并获准新批时，持 measure 锁执行 `python -B "$s/study.py" capture "$lab/build" "$lab/run"`。只接受新输出目录，保留源片段、链接图、隔离输入、标准流、原始矩阵及各平面。26 行、八项负对照齐全才生成 evidence.json。任何未预期失败保留现场并停批，不拼接重跑。勿用该入口代替真实设备、宿主或照片验收。
+
 <a id="r49t"></a>
 
 ## R-49 第五轮 · 合成身份传递
