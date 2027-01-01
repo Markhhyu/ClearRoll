@@ -1,5 +1,26 @@
 # 机型选择的独立检查
 
+<a id="r49t"></a>
+
+## R-49 第五轮 · 合成身份传递
+
+[研究范围与判据](../../../../docs/imaging-next/R49-TRANSFER.md#freeze) · [事件表](transfer/plan.py) · [原型](transfer/transfer.cpp) · [复算](transfer/study.py) · [存档](transfer/evidence.json)。仓库根目录、Python 3.11 以上及 NumPy。以下两条在 test 互斥内运行，只读取冻结证据。首条核 12 项负例，第二条核 94 个事件、24 对版本差、晚到反例与 22 次回执篡改。预期 68 次响应读回，其中 11 次关闭、2 次短表恒等。仅离线回放，无设备要求。
+
+~~~powershell
+python -B engine/tests/imaging_next/camera/transfer/study.py controls
+python -B engine/tests/imaging_next/camera/transfer/study.py replay
+~~~
+
+新的单项准入后才采新批。Windows、MinGW GCC、Ninja、全新专属目录。前两条各在 build 锁内，CTest 在 test 锁内。传入已安装的 LibRaw 0.22.3 根目录（内含 libraw/libraw.h），Vulkan 头文件及 glslang 路径供引擎配置。程序只链接核心库。源文件指纹不合时须重新评议原片段，不自动更新。
+
+~~~powershell
+cmake -G Ninja -S engine/tests/imaging_next/camera/transfer -B "$lab/build" -DCMAKE_BUILD_TYPE=Release "-DHEADERS_RAW=$raw" "-DSPEKTRALAB_VULKAN_HEADERS=$headers" "-DSPEKTRALAB_GLSLANG=$glslang"
+cmake --build "$lab/build" --target r49t -j 5
+ctest --test-dir "$lab/build" -R '^transfer_' --no-tests=error --output-on-failure
+~~~
+
+使用 measure 锁执行 `python -B engine/tests/imaging_next/camera/transfer/study.py capture "$lab/build" "$lab/run"`。保存输入、输出、错误流、摘要、链接映射与生成的 original.inc。存档 rows 依事件顺序，delta 和 readback 通过摘要索引 bank 中的完整参数；还原每一行后再核矩阵。晚到反例只替换离线判读中的交付位置，未在原型中执行并发。
+
 <a id="r49"></a>
 
 ## R-49 · 独立字段与核心矩阵对照
