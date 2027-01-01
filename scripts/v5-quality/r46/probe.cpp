@@ -30,7 +30,7 @@ std::vector<float> readback(Gpu& gpu, Buffer* b, size_t count) {
     return v;
 }
 
-struct Watch final : Gpu {
+struct Watch : Gpu {
     Gpu& out;
     Json kernels = Json::array();
     bool printing = false;
@@ -130,6 +130,10 @@ void reference(const Params& p, Blob& blob, Colour& colour, SetupCache& cache) {
 }
 } // namespace
 
+#ifdef R46_SWITCHES
+#include "path_watch.hpp"
+#endif
+
 int main(int argc, char** argv) try {
     static_assert(std::endian::native == std::endian::little);
     check(argc == 5, "r46 resources stock filter-source ref|watch|plain");
@@ -157,9 +161,17 @@ int main(int argc, char** argv) try {
     auto& a = p.enlarger;
     Vec cc;
     check(json_to_vec(db.at(head).at(a.illuminant).at(film), cc) && cc.size() == 3, "pack");
-    a.c_filter_neutral = cc[0];
-    a.m_filter_neutral = cc[1];
-    a.y_filter_neutral = cc[2];
+#ifdef R46_PATHS
+    if (mode != "ref") {
+        check(stock == head && a.c_filter_neutral == cc[0] && a.m_filter_neutral == cc[1] &&
+              a.y_filter_neutral == cc[2], "native filter");
+    } else
+#endif
+    {
+        a.c_filter_neutral = cc[0];
+        a.m_filter_neutral = cc[1];
+        a.y_filter_neutral = cc[2];
+    }
     check(p.print.info.stock == stock && p.film.info.stock == film &&
           a.illuminant == "TH-KG3" && a.dichroics == "custom" &&
           !a.m_filter_shift && !a.y_filter_shift && !a.preflash_exposure && a.print_exposure == 1 &&
@@ -185,9 +197,18 @@ int main(int argc, char** argv) try {
         check(gpu && gpu->vulkan_api_version(), err);
         record.set("gpu", Json(gpu->device_name()));
         record.set("api", Json(std::string(gpu->vulkan_api_version())));
+#ifdef R46_SWITCHES
+        RouteWatch watch(*gpu);
+#else
         Watch watch(*gpu);
+#endif
         Pipeline pipe(mode == "plain" ? gpu.get() : &watch, &colour, &blob, &cache);
+#ifdef R46_PATHS
+        check(pipe.build(p, err) && pipe.minilab_active() == (stock == "kodak_2383"),
+              "native print setup " + err);
+#else
         check(pipe.build(p, err) && !pipe.minilab_active(), "optical " + err);
+#endif
         gpu->begin_frame();
         Image source, neg, rgb;
         source.w = w; source.h = h; source.c = 3;
@@ -200,6 +221,9 @@ int main(int argc, char** argv) try {
         check(source.buf && pipe.run_film(source, neg, nullptr, err), err);
         watch.printing = true;
         check(pipe.run_print(neg, rgb, nullptr, err), err);
+#ifdef R46_SWITCHES
+        watch.finish(mode == "watch", stock == "kodak_2383", record);
+#endif
         record.set("nodes", watch.kernels);
         const uint32_t meta[] = {n,w,w};
         std::vector<uint16_t> pixels(n*4);
