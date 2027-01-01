@@ -12,6 +12,8 @@
 
 [桌面复查](../product/PORTRAIT-TRIALS.md#native-check)中，切换软打样会改变画布的可见范围。100% 比较按照片坐标取交集并核对错开一像素的反例。三张全尺寸 RAW 的七份软打样整帧均与 TIFF16 按最近值降至 8 位的结果相同。实际可见区域合计 45 个通道值差 1 码，缩小的导出卡片另计。HDR 扩展轮中止，不签默认 HDR、实屏或 JPEG。
 
+[同修订打样与后台批量](../product/P44-BATCH-PROOF.md)须同时查原生回执、源文件、完整配方、ICC 和像素。默认组的差异可用首次取样复现。关颗粒或显式指定不同种子时，两个独立对照组的 48 份批量成片与打样逐码相同。本轮观察到回执乱序，继续按请求编号及路径核对。
+
 [普通预览复验](../product/PORTRAIT-TRIALS.md#ordinary-display)固定片种、印片、胶片种子和白平衡。七份原尺寸文件逐一对照上轮主图及 ICC。100% 仅签收同一可见区，适屏按独立缩图报告残差。保留[松手重试反例](../../desktop/src/state/session-preview.test.ts)，分别验证旧交互失败、精细帧在途和再次拖动，检查最后调节值与画布。本机两图交替计时中，24 次正式拖动都看到新图并在松手后收到精细帧。逆光 100% 平移有一轮偏慢，保留长尾风险。 后续[中键平移](../product/PORTRAIT-TRIALS.md#pan-release)单独计松手，64 次正式落点与各自成片同区一致。程序直接平移没有松手，原长尾另留。
 
 [试印采用复核](../product/PORTRAIT-TRIALS.md#raw-adoption)分开验证 800 像素试片、原尺寸细节和确认后文件。用[独立进程的能力差异](../../desktop/src/panels/matrixSession.test.ts)和[单张直扫转负片](../../desktop/src/panels/FilmTrials.detail.test.tsx)检查请求。未来版本从无胶片入口试选时仍可看，采用前按实际宿主检查能否保存。保留[可写、只读和半格反例](../../desktop/src/panels/FilmTrials.continuity.test.tsx)。只验试印入口，未穷举异常的旧文档组合。
