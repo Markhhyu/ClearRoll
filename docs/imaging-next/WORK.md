@@ -3,16 +3,23 @@
 
 ## 第五版 · R-05 成像与产品交接
 
+**R-05 → P-44 · [精细打样与颗粒](R05-STYLE-PROOF.md#proof-order)。** 单张交付与同会话打样逐码一致。跨会话不据此签收。下一项核后台是否重新建立印相和改变交付纹理。
+
 **2026-12-31 · 本轮对账。** [产品 3abfa34a](https://github.com/Markhhyu/ClearRoll/tree/3abfa34a195af0234ff8aebcb842cb90118894ab) 与[研究 6fcb0218](https://github.com/Markhhyu/ClearRoll/tree/6fcb0218b60bbeb69ea80f2e222343d41794dc40)。按[研究顺序](REVISION-5.md#intake)分项交接。原报告的 R-05 编号和停批记录保留。上次调整规划未新增实测。其后[第一轮人像试印](R05-PORTRAITS.md)采用产品 39b76c79，分别记录半尺寸 RAW 和实拍衍生 TIFF 桌面结果。
 
 | 承接 | 已核范围 | 待验与停止条件 |
 | --- | --- | --- |
 | R-05 → P-44、P-17、P-24 | [三张人像](R05-PORTRAITS.md)九份半尺寸打样与文件在显示精度下相同。室内 2393 的差异随输出意图切换复现。用户确认主动删除 A、B 原片目录，两份原件无法终检。C 原件复核通过，三份隔离副本均与初读一致。[同帧归因](R05-CROSS.md#p44)、[非零放相](R05-STYLE-PROOF.md)和[片边与 EDR](R05-STYLE-EDGE.md)仍保留。[全尺寸复查](R05-PORTRAITS.md#native-check)已从三张 RAW 核七份 TIFF16，编辑器软打样缓冲与文件降位相同，画布最大差 1 码。[普通预览](R05-PORTRAITS.md#ordinary-display)在 100% 的七个共同区域与成片降位相同，室内适屏均差下降 45%–48%。[松手至细节](R05-PORTRAITS.md#pan-release)另验两张实拍各两轮，候选平移中位约 93 毫秒。[试印到采用](R05-PORTRAITS.md#raw-adoption)复核六个原尺寸局部、两次单张采用、6400 K 保留与 TIFF16 登记。冷建表改为最多四路，六格中位仍多 42.5 毫秒，在本机预设范围内。[立即放大](R05-PORTRAITS.md#zoom-memory)原版 206 MiB 停批，候选四轮均完成。稳定顺序中位 1519.5 → 1514.5 毫秒，另列快速组无原版完整耗时。[同尺寸对照](R05-PORTRAITS.md#thumbnail-order)显示改变派生核足以使均差从 4.06 到 1.38 码，六个原尺寸同区仍为零差 | 同格停测。逆光 2393 阴影 +20 提亮脸颊和暗部，不能推断恢复纹理。先核逆光面部、室内环境色是否影响真人选择。缺独立参考不改默认值或扩大跟随字段 |
-| P-26 至 P-28 → P-29 | [三张候选](R05-STYLE-BATCH.md#scope)使用一张实拍、两张合成图。产品已修复[正常关窗漏存](R05-STYLE-EXIT.md#product)，核对[单张强停](R05-STYLE-EXIT.md#product-interruption)和[多入口手调保护](R05-STYLE-EXIT.md#product-conflict) | [冲突时的交付版本](R05-STYLE-EXIT.md#product-export-conflict)和[捕获后外改](R05-STYLE-EXIT.md#product-export-queue)已核单张，另验多张强停恢复、撤销与历史留存。回执不明不续写。成片、恢复与授权缺一，批量套用保持只读预览 |
+| P-26 至 P-28 → P-29 | [三张候选](R05-STYLE-BATCH.md#scope)使用一张实拍、两张合成图。产品已修复[正常关窗漏存](R05-STYLE-EXIT.md#product)，核对[单张强停](R05-STYLE-EXIT.md#product-interruption)和[多入口手调保护](R05-STYLE-EXIT.md#product-conflict) | [冲突时的交付版本](R05-STYLE-EXIT.md#product-export-conflict)和[捕获后外改](R05-STYLE-EXIT.md#product-export-queue)已核单张，[逐张强停和续写](R05-STYLE-EXIT.md#edit-chain)已核三张，另验切图中的保存、整组接管、撤销与历史留存。回执不明不续写。成片、恢复与授权缺一，批量套用保持只读预览 |
 | 真实桌面修图 | [P-22 原型 #520](https://github.com/Markhhyu/ClearRoll/pull/520)在本截点仍在途，[原型提交](https://github.com/Markhhyu/ClearRoll/commit/73b3285a9128e0c734a032a55c93530bd189664a)只核合成样片 | 由产品在真实桌面比较选片、试印、单张采用与纠错，回填[产品台账](https://github.com/Markhhyu/ClearRoll/blob/main/docs/ledger/PRODUCT.md#v5-progress)。原型操作不抵实拍或人评 |
+| P-12、P-13、Q-08 → R-05 | [三张成片部分登记](R05-STYLE-EXIT.md#product-registration-swap)分开验证外部换件、内容相同的不同文件和登记中断 | 产品候选只显示本批核对结果。另验恢复原件后，旧草稿与可用成片的对应关系。禁止凭旧路径自动补写 |
 | 调度与传帧 | [注册后复核 #536](R05-RAW-REGISTER.md#results)的独立色卡读回有效，计时组拒收。[#537](https://github.com/Markhhyu/ClearRoll/pull/537)已合入研究线，[暂缓待发高清任务](https://github.com/Markhhyu/ClearRoll/blob/6fcb0218b60bbeb69ea80f2e222343d41794dc40/docs/imaging-next/R05-DRAG-HOLD.md#decision)及[切图验证 #540](R05-SWITCH-FULL.md#results)使用色卡。[实拍 RAW 返回](R05-RAW-RETURN.md#results)已在一张照片上核对等待、续拖和两图冷开，未移植 | 不重复相同色卡延时。更早续拖、一次手势一步撤销及跨样本稳定性未签收，按[调度重评条件](REVISION-5.md#desktop)处理，不阻塞独立试印 |
 
+**R-05 → P-44 · [颗粒与相纸眩光](R05-PORTRAITS.md#grain-glare)。** 合成 DNG 四格对照和显式种子诊断已核。保留默认，下一项分开核精细打样和实际交付的颗粒取样。
+
 ### 已有分项实测与原反例
+
+**2027-01-01 · P-44 回填 R-05。** [三图批量复算](R05-BATCH-PROOF.md)，产品 [#590](https://github.com/Markhhyu/ClearRoll/pull/590)。沿用产品同版 Windows 实测，24 次前台打样、29 个批量宿主、111 份 PNG，含混排补组。已复核请求归属、文件与颗粒取样来源，未在研究引擎另跑或合并产品代码。保留原始文件和配方，转入实际操作验证。
 
 **2026-12-30 · [持锁编辑、退出与重开](R05-STYLE-EXIT.md)。** [#523](https://github.com/Markhhyu/ClearRoll/pull/523) 已合入研究线 `ed1bd578`，固定产品 `4f6d289d`。本轮未改产品或迁移旧作。
 
