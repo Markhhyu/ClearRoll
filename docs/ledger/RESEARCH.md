@@ -40,6 +40,8 @@ P-44 按[单张任务](../product/PHOTO-WORKFLOW-5.md#single)复验后，P-17、
 
 **P-13 回填 R-05。** [草稿渠道并发](../product/PHOTO-WORKFLOW-5.md#post-channel)用相同成片检查文案、次序与发布标记，结果回填[研究线实测记录](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/R05-STYLE-EXIT.md)。不扩大交付及发布权限。
 
+**P-12、P-13 → R-05 · 换件与部分登记。** [三张换件对照](../product/PHOTO-WORKFLOW-5.md#registration-swap)分别核对写入回执、项目记录和可用成片。研究侧由[退出与恢复记录](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/R05-STYLE-EXIT.md)承接本次独立验证。批量套用权限不变，自动补登仍未开放。
+
 **调度交 P-07、P-22。** [#532](https://github.com/Markhhyu/ClearRoll/pull/532) 至 [#536](https://github.com/Markhhyu/ClearRoll/pull/536) 定位撤销再拖时整次预览漏更。[高清暂缓](https://github.com/Markhhyu/ClearRoll/blob/6fcb0218b60bbeb69ea80f2e222343d41794dc40/docs/imaging-next/R05-DRAG-HOLD.md#decision)仅在合成色卡改善本组漏更，完整时间改善方向不一，慢切图仍可能重启旧任务，未回迁。停止同条件复跑。只有常用流程出现可复现阻塞、明确影响采用决定的新证据或安全反例时再评，累计同题投入。不能占用画质验证的优先顺序。
 
 **P-28 → R-05 · [撤销稿与另一入口](../product/PHOTO-WORKFLOW-5.md#close-conflict)。** 同片冲突保护外部正式修订和当前会话内的撤销稿。预设仅核调色，强停不恢复内存稿。回填[退出研究记录](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/R05-STYLE-EXIT.md)，不扩大组写范围。

@@ -86,6 +86,8 @@
 | Q-07 | 产品路径改动后的组合回归 | 多项交叉 | [#441](https://github.com/Markhhyu/ClearRoll/pull/441) [#456](https://github.com/Markhhyu/ClearRoll/pull/456) [#460](https://github.com/Markhhyu/ClearRoll/pull/460) [#461](https://github.com/Markhhyu/ClearRoll/pull/461) [#462](https://github.com/Markhhyu/ClearRoll/pull/462) [#466](https://github.com/Markhhyu/ClearRoll/pull/466) · [比较与写入](../product/PHOTO-WORKFLOW-4.md#single) | [人像批次反例](../../desktop/src/app/desktopControl-portrait-undo.test.ts)覆盖全部跳过时消耗预览并保留上次撤销、部分写入只撤销确认行。模拟端口不证明真实通信可靠。分开测服务端生成、客户端接收、桌面回信、撤权、无变化、换图和手改。先锁定组合提交，检查每个入口的计划失效与重新比较。 |
 | Q-08 | 同名导出、回执及登记 | 内容核对已修，[单张](../product/PHOTO-WORKFLOW-5.md#export-interruption)与[三张回执边界](../product/PHOTO-WORKFLOW-5.md#batch-interruption)已核，大批待验 | [#485](https://github.com/Markhhyu/ClearRoll/pull/485) [#467](https://github.com/Markhhyu/ClearRoll/pull/467) · [#440](https://github.com/Markhhyu/ClearRoll/pull/440) [#453](https://github.com/Markhhyu/ClearRoll/pull/453) [#463](https://github.com/Markhhyu/ClearRoll/pull/463) [#465](https://github.com/Markhhyu/ClearRoll/pull/465) · P-12、P-13 | 任务开始后才出现同名目标，再模拟写成但回执缺失、字节数不明及登记冲突。先核原路径再决定，文件数、版本、配方、登记逐一相符。 |
 
+**Q-08 · [三张换件对照](../product/PHOTO-WORKFLOW-5.md#registration-swap)。** 已核相同长度和时间、相同字节不同身份、移走和两张独立登记。仍逐一核文件数、版本、配方与登记。
+
 **Q-08 · [编辑草稿时另一入口换版](../product/PHOTO-WORKFLOW-5.md#post-conflict)。** 拒绝旧请求后仍需保留窗口里的文案和原封面位置。对照无冲突保存、保存前换版、核验后提交前换版、先保存后换版及重开。确认预览仅更新本地选择，随后保存才允许写库。关闭前未保存的内存文案不保证恢复。
 
 **Q-08 · [同渠道冲突与跨渠道保存](../product/PHOTO-WORKFLOW-5.md#post-channel)。** 核查当前窗口、另一入口的项目凭据、原生拒写、重读后的请求和落库结果。旧确认不能套到后来更新的文案，重试不得重复写入。保持成片、封面引用和各自的本地发布标记可查。

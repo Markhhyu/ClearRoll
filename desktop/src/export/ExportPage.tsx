@@ -605,6 +605,7 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
       // stopped: the bar rests on the frames that were processed.
       tracker.finish(stop.current);
     }
+    for (const row of rows) if (row.outcome.kind === 'written') row.projectCheck = outputs.check(row.outcome);
     const report = summarizeBatch(rows, batchError, projectWarning);
     setReceipt(report);
     const counts = report.counts;

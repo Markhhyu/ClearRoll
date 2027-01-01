@@ -111,6 +111,8 @@
 | 构图与笔画 · P-39 | 固定种子，同一最终构图，翻转和平移各有 955,528 和 481,924 个 TIFF16 像素不同 | [#484](https://github.com/Markhhyu/ClearRoll/pull/484) 四组[新进程与连续编辑](PHOTO-WORKFLOW-5.md#geometry)同目标对照归零。[#486](https://github.com/Markhhyu/ClearRoll/pull/486) 补超扫冷开与切档，[#487](https://github.com/Markhhyu/ClearRoll/pull/487)、[#489](https://github.com/Markhhyu/ClearRoll/pull/489) 保护取景和裁剪草稿。实体屏幕与 P-38 清零同步单独判断 |
 | 交付归属 · P-11 至 P-13 | 外部替换 JPEG 后，旧草稿和本地发布标记仍关联该路径 | [#485](https://github.com/Markhhyu/ClearRoll/pull/485) 以实际内容[核对成片](PHOTO-WORKFLOW-5.md#artifact)，同名替换不继承标记。[单张中断候选](PHOTO-WORKFLOW-5.md#export-interruption)区分缺回执与已收到回执，重开先核对，不自动补登。[三张中断候选](PHOTO-WORKFLOW-5.md#batch-interruption)逐项核对后显式补导。另验登记部分失败。缺字节回执 [#463](https://github.com/Markhhyu/ClearRoll/pull/463)、[#467](https://github.com/Markhhyu/ClearRoll/pull/467) 单列，不能据此签收 P-11、P-12 |
 
+**交付归属 · P-11 至 P-13 · [三张换件对照](PHOTO-WORKFLOW-5.md#registration-swap)。** 核对登记前后内容变化。跨进程未登记仍需核对。
+
 其他风险沿用[产品台账](../ledger/PRODUCT.md)与[质量清单](../ledger/QUALITY.md)。主线已合入 [#464](https://github.com/Markhhyu/ClearRoll/pull/464)、[#466](https://github.com/Markhhyu/ClearRoll/pull/466) 的锁释放和撤销保护，写后读回和组合回归仍待核。材料换版 [#457](https://github.com/Markhhyu/ClearRoll/pull/457) 缺撤回复验，机型提示 [#459](https://github.com/Markhhyu/ClearRoll/pull/459) 仅合入研究线，不能推及产品交付。
 
 **现有批量入口的保护范围。** [人像预览](PHOTO-WORKFLOW-5.md#portrait-scope)把勾选范围和当前预览保存在一起。实时人像工具只允许确认本轮联系表内的照片，超过六个成功候选时须显式列出路径，剩余照片分批补看。代价是增加预览次数，避免把未展示的测量结果自动当成确认。保留单独直接编辑入口。面板只统计已确认的写入，在撤销前列出范围。回执缺失时先检查实际作品，上次有效撤销只在当前会话可用，正式组写仍取决于首次手改保护、持久记录和跨进程恢复。
