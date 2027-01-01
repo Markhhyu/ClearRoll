@@ -5,7 +5,7 @@ import type { FinishedPhoto, ProjectCollection } from '@shared/creativeProject';
 import { CHANNELS, MOODS, moveMedia, postText, type Channel, type Mood, type PostDraft, type PostDrafts } from '@shared/publication';
 import { t } from '../i18n';
 import { baseName, platform } from '../platform';
-import { previewOutput, reloadPostDrafts, savePostDrafts, savePublication } from '../state/library';
+import { type PostConflict, previewOutput, reloadPostDrafts, savePostDrafts, savePublication } from '../state/library';
 import { useSession } from '../state/session';
 import { suggestPost } from './postCopy';
 
@@ -97,6 +97,7 @@ export function PostDesk({ collection, dirty, onDirty }: { collection: ProjectCo
   const [notice, notify] = useState('');
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [conflict, setConflict] = useState<PostConflict>();
   const [planned, setPlanned] = useState<Partial<Record<Channel, PostDraft['media']>>>({});
   const [focus, setFocus] = useState('');
   const stocks = useSession((s) => s.catalog);
@@ -147,21 +148,28 @@ export function PostDesk({ collection, dirty, onDirty }: { collection: ProjectCo
     const film = grades.length === 1 && grades[0]!.grade.film;
     patch(suggestPost(channel, collection.name, draft.mood, draft.detail, film ? stocks.stock(film)?.name : undefined));
   };
-  const reload = async () => {
+  const reload = async (accepted?: PostConflict) => {
     setSaving(true);
     try {
-      const next = await reloadPostDrafts(collection.id, drafts).catch(() => null);
-      if (!next) { notify(t('post.reloadFailed')); return; }
+      let changed: PostConflict | undefined;
+      const next = await reloadPostDrafts(collection.id, drafts, {
+        accepted, inspect: value => { changed = value; },
+      }).catch(() => null);
+      setConflict(changed);
+      if (!next) {
+        notify(t(changed ? 'post.conflict' : 'post.reloadFailed'));
+        return;
+      }
       setDrafts(next);
       setFocus('');
       setFailed(false);
-      notify(t('post.reloaded'));
+      notify(t(accepted ? 'post.keepConfirmed' : 'post.reloaded'));
     } finally { setSaving(false); }
   };
   const save = async () => {
     setSaving(true);
     try {
-      const ok = await savePostDrafts(collection.id, drafts, files);
+      const ok = await savePostDrafts(collection.id, drafts, files, dirty ? setDrafts : undefined);
       setFailed(!ok && dirty);
       notify(t(ok ? 'post.saved' : dirty ? 'post.checkDraft' : 'post.fail'));
       if (ok) { setPlanned({}); onDirty(false); }
@@ -181,11 +189,11 @@ export function PostDesk({ collection, dirty, onDirty }: { collection: ProjectCo
       }}>
         {CHANNELS.map((value) => <option key={value} value={value}>{t(`post.${value}`)}</option>)}
       </select>
-      {held && <button className="library-btn" data-testid="post-reload" onClick={reload}>{t('post.reload')}</button>}
-      <button className="library-btn" data-testid="post-save" disabled={!!pending || (!review.checked && !!receipts.length)} onClick={save}>{t('post.save')}</button>
+      {held && <button className="library-btn" data-testid="post-reload" onClick={() => reload()}>{t('post.reload')}</button>}
+      <button className="library-btn" data-testid="post-save" disabled={!!conflict || !!pending || (!review.checked && !!receipts.length)} onClick={save}>{t('post.save')}</button>
       <button className="library-btn is-primary" disabled={!postText(draft)} data-testid="post-copy" onClick={copy}>{t('post.copy')}</button>
     </div>
-    <div role="status">{pending ? t('post.reviewVersion', { channel: t(`post.${pending}`) })
+    <div role="status">{conflict ? t('post.conflict') : pending ? t('post.reviewVersion', { channel: t(`post.${pending}`) })
       : notice || t(held ? 'post.checkDraft' : 'post.local')}</div>
     {!review.checked && !!review.files.length && <small>{t('project.checking')}</small>}
     {review.checked && review.files.filter(o => review.status(o.path) !== 'matched').map(o =>
@@ -253,6 +261,27 @@ export function PostDesk({ collection, dirty, onDirty }: { collection: ProjectCo
         </> : <p>{t('post.noPhotos')}</p>}
       </section>
       <section className="post-column">
+        {conflict && <div className="post-conflict" data-testid="post-conflict">
+          {conflict.channels.map(ch => {
+            const remote = conflict.saved[ch];
+            return <div key={ch}>
+              <strong>{t('post.savedElsewhere', { channel: t(`post.${ch}`) })}</strong>
+              {remote ? <>
+                {(['title', 'body', 'tags', 'activity', 'detail', 'music', 'mood'] as const).map(field =>
+                  remote[field] && <p key={field}>
+                    <strong>{t(field === 'music' ? 'post.soundtrack' : `post.${field}`)}</strong>{'\n'}
+                    {field === 'mood' ? t(`post.${remote.mood}`) : remote[field]}
+                  </p>)}
+                <ol>{remote.media.map((f, i) => <li key={f.path} title={f.path}>
+                  {i === 0 && t('post.cover') + ' · '}{baseName(f.path)}
+                </li>)}</ol>
+              </> : <p>{t('post.noDraft')}</p>}
+            </div>;
+          })}
+          <button className="library-btn" data-testid="post-keep" onClick={() => reload(conflict)}>
+            {t('post.keepLocal')}
+          </button>
+        </div>}
         <label>{t('post.detail')}<input value={draft.detail} data-testid="post-detail"
           placeholder={t('post.example')} onChange={(e) => patch({ detail: e.target.value })} /></label>
         <div className="project-line">

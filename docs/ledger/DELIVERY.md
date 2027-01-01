@@ -20,6 +20,8 @@
 
 **试印与成片。** [#548](https://github.com/Markhhyu/ClearRoll/pull/548) 已合入 main，[#549](https://github.com/Markhhyu/ClearRoll/pull/549) 已合入 research/imaging-next，分别承接手动平移和研究记录。[P-44 试印采用](../product/PORTRAIT-TRIALS.md#raw-adoption)从这两次合并后的版本继续，产品修复和研究回填分别交付。没有发布，研究主线保持独立。
 
+**2027-01-01 · [拒写后关窗](../product/PHOTO-WORKFLOW-5.md#close-undo)。** 接续 [#580](https://github.com/Markhhyu/ClearRoll/pull/580) 与 [#581](https://github.com/Markhhyu/ClearRoll/pull/581)。候选直接基于产品 `8808372d`，重试成功后可再次设为定调片。[#558](https://github.com/Markhhyu/ClearRoll/pull/558) 仅分离对照保存提示，未带入该候选。未发布。
+
 **六格快速放大。** [#550](https://github.com/Markhhyu/ClearRoll/pull/550) 已合入 main，[#551](https://github.com/Markhhyu/ClearRoll/pull/551) 已合入 research/imaging-next。本轮在[首次看原尺寸之前](../product/PORTRAIT-TRIALS.md#zoom-memory)归还前台闲置缓冲，单独记录[导出取消](../product/PORTRAIT-TRIALS.md#private-cancel)反例。产品实现与研究汇总分别交付，尚未发布。
 
 **2027-01-01 · [冲突关窗实测](../product/PHOTO-WORKFLOW-5.md#close-conflict)。** 仅补产品证据。本轮未出现旧稿覆盖。修正旧保存标记的 [#558](https://github.com/Markhhyu/ClearRoll/pull/558) 与成功重试后清错的 [#582](https://github.com/Markhhyu/ClearRoll/pull/582) 各自待审，不计入合入或发布。
@@ -37,6 +39,8 @@
 **2027-01-01 · 单张编辑恢复。** [#554](https://github.com/Markhhyu/ClearRoll/pull/554) 的 `0ffad3c5` 已合入 [main 的 cce11f9b](https://github.com/Markhhyu/ClearRoll/commit/cce11f9b210dd4ce52a529682b2dac6157c54db8)，[#555](https://github.com/Markhhyu/ClearRoll/pull/555) 的 `d35379e2` 已合入 [research/imaging-next 的 e788e49b](https://github.com/Markhhyu/ClearRoll/commit/e788e49bbcb8a34bd9f9ab96b9e9b3e183cb7a80)。两项合并前已触发工作流均成功，各自合入树与头提交相同。本轮[编辑器强停](../product/PHOTO-WORKFLOW-5.md#edit-interruption)另验未写、写入中断和回执丢失，修复同名临时文件阻断续写。未合并研究主线，未发版。
 
 **2027-01-01 · P-13 发布草稿。** [跨入口换版候选](../product/PHOTO-WORKFLOW-5.md#post-conflict)从 `8808372d` 独立验证，未合入。与 [#570](https://github.com/Markhhyu/ClearRoll/pull/570) 都修改发布页，集成时须同时复测隐藏位置和换版冲突。未打包。
+
+**2027-01-01 · P-13 渠道并发。** [候选实测](../product/PHOTO-WORKFLOW-5.md#post-channel)接在 [#572](https://github.com/Markhhyu/ClearRoll/pull/572) 的 `2dbe3252`，复用其现有数据库读取及成片复核。未合入 main，未组合其他候选，未打包。
 
 | 工作 | 已进入哪条线 | 下一步 |
 | --- | --- | --- |

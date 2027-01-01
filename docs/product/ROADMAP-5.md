@@ -147,7 +147,7 @@
 
 ### 作品、风格与交付
 
-**正常关窗的末笔已在产品复验。** [研究 #524](https://github.com/Markhhyu/ClearRoll/pull/524) 复现旧保存完成后仍有新输入。[#525](https://github.com/Markhhyu/ClearRoll/pull/525) 在现有旁车队列多给迟到输入一轮保存机会，仍未保存就保留窗口。[关窗和重开](PHOTO-WORKFLOW-5.md#window-close)已核文件与界面。不能用等待时间推断已保存，也不能把新裁剪当成确认。P-28 的[单张强停和续写](PHOTO-WORKFLOW-5.md#edit-interruption)已验证正式替换前后和临时名冲突。[连修三张](PHOTO-WORKFLOW-5.md#edit-chain)逐张重开与续写已核。切图时在途保存的回执归属已复验。P-29 新增组写继续只读预览。
+**正常关窗的末笔已在产品复验。** [拒写后的退出](PHOTO-WORKFLOW-5.md#close-undo)已通过隔离桌面对照。解除占用并重试写成后，原照片能继续编辑并设为定调片。[研究 #524](https://github.com/Markhhyu/ClearRoll/pull/524) 复现旧保存完成后仍有新输入。[#525](https://github.com/Markhhyu/ClearRoll/pull/525) 在现有旁车队列多给迟到输入一轮保存机会，仍未保存就保留窗口。[关窗和重开](PHOTO-WORKFLOW-5.md#window-close)已核文件与界面。不能用等待时间推断已保存，也不能把新裁剪当成确认。P-28 的[单张强停和续写](PHOTO-WORKFLOW-5.md#edit-interruption)已验证正式替换前后和临时名冲突。[连修三张](PHOTO-WORKFLOW-5.md#edit-chain)逐张重开与续写已核。切图时在途保存的回执归属已复验。P-29 新增组写继续只读预览。
 
 **多入口提交。** [单图多入口](PHOTO-WORKFLOW-5.md#multi-editor)已验证旧回执拒写和同版本续写。取消重载保留窗口稿，强停后只保证正式版本。冲突时的导出版本、多张接管和撤销仍分别验收。
 
@@ -169,6 +169,8 @@
 **P-28 · [撤销后换片](PHOTO-WORKFLOW-5.md#undo-save)。** 单张撤销的成败按该次正式写入与回执判断。已验三种时机、明确重做、拒写重试和未替换时强停。下一项验证真实拒写后请求关窗，未写成的撤销应留在编辑器供重试。整组条件撤销仍须另验。
 
 **P-13 · [发布草稿编辑期间换版](PHOTO-WORKFLOW-5.md#post-conflict)。** 保存被拒后，摄影师需要看清原来想用哪张封面、哪一版已换掉。保留当前窗口的文案和位置，核实新预览、选择替代版本和保存分别确认。重新打开以已保存记录为准。
+
+**P-13 · [两个入口写同一项目的发布文案](PHOTO-WORKFLOW-5.md#post-channel)。** 同渠道冲突要能比对另一稿并保留本窗口的草稿，明确选择后再保存。不同渠道保留各自的文案、照片次序与封面，已有发布标记单独核对。
 
 由一套应用服务解释参数、单位、默认值、可用材料、同步和提交规则。GUI、CLI、MCP 保留各自的权限与展示方式，共用同一组输入及预期结果。以[现有快照](../../desktop/src/state/editSnapshot.ts)、[参数投影](../../desktop/src/shared/recipeProjection.ts)和[原生契约对照](../../desktop/AGENTS-CLI.md)为起点。选定唯一规则实现后，其他端改为调用或生成适配，保留独立参考测试。
 

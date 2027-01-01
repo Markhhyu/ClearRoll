@@ -69,6 +69,8 @@
 
 **P-28 · 2027-01-01 [编辑进程强停](../product/PHOTO-WORKFLOW-5.md#edit-interruption)。** 单张合成 DNG 复验正常关闭和七个异常退出窗口。临时文件只写一半或同步完毕都不应取代正式配方。替换已完成而前台未收到确认时，重开应读新配方。另构造进程号和序号复用，原版报文件存在，修复后在不改旧文件的情况下保存。与试印后台中断、自然退出原因、系统断电和多张恢复分开验收。
 
+**P-28 · [拒写后的关窗与重试](../product/PHOTO-WORKFLOW-5.md#close-undo)。** 警告关闭后保留编辑器。保存重试虽成功，旧错误仍可能阻止设置定调片。候选只清理已解决的保存错误。主线失败时沿用上次绿点的风险仍跟 [#558](https://github.com/Markhhyu/ClearRoll/pull/558) 走，两个问题分开验收。
+
 ## 先查可能改变用户照片的路径
 
 | 编号 | 目标 | 状态 | 证据 | 下一步与通过条件 |
@@ -83,6 +85,8 @@
 | Q-08 | 同名导出、回执及登记 | 内容核对已修，回执边界待验 | [#485](https://github.com/Markhhyu/ClearRoll/pull/485) [#467](https://github.com/Markhhyu/ClearRoll/pull/467) · [#440](https://github.com/Markhhyu/ClearRoll/pull/440) [#453](https://github.com/Markhhyu/ClearRoll/pull/453) [#463](https://github.com/Markhhyu/ClearRoll/pull/463) [#465](https://github.com/Markhhyu/ClearRoll/pull/465) · P-12、P-13 | 任务开始后才出现同名目标，再模拟写成但回执缺失、字节数不明及登记冲突。先核原路径再决定，文件数、版本、配方、登记逐一相符。 |
 
 **Q-08 · [编辑草稿时另一入口换版](../product/PHOTO-WORKFLOW-5.md#post-conflict)。** 拒绝旧请求后仍需保留窗口里的文案和原封面位置。对照无冲突保存、保存前换版、核验后提交前换版、先保存后换版及重开。确认预览仅更新本地选择，随后保存才允许写库。关闭前未保存的内存文案不保证恢复。
+
+**Q-08 · [同渠道冲突与跨渠道保存](../product/PHOTO-WORKFLOW-5.md#post-channel)。** 核查当前窗口、另一入口的项目凭据、原生拒写、重读后的请求和落库结果。旧确认不能套到后来更新的文案，重试不得重复写入。保持成片、封面引用和各自的本地发布标记可查。
 
 ### 批量确认与写后核对
 

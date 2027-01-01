@@ -605,7 +605,9 @@ export function notePreviewDrawn(showingPrint = true, nativePrint = false, drawn
 function noteError(op: string, e: unknown) {
   const msg = e instanceof HostCallError ? `${hostMessage(e.message)} (${e.code})` : e instanceof Error ? hostMessage(e.message) : String(e);
   platform().log('error', `${op}: ${msg}`);
-  set({ lastError: `${op}: ${msg}`, status: t('session.failed', { op, msg }) });
+  const notice = { lastError: `${op}: ${msg}`, status: t('session.failed', { op, msg }) };
+  set(notice);
+  return notice;
 }
 
 function wireParams(p: FilmParams) {
