@@ -120,7 +120,7 @@
 
 **[关窗与中断恢复](R05-STYLE-EXIT.md#decision)分开验收。** [#523](https://github.com/Markhhyu/ClearRoll/pull/523) 合入后，实测持锁时连续编辑再正常退出能保存，保存结束回调中的新编辑却能被漏掉。P-26、P-28 在[产品 #525](https://github.com/Markhhyu/ClearRoll/pull/525) 复验了补存与放行前复查。普通及迟到输入已验文件和重开，失败与冲突已验拒关。[正常关窗](R05-STYLE-EXIT.md#product)收尾，除非保存或关窗路径变化、出现新反例。
 
-**[产品强停边界](R05-STYLE-EXIT.md#product-interruption)。** 以正式旁车替换为界。写完临时文件仍须读旧版，替换完成而回执尚未到达时应读新版。[单张多入口](R05-STYLE-EXIT.md#product-conflict)已复验旧稿拒写和最新回执续写。预设能取回本例调色。[窗口稿出片](R05-STYLE-EXIT.md#product-export-conflict)与正式作品提交分别核对。[任务捕获后](R05-STYLE-EXIT.md#product-export-queue)同一次自动换名沿用原配方，用户重提重新核对，工作区忙时未确认的保存不得算作新版。[连续编辑三张](R05-STYLE-EXIT.md#edit-chain)已核对逐张强停恢复和续写，仍须查保存期间切图时的回执归属。持久草稿、整组接管和断电仍须另验。P-29 继续只读。
+**[产品强停边界](R05-STYLE-EXIT.md#product-interruption)。** 以正式旁车替换为界。写完临时文件仍须读旧版，替换完成而回执尚未到达时应读新版。[单张多入口](R05-STYLE-EXIT.md#product-conflict)已复验旧稿拒写和最新回执续写。预设能取回本例调色。[窗口稿出片](R05-STYLE-EXIT.md#product-export-conflict)与正式作品提交分别核对。[任务捕获后](R05-STYLE-EXIT.md#product-export-queue)同一次自动换名沿用原配方，用户重提重新核对，工作区忙时未确认的保存不得算作新版。[单张导出中断](R05-STYLE-EXIT.md#product-export-interruption)后先核对文件和登记，不能凭同名路径或旧提示重写。[连续编辑三张](R05-STYLE-EXIT.md#edit-chain)已核对逐张强停恢复和续写，仍须查保存期间切图时的回执归属。持久草稿、整组接管和断电仍须另验。P-29 继续只读。
 
 **[换片前撤销](R05-STYLE-EXIT.md#undo-save)。** 从 20 改至 49 再撤销，成功写回的 20 与起点内容相同，仍须核对新文件身份和修订。若只写到临时文件，即使画布已更新，重开仍读正式的 49。此项不证明未写成草稿可找回。
 
