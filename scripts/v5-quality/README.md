@@ -76,6 +76,27 @@ python -B scripts/v5-quality/r47/review_reference.py
 
 第一条应通过 7 个用例。第二条是独立复核人提供的合成对照，改为导入同目录实现，预期 28 项通过及 `R47P-RV1 OK`。已知平移的完整图应达 provisional，留出绿面另移则拒绝。搜索边界的合成反例说明匹配失败不能否定真实对应。两条都不读取照片。实拍的私有来源与监控仅限本地，不能由这些测试重建或签收。
 
+<a id="r47-shadow"></a>
+
+## R-47S · 整幅阴影保护
+
+[采前登记](../../docs/imaging-next/R47-SHADOW.md#freeze) · [整图信号](r47/shadow_chart.py) · [两种比例映射与保护](r47/shadow.py) · [实测与代数上界](../../docs/imaging-next/R47-SHADOW.md#result)。在仓库根目录、test 锁内用 Python 3.11+ 和 NumPy。原实验使用 Python 3.15.3、NumPy 2.5.5。无需任何照片。
+
+~~~powershell
+python -B scripts/v5-quality/r47/shadow_controls.py
+python -B scripts/v5-quality/r47/shadow_trial.py replay scripts/v5-quality/r47/shadow.json
+~~~
+
+第一条覆盖轴向、噪声配对、错位剪切、撤回与拒绝用例。第二条核输入、14 帧摘要和原生分派，复算四组判据及固定混合上界。两路各有 A、B，均只在 1、2 格等亮越线，3–6 格均值失配且中灰与斜坡越线。P 另触发噪声保护。[摘要](r47/shadow.json)的 `paths` 中 N 为无胶片，P 为固定印相。各格按 0–14 排列，`phase`、`cross` 仅列九个纹理区，`noise` 依次为 7−0、8−3，各向量均按 RGB、Y′ 排列。色比和上界按 1–6 排列。原生 `packed` 哈希含 alpha，CPU 候选只含小端 RGB16。回放摘要不能独立重建图像、证明采集或替代实拍。
+
+以下仅说明原始入口。只有新批及预算获准才重建或重新采集。按[原探针](#r47)的 build 命令生成 r47，test 锁内运行原 controls 和以下首行。measure 行沿用[研究双锁](#r46-path)、同一 `CLEARROLL_STUDY_RUN`、父进程记录及原设备门槛。新建实验根内的 run 和 summary.json 在写入前须不存在。只使用生成器，不接受指定图像。最后一行在 test 锁内从完整原件复算，包括关闭、回返和直通域检查。
+
+~~~powershell
+python -B scripts/v5-quality/r47/shadow_controls.py "$lab/build"
+python -B scripts/v5-quality/r47/shadow_trial.py measure "$lab/build" "$lab/run" "$gateRecord"
+python -B scripts/v5-quality/r47/shadow_trial.py collect "$lab/run" "$lab/summary.json"
+~~~
+
 <a id="r47"></a>
 
 ## R-47 · 阴影调整与原有纹理
