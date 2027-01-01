@@ -24,8 +24,8 @@ FILES = {
 }
 
 
-def selected(folder):
-    for name, (record, pin) in FILES.items():
+def selected(folder, files=FILES):
+    for name, (record, pin) in files.items():
         buf = (folder / ("splib07a_"+name+".txt")).read_bytes()
         need(digest(buf) == pin and buf.lstrip().startswith(f"splib07a Record={record}:".encode()), name)
         data = np.loadtxt(BytesIO(buf), skiprows=1)
@@ -40,8 +40,8 @@ def selected(folder):
         yield data[30:431:5]
 
 
-def sources(usgs, eighth, ninth):
-    axis, fwhm, *samples = selected(usgs)
+def sources(usgs, eighth, ninth, *, files=FILES):
+    axis, fwhm, *samples = selected(usgs, files)
     rho = np.vstack(samples)
     distinct(rho, cie(eighth)[1])
     distinct(rho, cie_table(ninth, "srf_cfi"))
@@ -63,10 +63,10 @@ def sources(usgs, eighth, ninth):
     return payload
 
 
-def capture(build, root, *external):
+def capture(build, root, *external, prepare=sources):
     exe = build / ("r49x.exe" if os.name == "nt" else "r49x")
     key = digest(exe.read_bytes())
-    payload = sources(*external)
+    payload = prepare(*external)
     root.mkdir()
     for rel, data in payload.items():
         path = root / rel
@@ -76,7 +76,7 @@ def capture(build, root, *external):
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith("SPK_")}
     with (root / "trace.ndjson").open("xb") as out, (root / "trace.err").open("xb") as err:
         subprocess.run([exe], cwd=root, stdout=out, stderr=err, env=env, timeout=45, check=True)
-    need(key == digest(exe.read_bytes()) and payload == sources(*external), "source drift")
+    need(key == digest(exe.read_bytes()) and payload == prepare(*external), "source drift")
     need(not (root / "trace.err").read_bytes(), "diagnostics")
     for k, v in payload.items():
         need((root / k).read_bytes() == v, k)
