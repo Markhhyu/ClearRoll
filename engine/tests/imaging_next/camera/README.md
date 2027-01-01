@@ -1,4 +1,27 @@
-# 机型选择的两个独立检查
+# 机型选择的独立检查
+
+<a id="r49"></a>
+
+## R-49 · 独立字段与核心矩阵对照
+
+[本轮范围与复算](../../../../docs/imaging-next/R49-IDENTITY.md#result) · [程序](r49/identity.cpp) · [判读](r49/study.py) · [冻结结果](r49/evidence.json)。原有 C1 停批保持。Python 3.11 以上及 NumPy，在仓库根目录、测试互斥内运行下列两条。第一条跑两组故意错误，第二条核新表和响应。旧臂、拼串、字段臂在第 22–25 行分别误放 4、4、0。回放不会执行原生程序。
+
+~~~powershell
+python -B engine/tests/imaging_next/camera/r49/controls.py
+python -B engine/tests/imaging_next/camera/r49/study.py engine/tests/imaging_next/camera/r49/evidence.json
+~~~
+
+需要重建时使用专属空目录、Windows MinGW GCC、Ninja。前两条各持 build 锁，CTest 持 test 锁，仅注册两项离线检查。两条构建输入为本机已配置 Vulkan 头文件目录和 glslang 可执行文件，目标只链接核心库。
+
+~~~powershell
+cmake -G Ninja -S engine/tests/imaging_next/camera/r49 -B "$lab/build" -DCMAKE_BUILD_TYPE=Release "-DSPEKTRALAB_VULKAN_HEADERS=$headers" "-DSPEKTRALAB_GLSLANG=$glslang"
+cmake --build "$lab/build" --target r49 -j 5
+ctest --test-dir "$lab/build" -R '^r49_' --no-tests=error --output-on-failure
+~~~
+
+仅在新判据、预算和准入齐备时采新批。用 measure 入口调用 `python -B engine/tests/imaging_next/camera/r49/study.py "$lab/build" "$lab/run"`，保留该构建的 r49.map、原始输入、输出、错误流和摘要。旧主机与 GPU 采集不在此入口。
+
+## 原有 C1 证据
 
 - [C1 采集登记](PLAN.md)及[本次结果](../../../../docs/imaging-next/CAMERA-C1.md)。旧批已经停止，工具可用于检查已有记录。重新采集须有新的条件和独立许可。
 - [CPU 函数级单测](CPU-PLAN.md)。不读取照片，不创建引擎、GPU 上下文或相机配置，不恢复 C1。即使这项通过，也不能给 C2 放行。
