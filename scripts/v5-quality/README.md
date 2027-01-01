@@ -2,6 +2,29 @@
 
 [研究规划](../../docs/imaging-next/REVISION-5.md#quality) · [原生全幅限制](../../docs/imaging-next/STAGE1-INPUT.md#31-预算严格余量与归属) · [配方基准](../../engine/tests/imaging_next/raw01d_probe/recipe.py)
 
+<a id="r47"></a>
+
+## R-47 · 阴影调整与原有纹理
+
+[范围和结论](../../docs/imaging-next/R47-DETAIL.md) · [图案](r47/pattern.py) · [原生入口](r47/probe.cpp) · [采集](r47/capture.py) · [判读](r47/analysis.py)。仓库根目录，Python 3.11 以上和 NumPy。以下两条可直接在测试锁内离线复核。控制用例使用自造数据。第二条逐格给出 N 无胶片、P 固定印相的原方向调制、均值变化和保护结果。输出 15 行，不将不同区域加权成总分。
+
+~~~powershell
+python -B scripts/v5-quality/r47/controls.py
+python -B scripts/v5-quality/r47/analysis.py scripts/v5-quality/r47/evidence.json
+~~~
+
+有新准入时再上机。沿用下节 [R-46](#r46) 的 Windows 环境和锁内命令约定。全新专用目录，构建两条用 build，先验用 test，整批采集由 measure 双锁入口直接执行，采集成功后末项在 test 锁下汇总。不能用前批记录补齐缺格。图像输入固定为本次生成的 Bayer 数组，不提供外部图像文件选择入口。
+
+~~~powershell
+cmake -G Ninja -S scripts/v5-quality/r47 -B "$lab/build" -DCMAKE_BUILD_TYPE=Release "-DSPEKTRALAB_VULKAN_HEADERS=$headers" "-DSPEKTRALAB_GLSLANG=$glslang"
+cmake --build "$lab/build" --target r47 -j 5
+python -B scripts/v5-quality/r47/controls.py "$lab/build"
+python -B scripts/v5-quality/r47/capture.py "$lab/build" "$lab/run" "$gateRecord"
+python -B scripts/v5-quality/r47/analysis.py "$lab/run"
+~~~
+
+保留逐进程原件和监控。汇总会核对原件和帧摘要，在新目录中首次生成 `evidence.json`。只读回放传文件名，不传目录。归档的 `ideal` 与 `sensor` 分别是未裁信号和已存储信号，`stats` 为各臂分段测量。Bayer 与亮部处理按 R、G、G、B 四相位分列，其余按三个实际通道。各区域 `c` 是有符号主向差，`cross` 为正交差，`dx/dy` 是相邻绝对差均值，`flat` 为区域内逐位常量，`low/high` 是各通道 ≤0 和 ≥1 的计数（最终上限 65535）。密度、XYZ 和线性中间值达到 1 不代表剪切。新增端点按坐标比较。回放还会列出调色底图以后首次平场及各通道相对 0 档的首次调制反转。回放可重算最终判据，不能单凭摘要重建整图或复验真实设备。
+
 <a id="r46"></a>
 
 ## R-46 · 光学印相的材料与滤色
