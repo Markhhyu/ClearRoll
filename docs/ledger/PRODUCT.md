@@ -76,7 +76,7 @@
 | P-25 | 图库同步差异与排除 | 已实现待核 | [#443](https://github.com/Markhhyu/ClearRoll/pull/443) [#451](https://github.com/Markhhyu/ClearRoll/pull/451) · [BATCH-UNDO-PREVIEW.md:5–17](https://github.com/Markhhyu/ClearRoll/blob/af74e93d3f453565ee05bae02a3161218c322cb5/docs/BATCH-UNDO-PREVIEW.md#L5) | 核九组设置及六类筛选，逐项核曲线、HSL、色彩平衡与暗角。筛选不改变选片，确认排除只更新选片，来源或目标变化撤下旧结论。 |
 | P-26 | P0 首次组写保护手改 | 单张关窗通过，三张仅研究候选 | [product/ROADMAP-4.md:24,29](https://github.com/Markhhyu/ClearRoll/blob/af74e93d3f453565ee05bae02a3161218c322cb5/docs/product/ROADMAP-4.md#L24) · [BATCH-UNDO-PREVIEW.md:62](https://github.com/Markhhyu/ClearRoll/blob/af74e93d3f453565ee05bae02a3161218c322cb5/docs/BATCH-UNDO-PREVIEW.md#L62) | [正常关窗](../product/PHOTO-WORKFLOW-5.md#window-close)时，保存完成又有输入须承接最新修订，外改或新裁剪不得覆盖。另验编辑器、自动保存和组写争用时，手改再调回也不能被覆盖或批次撤销。固定来源版本、目标、排除项和字段授权。保留曝光、白平衡、构图、局部及归属不明的调整。冲突跳过，范围改变须重看。 |
 | P-27 | P0 历史留存与清理 | 研究已比较，产品待选型 | [三张对照与争写](RESEARCH.md#storage) · [#443](https://github.com/Markhhyu/ClearRoll/pull/443) · [BATCH-UNDO-PREVIEW.md:37–42,57–64](https://github.com/Markhhyu/ClearRoll/blob/af74e93d3f453565ee05bae02a3161218c322cb5/docs/BATCH-UNDO-PREVIEW.md#L37) | 核统一写入、写前副本、代次和回执。比较多批与只读模式的占用，验证空间不足、保留期、备份恢复和未决项清理保护。试算上限未启用，持久化另须授权。 |
-| P-28 | P0 中断恢复与条件撤销 | [单张关窗与强停已核](../product/PHOTO-WORKFLOW-5.md#edit-interruption)，多张仍为研究候选 | [#525](https://github.com/Markhhyu/ClearRoll/pull/525) · [草稿与重开](RESEARCH.md#storage) · [#412](https://github.com/Markhhyu/ClearRoll/pull/412) [#443](https://github.com/Markhhyu/ClearRoll/pull/443) · [BATCH-UNDO-PREVIEW.md:46–55,68](https://github.com/Markhhyu/ClearRoll/blob/af74e93d3f453565ee05bae02a3161218c322cb5/docs/BATCH-UNDO-PREVIEW.md#L46) | [正常关窗](../product/PHOTO-WORKFLOW-5.md#window-close)与强停分开核对。单张以正式替换为界，未写入的内存调整不保证找回。已核对同名残留不被覆盖且能续写。桌面回执丢失时保留上次确认写入清单，实测只撤回 A，未确认的 B 需单独核对。限当前会话。实时工具的 [#466](https://github.com/Markhhyu/ClearRoll/pull/466)、锁释放和 Q-02 写后读回分别核对。获准后用隔离副本演示取消、崩溃、丢回执、跨进程接管及撤销中断。未知先读回，只恢复本批成功且后续未变项。 |
+| P-28 | P0 中断恢复与条件撤销 | [单张关窗与强停](../product/PHOTO-WORKFLOW-5.md#edit-interruption)、[三张逐张恢复](../product/PHOTO-WORKFLOW-5.md#edit-chain)已核，整组接管仍为研究候选 | [#525](https://github.com/Markhhyu/ClearRoll/pull/525) · [草稿与重开](RESEARCH.md#storage) · [#412](https://github.com/Markhhyu/ClearRoll/pull/412) [#443](https://github.com/Markhhyu/ClearRoll/pull/443) · [BATCH-UNDO-PREVIEW.md:46–55,68](https://github.com/Markhhyu/ClearRoll/blob/af74e93d3f453565ee05bae02a3161218c322cb5/docs/BATCH-UNDO-PREVIEW.md#L46) | [正常关窗](../product/PHOTO-WORKFLOW-5.md#window-close)与强停分开核对。单张以正式替换为界，未写入的内存调整不保证找回。已核对同名残留不被覆盖且能续写。桌面回执丢失时保留上次确认写入清单，实测只撤回 A，未确认的 B 需单独核对。限当前会话。实时工具的 [#466](https://github.com/Markhhyu/ClearRoll/pull/466)、锁释放和 Q-02 写后读回分别核对。获准后用隔离副本演示取消、崩溃、丢回执、跨进程接管及撤销中断。未知先读回，只恢复本批成功且后续未变项。 |
 | P-29 | 风格、同光线、自定义及二次同步 | 只读，待成片、恢复验收及写入授权 | [product/ROADMAP-4.md:32,38](https://github.com/Markhhyu/ClearRoll/blob/af74e93d3f453565ee05bae02a3161218c322cb5/docs/product/ROADMAP-4.md#L32) · [9fb59147@product/PHOTO-WORKFLOW.md:47–53](https://github.com/Markhhyu/ClearRoll/blob/9fb5914738629f3b8fcb694dab0809423faeda4b/docs/product/PHOTO-WORKFLOW.md#L47) | 逐字段列依赖与生效值，区分风格和曝光，允许纠正误分组。首次写入与再次同步须分别验收，缺可信历史停在预览。 |
 
 ### 摄影自动化与整组验证
@@ -96,9 +96,13 @@
 
 <a id="p44"></a>
 
+**[P-44 · 导出页精细打样](../product/P44-PROOF.md#proof-order)。** 默认颗粒开启时，同一次打开内，先打样和先导出均与交付的 PNG 像素一致。切换打开路线会换颗粒，交付前以当前照片的精细打样核对细节。
+
 **P-44 已复验 [R-05](RESEARCH.md#v5-order) 的指定条件。** [真实桌面打样与文件](../product/P44-PROOF.md)在 PV1、50D + 2383、sRGB 下，三项 TIFF 在 8 位显示精度内逐码一致。JPEG 显示压缩前效果，Q95 编码复现了成片差异。保留精细打样和默认设置。P-17、P-24 可复用同尺寸对照方法，风格和批量跟随仍须独立验收。 [全尺寸桌面](../product/PORTRAIT-TRIALS.md#native-check)另核 7 份 sRGB 软打样整帧，均与 TIFF16 降位相同。可见画布及缩小的导出页最大差 1 码。
 
 **P-44 · [普通预览](../product/PORTRAIT-TRIALS.md#ordinary-display)。** PV1 单张 sRGB 印片在主画布使用成片的色度压缩。三张人像七组 100% 共同区域逐码相同，室内适屏均差下降 45%–48%，原尺寸 TIFF16 主图与 ICC 都未改变。另修正松手后旧渲染重试可能漏掉精细帧的问题。适屏、交互中间帧和其他入口不据此签收逐码相同。 [放大平移](../product/PORTRAIT-TRIALS.md#pan-release)实测两张人像各两轮，松手至细节中位约 263 → 93 毫秒，核对同一位置、撤销状态和快导保护。
+
+**P-44 · [后台交付](../product/P44-BATCH-PROOF.md)。** 三张合成图，24 次精细打样均和同会话单张相同。默认组 24 份后台成片的颗粒与打样有别，混排未见跨图继承。保留现有默认。待验打样前主动固定颗粒的实际操作和提示，真人判断另列。
 
 **[试印到成片](../product/PORTRAIT-TRIALS.md#raw-adoption)。** 单张和六格按候选配方及实际渲染进程选择显示变换。三种光线、两种印片在 100% 所取六区与各自 TIFF16 降位相同。逆光单张采用 2393，放相从 +0.25 到 +0.75 挡，阴影 +20 保留，撤销、重做、保存和重开均核对。六格保持只读，不据此扩大组写范围。
 
