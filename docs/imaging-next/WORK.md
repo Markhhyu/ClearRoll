@@ -14,6 +14,8 @@
 
 ### 已有分项实测与原反例
 
+**2027-01-01 · P-44 回填 R-05。** [三图批量复算](R05-BATCH-PROOF.md)，产品 [#590](https://github.com/Markhhyu/ClearRoll/pull/590)。沿用产品同版 Windows 实测，24 次前台打样、29 个批量宿主、111 份 PNG，含混排补组。已复核请求归属、文件与颗粒取样来源，未在研究引擎另跑或合并产品代码。保留原始文件和配方，转入实际操作验证。
+
 **2026-12-30 · [持锁编辑、退出与重开](R05-STYLE-EXIT.md)。** [#523](https://github.com/Markhhyu/ClearRoll/pull/523) 已合入研究线 `ed1bd578`，固定产品 `4f6d289d`。本轮未改产品或迁移旧作。
 
 **2026-12-31 · 产品回填。** [#524](https://github.com/Markhhyu/ClearRoll/pull/524) 已合入研究线 `5e0360f3`。[产品 #525](https://github.com/Markhhyu/ClearRoll/pull/525) 由 P-26、P-28 承接。[正常关窗](R05-STYLE-EXIT.md#product)已复现并验证修复。产品和回填均已合入。
