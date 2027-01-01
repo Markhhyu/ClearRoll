@@ -343,6 +343,8 @@
  "exportPage.interruptedReview": "This reminder has no file receipt. Check the destination and the project before exporting again.",
  "exportPage.receivedReview": "This export returned a file receipt. Check the current file and project registration. Recorded SHA-256",
  "exportPage.reviewUnavailable": "Could not read or save export reminders. Review pending items and check the app data folder before trying again.",
+ "exportPage.queuedReview": "Not dispatched. To export this photo, dismiss this reminder and select it separately. Planned destination",
+ "exportPage.largeBatchReview": "This selection exceeds {{count}} photos. If the app closes unexpectedly, it cannot restore this batch’s review list. For recovery, export in smaller groups. Continue without new reminders?",
  "exportPage.reviewed": "Reviewed · dismiss",
  "exportPage.checkAgain": "Check again",
  "exportPage.lastExport": "Last export",

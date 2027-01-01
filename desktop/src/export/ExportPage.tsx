@@ -30,7 +30,7 @@ import {
 } from './recipes';
 import { checkTarget, pathKey, type UnconfirmedExport } from './exportDelivery';
 import { projectExports } from './projectExports';
-import { dismissReminder, ExportRecovery, loadReminders, type Reminder } from './exportRecovery';
+import { dismissReminder, ExportRecovery, loadReminders, reminderLimit, type Reminder } from './exportRecovery';
 import {
   captureExportFrames, diMaskRefusal, exportCube, exportFrame, ExportTargets, renderProof, hostWrites,
   missingBorderMessage, outputFor, pv2OutputRefusal, targetFor, type ExportJob, type ExportOutcome, type FrameToExport,
@@ -439,7 +439,8 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
     const outputs = projectExports();
     let projectWarning = '';
     const recovery = new ExportRecovery(setReminders);
-    const protectSingle = platform().kind === 'tauri' && paths.length === 1;
+    const desktop = platform().kind === 'tauri';
+    const protect = desktop && paths.length <= reminderLimit;
     let flushed = false;
     const register = async () => {
       flushed = true;
@@ -453,6 +454,14 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
     const batchStarted = performance.now();
     const unsubscribe = hostPort().onEvent?.(tracker.event);
     try {
+      if (desktop && !protect) {
+        // Keep large exports available without promising restart protection.
+        if (!await platform().confirm(t('helpExport'), t('exportPage.largeBatchReview', { count: reminderLimit }), 'warning')) {
+          stop.current = true;
+          return;
+        }
+        if (stop.current) return;
+      }
       const prepared = await captureExportFrames(paths, selected, state.catalog, state.gate,
         settingsStore.getState().recalculateEffectsAfterCrop, () => stop.current, settingsStore.getState(),
         instantCaptionSettings(),
@@ -496,12 +505,18 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
       // starts the pool, and releases both before it returns.
       const budget = settingsStore.getState();
       const pool = poolPort();
+      const items = prepared.map((item, index) => {
+        const row = rows[index]!;
+        if ('frame' in item) row.recipeSnapshot = recipeSnapshot(recipe, item.frame);
+        return { item, row, index };
+      });
+      const plan = protect && paths.length > 1 ? await Promise.all(items.map(async ({ item, row }) => {
+        if ('error' in item) return null;
+        const { dir, base } = await targetFor(recipe, item.frame, state.catalog);
+        return { source: item.path, recipeSnapshot: row.recipeSnapshot!, path: joinPath(dir, base + '.' + extensionOf(recipe)) };
+      })) : [];
       await runBatch({
-        items: prepared.map((item, index) => {
-          const row = rows[index]!;
-          if ('frame' in item) row.recipeSnapshot = recipeSnapshot(recipe, item.frame);
-          return { item, row };
-        }),
+        items,
         wantedWorkers: budget.renderPoolWorkers || 1,
         signal: controller.signal,
         budget: {
@@ -517,12 +532,12 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
           shutdown: () => pool.shutdown(),
           transport: (lane) => pool.exportWorker(lane),
         },
-        beginLease: () => recovery.begin(paths, targets),
+        beginLease: () => recovery.begin(paths, targets, plan, plan.length ? ExportTargets.snapshotInputs(prepared) : undefined),
         endLease: async lease => {
           if (lease === null) return;
           try {
             // Keep the same workspace lock through registration and cleanup.
-            if (recovery.current) await recovery.finish(rows[0]!, register);
+            if (recovery.active) await recovery.finish(rows, register);
           } finally {
             await platform().workspaceEnd(lease);
           }
@@ -535,13 +550,13 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
         onPoolError: (e) => platform().log('warn', `render pool unavailable, exporting on the interactive host: ${String(e)}`),
         onShutdownError: (e) => platform().log('error', `render pool shutdown: ${String(e)}`),
         onLeaseError: (e) => platform().log('error', `export lease: ${String(e)}`),
-        runOne: async ({ item, row: receiptRow }, lane, laneTransport) => {
+        runOne: async ({ item, row: receiptRow, index }, lane, laneTransport) => {
           if (stop.current) return null;
           receiptRow.outcome = { kind: 'interrupted' };
           const name = baseName(item.path);
           const outcome: ExportOutcome = 'error' in item ? { kind: 'failed', message: item.error }
             : await exportFrame(recipe, item.frame, state.catalog, methods, {
-              beforeWrite: protectSingle ? target => recovery.prepare(item.path, receiptRow.recipeSnapshot!, target) : undefined,
+              beforeWrite: protect ? target => recovery.prepare(item.path, receiptRow.recipeSnapshot!, target, index) : undefined,
               processVersions,
               tiffOptions: state.hello?.tiff_options,
               frameOptions: state.hello?.frame_options,
@@ -562,9 +577,10 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
           // A later queue error rejects runBatch even if files are on disk.
           receiptRow.outcome = outcome;
           if ('frame' in item) outputs.add(item.frame, outcome);
+          if (protect) await recovery.received(index, outcome);
           tracker.settle(lane, outcome.kind === 'cancelled');
           const row = { name, outcome, source: item.path, recipeSnapshot: receiptRow.recipeSnapshot,
-            reminderId: recovery.current?.id,
+            reminderId: recovery.at(index)?.id,
             refreshPath: 'error' in item && (item.incompatible || refresh) ? item.path : undefined };
           setLog((rows) => refresh ? rows.map((entry) => entry === refresh ? row : entry) : [...rows, row]);
           return outcome;
@@ -757,7 +773,8 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
               {restored.map(item => <div key={item.id} className="export-review-item">
                 <div className="caption mono">{item.source}</div>
                 <div style={{ whiteSpace: 'pre-line' }}>{item.recipeSnapshot}</div>
-                <div role="status">{item.digest ? t('exportPage.receivedReview') : t('exportPage.interruptedReview')}</div>
+                <div role="status">{item.waiting ? t('exportPage.queuedReview') :
+                  item.digest ? t('exportPage.receivedReview') : t('exportPage.interruptedReview')}</div>
                 {item.digest && <div className="caption mono">{item.digest}</div>}
                 <div className="caption mono">{item.path}</div>
                 <div className="export-review-actions">

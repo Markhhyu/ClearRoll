@@ -343,6 +343,8 @@
  "exportPage.interruptedReview": "这条提示中没有写入回执。请先核对目标文件和项目记录。",
  "exportPage.receivedReview": "这次导出收到了写入回执。请核对当前文件和项目登记。回执中的 SHA-256",
  "exportPage.reviewUnavailable": "无法读取或保存导出提示。请核对待处理项并检查应用数据目录，再重试。",
+ "exportPage.queuedReview": "这张还没派发。如需补导，请移除这条提示后单独选择这张照片。下方为原计划的目标位置。",
+ "exportPage.largeBatchReview": "本批超过 {{count}} 张，异常退出后无法恢复本批核对清单。需要恢复保护时请分批导出。仍要继续导出且不为本批新增提示吗？",
  "exportPage.reviewed": "已核对，移除提示",
  "exportPage.checkAgain": "再次核对",
  "exportPage.lastExport": "上次导出结果",

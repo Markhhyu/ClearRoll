@@ -34,6 +34,8 @@ P-44 按[单张任务](../product/PHOTO-WORKFLOW-5.md#single)复验后，P-17、
 
 **P-12、P-13 → R-05 · 2027-01-01。** [产品单张导出中断](../product/PHOTO-WORKFLOW-5.md#export-interruption)保留人工核对提示。文件发布、写入回执和登记提交分别核验，原进程的登记凭证不能由提示重建。回填[退出研究记录](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/R05-STYLE-EXIT.md)。未引入跨进程补写或自动补登。
 
+**多张导出 → R-05。** [三张实测](../product/PHOTO-WORKFLOW-5.md#batch-interruption)分别核对已回执、未确认与未派发。双通道能在 B 未回执时先完成 C。回填接在[研究 #565](https://github.com/Markhhyu/ClearRoll/pull/565)之后，由研究侧[退出记录](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/R05-STYLE-EXIT.md)承接。未将提示当作登记权限。
+
 **P-13 回填 R-05。** [编辑时换版](../product/PHOTO-WORKFLOW-5.md#post-conflict)暴露出拒绝写入后封面错位的问题。由[研究线退出记录](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/R05-STYLE-EXIT.md)承接。合成样本只验证交付归属，不评定画质或胶片观感。
 
 **P-13 回填 R-05。** [草稿渠道并发](../product/PHOTO-WORKFLOW-5.md#post-channel)用相同成片检查文案、次序与发布标记，结果回填[研究线实测记录](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/R05-STYLE-EXIT.md)。不扩大交付及发布权限。

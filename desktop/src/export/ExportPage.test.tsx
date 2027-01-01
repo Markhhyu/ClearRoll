@@ -474,6 +474,57 @@ describe('export progress and completion', () => {
     expect(fake.storeWrite).not.toHaveBeenCalled();
   });
 
+  it('shows a queued photo separately and releasing it does not restart the batch', async () => {
+    const rows = ['a','b','c'].map((name, i) => ({
+      id: name, source: 'D:/photos/' + name + '.NEF', path: 'D:/out/' + name + '.jpg',
+      recipeSnapshot: 'PV2 · ' + i, overwrite: false,
+      ...(i === 0 ? { digest: 'd'.repeat(64) } : i === 2 ? { waiting: true } : {}),
+    }));
+    Object.assign(fake, { kind: 'tauri' });
+    try {
+      let saved = rows;
+      fake.storeWrite.mockImplementation(async (_area, _file, value) => { saved = value; });
+      fake.storeRead.mockImplementation(async (_area, file) => file === 'pending-review.json' ? saved : null);
+      sessionStore.setState({ picked: rows.map(r => r.source) });
+      await mount();
+      const items = div.querySelectorAll('.export-review-item');
+      expect(items).toHaveLength(3);
+      expect(items[0]?.textContent).toContain('Recorded SHA-256');
+      expect(items[1]?.textContent).toContain('no file receipt');
+      expect(items[2]?.textContent).toContain('Not dispatched');
+      expect(run().disabled).toBe(true);
+      await click(items[2]!.querySelector('button')!);
+      expect(saved).toEqual(rows.slice(0, 2));
+      expect(run().disabled).toBe(true);
+      await act(async () => sessionStore.setState({ picked: [rows[2]!.source] }));
+      // A lone pick cannot redirect the single-photo control from the open photo.
+      expect(run().disabled).toBe(true);
+      await act(async () => sessionStore.setState({ selection: rows[2]!.source }));
+      expect(run().disabled).toBe(false);
+      expect(fake.request).not.toHaveBeenCalled();
+      expect(fake.saveProjectOutputs).not.toHaveBeenCalled();
+    } finally {
+      Reflect.deleteProperty(fake, 'kind');
+    }
+  });
+
+  it('does not silently start a selection larger than the review list can protect', async () => {
+    Object.assign(fake, { kind: 'tauri' });
+    try {
+      sessionStore.setState({ picked: Array.from({ length: 33 }, (_, i) => 'D:/photos/' + i + '.NEF') });
+      fake.confirm.mockResolvedValueOnce(false);
+      await mount();
+      await click(run());
+      expect(fake.confirm.mock.calls[0]?.[1]).toContain('32');
+      expect(fake.workspaceBegin).not.toHaveBeenCalled();
+      expect(fake.request).not.toHaveBeenCalled();
+      expect(fake.storeWrite).not.toHaveBeenCalled();
+      expect(sessionStore.getState().batchExporting).toBe(false);
+    } finally {
+      Reflect.deleteProperty(fake, 'kind');
+    }
+  });
+
   it('restores text only and blocks a quick or ordinary retry until explicit review', async () => {
     const reminder = { id: crypto.randomUUID(), source: 'd:/Photos/A.NEF', path: 'D:/out/A-2.jpg',
       recipeSnapshot: 'PV2 · +0.25', overwrite: false, digest: 'f'.repeat(64) };
