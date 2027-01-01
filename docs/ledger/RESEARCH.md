@@ -2,13 +2,30 @@
 
 [回到台账](README.md) · [研究 PR 与分支](DELIVERY.md) · [产品侧复现决定](PRODUCT.md)
 
-历史底稿取自研究线 [80f4948a](https://github.com/Markhhyu/ClearRoll/tree/80f4948a133890659f41d3896f5d0146ffb386e0/docs/imaging-next)，表内研究文档相对于此目录。PR 中的后续材料单列，产品改动以产品台账为准。数字均来自各项冻结版本的历史记录，本次未重跑实验。R 系列编号仅供本表追踪。
+历史底稿取自研究线 [80f4948a](https://github.com/Markhhyu/ClearRoll/tree/80f4948a133890659f41d3896f5d0146ffb386e0/docs/imaging-next)，表内研究文档相对于此目录。PR 中的后续材料单列，产品改动以产品台账为准。数字均来自各项冻结版本的历史记录，本次未重跑实验。R-01 至 R-45 保留原追踪编号，R-46 起与研究线共用任务号。
 
 <a id="v5-order"></a>
 
 ## 第五版的交接与研究顺序
 
-**本轮先交三张照片的判断依据。** 按[第五版投入顺序](../product/ROADMAP-5.md#sequence)，R-05 聚焦无胶片和 50D 配 2383、2393 的同帧成像，P-44 核成片，P-17、P-22、P-24 核[真实桌面试印](../product/PHOTO-WORKFLOW-5.md#trials)。同一组照片分别回答配方有没有用对、质感有无独立物理依据、摄影师在不同光线下怎样选。参照 R-22 的许可与独立分组，避免用调参照片证明优胜。缺独立片卷时 R-32 的物理标定仍暂缓。
+<a id="independent"></a>
+
+### 独立研发与产品采用 · 2027-01-01
+
+研究集成人在[研究台账](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/WORK.md#independent)维护问题、排期、预算、实验状态和复核。下表只标产品可能受影响的决定。对照产品 [#592](https://github.com/Markhhyu/ClearRoll/pull/592) 与研究 [#593](https://github.com/Markhhyu/ClearRoll/pull/593)，四项均为规划，尚无新候选交产品试接。
+
+| 研究问题 | 产品接收什么证据 | 当前边界 |
+| --- | --- | --- |
+| R-46 · 50D 换印片，哪些因素影响最终颜色 | P-44 核固定负片、实际滤色和处理路径下的成片对照。P-17、P-24 再判哪些字段适合跟随 | [中灰结果](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/R05-PRINT-AB.md#path)只解释局部环节。沿用逐张确认，暂不改配方 |
+| R-47 · 逆光人像的高光、肤色和暗部 | P-44 分别核真实细节、近黑层次和肤色副作用 | 阴影提亮不证明恢复纹理。R-09 短曝与 R-10 资源限制保留 |
+| R-48 · 50D 颗粒与光晕 | P-44 分别核纹理统计、亮边扩散和人眼偏好 | [固定取样](../product/P44-BATCH-PROOF.md#ui-grain-seed)只验证复现，R-32 缺独立片卷不签物理标定 |
+| R-49 · A7 IV 机身识别和跨光源校色 | 先核实际配置、关闭旁路与误识别，再看独立光源下的颜色得失 | R-06 识别未过，R-15 仍受阻，保留默认配置 |
+
+**交接规则。** 研究交付新结论时，在对应行链接证据、受影响产品项和是否采用。产品实际试接、限制或否决时，回填研究原条目，注明构建、未验范围与重启条件。不能同步时登记原因和承接人。常规保存、导出、发布及界面回归在[产品台账](PRODUCT.md#v5-progress)维护，不新增 R-05 任务。一个试验只记一次，未提名也可以是有效研究结论。
+
+### R-05 历史证据与产品复验
+
+以下按各次提交保留当时的交接与待验项，现行排期见[第五版规划](../product/ROADMAP-5.md#sequence)。P-44 核成片，P-17、P-22、P-24 核[真实桌面试印](../product/PHOTO-WORKFLOW-5.md#trials)。配方正确、物理依据和真人选择分别验收。参照 R-22 的许可与独立分组，避免用调参照片证明优胜。
 
 [第一轮回填](../product/PORTRAIT-TRIALS.md)交 [R-05](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/WORK.md#r05-offline)。PV1 室内 2393 的同帧输出意图对照已复现，停止重复该条件。优先核对逆光面部阴影和室内环境色会否改变实际选择，缺独立片卷不判物理优胜。[全尺寸复查](../product/PORTRAIT-TRIALS.md#native-check)已核三张 RAW 的七份同修订软打样、文件和登记。逆光 2393 加阴影后近黑减少，不能推断恢复细节。交 R-05 记录，真人选择另验。
 
@@ -78,7 +95,7 @@ P-44 按[单张任务](../product/PHOTO-WORKFLOW-5.md#single)复验后，P-17、
 
 **第一轮补记。** [R-05 半幅实拍](https://github.com/Markhhyu/ClearRoll/blob/c754e91d3c2d096e85da3302103483c1941d54b4/docs/imaging-next/R05-HALF.md)两批均停在空载准入。首批 PV1 在三种配方下的软打样与同目标量化文件一致，普通预览与文件有差；PV2 尚未启动。当时待核输出变换，后续只解决了上面这一格。稳定时段、资源与预算不具备时不继续开批，保留全幅阻断。
 
-先核 [R-05 同帧首差](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/REVISION-5.md#quality)能否比较，设备优先保障产品正确性复验。准入受阻就记录缺项，不自动加测桌面架构或曝光插值。截尾解包与本机线程数微调停止。[完整并行解包](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/REVISION-5.md#j641)只保留限定候选，有新布局证据或实际取消阻塞才重评。旧方案的停批条件仍有效，重评须有能改变决定的新证据、预算和独立复核。这里不新增实测或移植授权。
+出现新差异时才核 [R-05 同帧首差](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/REVISION-5.md#quality)能否比较。准入受阻就记录缺项，不自动加测桌面架构或曝光插值。截尾解包与本机线程数微调停止。[完整并行解包](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/REVISION-5.md#j641)只保留限定候选，有新布局证据或实际取消阻塞才重评。旧方案的停批条件仍有效，重评须有能改变决定的新证据、预算和独立复核。这里不新增实测或移植授权。
 
 以下记录依据 [第四版](https://github.com/Markhhyu/ClearRoll/blob/80f4948a133890659f41d3896f5d0146ffb386e0/docs/imaging-next/REVISION-4.md)及当时的实验记录。第一、二轮已完成限定验证。第三轮的换版阻塞见 R-04，机身身份见 R-06。另见 [#459](https://github.com/Markhhyu/ClearRoll/pull/459)，`d8c41249` 为设计，[`6cd330c6` 的 F01 对照](https://github.com/Markhhyu/ClearRoll/blob/6cd330c6/scripts/camera-redecode/README.md#L3)已登记单个合成机型的宿主试验。整套 C1 仍未通过。每轮只占一个主要研究时段。两轮同一阻塞、预算耗尽即停止追加，连续两个双周评审周期无新判别证据即暂停。
 
@@ -86,7 +103,7 @@ P-44 按[单张任务](../product/PHOTO-WORKFLOW-5.md#single)复验后，P-17、
 
 **R-05、R-06 的现行用例。** 下表保留原批次口径和停止原因。第五版新任务用当前构建新建的作品和同版保存副本核对冷开、切换、重开、打样与文件，取代 R-05 原定的新旧作品对照。PV1、PV2 按实际路径和反例需要选取。R-06 的配方对照指关闭候选后恢复当前基线。两项均不要求历史作品回放。
 
-设备优先处理危及作品安全的缺陷，随后保障符合准入条件的同帧验证。先查[在途记录](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/WORK.md#product-feedback)，停批后须满足原重启条件。半幅、全幅分别核对，失败批次不得拼接。
+研究设备按[本轮安排](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/REVISION-5.md#intake)使用。先查在途记录，停批后须满足原重启条件。半幅、全幅分别核对，失败批次不得拼接。
 
 | 编号 | 目标 | 状态 | 证据 | 下一步与通过条件 |
 | --- | --- | --- | --- | --- |
