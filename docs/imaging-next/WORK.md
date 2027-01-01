@@ -15,6 +15,8 @@
 | P-12、P-13、Q-08 → R-05 | [三张成片部分登记](R05-STYLE-EXIT.md#product-registration-swap)分开验证外部换件、内容相同的不同文件和登记中断 | 产品候选只显示本批核对结果。另验恢复原件后，旧草稿与可用成片的对应关系。禁止凭旧路径自动补写 |
 | 调度与传帧 | [注册后复核 #536](R05-RAW-REGISTER.md#results)的独立色卡读回有效，计时组拒收。[#537](https://github.com/Markhhyu/ClearRoll/pull/537)已合入研究线，[暂缓待发高清任务](https://github.com/Markhhyu/ClearRoll/blob/6fcb0218b60bbeb69ea80f2e222343d41794dc40/docs/imaging-next/R05-DRAG-HOLD.md#decision)及[切图验证 #540](R05-SWITCH-FULL.md#results)使用色卡。[实拍 RAW 返回](R05-RAW-RETURN.md#results)已在一张照片上核对等待、续拖和两图冷开，未移植 | 不重复相同色卡延时。更早续拖、一次手势一步撤销及跨样本稳定性未签收，按[调度重评条件](REVISION-5.md#desktop)处理，不阻塞独立试印 |
 
+**R-05 → P-44 · [颗粒与相纸眩光](R05-PORTRAITS.md#grain-glare)。** 合成 DNG 四格对照和显式种子诊断已核。保留默认，下一项分开核精细打样和实际交付的颗粒取样。
+
 ### 已有分项实测与原反例
 
 **2027-01-01 · P-44 回填 R-05。** [三图批量复算](R05-BATCH-PROOF.md)，产品 [#590](https://github.com/Markhhyu/ClearRoll/pull/590)。沿用产品同版 Windows 实测，24 次前台打样、29 个批量宿主、111 份 PNG，含混排补组。已复核请求归属、文件与颗粒取样来源，未在研究引擎另跑或合并产品代码。保留原始文件和配方，转入实际操作验证。
