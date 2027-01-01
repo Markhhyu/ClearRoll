@@ -34,8 +34,8 @@ export interface CatalogPort {
   supportsNativeQuery?(): boolean;
   /** Page through saved entries in stable path order without loading the library state. */
   query(query: CatalogQuery): Promise<CatalogPage>;
-  /** A saved catalogue, or the empty one when nothing was stored yet. */
-  load(): Promise<Catalog>;
+  /** During explicit review, read the existing database without fallback or migration. */
+  load(mode?: 'existing'): Promise<Catalog>;
   save(catalog: Catalog): Promise<void>;
   agentRevision?(): Promise<number>;
   pendingOutputStatus?(files: OutputRef[]): Promise<ContentStatus[]>;

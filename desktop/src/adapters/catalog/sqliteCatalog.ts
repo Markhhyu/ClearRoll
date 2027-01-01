@@ -36,8 +36,8 @@ export function createSqliteCatalogPort(): CatalogPort {
       const page = await invoke<CatalogPage>('catalog_db_query', { query });
       return { entries: decodeCatalog({ entries: page.entries }).entries, nextCursor: page.nextCursor };
     },
-    async load() {
-      sqliteReady = false;
+    async load(mode) {
+      if (mode !== 'existing') sqliteReady = false;
       if (!inTauri()) return legacy.load();
       let document: CatalogSnapshotPage | null = null;
       try {
@@ -61,6 +61,7 @@ export function createSqliteCatalogPort(): CatalogPort {
         sqliteReady = true;
         return decodeCatalog({ ...document, entries });
       }
+      if (mode === 'existing') throw new Error('Could not reload the current catalogue');
       const migrated = await legacy.load();
       if (migrated.entries.length) {
         sqliteReady = await invoke('catalog_db_save', { catalog: encodeCatalog(migrated) }).then(() => true, () => false);
