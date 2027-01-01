@@ -1,5 +1,26 @@
 # 机型选择的独立检查
 
+<a id="light"></a>
+
+## R-49 第十轮 · 同一反射谱的参考光、重建和适配窗
+
+[判据和归因](../../../../docs/imaging-next/R49-LIGHT.md#freeze) · [原生投影](light/probe.cpp) · [准备](light/prepare.py) · [采样](light/capture.py) · [回放](light/study.py) · [归档](light/evidence.json)
+
+仓库根用 Python 3.11+ 和 NumPy 执行 `python -B engine/tests/imaging_next/camera/light/study.py replay`。回放只读归档，核两组权重与 81 波段投影的闭合、三臂和撤回、白分母、带符号分解、同色异谱保护和四例篡改。输出 R 优先，I 和 W 较大，关闭未过双光源门槛。外部反射谱、现场采集和发布许可必须另核，详见[来源与署名](../../../../docs/imaging-next/R49-LIGHT.md#source)。
+
+只有新证据获准后才重采。以下命令在独立目录持本机互斥锁执行，沿用 Windows MinGW、Ninja 和既有构建输入。仅构建 CPU 目标。`$selected` 放原包中[固定的五个文本](light/capture.py)，按原名保留字节和换行。`$eighth` 为第八轮 CIE 原件目录，`$ninth` 为第九轮 CIE 原件及其 `run/templates.f64` 和 `run/pair.f64` 的上级目录。后两份二进制须匹配已核实的 #606 原始回执。采集只用未创建的输出目录，不自动联网。
+
+~~~powershell
+$s = 'engine/tests/imaging_next/camera/light'
+cmake -G Ninja -S $s -B "$lab/build" -DCMAKE_BUILD_TYPE=Release "-DSPEKTRALAB_VULKAN_HEADERS=$headers" "-DSPEKTRALAB_GLSLANG=$glslang"
+cmake --build "$lab/build" --target r49x -j 5
+ctest --test-dir "$lab/build" -R '^light_' --no-tests=error --output-on-failure
+python -B "$s/capture.py" "$lab/build" "$lab/run" "$selected" "$eighth" "$ninth"
+python -B "$s/study.py" analyze "$lab/run" "$selected" "$eighth" "$ninth"
+~~~
+
+输出为小端双精度，先 D55 的纸板、旧路面沥青、氢氧化钙、18% 灰、白，再 A 光同序五行及 #606 两条反例。保留采样、预登记、链接图和独立复核原件。源码漂移、缺带、投影不闭合时停止，不跨批修补。
+
 <a id="split"></a>
 
 ## R-49 第九轮 · 机身输入与理想输入的误差分离
