@@ -268,7 +268,7 @@ Windows 原生桌面、PV1、隔离合成 DNG。两版各一次正常关窗及�
 
 ## 产品草稿的封面与同名成片复位（2027-01-01）
 
-[产品候选 #570](https://github.com/Markhhyu/ClearRoll/pull/570) · [步骤、操作顺序与边界](https://github.com/Markhhyu/ClearRoll/blob/df9ea741a8e974a70e57e94e8c676b6d05d225a6/docs/product/PHOTO-WORKFLOW-5.md#post-restore)。基于产品 `8808372d` 的独立候选，未纳入其他在途分支。研究线只回填结果。
+[产品 #570](https://github.com/Markhhyu/ClearRoll/pull/570) · [步骤、操作顺序与边界](https://github.com/Markhhyu/ClearRoll/blob/df9ea741a8e974a70e57e94e8c676b6d05d225a6/docs/product/PHOTO-WORKFLOW-5.md#post-restore)。基于产品 `8808372d` 的独立候选，后续合入 `5ab221a2`。研究线只回填结果。
 
 **P-13、Q-08。** 两个项目共用 A、B、C 的路径，各有自己的文案、顺序和本地渠道。B 作封面，同名、同长度、同修改时间但字节改变后暂时排除。原版此时移除 C、追加 C 或对调可见照片，保存后都把 B 放到末尾。恢复原始字节并重开也无法靠内容核验纠正顺序。候选只移动可见引用，三种操作分别恢复 BA、BAC、BCA。只改标题的对照仍是 BAC。另一个项目全程保持 CBA。两次换件均撤下失配 B，旧窗口操作没有半写其他标记。
 
@@ -279,7 +279,7 @@ Windows 原生桌面、PV1、隔离合成 DNG。两版各一次正常关窗及�
 <a id="post-conflict"></a>
 ## P-13 · 草稿未保存时同名成片换版（2027-01-01）
 
-[产品候选 #572](https://github.com/Markhhyu/ClearRoll/pull/572)基于 main `8808372d`，未合入。详见[固定提交的桌面复现和判断依据](https://github.com/Markhhyu/ClearRoll/blob/2dbe32521d27ad70b9e574a2e402ddef68b301a7/docs/product/PHOTO-WORKFLOW-5.md#post-conflict)。与 [#570](https://github.com/Markhhyu/ClearRoll/pull/570) 的隐藏位置恢复有关，两个候选独立，组合待验。研究线仅回填证据。
+[产品 #572](https://github.com/Markhhyu/ClearRoll/pull/572)基于 main `8808372d`，后续合入 `cb6a87af`。详见[固定提交的桌面复现和判断依据](https://github.com/Markhhyu/ClearRoll/blob/2dbe32521d27ad70b9e574a2e402ddef68b301a7/docs/product/PHOTO-WORKFLOW-5.md#post-conflict)。与 [#570](https://github.com/Markhhyu/ClearRoll/pull/570) 的隐藏位置恢复有关，首轮独立验证。组合范围见[合入后补验](#post-restore-channel)。研究线仅回填证据。
 
 **用户可见问题。** 另一入口为 B 的路径登记不同来源的新成片，原版能够拒绝旧请求，但窗口把 B、C、A 显示成 C、A，用户看不到原封面位置。初版修复只保护提交失败以后，另测发现重新获焦时也会丢失位置。候选在复核期间保留六项文案值和顺序，B₁ 仍标为旧封面，单张预览可以显示 C。只在 B₂ 的预览经核验后提供原位选择，另点保存才改变草稿。
 
@@ -290,10 +290,18 @@ Windows 原生桌面、PV1、隔离合成 DNG。两版各一次正常关窗及�
 <a id="post-channel"></a>
 ## P-13 · 两个入口编辑发布文案和照片顺序（2027-01-01）
 
-[产品候选 #574](https://github.com/Markhhyu/ClearRoll/pull/574)仅针对 [#572](https://github.com/Markhhyu/ClearRoll/pull/572) 的分支，复用安全读取现有项目与成片复核，未合入 main。详见[固定产品提交的步骤与证据](https://github.com/Markhhyu/ClearRoll/blob/aaff59cacaa4f7adda24d928bac4403d5ee3ae0e/docs/product/PHOTO-WORKFLOW-5.md#post-channel)。本记录独立基于研究主线，不引入任何在途产品代码。
+[产品 #574](https://github.com/Markhhyu/ClearRoll/pull/574)仅针对 [#572](https://github.com/Markhhyu/ClearRoll/pull/572) 的分支，复用安全读取现有项目与成片复核，后续合入 `ec960abe`。详见[固定产品提交的步骤与证据](https://github.com/Markhhyu/ClearRoll/blob/aaff59cacaa4f7adda24d928bac4403d5ee3ae0e/docs/product/PHOTO-WORKFLOW-5.md#post-channel)。本记录独立基于研究主线，不引入任何在途产品代码。
 
 **问题和取舍。** 三张成片都未变化。桌面把小红书草稿从 ABC 改为 BCA，另一入口把既有抖音稿从 ACB 改成 CAB。产品主线连续拒绝桌面保存，只有对方的稿件生效。#572 在不同渠道时可手动重读再保存，在同渠道时不能显示对方稿件。新候选仅在库明确拒写、已恢复干净基线、其他渠道更新且项目和媒体核验允许时重试一次。项目凭据过期的原生 CLI 必须明确重读再提交，未改变授权。
 
 **验收。** Windows 开发版、真实 Vulkan 宿主和原生 post-save。主线 7 例，#572 两例，候选 9 例。候选普通保存和跨渠道均一次点击完成。交错组在媒体核验完成后、原生存储调用前暂停桌面请求，另一入口提交并读回后放行，确认原请求被拒。跨渠道只额外提交一次，保留两份文案及各自的封面。相同渠道只读比对另一份文案和次序，对方再修改时旧确认失效。选择本窗口稿件后仍需另点保存，关窗不找回未提交的修改。
 
-**保护和停止条件。** 三组版本共 54 份初始 PNG 回执，独立复算项目、文件身份、手调、预览与重开。Q 的草稿与 P、Q 的标记不变。没有额外导出、补登或发布。单机用量计入产品，不重复计时。未覆盖多渠道同时未保存又遇换版、安装版或真人偏好。停止重复同类渠道组合，下一项回到 P-28，逐张编辑和换片过程中断，分别核实各张最后一次确认写入。保持现有组写限制。
+**保护和停止条件。** 三组版本共 54 份初始 PNG 回执，独立复算项目、文件身份、手调、预览与重开。Q 的草稿与 P、Q 的标记不变。没有额外导出、补登或发布。单机用量计入产品，不重复计时。未覆盖多渠道同时未保存又遇换版、安装版或真人偏好。停止重复同类渠道组合，后续只补下述交叉条件。保持现有组写限制。
+
+<a id="post-restore-channel"></a>
+
+### 暂不可用的封面与另一渠道交错保存
+
+**2027-01-01 · [产品记录](https://github.com/Markhhyu/ClearRoll/blob/c6a1b4551c3afb04348aea686a4891315660767f/docs/product/PHOTO-WORKFLOW-5.md#post-restore-channel)。** 产品 `5ab221a2`，Windows 桌面与原生 CLI 单次交叉复核。隔离项目小红书 BAC，B 被同名等长、同修改时间的另一内容替换。桌面只见 AC，移除 C，在提交前让 CLI 独立修改抖音六字段和顺序 AC → CA。此时 CLI 将 B 列为内容已变的历史引用，库中仍为 BAC。旧桌面请求收到明确拒写，重读后一次保存 BA。恢复原字节后和重开后均为 B 封面，抖音 CA 与六字段保留。原件、替换件和恢复件的文件身份均不同。另一项目 CBA 及三份登记未变，无发布标记、重导或补登。
+
+主控复算先纠正可用列表与库中完整草稿的区别，独立复核先核实零修订可省略。重算 11 个时点及 SQLite 与 WAL 副本，拒绝 9 项反例，含未知回执。现场未丢弃真实回执，不能推断结果未知时已回滚。同路径新回执仍需另行确认。与[界面颗粒实测](R05-BATCH-PROOF.md#ui-grain-seed)共用预算，不重复计时。
