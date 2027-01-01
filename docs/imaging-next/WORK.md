@@ -3,6 +3,8 @@
 
 ## 第五版 · R-05 成像与产品交接
 
+**R-05 → P-44 · [精细打样与颗粒](R05-STYLE-PROOF.md#proof-order)。** 单张交付与同会话打样逐码一致。跨会话不据此签收。下一项核后台是否重新建立印相和改变交付纹理。
+
 **2026-12-31 · 本轮对账。** [产品 3abfa34a](https://github.com/Markhhyu/ClearRoll/tree/3abfa34a195af0234ff8aebcb842cb90118894ab) 与[研究 6fcb0218](https://github.com/Markhhyu/ClearRoll/tree/6fcb0218b60bbeb69ea80f2e222343d41794dc40)。按[研究顺序](REVISION-5.md#intake)分项交接。原报告的 R-05 编号和停批记录保留。上次调整规划未新增实测。其后[第一轮人像试印](R05-PORTRAITS.md)采用产品 39b76c79，分别记录半尺寸 RAW 和实拍衍生 TIFF 桌面结果。
 
 | 承接 | 已核范围 | 待验与停止条件 |
