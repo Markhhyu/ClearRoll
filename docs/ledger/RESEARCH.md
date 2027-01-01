@@ -20,6 +20,8 @@
 
 [R-05 同尺寸对照](../product/PORTRAIT-TRIALS.md#thumbnail-order)复用三种光线下的六对画布与成片。固定实时图，只换派生图滤波，均差从 4.06 到 1.38 码。取样域会影响极值。等亮亮边的局部混淆随核改变，保留原尺寸核对和真人判断。汇总回填同一份研究记录，不调整配方。
 
+**P-44 → R-05 · [颗粒与相纸眩光](../product/PORTRAIT-TRIALS.md#grain-glare)。** 合成同图的开关对照已覆盖单张前台导出。[研究记录](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/R05-PORTRAITS.md)另列随机数取用顺序与分层验证。没有真人偏好或物理标定结论。
+
 **先决定是否要改成像，再固定风格字段。** [研究线](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/REVISION-5.md#intake)先核 R-10 资源、获准输入和参考。R-05 交 P-44 的结论必须写明最后一致和首次稳定分歧的阶段，或说明预期变换、未见分歧、不可比的条件。分别交解码、胶片与印相、显示或导出负责人。只评估有证据的那一段，允许保留现状。材料切版有疑点时，受影响组合先比独立冷开，不据此否定内置材料。
 
 P-44 按[单张任务](../product/PHOTO-WORKFLOW-5.md#single)复验后，P-17、P-24 才能把已验证的效果作为 P-29 的依据。P-26 至 P-28 的存储与恢复不等画质结论。缺证时保留只读流程。旧作回放与迁移按[本阶段范围](../product/ROADMAP-5.md#scope)暂缓，历史失败和技术撤回仍保留。

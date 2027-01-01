@@ -16,6 +16,8 @@
 
 **2027-01-01 · [P-44 后台批量](../product/P44-BATCH-PROOF.md)。** 产品 [8808372d](https://github.com/Markhhyu/ClearRoll/commit/8808372d8971188beb9e94f583352688d41fdd55)，研究 [3b771a00](https://github.com/Markhhyu/ClearRoll/commit/3b771a00e898f4426edeb8bde7dce0b8e353198a)。与 [#588](https://github.com/Markhhyu/ClearRoll/pull/588)、[#589](https://github.com/Markhhyu/ClearRoll/pull/589) 分开提交，不依赖在途候选。29 批 87 件均有真实后台宿主和文件回执，仅回填实测与边界，未改变产品或研究主线范围。
 
+**2027-01-01 · [打开路线与颗粒](../product/PORTRAIT-TRIALS.md#grain-glare)。** 在同一产品基线对照四种开关组合，另用隔离作品核对固定种子。仅补证据，保留原配方与默认值，未发布。
+
 **试印与成片。** [#548](https://github.com/Markhhyu/ClearRoll/pull/548) 已合入 main，[#549](https://github.com/Markhhyu/ClearRoll/pull/549) 已合入 research/imaging-next，分别承接手动平移和研究记录。[P-44 试印采用](../product/PORTRAIT-TRIALS.md#raw-adoption)从这两次合并后的版本继续，产品修复和研究回填分别交付。没有发布，研究主线保持独立。
 
 **六格快速放大。** [#550](https://github.com/Markhhyu/ClearRoll/pull/550) 已合入 main，[#551](https://github.com/Markhhyu/ClearRoll/pull/551) 已合入 research/imaging-next。本轮在[首次看原尺寸之前](../product/PORTRAIT-TRIALS.md#zoom-memory)归还前台闲置缓冲，单独记录[导出取消](../product/PORTRAIT-TRIALS.md#private-cancel)反例。产品实现与研究汇总分别交付，尚未发布。

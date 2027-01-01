@@ -81,6 +81,8 @@
 
 [三张人像](PORTRAIT-TRIALS.md)已核半尺寸试印、实拍衍生 TIFF 操作和全尺寸 RAW 的七份成片。[普通预览复验](PORTRAIT-TRIALS.md#ordinary-display)聚焦 PV1 单张 sRGB 印片的室内环境色、逆光脸颊及松手后精细帧。[100% 手动平移](PORTRAIT-TRIALS.md#pan-release)已核松手等待、落点和成片同区。[单张和六格试印](PORTRAIT-TRIALS.md#raw-adoption)已核三张 RAW 的两种印片、采用后成片及 6400 K 手改保留，缩览仍有差异。[六格立即放大](PORTRAIT-TRIALS.md#zoom-memory)单列空闲显存、两侧画布就绪和成片同区，保留原尺寸与颗粒。继续看实际选择与纠错，分别记录画质、流畅度和胶片观感。
 
+[同图重开对照](PORTRAIT-TRIALS.md#grain-glare)把颗粒纹理与相纸眩光分开核对。默认种子下，不同打开路线会影响这张合成图的预览和 PNG。先核同一作品从精细打样到文件的取样一致性，再决定是否需要改变随机性。保留原验收标准。
+
 [等尺寸复核](PORTRAIT-TRIALS.md#thumbnail-order)已限定采样和颜色转换顺序对差值的影响，亮边误选与真人偏好仍需摄影师判断。保留现有配方与默认值。可独立验证的[混合输入中断恢复](../FILM-TRIAL-MATRIX.md#worker-loss)分别看后台失效时的画面、前台编辑及关闭重开。自然退出根因、整机异常断电与作品恢复仍分项记录。
 
 下表保留五阶段的验收依赖。判明现状已足够也能继续，缺证只暂停受影响的决定。

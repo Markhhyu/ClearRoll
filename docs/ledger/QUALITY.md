@@ -22,6 +22,8 @@
 
 **[立即放大的显存保护](../product/PORTRAIT-TRIALS.md#zoom-memory)。** 六格可点时仍有约 856 MiB 前台空闲缓冲。合入版首次放大触发 512 MiB 停批线。用[原尺寸缓存回读](../../engine/tests/host_view_tier_cache.py)和[宿主专项](../../engine/tests/host_memory.py)核对释放范围、重复回收、缓存命中与恢复像素。切行、关窗、宿主替换、超时和迟到回复另有[队列反例](../../desktop/src/panels/matrixSession.test.ts)。候选快速四轮 16 次未触线，最低观测空闲 1290 MiB。原版快速组已中止，速度仅比较另批稳定顺序。保留旧版宿主没有回收能力的限制。
 
+**[同图重复与跨路线](../product/PORTRAIT-TRIALS.md#grain-glare)。** 复验记录实际预取、解码和显示档位。比较 PNG 时分别核对文件字节、ICC 和解码像素。固定种子的诊断结果单列，不能代替默认行为。
+
 **[三张人像的缩览](../product/PORTRAIT-TRIALS.md#thumbnail-order)。** 原成片派生图的采样核对均差影响明显，转换顺序影响极值。等亮后 2383 局部亮边存在轻微混淆，核不同会改变结论。原尺寸六区与成片降位相同。真人交换入口时另记是否误选与回看次数。
 
 **[私有打开与取消](../product/PORTRAIT-TRIALS.md#private-cancel)。** 原宿主在渲染阶段收到取消仍写出合成图片。嵌套打开曾清除外层任务标记。复验同时检查排队取消、原请求身份、已有目标字节、临时文件和恢复的缓存印片。保留交互宿主与管道导出的范围区分。
