@@ -4,11 +4,15 @@
 
 **从这里接手第五版。** 在[交付表](DELIVERY.md#v5)核对最新对账提交及在途 PR，再按[产品进展](PRODUCT.md#v5-progress)或[研究任务](RESEARCH.md)找到证据。开工前对照远端目标与正在修改的文件，不能把下方统计快照当成实时状态。
 
+[精细打样与成片](../product/P44-PROOF.md#proof-order)已补颗粒开启、交换顺序和重开。实拍人像的观感判断与这次合成图验证分开。
+
 **先看[第五版顺序](../product/ROADMAP-5.md#sequence)。** [P-22 修图界面重构](PRODUCT.md#p22)与可靠性修复并行。[R-05](RESEARCH.md#v5-order) 先定位同帧画质差异，P-44 核对成片。P-26 至 P-28 先评审[三张恢复用例](../product/PHOTO-WORKFLOW-5.md#recovery)。成像依据或恢复证据不足时，新增批量风格同步保持只读。旧作品兼容[暂缓](../product/ROADMAP-5.md#scope)，仍保护原片、现有文件和当前编辑。
 
-首批编辑、构图、交付归属和正常关窗已有主线修复。[三张恢复与争写](RESEARCH.md#storage)已有研究候选对照，产品已核[单张编辑强停](../product/PHOTO-WORKFLOW-5.md#edit-interruption)，多张接管仍待验。三张试印与印相风格比较只读，混合输入中断见[质量台账](QUALITY.md#host-exits)。[正式版 4.1.0](https://github.com/Markhhyu/ClearRoll/releases/tag/v4.1.0)不含第五版改动。
-
 出现[外部编辑警告](../product/PHOTO-WORKFLOW-5.md#close-conflict)时，取消重载可保留窗口里的调色。需要留一份时先另存预设，再决定是否重载。预设不保证保存全部编辑历史。
+
+首批编辑、构图、交付归属和正常关窗已有主线修复。[三张恢复与争写](RESEARCH.md#storage)已有研究候选对照，产品已核[单张编辑强停](../product/PHOTO-WORKFLOW-5.md#edit-interruption)，[连修三张](../product/PHOTO-WORKFLOW-5.md#edit-chain)也已按各自的正式配方重开。整组接管仍待验。三张试印与印相风格比较只读，混合输入中断见[质量台账](QUALITY.md#host-exits)。[正式版 4.1.0](https://github.com/Markhhyu/ClearRoll/releases/tag/v4.1.0)不含第五版改动。
+
+[精细打样与后台批量](../product/P44-BATCH-PROOF.md)列出三图交错顺序、文件核验和可复现的颗粒差异。需要精确复交时保留已核对的文件。
 
 [研究复盘与整体设计评估](ASSESSMENT.md)保留三端实测、五项设计取舍与停止理由。原始清点截至 2026-12-29 16:47 UTC+8，产品 `0aa751fc`、研究 `80f4948a`。历史反例用于复验，当前进度按后续交付判断。
 
@@ -21,6 +25,8 @@
 | 谁在改，已合入什么，证据够吗 | [分支与交付](DELIVERY.md#v5) | 先看第五版增量，再查第四版统计。PR 检查、主线 CI 与安装包分别判断。 |
 
 原始 115 条记录按决定编号。单项可能对应多个 PR，研究源头和产品复现各保留一条，不能直接加总成未完成需求或按数量计算进度。现行决策见[第五版总规划](../product/ROADMAP-5.md)和[摄影任务](../product/PHOTO-WORKFLOW-5.md)。[第四版](../product/ROADMAP-4.md)、[第三版](../product/ROADMAP.md)及[旧工作流](../product/PHOTO-WORKFLOW.md)保留原反例。计划中的“尚未开工”是成文时状态，交付进度按提交和验收记录核对。
+
+P-13 和 Q-08 的[跨入口换版](../product/PHOTO-WORKFLOW-5.md#post-conflict)分别核对当前窗口草稿、项目里最后一次保存和成片回执。
 
 ## 第四版当时的缺口排序
 

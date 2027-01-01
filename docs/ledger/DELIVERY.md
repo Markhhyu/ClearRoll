@@ -6,19 +6,29 @@
 
 ## 本轮对账与下一项验收
 
+**2027-01-01 · [精细打样顺序](../product/P44-PROOF.md#proof-order)。** 产品基线 `8808372d`，Windows 实测同一会话的单张 PNG。只更新验收记录，未改成像或发布。
+
 **2026-12-31 16:04 UTC+8 · 本轮截点。** 产品 [3abfa34a](https://github.com/Markhhyu/ClearRoll/commit/3abfa34a195af0234ff8aebcb842cb90118894ab) 与研究 [6fcb0218](https://github.com/Markhhyu/ClearRoll/commit/6fcb0218b60bbeb69ea80f2e222343d41794dc40)。从 [#475](https://github.com/Markhhyu/ClearRoll/pull/475)、[#476](https://github.com/Markhhyu/ClearRoll/pull/476) 合入后分别沿第一父提交计 26、41 次合并，含既有分支与文档。进度按下面的验收范围判断。[正式版 4.1.0](https://github.com/Markhhyu/ClearRoll/releases/tag/v4.1.0) 不含这些改动。
 
 **试印增量。** 规划分别随 [#538](https://github.com/Markhhyu/ClearRoll/pull/538) 与 [#539](https://github.com/Markhhyu/ClearRoll/pull/539) 合入各自主线。[第一轮人像](../product/PORTRAIT-TRIALS.md)基于产品 39b76c79，证据与原规划分开记录。
 
 **后续核对。** 产品 [#546](https://github.com/Markhhyu/ClearRoll/pull/546) 与 [#520](https://github.com/Markhhyu/ClearRoll/pull/520) 已合入 main。研究 [#547](https://github.com/Markhhyu/ClearRoll/pull/547) 与 [#545](https://github.com/Markhhyu/ClearRoll/pull/545) 已合入研究主线。P-22 原型的比选、撤销与重做在分文件和单文件两种加载方式下复核通过，仍待接入桌面。P-44 后续的[手动平移验证](../product/PORTRAIT-TRIALS.md#pan-release)与原型分开。
 
+**2027-01-01 · [P-44 后台批量](../product/P44-BATCH-PROOF.md)。** 产品 [8808372d](https://github.com/Markhhyu/ClearRoll/commit/8808372d8971188beb9e94f583352688d41fdd55)，研究 [3b771a00](https://github.com/Markhhyu/ClearRoll/commit/3b771a00e898f4426edeb8bde7dce0b8e353198a)。与 [#588](https://github.com/Markhhyu/ClearRoll/pull/588)、[#589](https://github.com/Markhhyu/ClearRoll/pull/589) 分开提交，不依赖在途候选。29 批 87 件均有真实后台宿主和文件回执，仅回填实测与边界，未改变产品或研究主线范围。
+
 **试印与成片。** [#548](https://github.com/Markhhyu/ClearRoll/pull/548) 已合入 main，[#549](https://github.com/Markhhyu/ClearRoll/pull/549) 已合入 research/imaging-next，分别承接手动平移和研究记录。[P-44 试印采用](../product/PORTRAIT-TRIALS.md#raw-adoption)从这两次合并后的版本继续，产品修复和研究回填分别交付。没有发布，研究主线保持独立。
 
 **六格快速放大。** [#550](https://github.com/Markhhyu/ClearRoll/pull/550) 已合入 main，[#551](https://github.com/Markhhyu/ClearRoll/pull/551) 已合入 research/imaging-next。本轮在[首次看原尺寸之前](../product/PORTRAIT-TRIALS.md#zoom-memory)归还前台闲置缓冲，单独记录[导出取消](../product/PORTRAIT-TRIALS.md#private-cancel)反例。产品实现与研究汇总分别交付，尚未发布。
 
+**2027-01-01 · [冲突关窗实测](../product/PHOTO-WORKFLOW-5.md#close-conflict)。** 仅补产品证据。本轮未出现旧稿覆盖。修正旧保存标记的 [#558](https://github.com/Markhhyu/ClearRoll/pull/558) 与成功重试后清错的 [#582](https://github.com/Markhhyu/ClearRoll/pull/582) 各自待审，不计入合入或发布。
+
 **2027-01-01 · 缩览诊断和中断恢复。** [#552](https://github.com/Markhhyu/ClearRoll/pull/552) 的 `c713c5e2` 已合入 [main 的 242a1405](https://github.com/Markhhyu/ClearRoll/commit/242a14059efa49cceb5b971808fd248258b2b97a)，[#553](https://github.com/Markhhyu/ClearRoll/pull/553) 的 `6552d719` 已合入 [research/imaging-next 的 1f143f3b](https://github.com/Markhhyu/ClearRoll/commit/1f143f3be921d958e9c035cddf7f9eb2be2ff44a)。两项合并前工作流均通过，合并树与各自头提交相同。研究主线未并入产品。本轮[同尺寸复核](../product/PORTRAIT-TRIALS.md#thumbnail-order)不改配方，另修复[后台失效后还能核对旧试印](../FILM-TRIAL-MATRIX.md#worker-loss)。Windows 桌面 PV2 受控退出与重开通过。真人误选和自然中断另计，未发版。
 
+**2027-01-01 · 连续编辑中断。** [#556](https://github.com/Markhhyu/ClearRoll/pull/556) 已合入 [main 的 8808372d](https://github.com/Markhhyu/ClearRoll/commit/8808372d8971188beb9e94f583352688d41fdd55)，[#557](https://github.com/Markhhyu/ClearRoll/pull/557) 已合入 [research/imaging-next 的 4a6fb2b8](https://github.com/Markhhyu/ClearRoll/commit/4a6fb2b873d55fbbdfe25a74afd8cc2b400e858b)。在该产品主线上复验[连续编辑重开与续写](../product/PHOTO-WORKFLOW-5.md#edit-chain)，未复现邻片被改或 B 回退到错误版本。仅更新验证记录，无候选代码依赖，未放行整组写入或发布。
+
 **2027-01-01 · 单张编辑恢复。** [#554](https://github.com/Markhhyu/ClearRoll/pull/554) 的 `0ffad3c5` 已合入 [main 的 cce11f9b](https://github.com/Markhhyu/ClearRoll/commit/cce11f9b210dd4ce52a529682b2dac6157c54db8)，[#555](https://github.com/Markhhyu/ClearRoll/pull/555) 的 `d35379e2` 已合入 [research/imaging-next 的 e788e49b](https://github.com/Markhhyu/ClearRoll/commit/e788e49bbcb8a34bd9f9ab96b9e9b3e183cb7a80)。两项合并前已触发工作流均成功，各自合入树与头提交相同。本轮[编辑器强停](../product/PHOTO-WORKFLOW-5.md#edit-interruption)另验未写、写入中断和回执丢失，修复同名临时文件阻断续写。未合并研究主线，未发版。
+
+**2027-01-01 · P-13 发布草稿。** [跨入口换版候选](../product/PHOTO-WORKFLOW-5.md#post-conflict)从 `8808372d` 独立验证，未合入。与 [#570](https://github.com/Markhhyu/ClearRoll/pull/570) 都修改发布页，集成时须同时复测隐藏位置和换版冲突。未打包。
 
 | 工作 | 已进入哪条线 | 下一步 |
 | --- | --- | --- |
@@ -31,8 +41,6 @@
 ## 第五版交付与缺口
 
 **P-22 · 修图体验专项。** 第五版从第一阶段开始[重构界面](../product/ROADMAP-5.md#workspace)。[#520](https://github.com/Markhhyu/ClearRoll/pull/520) 提供[八项评审依据](../product/UX-5.md)和[连续精修工作台与旧版对照](../photo-preview/README.md#p22)。左侧胶片、右侧参数固定。新版用合成样片复验 48 组显示组合，05 定调、同步 02 和 07、跳过回看、三张确认和交付清单排除 06。前一轮 02 与 08 的流程单列。另验 8 组大字号比选和同步大图。复核错片、跨片撤销、手改保护、同号版本、确认后待复核及最后一张撤销，独立复查网格同步和专注换片焦点。本轮追加保留胜出片、联动时保留两图偏移、只看勾选和连续精修保持原组顺序。修复无效曝光值误确认和双击复位误入连续精修，均经独立复测。仅内存模拟。旧版三种布局的 144 组结果单列。尚缺产品接入、跨平台桌面、真实摄影师的[操作与视觉对照](../product/PHOTO-WORKFLOW-5.md#workspace)。此项不改变成像与组写的前置条件。下文保留各次对账的原截点。
-
-**2027-01-01 · [冲突关窗实测](../product/PHOTO-WORKFLOW-5.md#close-conflict)。** 仅补产品证据。本轮未出现旧稿覆盖。修正旧保存标记的 [#558](https://github.com/Markhhyu/ClearRoll/pull/558) 与成功重试后清错的 [#582](https://github.com/Markhhyu/ClearRoll/pull/582) 各自待审，不计入合入或发布。
 
 **本次排期核对。** 产品 [be9c7f3f](https://github.com/Markhhyu/ClearRoll/tree/be9c7f3f61e81fdb416e0f3682f41ec1413297ec) 已含 [#495](https://github.com/Markhhyu/ClearRoll/pull/495) 试印状态、[#496](https://github.com/Markhhyu/ClearRoll/pull/496) 拖动撤销、[#497](https://github.com/Markhhyu/ClearRoll/pull/497) 快速导出、[#498](https://github.com/Markhhyu/ClearRoll/pull/498) 首次点击和 [#499](https://github.com/Markhhyu/ClearRoll/pull/499) 规划提醒。研究 [dbbffab7](https://github.com/Markhhyu/ClearRoll/tree/dbbffab77f03d2a9c2371f632c6015c742af8af5) 已含 [#500](https://github.com/Markhhyu/ClearRoll/pull/500) 规划提醒。下列统计保留原截点，合入范围不等于完整验收或发布。
 
