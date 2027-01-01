@@ -40,6 +40,10 @@ P-44 按[单张任务](../product/PHOTO-WORKFLOW-5.md#single)复验后，P-17、
 
 **R-05 → P-44 · 2026-12-30。** [#514](https://github.com/Markhhyu/ClearRoll/pull/514) 已合入研究线。[六组交叉](https://github.com/Markhhyu/ClearRoll/blob/e2a61a0b89c263b010ff91959d13fb1e6df90050/docs/imaging-next/R05-CROSS.md#quiet)确认 PV1 半幅 50D + 2383 在目标矩阵后、色域压缩前一致，普通预览跳过、文件执行 CAM16-UCS 色域压缩。交换和撤回均符合预期。[P-44 桌面复验](../product/P44-PROOF.md)在产品 `f0da6213` 以全源缩图另验导出页。TIFF 同尺寸降至显示精度后零差，JPEG Q95 差异可由编码复现。保留默认，结束此项。其他配方、原尺寸输出和观感仍缺证。
 
+<a id="pool-grain"></a>
+
+**P-44 → R-05 · 2027-01-01。** [后台颗粒复核](../product/P44-BATCH-PROOF.md)把[单会话证据](https://github.com/Markhhyu/ClearRoll/pull/589)拓展到独立批量宿主。按每条新管线的共同初值预测，精确复现默认组 24 个文件。不能由此推断不同照片调用了同一份作品。研究线在 [R-05 交接](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/WORK.md#r05-offline)另提记录，互链见本轮两份 PR。
+
 **第一轮补记。** [R-05 半幅实拍](https://github.com/Markhhyu/ClearRoll/blob/c754e91d3c2d096e85da3302103483c1941d54b4/docs/imaging-next/R05-HALF.md)两批均停在空载准入。首批 PV1 在三种配方下的软打样与同目标量化文件一致，普通预览与文件有差；PV2 尚未启动。当时待核输出变换，后续只解决了上面这一格。稳定时段、资源与预算不具备时不继续开批，保留全幅阻断。
 
 先核 [R-05 同帧首差](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/REVISION-5.md#quality)能否比较，设备优先保障产品正确性复验。准入受阻就记录缺项，不自动加测桌面架构或曝光插值。截尾解包与本机线程数微调停止。[完整并行解包](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/REVISION-5.md#j641)只保留限定候选，有新布局证据或实际取消阻塞才重评。旧方案的停批条件仍有效，重评须有能改变决定的新证据、预算和独立复核。这里不新增实测或移植授权。
