@@ -1,0 +1,107 @@
+[
+  {
+    "index": 5,
+    "reader": 1,
+    "error": "Invalid sidecar revision",
+    "newDisk": "legacy",
+    "queued": "pair-v1",
+    "values": [
+      "kodak_vision3_50d",
+      "kodak_2393",
+      -0.5,
+      false,
+      "auto"
+    ],
+    "fields": 93,
+    "params": "cf08d3ee6cd4482d1400e7b758d88354e605e7f323e1a666aefb5429d6f6890a",
+    "reference": [
+      "sony_a7r2",
+      243,
+      "applied"
+    ]
+  },
+  {
+    "index": 89,
+    "reader": 1,
+    "error": "Invalid sidecar revision",
+    "newDisk": "legacy",
+    "queued": "pair-v1",
+    "values": [
+      "kodak_vision3_50d",
+      "kodak_2393",
+      -0.5,
+      false,
+      "auto"
+    ],
+    "fields": 93,
+    "params": "cf08d3ee6cd4482d1400e7b758d88354e605e7f323e1a666aefb5429d6f6890a",
+    "reference": [
+      "sony_a7r2",
+      242,
+      "short-identity"
+    ]
+  },
+  {
+    "index": 26,
+    "reader": 1,
+    "error": "Invalid sidecar revision",
+    "newDisk": "legacy",
+    "queued": "pair-v1",
+    "values": [
+      "kodak_vision3_50d",
+      "kodak_2393",
+      0.25,
+      false,
+      "auto"
+    ],
+    "fields": 93,
+    "params": "9a0d40c3c582ff0e3c9dd4e490a97a6676f61afdf73993446862e865c97dbffb",
+    "reference": [
+      "sony_a7m4",
+      243,
+      "applied"
+    ]
+  },
+  {
+    "index": 92,
+    "reader": 1,
+    "error": "Invalid sidecar revision",
+    "newDisk": "legacy",
+    "queued": "pair-v1",
+    "values": [
+      "kodak_vision3_50d",
+      "kodak_2393",
+      0.25,
+      false,
+      "auto"
+    ],
+    "fields": 93,
+    "params": "9a0d40c3c582ff0e3c9dd4e490a97a6676f61afdf73993446862e865c97dbffb",
+    "reference": [
+      "sony_a7m4",
+      242,
+      "short-identity"
+    ]
+  },
+  {
+    "index": 46,
+    "reader": 1,
+    "error": "Invalid sidecar revision",
+    "newDisk": "pair-v1",
+    "queued": "legacy",
+    "values": [
+      "kodak_vision3_50d",
+      "kodak_2393",
+      0.25,
+      false,
+      "auto"
+    ],
+    "fields": 93,
+    "params": "9a0d40c3c582ff0e3c9dd4e490a97a6676f61afdf73993446862e865c97dbffb",
+    "reference": [
+      "",
+      243,
+      "unmatched"
+    ]
+  }
+]

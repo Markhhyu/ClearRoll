@@ -1,0 +1,350 @@
+{
+  "digest": "489ba24c00dff0ce63f074c7bb0c8a21bc7b78dc6b188ae075edd002c56e3009",
+  "recipes": [
+    {
+      "index": 3,
+      "disk": "pair-v1",
+      "stale": "Invalid sidecar revision",
+      "reread": "legacy",
+      "selected": "pair-v1",
+      "saved": "pair-v1",
+      "mode": "auto",
+      "process": 1,
+      "params": "7ca686ad03c30d7d8bef94b3837aafaa6f7da271f573fb8b6f24aec5d0880aec",
+      "fields": 93,
+      "beforeCancel": "cancelled",
+      "afterCancel": "written",
+      "sameReader": "pair-v1"
+    },
+    {
+      "index": 44,
+      "disk": "legacy",
+      "stale": "Invalid sidecar revision",
+      "reread": "pair-v1",
+      "selected": "legacy",
+      "saved": "legacy",
+      "mode": "auto",
+      "process": 1,
+      "params": "7ca686ad03c30d7d8bef94b3837aafaa6f7da271f573fb8b6f24aec5d0880aec",
+      "fields": 93
+    },
+    {
+      "index": 7,
+      "disk": "pair-v1",
+      "stale": "Invalid sidecar revision",
+      "reread": "legacy",
+      "selected": "pair-v1",
+      "saved": "pair-v1",
+      "mode": "auto",
+      "process": 1,
+      "params": "7ca686ad03c30d7d8bef94b3837aafaa6f7da271f573fb8b6f24aec5d0880aec",
+      "fields": 93
+    },
+    {
+      "index": 54,
+      "disk": "legacy",
+      "stale": "Invalid sidecar revision",
+      "reread": "pair-v1",
+      "selected": "legacy",
+      "saved": "legacy",
+      "mode": "auto",
+      "process": 1,
+      "params": "7ca686ad03c30d7d8bef94b3837aafaa6f7da271f573fb8b6f24aec5d0880aec",
+      "fields": 93
+    },
+    {
+      "index": 13,
+      "disk": "pair-v1",
+      "stale": "Invalid sidecar revision",
+      "reread": "legacy",
+      "selected": "pair-v1",
+      "saved": "pair-v1",
+      "mode": "auto",
+      "process": 1,
+      "params": "7ca686ad03c30d7d8bef94b3837aafaa6f7da271f573fb8b6f24aec5d0880aec",
+      "fields": 93
+    },
+    {
+      "index": 47,
+      "disk": "legacy",
+      "stale": "Invalid sidecar revision",
+      "reread": "pair-v1",
+      "selected": "legacy",
+      "saved": "legacy",
+      "mode": "auto",
+      "process": 1,
+      "params": "7ca686ad03c30d7d8bef94b3837aafaa6f7da271f573fb8b6f24aec5d0880aec",
+      "fields": 93
+    },
+    {
+      "index": 14,
+      "disk": "pair-v1",
+      "stale": "Invalid sidecar revision",
+      "reread": "legacy",
+      "selected": "pair-v1",
+      "saved": "pair-v1",
+      "mode": "auto",
+      "process": 1,
+      "params": "7ca686ad03c30d7d8bef94b3837aafaa6f7da271f573fb8b6f24aec5d0880aec",
+      "fields": 93
+    },
+    {
+      "index": 48,
+      "disk": "legacy",
+      "stale": "Invalid sidecar revision",
+      "reread": "pair-v1",
+      "selected": "legacy",
+      "saved": "legacy",
+      "mode": "auto",
+      "process": 1,
+      "params": "7ca686ad03c30d7d8bef94b3837aafaa6f7da271f573fb8b6f24aec5d0880aec",
+      "fields": 93
+    },
+    {
+      "index": 24,
+      "disk": "pair-v1",
+      "stale": "Invalid sidecar revision",
+      "reread": "legacy",
+      "selected": "pair-v1",
+      "saved": "pair-v1",
+      "mode": "auto",
+      "process": 1,
+      "params": "7ca686ad03c30d7d8bef94b3837aafaa6f7da271f573fb8b6f24aec5d0880aec",
+      "fields": 93
+    },
+    {
+      "index": 56,
+      "disk": "legacy",
+      "stale": "Invalid sidecar revision",
+      "reread": "pair-v1",
+      "selected": "legacy",
+      "saved": "legacy",
+      "mode": "auto",
+      "process": 1,
+      "params": "7ca686ad03c30d7d8bef94b3837aafaa6f7da271f573fb8b6f24aec5d0880aec",
+      "fields": 93
+    },
+    {
+      "index": 26,
+      "disk": "pair-v1",
+      "stale": "Invalid sidecar revision",
+      "reread": "legacy",
+      "selected": "pair-v1",
+      "saved": "pair-v1",
+      "mode": "auto",
+      "process": 1,
+      "params": "7ca686ad03c30d7d8bef94b3837aafaa6f7da271f573fb8b6f24aec5d0880aec",
+      "fields": 93
+    },
+    {
+      "index": 46,
+      "disk": "legacy",
+      "stale": "Invalid sidecar revision",
+      "reread": "pair-v1",
+      "selected": "legacy",
+      "saved": "legacy",
+      "mode": "auto",
+      "process": 1,
+      "params": "7ca686ad03c30d7d8bef94b3837aafaa6f7da271f573fb8b6f24aec5d0880aec",
+      "fields": 93
+    },
+    {
+      "index": 71,
+      "disk": "pair-v1",
+      "stale": "Invalid sidecar revision",
+      "reread": "legacy",
+      "selected": "pair-v1",
+      "saved": "pair-v1",
+      "mode": "off",
+      "process": 1,
+      "params": "8c2e6ea58030f19325cdf9ac89094ee38d80201cc79faa66a71d321cc4edc935",
+      "fields": 93
+    },
+    {
+      "index": 81,
+      "disk": "legacy",
+      "stale": "Invalid sidecar revision",
+      "reread": "pair-v1",
+      "selected": "legacy",
+      "saved": "legacy",
+      "mode": "off",
+      "process": 1,
+      "params": "8c2e6ea58030f19325cdf9ac89094ee38d80201cc79faa66a71d321cc4edc935",
+      "fields": 93
+    },
+    {
+      "index": 76,
+      "disk": "pair-v1",
+      "stale": "Invalid sidecar revision",
+      "reread": "legacy",
+      "selected": "pair-v1",
+      "saved": "pair-v1",
+      "mode": "sony_a7r2",
+      "process": 1,
+      "params": "ec9d5bef9f53c5e12a3434b456b82ff123669a3e7604acc42d41e53db2442e2f",
+      "fields": 93
+    },
+    {
+      "index": 86,
+      "disk": "legacy",
+      "stale": "Invalid sidecar revision",
+      "reread": "pair-v1",
+      "selected": "legacy",
+      "saved": "legacy",
+      "mode": "sony_a7r2",
+      "process": 1,
+      "params": "ec9d5bef9f53c5e12a3434b456b82ff123669a3e7604acc42d41e53db2442e2f",
+      "fields": 93
+    },
+    {
+      "index": 89,
+      "disk": "pair-v1",
+      "stale": "Invalid sidecar revision",
+      "reread": "legacy",
+      "selected": "pair-v1",
+      "saved": "pair-v1",
+      "mode": "auto",
+      "process": 1,
+      "params": "7ca686ad03c30d7d8bef94b3837aafaa6f7da271f573fb8b6f24aec5d0880aec",
+      "fields": 93
+    },
+    {
+      "index": 92,
+      "disk": "pair-v1",
+      "stale": "Invalid sidecar revision",
+      "reread": "legacy",
+      "selected": "pair-v1",
+      "saved": "pair-v1",
+      "mode": "auto",
+      "process": 1,
+      "params": "7ca686ad03c30d7d8bef94b3837aafaa6f7da271f573fb8b6f24aec5d0880aec",
+      "fields": 93
+    }
+  ],
+  "changed": [
+    3,
+    7,
+    13,
+    14,
+    24,
+    26
+  ],
+  "rejected": [
+    {
+      "mode": "auto",
+      "policy": "(absent)",
+      "writes": 0,
+      "queued": 0
+    },
+    {
+      "mode": "auto",
+      "policy": "future",
+      "writes": 0,
+      "queued": 0
+    },
+    {
+      "mode": "auto",
+      "policy": "",
+      "writes": 0,
+      "queued": 0
+    },
+    {
+      "mode": "auto",
+      "policy": null,
+      "writes": 0,
+      "queued": 0
+    },
+    {
+      "mode": "auto",
+      "policy": 1,
+      "writes": 0,
+      "queued": 0
+    },
+    {
+      "mode": "off",
+      "policy": "(absent)",
+      "writes": 0,
+      "queued": 0
+    },
+    {
+      "mode": "off",
+      "policy": "future",
+      "writes": 0,
+      "queued": 0
+    }
+  ],
+  "display": [
+    {
+      "action": "current",
+      "changed": false,
+      "cancel": false,
+      "landed": true,
+      "imageVersion": 1,
+      "cacheCallback": 1
+    },
+    {
+      "action": "edit",
+      "changed": true,
+      "cancel": true,
+      "landed": false,
+      "imageVersion": 0,
+      "cacheCallback": 0
+    },
+    {
+      "action": "cancelOnly",
+      "changed": false,
+      "cancel": true,
+      "landed": true,
+      "imageVersion": 1,
+      "cacheCallback": 1
+    },
+    {
+      "action": "invalidateAndCancel",
+      "changed": true,
+      "cancel": true,
+      "landed": false,
+      "imageVersion": 0,
+      "cacheCallback": 0
+    },
+    {
+      "action": "differentSession",
+      "changed": false,
+      "cancel": false,
+      "landed": false,
+      "imageVersion": 0,
+      "cacheCallback": 0
+    },
+    {
+      "action": "recycled",
+      "changed": false,
+      "cancel": true,
+      "landed": true,
+      "imageVersion": 1,
+      "cacheCallback": 1
+    },
+    {
+      "action": "recycledInvalidated",
+      "changed": true,
+      "cancel": true,
+      "landed": false,
+      "imageVersion": 0,
+      "cacheCallback": 0
+    }
+  ],
+  "publication": [
+    "0 late 1 A",
+    "0 cancel 1 A",
+    "0 reuse 1 A",
+    "0 other 1 A",
+    "0 repeat 1 A",
+    "0 noReplace 0 B",
+    "0 abort 0 B",
+    "1 late 0 B",
+    "1 cancel 0 -",
+    "1 reuse 0 -",
+    "1 other 1 A",
+    "1 repeat 0 B",
+    "1 noReplace 0 B",
+    "1 abort 0 B"
+  ]
+}

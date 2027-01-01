@@ -2,6 +2,25 @@
 
 [研究规划](../../docs/imaging-next/REVISION-5.md#quality) · [原生全幅限制](../../docs/imaging-next/STAGE1-INPUT.md#31-预算严格余量与归属) · [配方基准](../../engine/tests/imaging_next/raw01d_probe/recipe.py)
 
+<a id="r49-store"></a>
+
+## R-49 第六轮 · 新配方与结果归属
+
+[判据、样本和证据边界](../../docs/imaging-next/R49-STORE.md#freeze) · [磁盘与提交摘要](r49-store/evidence.json) · [同号重开及 50D](r49-store/binding.json) · [排队顺序](r49-store/order.json)
+
+从仓库根目录执行。需要 Python 3.11+、离线 Cargo 依赖、支持 C++20 的 g++、Node 22+ 和桌面已安装的 esbuild。`$m` 可指向另一份已安装的 desktop/node_modules，只读。各输出目录必须未使用。实验机按本机互斥规则逐条包裹下列命令，构建后采集一次，再做两个独立对照。超时、任何断言失败或未打印对应 completed 即停，保留现场，不接续拼批。
+
+```powershell
+$s = 'scripts/v5-quality/r49-store'
+$m = 'desktop/node_modules'
+python -B "$s/prepare.py" ../r49-build
+node "$s/study.mjs" ../r49-build ../r49-run $m exercise
+node "$s/study.mjs" ../r49-build ../r49-order $m order
+node "$s/study.mjs" ../r49-build ../r49-bind $m binding
+```
+
+[构建](r49-store/prepare.py)复用仓库工作区研究的 Rust 适配器，只从本次检出取源，检查锁文件依赖子集。[入口](r49-store/study.mjs)固定上一轮证据摘要，按顺序生成 evidence.json、order.json、binding.json，与本目录同名文件逐项比较。工作区 RPC、令牌、占位文件和逐目标字节只留在独立实验目录，禁止提交。没有照片输入参数。原生测试只对新目录的合成文件执行替换。
+
 <a id="r48"></a>
 
 ## R-48 · 50D 纹理和亮边
