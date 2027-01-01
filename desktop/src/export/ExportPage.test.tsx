@@ -355,6 +355,30 @@ describe('export progress and completion', () => {
     return receiptRows();
   };
 
+  it('keeps the original order and distinguishes a cancelled job from the unstarted tail after reopening', async () => {
+    const paths = ['D:/first/a.NEF', 'D:/photos/a.NEF', 'D:/last/a.NEF'];
+    sessionStore.setState({ picked: paths });
+    const pending = deferred<ReturnType<typeof reply>>();
+    fake.request.mockImplementationOnce(async (_method, params) => reply(params.path)).mockReturnValueOnce(pending.promise);
+    fake.cancel.mockImplementation(async () => { pending.reject(Object.assign(new Error('cancelled'), { code: 'cancelled' })); return true; });
+    await mount(); await click(run());
+    await click([...div.querySelectorAll('button')].find((b) => b.textContent === 'Stop')!);
+    await settle();
+    await act(async () => { sessionStore.setState({ exportOpen: false }); });
+    await act(async () => { sessionStore.setState({ exportOpen: true, picked: [paths[1]!] }); });
+    const rows = await openReceipt();
+    expect(rows.map(row => row.getAttribute('data-result'))).toEqual(['written', 'cancelled', 'notStarted']);
+    paths.forEach((path, i) => expect(rows[i]?.textContent).toContain(path));
+    expect(rows[0]?.textContent).toContain(fake.request.mock.calls[0]![1].path);
+    expect(rows[0]?.textContent).toContain('3000 × 2000');
+    const filter = document.querySelector<HTMLSelectElement>('[data-testid=export-receipt] select')!;
+    await act(async () => { filter.value = 'notStarted'; filter.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(receiptRows()).toHaveLength(1);
+    expect(receiptRows()[0]?.textContent).toContain('D:/last/a.NEF');
+    expect(fake.request).toHaveBeenCalledTimes(2);
+    expect(fake.message).not.toHaveBeenCalled();
+  });
+
   it('identifies a rejected project file without changing the original write count or retrying', async () => {
     fake.saveProjectOutputs.mockImplementationOnce(async (photos, checks) => {
       checks.set(photos[1].path, 'rejected');
@@ -392,30 +416,6 @@ describe('export progress and completion', () => {
     expect(batch.check(older)).toBeUndefined();
     expect(batch.check({ ...latest })).toBeUndefined();
     expect(batch.check(unrelated)).toBeUndefined();
-  });
-
-  it('keeps the original order and distinguishes a cancelled job from the unstarted tail after reopening', async () => {
-    const paths = ['D:/first/a.NEF', 'D:/photos/a.NEF', 'D:/last/a.NEF'];
-    sessionStore.setState({ picked: paths });
-    const pending = deferred<ReturnType<typeof reply>>();
-    fake.request.mockImplementationOnce(async (_method, params) => reply(params.path)).mockReturnValueOnce(pending.promise);
-    fake.cancel.mockImplementation(async () => { pending.reject(Object.assign(new Error('cancelled'), { code: 'cancelled' })); return true; });
-    await mount(); await click(run());
-    await click([...div.querySelectorAll('button')].find((b) => b.textContent === 'Stop')!);
-    await settle();
-    await act(async () => { sessionStore.setState({ exportOpen: false }); });
-    await act(async () => { sessionStore.setState({ exportOpen: true, picked: [paths[1]!] }); });
-    const rows = await openReceipt();
-    expect(rows.map(row => row.getAttribute('data-result'))).toEqual(['written', 'cancelled', 'notStarted']);
-    paths.forEach((path, i) => expect(rows[i]?.textContent).toContain(path));
-    expect(rows[0]?.textContent).toContain(fake.request.mock.calls[0]![1].path);
-    expect(rows[0]?.textContent).toContain('3000 × 2000');
-    const filter = document.querySelector<HTMLSelectElement>('[data-testid=export-receipt] select')!;
-    await act(async () => { filter.value = 'notStarted'; filter.dispatchEvent(new Event('change', { bubbles: true })); });
-    expect(receiptRows()).toHaveLength(1);
-    expect(receiptRows()[0]?.textContent).toContain('D:/last/a.NEF');
-    expect(fake.request).toHaveBeenCalledTimes(2);
-    expect(fake.message).not.toHaveBeenCalled();
   });
 
   it('shows all selected photos as unstarted when stopped while reading the first sidecar', async () => {

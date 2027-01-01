@@ -2,13 +2,27 @@
 
 **本轮先让摄影师选准一套印相。** 从[顺光、逆光、室内混合光三张人像](../product/PHOTO-WORKFLOW-5.md#trials)开始。P-44 核无胶片底片与 50D 配 2383、2393 的高光、肤色和质感，P-17、P-22、P-24 在真实桌面核选片、纠错、单张交付与手改保护。只读试印与存储评审并行，已解释的输出差异不重复测试。
 
+[重开同图时颗粒是否变化](../product/PORTRAIT-TRIALS.md#grain-glare)已在合成 DNG 上分开验证普通预览与 PNG。跨打开路线的纹理变化与三张实拍的缩览判断分别记录。
+
 **从这里接手第五版。** 在[交付表](DELIVERY.md#v5)核对最新对账提交及在途 PR，再按[产品进展](PRODUCT.md#v5-progress)或[研究任务](RESEARCH.md)找到证据。开工前对照远端目标与正在修改的文件，不能把下方统计快照当成实时状态。
+
+[精细打样与成片](../product/P44-PROOF.md#proof-order)已补颗粒开启、交换顺序和重开。实拍人像的观感判断与这次合成图验证分开。
 
 **先看[第五版顺序](../product/ROADMAP-5.md#sequence)。** [P-22 修图界面重构](PRODUCT.md#p22)与可靠性修复并行。[R-05](RESEARCH.md#v5-order) 先定位同帧画质差异，P-44 核对成片。P-26 至 P-28 先评审[三张恢复用例](../product/PHOTO-WORKFLOW-5.md#recovery)。成像依据或恢复证据不足时，新增批量风格同步保持只读。旧作品兼容[暂缓](../product/ROADMAP-5.md#scope)，仍保护原片、现有文件和当前编辑。
 
-首批编辑、构图、交付归属和正常关窗已有主线修复。[三张恢复与争写](RESEARCH.md#storage)已有研究候选对照，产品已核[单张编辑强停](../product/PHOTO-WORKFLOW-5.md#edit-interruption)，多张接管仍待验。三张试印与印相风格比较只读，混合输入中断见[质量台账](QUALITY.md#host-exits)。[正式版 4.1.0](https://github.com/Markhhyu/ClearRoll/releases/tag/v4.1.0)不含第五版改动。
+出现[外部编辑警告](../product/PHOTO-WORKFLOW-5.md#close-conflict)时，取消重载可保留窗口里的调色。需要留一份时先另存预设，再决定是否重载。预设不保证保存全部编辑历史。
+
+首批编辑、构图、交付归属和正常关窗已有主线修复。[三张恢复与争写](RESEARCH.md#storage)已有研究候选对照，产品已核[单张编辑强停](../product/PHOTO-WORKFLOW-5.md#edit-interruption)，[连修三张](../product/PHOTO-WORKFLOW-5.md#edit-chain)也已按各自的正式配方重开。整组接管仍待验。三张试印与印相风格比较只读，混合输入中断见[质量台账](QUALITY.md#host-exits)。[正式版 4.1.0](https://github.com/Markhhyu/ClearRoll/releases/tag/v4.1.0)不含第五版改动。
+
+[快速切图时保存的是哪一张](../product/PHOTO-WORKFLOW-5.md#switch-save)已有主线实测。写入失败仍可能亮绿，需看错误提示并核对文件。[#558](https://github.com/Markhhyu/ClearRoll/pull/558) 的提示修复仅在隔离候选验证。
+
+[精细打样与后台批量](../product/P44-BATCH-PROOF.md)列出三图交错顺序、文件核验和可复现的颗粒差异。需要精确复交时保留已核对的文件。
+
+[撤销后立即切图](../product/PHOTO-WORKFLOW-5.md#undo-save)已分开核对画布、正式文件和保存回执。临时文件写完仍可能在重开后读到撤销前的版本。
 
 [研究复盘与整体设计评估](ASSESSMENT.md)保留三端实测、五项设计取舍与停止理由。原始清点截至 2026-12-29 16:47 UTC+8，产品 `0aa751fc`、研究 `80f4948a`。历史反例用于复验，当前进度按后续交付判断。
+
+[撤销写入被拒后怎么退出](../product/PHOTO-WORKFLOW-5.md#close-undo)已用真实窗口核对。保留窗口并解除占用后再关，强停会丢失只在内存里的撤销稿。
 
 | 要回答的问题 | 查哪里 | 怎么用 |
 | --- | --- | --- |
@@ -20,6 +34,10 @@
 
 原始 115 条记录按决定编号。单项可能对应多个 PR，研究源头和产品复现各保留一条，不能直接加总成未完成需求或按数量计算进度。现行决策见[第五版总规划](../product/ROADMAP-5.md)和[摄影任务](../product/PHOTO-WORKFLOW-5.md)。[第四版](../product/ROADMAP-4.md)、[第三版](../product/ROADMAP.md)及[旧工作流](../product/PHOTO-WORKFLOW.md)保留原反例。计划中的“尚未开工”是成文时状态，交付进度按提交和验收记录核对。
 
+P-13 和 Q-08 的[跨入口换版](../product/PHOTO-WORKFLOW-5.md#post-conflict)分别核对当前窗口草稿、项目里最后一次保存和成片回执。
+
+[P-13 与 Q-08 的渠道并发对照](../product/PHOTO-WORKFLOW-5.md#post-channel)区分同渠道文案冲突、其他渠道的独立改动和过期的 CLI 项目凭据。
+
 ## 第四版当时的缺口排序
 
 以下为历史快照，旧作迁移和当时的排序不再用于第五版排期。责任列给出承接角色，具体接单以原任务或 PR 回执为准。每项先对账已有证据，仅补差异。外部发布、真机数据、持久化和扩大写入仍需各自授权。
@@ -28,10 +46,12 @@
 | --- | --- | --- | --- |
 | 1 | 产品集成人、独立验收 · P-01、P-02、P-07 | 旧作迁移、镜头重开、宿主与导出有版本记录 | 锁定候选，按标签后差异决定补验清单。重开旧作、版本和输出一致，未覆盖项不得沿用旧结论。 |
 | 2 | 桌面与 CLI/MCP · P-03 至 P-10、P-14、P-21、Q-01 至 Q-03、Q-07 | [#441](https://github.com/Markhhyu/ClearRoll/pull/441)、[#456](https://github.com/Markhhyu/ClearRoll/pull/456)、[#460](https://github.com/Markhhyu/ClearRoll/pull/460) 至 [#462](https://github.com/Markhhyu/ClearRoll/pull/462)、[#464](https://github.com/Markhhyu/ClearRoll/pull/464)、[#466](https://github.com/Markhhyu/ClearRoll/pull/466) 有分项证据 | 同一组合先测比较失败、丢回信、换图、撤权和手改，再验重复操作与撤销。未知不自动重写，任何误写先停对应入口。 |
-| 3 | 导出与项目 · P-11 至 P-13、Q-08 | [#440](https://github.com/Markhhyu/ClearRoll/pull/440)、[#453](https://github.com/Markhhyu/ClearRoll/pull/453)、[#463](https://github.com/Markhhyu/ClearRoll/pull/463)、[#465](https://github.com/Markhhyu/ClearRoll/pull/465) 覆盖不同层 | [三张换件对照](../product/PHOTO-WORKFLOW-5.md#registration-swap)已核部分登记、原件移走和强停。另核目标晚到、取消、丢回执和登记失败。逐张核盘，零覆盖、零重复、零假成功。 |
+| 3 | 导出与项目 · P-11 至 P-13、Q-08 | [#440](https://github.com/Markhhyu/ClearRoll/pull/440)、[#453](https://github.com/Markhhyu/ClearRoll/pull/453)、[#463](https://github.com/Markhhyu/ClearRoll/pull/463)、[#465](https://github.com/Markhhyu/ClearRoll/pull/465) 覆盖不同层 | 核目标晚到、取消、丢回执、路径移走和登记失败。逐张核盘，零覆盖、零重复、零假成功。 |
 | 4 | 同步与存储 · P-23 至 P-29 | 预览和合成判断已有，缺真实恢复 | 先评审记录上限、归属、删除与迁移。未获准或不能证明只撤销本批未再改动者，保持预览。 |
 | 5 | 摄影流程复核 · P-30 至 P-34 | 三张对照、七张越界、100 选 24 有既定判据 | 前置通过后再做手工对照。三张须稳定少一步，第七张不得越界，再评议真实小组。30% 为整组待测目标。 |
 | 并行静态准备 | 研究负责人 · R-01 至 R-06 | [#438](https://github.com/Markhhyu/ClearRoll/pull/438)、[#447](https://github.com/Markhhyu/ClearRoll/pull/447) 已有结论，[#457](https://github.com/Markhhyu/ClearRoll/pull/457)、[#459](https://github.com/Markhhyu/ClearRoll/pull/459) 分开跟进。前者首批采集失败，后者另有合成对照 | 不重复首两轮。先判同名换版能否在桌面触发，核对两份机型用例及 F01 专项，不重派 C1。仅一个主要设备问题，产品优先。 |
+
+**导出与项目 · P-11 至 P-13、Q-08 · [三张换件对照](../product/PHOTO-WORKFLOW-5.md#registration-swap)。** 已核部分登记、原件移走和强停。另核目标晚到、取消、丢回执和登记失败。逐张核盘，零覆盖、零重复、零假成功。
 
 **关联复核**　R-01 → P-38，R-02、R-03 → P-39，R-04 → P-42，R-07 → P-40，R-09 → P-44，R-14 → P-43，R-34 至 R-36 → P-08、P-09、P-11、P-23，R-37、R-38 → P-41。同一问题保留原编号和原复核者，不因跨分支重复立项。风险相同的改动由同一负责人核对组合版本，文档、静态评审与不重叠的设计可以并行。
 
