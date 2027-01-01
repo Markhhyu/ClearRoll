@@ -99,6 +99,32 @@ python -B scripts/v5-quality/r47/analysis.py "$lab/run"
 
 保留逐进程原件和监控。汇总会核对原件和帧摘要，在新目录中首次生成 `evidence.json`。只读回放传文件名，不传目录。归档的 `ideal` 与 `sensor` 分别是未裁信号和已存储信号，`stats` 为各臂分段测量。Bayer 与亮部处理按 R、G、G、B 四相位分列，其余按三个实际通道。各区域 `c` 是有符号主向差，`cross` 为正交差，`dx/dy` 是相邻绝对差均值，`flat` 为区域内逐位常量，`low/high` 是各通道 ≤0 和 ≥1 的计数（最终上限 65535）。密度、XYZ 和线性中间值达到 1 不代表剪切。新增端点按坐标比较。回放还会列出调色底图以后首次平场及各通道相对 0 档的首次调制反转。回放可重算最终判据，不能单凭摘要重建整图或复验真实设备。
 
+<a id="r46-path"></a>
+
+## R-46 · 50D 默认印相与统一光学
+
+[问题、反例与结果](../../docs/imaging-next/R46-PATH.md#freeze) · [两处条件](r46/switches.py) · [设备观察](r46/path_watch.hpp) · [采集与复算](r46/paths.py)。从仓库根目录在 test 锁内用 Python 3.11+ 标准库离线执行。
+
+~~~powershell
+python -B scripts/v5-quality/r46/check_paths.py -v
+python -B scripts/v5-quality/r46/paths.py replay scripts/v5-quality/r46/path_capture.json
+~~~
+
+第一条应通过十项检查。第二条从十行、四组的读回值逐通道重算。第 5 行（从 0 起）蓝通道 P = −495，第 9 行蓝通道 P = −91 且 masked 为真。应有三行共四个 reject、七个 masked、零个 clip。每次计算都验证冻结的光学先验、查表上传源、分派顺序、共有平面和回返。离线回放不能复核原始显存或签收真实照片。
+
+**当前批次已经停止。** 下列为重建方法，重新准入后才在专用空目录执行。使用[下节](#r46)所列工具。原生目标 r46 用未修改的引擎，route 目标在构建目录编译带两处条件的 pipeline.cpp。生成器固定源码摘要，基线变化须先人工评议。不得将带路径开关的构建当成首轮采集器。各阶段均需串行独占，记录每次启动、退出、锁时和失败。前两条属 build，第三、四条属 test，最后一条仅能从 measure 启动器直接调用。
+
+~~~powershell
+$dir = 'scripts/v5-quality/r46'
+cmake -S $dir -B "$lab/build" -G Ninja -DR46_PATHS=ON -DCMAKE_BUILD_TYPE=Release "-DSPEKTRALAB_VULKAN_HEADERS=$headers" "-DSPEKTRALAB_GLSLANG=$glslang"
+cmake --build "$lab/build" --target route -j 4
+python -B "$dir/study.py" refs "$lab/build" "$lab/refs"
+python -B "$dir/controls.py" "$lab/refs/ref.json" -v
+python -B "$dir/paths.py" measure "$lab/build" "$lab/run" "$lab/refs" "$gateRecord"
+~~~
+
+本批 Windows 启动器在每项开始前按序非阻塞取得 `Local\ClearRollImagingStudy` 和 `Local\ClearRollR46Print` 两个互斥体，任一不可用即停，退出和排空后逆序释放。输出和缓存定向到独立实验根。measure 启动器将唯一任务标识写入子进程环境 `CLEARROLL_STUDY_RUN`，并在新文件 `$gateRecord` 写 ASCII JSON，字段 `run` 为同一标识，`pid` 为持锁启动器的进程号，`kind` 为 `measure`。使用真实解释器，不经过改变父进程的跳板。采集器检查活动记录与两把锁，再按原门槛逐次准入。全批成功才在新目录生成 `capture.json`。不得复用旧目录、替换失败格或仅凭离线回放放行。
+
 <a id="r46"></a>
 
 ## R-46 · 光学印相的材料与滤色
