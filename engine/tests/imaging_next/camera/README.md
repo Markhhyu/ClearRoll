@@ -1,5 +1,26 @@
 # 机型选择的独立检查
 
+<a id="spectrum"></a>
+
+## R-49 第八轮 · ILCE-7M4 相对响应与 50D 留出色样
+
+[预登记与数据来源](../../../../docs/imaging-next/R49-SPECTRUM.md#freeze) · [CPU 探针](spectrum/probe.cpp) · [数据约束](spectrum/spectra.py) · [读回](spectrum/capture.py) · [分析](spectrum/study.py) · [归档](spectrum/evidence.json)
+
+在仓库根用 Python 3.11+ 和 NumPy 执行 `python -B engine/tests/imaging_next/camera/spectrum/study.py replay`。仅核归档摘要、#604 基线、矩阵、平面、七种回执篡改及留出判定，预期 12 行、继续评估为 false。回放不访问网络、读取外部原表或重新标定。归档中的 CIE 衍生数据按 [CC BY-SA 4.0 和署名](../../../../docs/imaging-next/R49-SPECTRUM.md#source)使用。
+
+仅在有新判别依据、获准新批时重采。下列命令在 Windows MinGW 和 Ninja 下分别经本机 build、test、measure、test 互斥入口执行。`$lab` 是专用目录，`$external` 含[原始文件](../../../../docs/imaging-next/R49-SPECTRUM.md#source)。Vulkan 头文件和 glslang 仅供核心库配置。采集与分析都不覆盖结果。保留失败目录，不拼批。
+
+~~~powershell
+$s = 'engine/tests/imaging_next/camera/spectrum'
+cmake -G Ninja -S $s -B "$lab/build" -DCMAKE_BUILD_TYPE=Release "-DSPEKTRALAB_VULKAN_HEADERS=$headers" "-DSPEKTRALAB_GLSLANG=$glslang"
+cmake --build "$lab/build" --target r49v -j 5
+ctest --test-dir "$lab/build" -R '^spectrum_' --no-tests=error --output-on-failure
+python -B "$s/capture.py" "$lab/build" "$external" "$lab/run"
+python -B "$s/study.py" analyze "$lab/run" "$external"
+~~~
+
+分析重新比对外部源、实际光谱、输入和曝光。跨平台或换编译器若无法逐位复现 #604，停止并单列基线差异，不放宽判据。
+
 <a id="resource"></a>
 
 ## R-49 第七轮 · 从隔离资源加载到线性曝光与显影
