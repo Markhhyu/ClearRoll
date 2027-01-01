@@ -51,8 +51,9 @@ export function createSidecarPersistence({
     saveRevision++;
     pinnedSave = undefined;
     clearSaveTimer();
-    if (get().externalEditConflict) return;
-    saveTimer = setTimeout(() => void flushSave(), 500);
+    if (!get().externalEditConflict) saveTimer = setTimeout(() => void flushSave(), 500);
+    // The top bar reports the current draft, including the debounce window.
+    if (get().lastSavedAt !== null) set({ lastSavedAt: null });
   }
 
   /** All callers wait on the same write, including edits made while it is in flight. */
@@ -169,7 +170,7 @@ export function createSidecarPersistence({
   function markExternalConflict() {
     clearSaveTimer();
     const message = t('sidecarPersistence.thisPhotoWasEditedExternallyYourCurrent');
-    set({ externalEditConflict: true, status: message, lastError: message });
+    set({ externalEditConflict: true, lastSavedAt: null, status: message, lastError: message });
   }
 
   return {

@@ -12,7 +12,7 @@
 
 出现[外部编辑警告](../product/PHOTO-WORKFLOW-5.md#close-conflict)时，取消重载可保留窗口里的调色。需要留一份时先另存预设，再决定是否重载。预设不保证保存全部编辑历史。
 
-首批编辑、构图、交付归属和正常关窗已有主线修复。[三张恢复与争写](RESEARCH.md#storage)已有研究候选对照，产品已核[单张编辑强停](../product/PHOTO-WORKFLOW-5.md#edit-interruption)，[连修三张](../product/PHOTO-WORKFLOW-5.md#edit-chain)也已按各自的正式配方重开。整组接管仍待验。三张试印与印相风格比较只读，混合输入中断见[质量台账](QUALITY.md#host-exits)。[正式版 4.1.0](https://github.com/Markhhyu/ClearRoll/releases/tag/v4.1.0)不含第五版改动。
+首批编辑、构图、交付归属和正常关窗已有主线修复。[三张恢复与争写](RESEARCH.md#storage)已有研究候选对照，产品已核[单张编辑强停](../product/PHOTO-WORKFLOW-5.md#edit-interruption)和[多入口提交](../product/PHOTO-WORKFLOW-5.md#multi-editor)，[连修三张](../product/PHOTO-WORKFLOW-5.md#edit-chain)也已按各自的正式配方重开。整组接管仍待验。三张试印与印相风格比较只读，混合输入中断见[质量台账](QUALITY.md#host-exits)。[正式版 4.1.0](https://github.com/Markhhyu/ClearRoll/releases/tag/v4.1.0)不含第五版改动。
 
 [快速切图时保存的是哪一张](../product/PHOTO-WORKFLOW-5.md#switch-save)已有主线实测。写入失败仍可能亮绿，需看错误提示并核对文件。[#558](https://github.com/Markhhyu/ClearRoll/pull/558) 的提示修复仅在隔离候选验证。
 
