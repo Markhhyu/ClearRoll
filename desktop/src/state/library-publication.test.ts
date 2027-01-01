@@ -34,6 +34,84 @@ beforeEach(async () => {
   await bootLibrary();
 });
 
+const stale = new Error('Agent changed the library. Reload before saving.');
+
+async function editedDrafts(sameChannel = false) {
+  await saveProjectOutputs([first]);
+  await savePostDrafts('project', { rednote: draft, douyin: draft });
+  const catalog = libraryStore.getState().catalog;
+  const local = { ...catalog.collections[0]!.project!.drafts, rednote: { ...draft, title: 'Local' } };
+  const next = structuredClone(catalog);
+  next.agentRevision = 1;
+  const channel = sameChannel ? 'rednote' : 'douyin';
+  next.collections[0]!.project!.drafts![channel] = { ...draft, title: 'Latest', body: 'Other text' };
+  fake.load.mockReset().mockResolvedValue(next);
+  fake.save.mockClear();
+  fake.status.mockClear();
+  return { catalog, local, next };
+}
+
+it('rechecks independent channel edits and the media before saving both drafts', async () => {
+  const { local, next } = await editedDrafts();
+  fake.save.mockRejectedValueOnce(stale);
+  const update = vi.fn();
+  expect(await savePostDrafts('project', local, [first], update)).toBe(true);
+  const merged = { rednote: local.rednote, douyin: next.collections[0]!.project!.drafts!.douyin };
+  expect(update).toHaveBeenCalledWith(merged);
+  expect(fake.status).toHaveBeenCalledTimes(2);
+  expect(fake.save).toHaveBeenCalledTimes(2);
+  expect(fake.save.mock.calls[1]![0].agentRevision).toBe(1);
+  expect(libraryStore.getState().persistedCatalog!.collections[0]!.project!.drafts).toEqual(merged);
+});
+
+it('offers a comparison for overlapping edits without writing, and expires consent after another update', async () => {
+  const { local, next, catalog } = await editedDrafts(true);
+  fake.save.mockRejectedValueOnce(stale);
+  const inspect = vi.fn();
+  expect(await savePostDrafts('project', local, [first], vi.fn())).toBe(false);
+  expect(fake.save).toHaveBeenCalledTimes(1);
+  expect(await reloadPostDrafts('project', local, { inspect })).toBeNull();
+  const reviewed = inspect.mock.calls[0]![0];
+  expect(reviewed).toMatchObject({ channels: ['rednote'], saved: { rednote: { title: 'Latest' } } });
+  fake.revision.mockResolvedValue(2);
+  fake.load.mockResolvedValue({ ...next, agentRevision: 2 });
+  expect(await reloadPostDrafts('project', local, { inspect, accepted: reviewed })).toBeNull();
+  expect(libraryStore.getState().catalog).toBe(catalog);
+  const accepted = inspect.mock.calls[1]![0];
+  expect(accepted.revision).toBe(2);
+  const merged = await reloadPostDrafts('project', local, { inspect, accepted });
+  expect(merged!.rednote).toEqual(local.rednote);
+  expect(fake.save).toHaveBeenCalledTimes(1);
+  expect(await savePostDrafts('project', merged!, [first])).toBe(true);
+  expect(fake.save.mock.calls[1]![0].agentRevision).toBe(2);
+});
+
+it('never repeats a draft write on an unknown outcome or a change to the actual output', async () => {
+  const { local, next } = await editedDrafts();
+  next.collections[0]!.project!.outputs = [replacement];
+  const update = vi.fn();
+  fake.save.mockRejectedValueOnce(stale);
+  expect(await savePostDrafts('project', local, [first], update)).toBe(false);
+  expect(fake.save).toHaveBeenCalledTimes(1);
+  expect(update).not.toHaveBeenCalled();
+  fake.load.mockClear();
+  fake.save.mockRejectedValueOnce(new Error('write interrupted'));
+  expect(await savePostDrafts('project', local, [first], update)).toBe(false);
+  expect(fake.save).toHaveBeenCalledTimes(2);
+  expect(fake.load).not.toHaveBeenCalled();
+});
+
+it('limits the retry to one even when a second editor writes during recovery', async () => {
+  const { local, next } = await editedDrafts();
+  fake.save.mockRejectedValue(stale);
+  const update = vi.fn();
+  expect(await savePostDrafts('project', local, [first], update)).toBe(false);
+  expect(fake.save).toHaveBeenCalledTimes(2);
+  expect(update).toHaveBeenCalledTimes(1);
+  expect(update.mock.calls[0]![0].douyin.title).toBe('Latest');
+  expect(libraryStore.getState().catalog).toBe(next);
+});
+
 it('retains local intent without reusing the old receipt, and preserves other channels and projects', async () => {
   await saveProjectOutputs([first]);
   await savePostDrafts('project', { rednote: draft, wechat: draft });

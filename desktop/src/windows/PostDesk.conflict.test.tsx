@@ -81,3 +81,43 @@ it('keeps a rejected cover in its slot until the new receipt is previewed, chose
     await act(async () => root.unmount());
   }
 });
+
+it('shows the stored text separately and never treats reviewing it as a save', async () => {
+  vi.stubGlobal('React', React);
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const draft = { title: 'In progress', body: 'Local', tags: '', activity: '', detail: '', mood: 'light' as const, media: [] };
+  const collection: ProjectCollection = {
+    id: 'P', name: 'P', createdAt: 1, paths: [],
+    project: { brief: '', shots: [], outputs: [], drafts: { rednote: draft } },
+  };
+  const remote = (revision: number) => ({ revision, channels: ['rednote'],
+    saved: { rednote: { ...draft, body: 'Saved text ' + revision, detail: 'Private notes' } } });
+  api.save.mockReset().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  api.reload.mockReset().mockImplementation(async (_id, local, { accepted, inspect }) => {
+    if (accepted?.revision === 2) return local;
+    inspect(remote(accepted ? 2 : 1));
+    return null;
+  });
+  const div = document.createElement('div');
+  const root = createRoot(div);
+  const el = (id: string) => div.querySelector<HTMLButtonElement>('[data-testid=post-' + id + ']');
+  const click = (id: string) => act(async () => el(id)!.click());
+  try {
+    await act(async () => root.render(<PostDesk collection={collection} dirty onDirty={() => {}} />));
+    await click('save');
+    await click('reload');
+    expect(el('save')!.disabled).toBe(true);
+    expect(el('conflict')!.textContent).toContain('Saved text 1');
+    await click('keep');
+    expect(el('save')!.disabled).toBe(true);
+    expect(el('conflict')!.textContent).toContain('Saved text 2');
+    expect(el('body')!.value).toBe('Local');
+    await click('keep');
+    expect(el('conflict')).toBeNull();
+    expect(api.save).toHaveBeenCalledTimes(1);
+    await click('save');
+    expect(api.save.mock.calls[1]![1]).toEqual({ rednote: draft });
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
