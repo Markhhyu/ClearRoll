@@ -147,10 +147,10 @@ function saveError(catalog: Catalog, error: unknown) {
   const { persistedCatalog } = store();
   // A rejected optimistic write never reached disk. Allow the clean baseline
   // to reload after the form closes. The form itself retains unsaved text.
-  if (message.includes('Agent changed the library') && store().catalog === catalog && persistedCatalog) {
-    set({ catalog: persistedCatalog, browseResult: null });
-  }
+  const stale = message.includes('Agent changed the library') && store().catalog === catalog && !!persistedCatalog;
+  if (stale) set({ catalog: persistedCatalog, browseResult: null });
   set({ error: `Could not save the catalog: ${message}` });
+  return stale;
 }
 
 function persist() {
@@ -163,8 +163,7 @@ function persist() {
       return 'saved' as const;
     })
     .catch((e: unknown) => {
-      saveError(catalog, e);
-      return 'unconfirmed' as const;
+      return saveError(catalog, e) ? 'stale' as const : 'unconfirmed' as const;
     });
   saveQueue = result.then(() => {});
   return result;
@@ -191,7 +190,7 @@ function persistEntries(paths: readonly string[]) {
       await port.save(catalog);
       set({ persistedCatalog: catalog });
     })
-    .catch((e: unknown) => saveError(catalog, e));
+    .catch((e: unknown) => { saveError(catalog, e); });
   return saveQueue;
 }
 
@@ -213,7 +212,7 @@ function persistDeletedEntries(paths: readonly string[]) {
       await port.save(catalog);
       set({ persistedCatalog: catalog });
     })
-    .catch((e: unknown) => saveError(catalog, e));
+    .catch((e: unknown) => { saveError(catalog, e); });
   return saveQueue;
 }
 
@@ -508,7 +507,59 @@ export async function assignProjectPhotos(target: ProjectTarget, paths = store()
   await saveProjects(linkShot(store().catalog, target, paths));
 }
 
-export async function savePostDrafts(id: string, drafts: PostDrafts, visible?: FinishedPhoto[]) {
+export type PostConflict = {
+  revision: number;
+  channels: Channel[];
+  saved: PostDrafts;
+};
+
+type PostReview = 'independent' | {
+  inspect: (conflict: PostConflict) => void;
+  accepted?: PostConflict;
+};
+
+/** Read only an existing database. Keep changed local references at their old
+ * versions until the user inspects and chooses each replacement. */
+export async function reloadPostDrafts(id: string, local: PostDrafts, review?: PostReview): Promise<PostDrafts | null> {
+  const { catalog } = store();
+  const clean = () => store().ready && !store().busy && store().catalog === catalog &&
+    store().persistedCatalog === catalog;
+  const previous = catalog.collections.find(c => c.id === id)?.project;
+  const port = catalogPort();
+  if (!previous || !clean() || !port.agentRevision) return null;
+  const revision = await port.agentRevision();
+  if (!clean() || !revision || revision <= (catalog.agentRevision ?? 0)) return null;
+  const next = await port.load('existing');
+  const latest = next.collections.find(c => c.id === id)?.project;
+  if (!latest || next.agentRevision !== revision || !clean()) return null;
+
+  // A retry is safe only for independent channel edits, never for a change
+  // to the photos, project plan, marks or a channel edited in both places.
+  if (review === 'independent' && (!jsonEqual({ ...previous, drafts: null }, { ...latest, drafts: null })
+    || jsonEqual(previous.drafts, latest.drafts))) return null;
+  const expected = readDrafts(previous.drafts, latest.outputs);
+  const merged = { ...latest.drafts };
+  const channels: Channel[] = [];
+  for (const channel of CHANNELS) {
+    const draft = local[channel];
+    if (!draft || jsonEqual(draft, previous.drafts?.[channel])) continue;
+    if (!jsonEqual(expected[channel], latest.drafts?.[channel])) channels.push(channel);
+    merged[channel] = draft;
+  }
+  const conflict = { revision, channels, saved: latest.drafts ?? {} };
+  if (channels.length) {
+    if (!review || review === 'independent') return null;
+    if (!jsonEqual(review.accepted, conflict)) {
+      review.inspect(conflict);
+      return null;
+    }
+  } else if (review && review !== 'independent' && review.accepted) return null;
+  set({ catalog: next, persistedCatalog: next, browseResult: null, error: null });
+  return merged;
+}
+
+export async function savePostDrafts(id: string, drafts: PostDrafts, visible?: FinishedPhoto[],
+  onRebase?: (merged: PostDrafts) => void): Promise<boolean> {
   const prior = store().catalog.collections.find(c => c.id === id)?.project?.drafts;
   const shown = visible && new Map(visible.map(o => [o.path, o.exportedAt]));
   const refs: OutputRef[] = [];
@@ -521,11 +572,17 @@ export async function savePostDrafts(id: string, drafts: PostDrafts, visible?: F
       refs.push(file);
     }
   }
-  return updatePost(id, refs, project => ({ ...project, drafts: readDrafts(drafts, project.outputs) }));
+  const result = await updatePost(id, refs, project => ({ ...project, drafts: readDrafts(drafts, project.outputs) }));
+  if (result !== 'stale' || !onRebase) return result === true;
+  const merged = await reloadPostDrafts(id, drafts, 'independent').catch(() => null);
+  if (!merged) return false;
+  // Keep the form on the same baseline even if a second writer wins again.
+  onRebase(merged);
+  return savePostDrafts(id, merged, visible);
 }
 
-export function savePublication(id: string, files: PostDraft['media'], channel: Channel, published: boolean) {
-  return updatePost(id, files, (project) => markPublication(project, files, channel, published));
+export async function savePublication(id: string, files: PostDraft['media'], channel: Channel, published: boolean) {
+  return await updatePost(id, files, (project) => markPublication(project, files, channel, published)) === true;
 }
 
 async function updatePost(id: string, refs: OutputRef[], change: (current: CreativeProject) => CreativeProject | null) {
@@ -534,7 +591,8 @@ async function updatePost(id: string, refs: OutputRef[], change: (current: Creat
   if (!current?.project || !await verifyMedia(id, current.project, refs) || catalog !== store().catalog) return false;
   const project = change(current.project);
   if (!project) return false;
-  await saveProjects({ ...catalog, collections: catalog.collections.map((c) => c.id === id ? { ...c, project } : c) });
+  const result = await saveProjects({ ...catalog, collections: catalog.collections.map((c) => c.id === id ? { ...c, project } : c) });
+  if (result === 'stale' && store().catalog === catalog) return 'stale' as const;
   return store().persistedCatalog?.collections.find((c) => c.id === id)?.project === project;
 }
 
@@ -577,7 +635,7 @@ async function registerProjectOutputs(outputs: readonly FinishedPhoto[]) {
   if (!accepted.length) return 'unconfirmed' as const;
   const next = recordOutputs(catalog, accepted);
   const result = await saveProjects(next);
-  if (result === 'unconfirmed') return result;
+  if (result === 'unconfirmed' || result === 'stale') return 'unconfirmed' as const;
   // Do not treat a previous optimistic save or a file changed during persistence as confirmed.
   const keys = new Set(accepted.map(o => o.path));
   for (const c of next.collections) {
