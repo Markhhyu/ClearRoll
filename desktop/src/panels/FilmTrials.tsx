@@ -192,6 +192,7 @@ function TrialSamples({ trial, continuous, source, close, choose, pin }: {
   const [paintedB, markB] = useState<Sample>();
   const sameHost = useSession(s => sameTrialHost(source, s));
   const current = useSession(s => canInspect(source, s));
+  const conflict = useSession(s => s.externalEditConflict);
   const comparison = useMemo(() => current ? trialPair(hello, opened, a, b) : null, [current, hello, opened, a, b]);
   const shown = detail?.pair === comparison ? detail : null;
   const pending = shown?.result === 'pending' ? shown : null;
@@ -301,12 +302,13 @@ function TrialSamples({ trial, continuous, source, close, choose, pin }: {
         </button>)}
       </div>
       <div role="status" data-testid="film-trials-paper-change">{paperChangeNotice(trial, catalog)}</div>
-      {(!sameHost || applyError) && <div role="alert">{applyError || t('filmTrials.thePhotographOrLockedMaterialChangedReopen')}</div>}
+      {conflict ? <div role="alert">{t('filmTrials.conflictDraft')}</div>
+        : (!sameHost || applyError) && <div role="alert">{applyError || t('filmTrials.thePhotographOrLockedMaterialChangedReopen')}</div>}
       <div className="dialog-actions">
         <button className="btn" disabled={!ready || !current || candidate === pinned}
           onClick={() => { if (ready && canInspect(source, sessionStore.getState())) pin(); }}>{t('filmTrials.pinBAsA')}</button>
         <Dialog.Close asChild><button className="btn" data-testid="film-trials-cancel">{t('canvas.cancel')}</button></Dialog.Close>
-        <button className="btn primary" data-testid="film-trials-apply" disabled={!ready} onClick={applyCandidate}>{t('filmTrials.applyB')}</button>
+        <button className="btn primary" data-testid="film-trials-apply" disabled={!ready || conflict} onClick={applyCandidate}>{t('filmTrials.applyB')}</button>
       </div>
   </>;
 }

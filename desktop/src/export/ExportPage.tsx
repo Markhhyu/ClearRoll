@@ -12,7 +12,7 @@ import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState }
 import { Checkbox, NumberField, PillMenu, ScrubSlider, Section } from '../controls/controls';
 import { t } from '../i18n';
 import { platform, baseName, joinPath } from '../platform';
-import { canQuickExportCurrent, sessionStore, setPages, useSession } from '../state/session';
+import { canQuickExportCurrent, hasPendingEdits, sessionStore, setPages, useSession } from '../state/session';
 import { libraryStore, useLibrary } from '../state/library';
 import { allowEditorBatch, useFlow } from '../state/photoFlow';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
@@ -134,6 +134,8 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
   const [lastRecipe, setLastRecipe] = useState<ExportRecipe | null>(null);
   const savedLastId = useRef<unknown>(null);
   const [scope, setScope] = useState<'current' | 'selected'>('selected');
+  const conflict = useSession(s => s.externalEditConflict);
+  const pendingEdits = useSession(s => s.exportOpen && hasPendingEdits());
   const [notice, setNotice] = useState<{ message: string; path?: string } | null>(null);
   const fromEditor = useRef(false);
   const open = useSession((s) => s.exportOpen);
@@ -1077,6 +1079,8 @@ export function ExportPage({ editorVisible = true }: { editorVisible?: boolean }
           </div>
         </aside>
         <main className="export-proof" style={{ flexDirection: 'column' }}>
+          {selection && (conflict ? <div role="alert">{t('exportPage.conflictDraft')}</div>
+            : pendingEdits && <div role="status">{t('exportPage.unsavedDraft')}</div>)}
           {/* A 2D context keeps its initial gamut. Replace it when the new proof arrives. */}
           <canvas key={proofImage?.colorSpace ?? 'srgb'} ref={proof} data-testid="export-proof"
             style={{ display: proofImage ? undefined : 'none' }} />

@@ -54,6 +54,8 @@ P-44 按[单张任务](../product/PHOTO-WORKFLOW-5.md#single)复验后，P-17、
 
 **P-28 → R-05 · 2027-01-01。** [产品多入口复核](../product/PHOTO-WORKFLOW-5.md#multi-editor)区分只读、同值重写、版本冲突和旧路径误报。同步到[研究退出记录](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/R05-STYLE-EXIT.md)。当前稿、显式保存的预设和已确认作品分别核对。未增加持久化草稿或组写入口。
 
+**P-28 → R-05 · 2027-01-01。** [试印和导出归属](../product/PHOTO-WORKFLOW-5.md#export-conflict)已区分窗口预览、作品确认与文件写入。回填[研究记录](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/R05-STYLE-EXIT.md)，固定颗粒对照仅用隔离副本。组写、断电和未存稿恢复不在本次验收内。
+
 **P-28 → R-05 · 切图。** [实测与回执](../product/PHOTO-WORKFLOW-5.md#switch-save)分别核对缩略图选框、编辑器、保存凭据与实际文件。主线失败后的提示和候选结果分开登记。回填[退出研究记录](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/R05-STYLE-EXIT.md)，不改变草稿、接管和组写的验收条件。
 
 **P-28 → R-05 · 2027-01-01。** [单张产品强停](../product/PHOTO-WORKFLOW-5.md#edit-interruption)复验文件写入前、临时写入中、替换后未回执和已确认再编辑。修复临时文件名复用阻断保存。回填[退出研究记录](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/R05-STYLE-EXIT.md)。产品仍按正式旁车重开，未引入草稿数据库，未扩大多张写入。

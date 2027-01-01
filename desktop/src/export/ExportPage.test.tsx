@@ -12,6 +12,7 @@ import { EMPTY_CATALOG } from '@shared/stocks';
 
 const libState = vi.hoisted(() => ({ entries: [] as unknown[], open: false }));
 const fake = vi.hoisted(() => ({
+  pending: vi.fn(),
   currentPrintDrawn: vi.fn(),
   select: vi.fn(), request: vi.fn(), renderProof: vi.fn(), cancel: vi.fn(), probe: vi.fn(), sidecarLoad: vi.fn(), pairLoad: vi.fn(),
   ensureDir: vi.fn(), pathExists: vi.fn(), log: vi.fn(), storeRead: vi.fn(), storeWrite: vi.fn(), pickFolder: vi.fn(), paint: vi.fn(),
@@ -23,7 +24,7 @@ vi.mock('../state/session', async () => {
   const { createStore } = await import('zustand/vanilla');
   const { useStore } = await import('zustand');
   const sessionStore = createStore<SessionState>(() => ({} as SessionState));
-  return { sessionStore, select: fake.select, setPages: vi.fn(), canQuickExportCurrent: fake.currentPrintDrawn,
+  return { sessionStore, select: fake.select, setPages: vi.fn(), canQuickExportCurrent: fake.currentPrintDrawn, hasPendingEdits: fake.pending,
     useSession: <T,>(selector: (s: SessionState) => T) => useStore(sessionStore, selector) };
 });
 vi.mock('../state/settings', () => {
@@ -1074,6 +1075,37 @@ describe('export recipe proof', () => {
     expect(fake.renderProof).toHaveBeenCalledTimes(2);
     expect(proofCanvas().style.display).not.toBe('none');
     expect(fake.request).not.toHaveBeenCalled();
+  });
+
+  it('distinguishes a draft export from a saved recipe when the current revision is still valid', async () => {
+    fake.pending.mockReturnValue(true);
+    await mount();
+    expect(div.querySelector('.export-proof [role="status"]')?.textContent).toContain('unsaved');
+    expect(div.querySelector('[data-testid=proof-stats]')).toBeNull();
+    expect(div.querySelector('.export-proof [role="alert"]')).toBeNull();
+    expect(div.querySelector<HTMLButtonElement>('[data-testid=export-run]')?.disabled).toBe(false);
+    fake.pending.mockReturnValue(false);
+    act(() => sessionStore.setState({ savingEdits: false }));
+    expect(div.querySelector('.export-proof')?.textContent).not.toContain('unsaved');
+  });
+
+  it('identifies the window draft on conflict without starting an export', async () => {
+    vi.useFakeTimers();
+    sessionStore.setState({ hello: { methods: ['export_frame', 'render_proof'] } as SessionState['hello'] });
+    fake.renderProof.mockImplementation(async ({ generation }: { generation: number }) => proofReply(generation));
+    await mount(); await act(async () => { await vi.advanceTimersByTimeAsync(210); });
+    expect(div.querySelector('[data-testid=proof-stats]')).not.toBeNull();
+    const warning = () => div.querySelector('.export-proof [role="alert"]');
+    expect(warning()).toBeNull();
+    try {
+      act(() => sessionStore.setState({ externalEditConflict: true }));
+      expect(warning()?.textContent).toContain('unsaved');
+      expect(div.querySelector('[data-testid=proof-stats]')).not.toBeNull();
+      expect(fake.request).not.toHaveBeenCalled();
+    } finally {
+      act(() => sessionStore.setState({ externalEditConflict: false }));
+    }
+    expect(warning()).toBeNull();
   });
 
   it('hides a stale proof after losing PV2 support without blocking a mixed batch', async () => {
