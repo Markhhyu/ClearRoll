@@ -53,26 +53,33 @@ def correlate(a, b):
     return corr[:h+1, :h+1]/np.sqrt(np.maximum(1e-20, (a*a).sum()*local))
 
 
-def match(long, short, gain):
+def match(long, short, gain, *, rejected=None):
     """Return the short-minus-long displacement, in CFA cell coordinates."""
+    def stop(cause):
+        if rejected is not None:
+            rejected.append(cause)
+        return None
+
     a, b = detail(long, 1), detail(short, gain)
     if np.mean(a*a) < .005**2:
-        return None
+        return stop("detail")
     scores = correlate(a, b)
     y, x = np.unravel_index(scores.argmax(), scores.shape)
-    if min(x, y) == 0 or max(x, y) == 2*HALF or scores[y, x] < .80:
-        return None
+    if min(x, y) == 0 or max(x, y) == 2*HALF:
+        return stop("boundary")
+    if scores[y, x] < .80:
+        return stop("peak")
     competitors = scores.copy()
     competitors[max(0, y-3):y+4, max(0, x-3):x+4] = -np.inf
     if scores[y, x]-competitors.max() < .02:
-        return None
+        return stop("ambiguity")
     patch = short[y:y+2*HALF, x:x+2*HALF]
     mask = interior(inside(long, .02, .90) & inside(patch, .006, .90), 4)
     if mask.sum() < 2048:
-        return None
+        return stop("overlap")
     u, v = a[mask], b[y:y+2*HALF, x:x+2*HALF][mask]
     if min(np.mean(u*u), np.mean(v*v)) < .005**2 or cosine(u, v) < .8:
-        return None
+        return stop("agreement")
 
     def refine(line, i):
         left, mid, right = line[i-1:i+2]
