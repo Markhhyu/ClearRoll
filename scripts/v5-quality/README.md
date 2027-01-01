@@ -1,6 +1,29 @@
-# R-05 同帧对照与离线判读
+# 第五版画质研究与离线判读
 
 [研究规划](../../docs/imaging-next/REVISION-5.md#quality) · [原生全幅限制](../../docs/imaging-next/STAGE1-INPUT.md#31-预算严格余量与归属) · [配方基准](../../engine/tests/imaging_next/raw01d_probe/recipe.py)
+
+<a id="r46"></a>
+
+## R-46 · 光学印相的材料与滤色
+
+[假设、停止条件和结果](../../docs/imaging-next/R46-PRINT.md) · [冷进程](r46/probe.cpp) · [采集与判读](r46/study.py) · [准入反例](r46/controls.py)。在研究树根目录运行，Python 3.11 以上。离线复算不需要真机。首项用人为构造的像素验证拒绝条件，次项只读取已收录的合成数字，输出十行，按输入顺序逐块列出差值和判定。离线复算不能重新签收设备。
+
+~~~powershell
+python -B scripts/v5-quality/r46/controls.py scripts/v5-quality/r46/capture.json -v
+python -B scripts/v5-quality/r46/study.py replay scripts/v5-quality/r46/capture.json
+~~~
+
+获准新一轮才采集。Windows 单张 NVIDIA 显卡，CMake 3.25+、Ninja、MinGW-w64、Vulkan 头文件和 glslang。下列为各锁内的同步子命令。预先指定专用空目录 `$lab`、工具路径 `$headers`、`$glslang` 和独占记录 `$gateRecord`。构建用 build 锁，CPU 参考和拒绝用例用 test 锁，最后一条必须由持有两把设备锁的 measure 入口直接调用，传入其活动记录。不要在终端裸跑真机或嵌套加锁。每项检查零退出再继续。记录应包含当前启动器 PID、与子进程环境一致的任务标识和 measure 模式，见 [owns_gate](../../engine/tests/imaging_next/raw01_monitor/resource_watch.py)。
+
+~~~powershell
+cmake -G Ninja -S scripts/v5-quality/r46 -B "$lab/build" -DCMAKE_BUILD_TYPE=Release "-DSPEKTRALAB_VULKAN_HEADERS=$headers" "-DSPEKTRALAB_GLSLANG=$glslang"
+cmake --build "$lab/build" --target r46 -j 4
+python -B scripts/v5-quality/r46/study.py refs "$lab/build" "$lab/refs"
+python -B scripts/v5-quality/r46/controls.py "$lab/refs/ref.json" -v
+python -B scripts/v5-quality/r46/study.py measure "$lab/build" "$lab/run" "$lab/refs" "$gateRecord"
+~~~
+
+保留独占回执和每个子目录的监控记录、参数、分段像素和绑定。单元内逐像素比对后只收录每行首像素。全批通过才写 `run/capture.json`。其中 `refs` 为 CPU 先验，`frames` 按 FDEXF、FXEDF、FDXE 排列，最后四次不插探针。读回的光谱、曲线、扫描缓冲与预期按 FP32 字节摘要核对，相同才允许计分。输出的 `delta` 与 `first` 前五项依次是 D−F、E−D、X−F、E−X、E−F，差值另附第六项交互。未超线的异号也保留两个原始差距。RGB16 取自 GPU 的 RGBA16 封装，逐像素核对不透明通道后省略 alpha。
 
 <a id="warning"></a>
 
