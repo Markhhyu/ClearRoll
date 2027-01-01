@@ -16,6 +16,8 @@
 
 **2027-01-01 · [P-44 后台批量](../product/P44-BATCH-PROOF.md)。** 产品 [8808372d](https://github.com/Markhhyu/ClearRoll/commit/8808372d8971188beb9e94f583352688d41fdd55)，研究 [3b771a00](https://github.com/Markhhyu/ClearRoll/commit/3b771a00e898f4426edeb8bde7dce0b8e353198a)。与 [#588](https://github.com/Markhhyu/ClearRoll/pull/588)、[#589](https://github.com/Markhhyu/ClearRoll/pull/589) 分开提交，不依赖在途候选。29 批 87 件均有真实后台宿主和文件回执，仅回填实测与边界，未改变产品或研究主线范围。
 
+**2027-01-01 · 合入后补验。** 产品 [#590](https://github.com/Markhhyu/ClearRoll/pull/590)、研究 [#591](https://github.com/Markhhyu/ClearRoll/pull/591) 已各归主线。本轮在 [5ab221a2](https://github.com/Markhhyu/ClearRoll/commit/5ab221a21b9cf94f7aa8688510024ade1ed277c5) 补[界面种子与三批交付](../product/P44-BATCH-PROOF.md#ui-grain-seed)和[封面恢复与跨渠道保存](../product/PHOTO-WORKFLOW-5.md#post-restore-channel)。独立复算拒绝 12 与 9 项反例。研究记录另基于 `49bcce21`。两线只补证据，不打包。
+
 **2027-01-01 · [打开路线与颗粒](../product/PORTRAIT-TRIALS.md#grain-glare)。** 在同一产品基线对照四种开关组合，另用隔离作品核对固定种子。仅补证据，保留原配方与默认值，未发布。
 
 **试印与成片。** [#548](https://github.com/Markhhyu/ClearRoll/pull/548) 已合入 main，[#549](https://github.com/Markhhyu/ClearRoll/pull/549) 已合入 research/imaging-next，分别承接手动平移和研究记录。[P-44 试印采用](../product/PORTRAIT-TRIALS.md#raw-adoption)从这两次合并后的版本继续，产品修复和研究回填分别交付。没有发布，研究主线保持独立。
@@ -44,7 +46,7 @@
 
 **2027-01-01 · 单张编辑恢复。** [#554](https://github.com/Markhhyu/ClearRoll/pull/554) 的 `0ffad3c5` 已合入 [main 的 cce11f9b](https://github.com/Markhhyu/ClearRoll/commit/cce11f9b210dd4ce52a529682b2dac6157c54db8)，[#555](https://github.com/Markhhyu/ClearRoll/pull/555) 的 `d35379e2` 已合入 [research/imaging-next 的 e788e49b](https://github.com/Markhhyu/ClearRoll/commit/e788e49bbcb8a34bd9f9ab96b9e9b3e183cb7a80)。两项合并前已触发工作流均成功，各自合入树与头提交相同。本轮[编辑器强停](../product/PHOTO-WORKFLOW-5.md#edit-interruption)另验未写、写入中断和回执丢失，修复同名临时文件阻断续写。未合并研究主线，未发版。
 
-**2027-01-01 · P-13 草稿恢复。** [同名换件与复位](../product/PHOTO-WORKFLOW-5.md#post-restore)首轮基于 `8808372d`，随后在 `f76181de` 上整合换版保护与渠道并发检查。合入与检查结果见 [#570](https://github.com/Markhhyu/ClearRoll/pull/570)。研究记录 [#571](https://github.com/Markhhyu/ClearRoll/pull/571) 已进入研究线。未打包。
+**2027-01-01 · P-13 草稿恢复。** [同名换件与复位](../product/PHOTO-WORKFLOW-5.md#post-restore)首轮基于 `8808372d`，随后在 `f76181de` 上整合换版保护与渠道并发检查。经 [#570](https://github.com/Markhhyu/ClearRoll/pull/570) 合入 `5ab221a2`。合后四项工作流通过，6 个作业成功、6 个跳过。研究记录 [#571](https://github.com/Markhhyu/ClearRoll/pull/571) 已进入研究线。未打包。
 
 **2027-01-01 · 单张导出中断。** [研究 #563](https://github.com/Markhhyu/ClearRoll/pull/563) 已合入 [研究线 3b771a00](https://github.com/Markhhyu/ClearRoll/commit/3b771a00e898f4426edeb8bde7dce0b8e353198a)。[P-12、P-13、Q-08 独立候选](../product/PHOTO-WORKFLOW-5.md#export-interruption)从产品 `8808372d` 出发，不含 #558、#560 或 #562。实测范围是隔离合成库与 Windows 桌面。未发布，未授权扩大组写。
 
