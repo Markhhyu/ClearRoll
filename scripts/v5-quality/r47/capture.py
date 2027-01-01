@@ -41,7 +41,7 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def identity(build):
+def identity(build, source=chart):
     catalog()
     root = build/"engine/resources"
     for key, pin in {**SHA, "spektrafilm_constants.bin": BLOB}.items():
@@ -50,7 +50,7 @@ def identity(build):
     require(files, "shader manifest")
     return dict(exe=sha((build/"r47.exe").read_bytes()),
                 shaders=sha("".join(f"{p.name}:{sha(p.read_bytes())}" for p in files).encode()),
-                input=sha(chart()[1].tobytes()))
+                input=sha(source()[1].tobytes()))
 
 
 def plane(d, name):
@@ -63,12 +63,12 @@ def plane(d, name):
     return a
 
 
-def inspect(d, i):
+def inspect(d, i, source=chart):
     rec = json.loads((d/"record").read_bytes())
     arm, watch = ORDER[i], i < 10
     require(rec["film"] == "kodak_vision3_50d" and rec["paper"] == E["paper"] and
             [0,rec["m"],rec["y"]] == E["cc"], "stock")
-    require((d/"input").read_bytes() == chart()[1].tobytes(), "chart")
+    require((d/"input").read_bytes() == source()[1].tobytes(), "chart")
     keys = ["rgba"]
     if watch:
         film = arm.startswith("P")
@@ -137,23 +137,32 @@ def folder(root, i):
     return root/f"{i:02d}-{ORDER[i]}"
 
 
-def measure(build, root, gate):
-    require(owns_gate(gate) and clear_of_known_jobs(), "ownership")
+def measure(build, root, gate, *, shadow=False):
+    source, active = chart, owns_gate
+    if shadow:
+        from shadow_chart import chart as source
+        from paths import owned  # R-46P's independent launcher receipt and both mutexes
+
+        def active(path):
+            owned(path)
+            return True
+
+    require(active(gate) and clear_of_known_jobs(), "ownership")
     root.mkdir()
     start = time.monotonic()
-    build_id = identity(build)
+    build_id = identity(build, source)
     rows = []
     env = {k:v for k,v in os.environ.items() if not k.startswith(("SPK_", "SPEKTRAFILM_"))}
     env["SPEKTRAFILM_VULKAN_PIPELINE_CACHE"] = "off"
     for i, arm in enumerate(ORDER):
-        require(time.monotonic()-start < 130 and owns_gate(gate), "budget")
+        require(time.monotonic()-start < 130 and active(gate), "budget")
         d = folder(root,i)
         d.mkdir()
-        (d/"input").write_bytes(chart()[1].tobytes())
+        (d/"input").write_bytes(source()[1].tobytes())
         cmd = [build/"r47.exe",build/"engine/resources",arm,"watch" if i < 10 else "plain"]
         clear = clear_of_known_jobs()
         with sensor() as read, Monitor(d/"monitor", "host", read=read) as mon:
-            mon.admit(1024, exclusive=owns_gate(gate), clear=clear)
+            mon.admit(1024, exclusive=active(gate), clear=clear)
             with (d/"record").open("xb") as f, subprocess.Popen(
                     cmd, cwd=d, env=env, stdout=f, stdin=subprocess.DEVNULL) as child:
                 try:
@@ -162,13 +171,13 @@ def measure(build, root, gate):
                     if child.poll() is None:
                         child.kill()
                     child.wait(timeout=5)
-                empty = lambda: child.poll() is not None and owns_gate(gate)
+                empty = lambda: child.poll() is not None and active(gate)
                 mon.drain(empty)
                 mon.finish(empty)
-        rows.append(inspect(d,i))
+        rows.append(inspect(d,i,source))
         verify(rows, complete=False)
     verify(rows)
-    require(identity(build) == build_id and owns_gate(gate) and time.monotonic()-start < 180,
+    require(identity(build, source) == build_id and active(gate) and time.monotonic()-start < 180,
             "identity or duration")
     (root/"capture.json").write_text(json.dumps(dict(build=build_id,frames=rows),
                                                allow_nan=False), encoding="ascii")
