@@ -1,0 +1,42 @@
+[
+  {
+    "scenario": "lateReply",
+    "start": "AB",
+    "requests": "AB",
+    "returns": "AB",
+    "outcomes": [
+      "written",
+      "written"
+    ]
+  },
+  {
+    "scenario": "cancelWaiting",
+    "start": "AB",
+    "requests": "A",
+    "returns": "A",
+    "outcomes": [
+      "written",
+      "cancelled"
+    ]
+  },
+  {
+    "scenario": "latePreparation",
+    "start": "AB",
+    "requests": "BA",
+    "returns": "BA",
+    "outcomes": [
+      "written",
+      "written"
+    ]
+  },
+  {
+    "scenario": "separateMaps",
+    "start": "AB",
+    "requests": "AB",
+    "returns": "BA",
+    "outcomes": [
+      "written",
+      "written"
+    ]
+  }
+]
