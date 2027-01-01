@@ -6,7 +6,7 @@
 - **升级后模型包**。旧模型的兼容范围和验证方式见[内容包指南](../desktop/docs/PACKS.md#0-status)。
 - **导出性能**。首次导出复用、进度和停止操作见[验证清单](VERIFY-CHECKLIST.md)。
 
-**下一代成像引擎研发**　[第五版研究计划](imaging-next/REVISION-5.md) · [研究进度](imaging-next/BOARD.md) · [任务台账与签收](imaging-next/WORK.md) · [RAW 画质验收方案](imaging-next/RAW-QUALITY-V3.md)
+**下一代成像引擎研发**　[第五版研究计划](imaging-next/REVISION-5.md) · [研究进度](imaging-next/BOARD.md) · [独立研发任务](imaging-next/WORK.md#independent) · [逐路线签收](imaging-next/WORK.md#route-signoff) · [RAW 画质验收方案](imaging-next/RAW-QUALITY-V3.md)
 
 **历史对照**　[第四版原始判据](imaging-next/REVISION-4.md) · [第三版与修订对照](imaging-next/REVISION-3.md) · [第二版存档](imaging-next/README.md) · [灰阶定标](imaging-next/RAW02G.md) · [暗阶反转与运行时查表](imaging-next/RAW02H.md) · [暗端 LUT 局部候选验证](imaging-next/RAW02I.md) · [修改范围与约束冲突](imaging-next/RAW02J.md)
 
