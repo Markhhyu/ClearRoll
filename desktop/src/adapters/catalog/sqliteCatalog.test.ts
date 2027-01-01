@@ -24,6 +24,19 @@ beforeEach(() => {
 });
 
 describe('sqlite catalogue port', () => {
+  it('never migrates a stale JSON catalogue while checking a dirty draft', async () => {
+    const port = createSqliteCatalogPort();
+    m.invoke.mockResolvedValueOnce(withEntry());
+    await port.load();
+    m.storeRead.mockResolvedValue(withEntry());
+    m.invoke.mockRejectedValueOnce(new Error('unavailable')).mockResolvedValueOnce(null);
+    await expect(port.load('existing')).rejects.toThrow();
+    await expect(port.load('existing')).rejects.toThrow();
+    expect(port.supportsNativeQuery?.()).toBe(true);
+    expect(m.storeRead).not.toHaveBeenCalled();
+    expect(m.invoke.mock.calls.map(([method]) => method)).toEqual(Array(3).fill('catalog_db_load'));
+  });
+
   it('returns the document the database produced', async () => {
     m.invoke.mockImplementation(async (method: string) => method === 'catalog_db_load' ? withEntry() : undefined);
     const catalog = await createSqliteCatalogPort().load();
