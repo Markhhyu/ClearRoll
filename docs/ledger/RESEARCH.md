@@ -38,6 +38,8 @@ P-44 按[单张任务](../product/PHOTO-WORKFLOW-5.md#single)复验后，P-17、
 
 **R-05 → P-26、P-28 · 2026-12-31。** [研究 #524](https://github.com/Markhhyu/ClearRoll/pull/524) 已合入研究线。保存结束回调中的新编辑能被正常退出丢掉。[产品关窗复验](../product/PHOTO-WORKFLOW-5.md#window-close)在 Windows RAW 上重现并保住了最后一笔。研究中的[分段草稿登记](https://github.com/Markhhyu/ClearRoll/blob/5e0360f37bfdb4dd4399f1b32a85ef1cfdf85bcf/docs/imaging-next/R05-STYLE-EXIT.md#storage)仍是候选。强停时没有登记的输入不保证能找回，不能据此放行组写。
 
+**P-28 → R-05 · [撤销与迟到回执](../product/PHOTO-WORKFLOW-5.md#undo-save)。** 暂挂回执只推进当前作品的写入依据。撤销回到同样字节仍有新修订。退出边界按正式替换判断，回填[中断研究](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/R05-STYLE-EXIT.md)。未扩大整组撤销或恢复范围。
+
 **P-28 → R-05 · 连续编辑。** [三张 Windows 实测](../product/PHOTO-WORKFLOW-5.md#edit-chain)按每张正式旁车恢复。目录可核对项目、照片及配方索引，不能单凭「已修改」确认手调。回填[退出研究记录](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/R05-STYLE-EXIT.md)。维持整组接管与有条件撤销的独立门槛。
 
 **P-28 → R-05 · 切图。** [实测与回执](../product/PHOTO-WORKFLOW-5.md#switch-save)分别核对缩略图选框、编辑器、保存凭据与实际文件。主线失败后的提示和候选结果分开登记。回填[退出研究记录](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/R05-STYLE-EXIT.md)，不改变草稿、接管和组写的验收条件。
