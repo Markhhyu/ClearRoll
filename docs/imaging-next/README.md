@@ -1,12 +1,12 @@
 # ClearRoll 下一代成像引擎研发规划
 
-先看[第五版研究方向](REVISION-5.md#intake)、[独立任务与当前顺序](WORK.md#independent)和[研究看板](BOARD.md)。从 50D 换印片的成像机制开始。三张人像试印及恢复记录留在 [R-05](WORK.md#r05-offline)，产品回填单列。
+先看[第五版研究方向](REVISION-5.md#intake)、[独立任务与当前顺序](WORK.md#independent)和[研究看板](BOARD.md)。按五条主线接手。首个新增问题是 R-13 真色保护，50D 物理标定长期接续。三张人像试印及恢复记录留在 [R-05](WORK.md#r05-offline)，产品回填单列。
 
 以下第二版内容供历史核对，其中旧作回放与迁移按[本阶段范围](REVISION-5.md#scope)暂缓。[六项实测结论](DECISION-STUDY.md)汇总作品交付、手调保护、成像状态、整组试片、曝光与完整并行解包的验证结果及适用范围。
 
 **第二版（终版）· 2026-12-16 · 研究分支 `research/imaging-next` · 成像候选仍待前置验证，技术栈五阶段已合入研究线**
 
-[原版全文（61776a8）](https://github.com/Markhhyu/ClearRoll/blob/61776a8c2049288d97e30441e7193a42d06b73d8/docs/imaging-next/README.md) · [29 项修订对照与依据](REVISION-2.md) · [拟议的两轮安排](WORK.md#next-two) · [实际进度](BOARD.md)
+[原版全文（61776a8）](https://github.com/Markhhyu/ClearRoll/blob/61776a8c2049288d97e30441e7193a42d06b73d8/docs/imaging-next/README.md) · [29 项修订对照与依据](REVISION-2.md) · [原题复评与停止条件](WORK.md#next-two) · [实际进度](BOARD.md)
 
 沿用原实验记录、编号和验收门槛。B5 尚未逐路线签收，四项历史判据仍未通过，当前没有产品候选。下文的“优先”只表示获得实施授权后的选择顺序。
 
