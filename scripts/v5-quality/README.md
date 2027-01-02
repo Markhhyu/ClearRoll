@@ -2,6 +2,45 @@
 
 [研究规划](../../docs/imaging-next/REVISION-5.md#quality) · [原生全幅限制](../../docs/imaging-next/STAGE1-INPUT.md#31-预算严格余量与归属) · [配方基准](../../engine/tests/imaging_next/raw01d_probe/recipe.py)
 
+<a id="r13-g4"></a>
+
+## R-13 G4 · 断口和邻近颜色
+
+[结果](../../docs/imaging-next/R13-GAP.md) · [冻结条件](r13/G4.md) · [解析与回归](r13/gap-regression.json) · [两批读回判读](r13/gap-evidence.json)
+
+按[第一阶段](#r13)准备专属目录、依赖、构建与 CTest，并沿用 [G2](#r13-g2) 的物理显卡画质条件、实验互斥和环境隔离。每个命令均在相应锁内运行。以下 test 命令可仅从源码复验解析中断和两个版本的差异。所有输出文件与新采集目录必须尚不存在。完整回归需要保留的 G2 和 G3 原始批，重采回执不得冒充原批。
+
+```powershell
+$s = 'scripts/v5-quality/r13'
+python -B "$s/gap_regression.py" $analytic
+python -B "$s/gap_regression.py" $fullRegression --legacy $previousG2 $previousG3
+```
+
+$previousG2 包含 gpu1、edges1、confirm1，$previousG3 包含 rv4-batch、rv4s-batch。预期完全断开且半径为零时，D 的 peak_over_gray 为 [0,32,20,0]，依次为解析灰底、G3 去空间权重、G3、受测版本。解析 mean 与 worst 列同序。worse_mae 与 worse_peak 是受测版本相对前三者的单项退化数。解析 analytic 为限距版，wide 为整窗版。
+
+下列两个 measure 批次分别由门禁直接启动，不同时运行。每次只采一图五路，固定输入与方法。已有批次在 test 锁内重放时省略 --capture 和构建目录。
+
+```powershell
+python -B "$s/gap_study.py" rv5 $primary --capture $build
+python -B "$s/gap_study.py" rv5s $stress --capture $build
+```
+
+汇总命令在 test 锁内完整回放两批，核对两份采集计划的构建输入摘要、设备与级别一致，并检查原始站点和监控记录。复验应在同一数值环境进行。跨机不得假定逐位相同。
+
+```powershell
+python -B "$s/gap_report.py" $primary $stress $result
+```
+
+原始报告中的 switch_pass 要求逐项保护和各组收益均过。汇总的 means 以“场景/噪声号”分组，顺序 F、G3、受测版本。D 断口、L/R 左右紧邻、A 段外（含 L/R）、W 总带。vs_f 和 vs_g3 的 violations 是“格号/区域/指标”，largest 依次记录增量、格号、区域和三种数值。origin 比较两代相对 F 的越线集合。active 仅表示该格有触发信号。每次采集的帧和噪声属于同一批，判读禁止拼接。
+
+仅复核下面两组事后分析时，先运行上述汇总。对位置信号的解释使用已知的理想模板，不能用来给候选输入标签。下列命令只接受回执匹配的原始留出批。
+
+```powershell
+python -B "$s/gap_diagnose.py" $primary $diagnosis
+```
+
+[定位记录](r13/gap-diagnosis.json) 的 rows 是按实际切向坐标索引的各排。observed 为用已知模板投影原站后的估计比例，sigma 为假设独立正态噪声、忽略量化时的比例标准差，peak 依次为 F、G3、G4 的正紫量峰值。
+
 <a id="r13-g3"></a>
 
 ## R-13 G3 · 从局部证据估计真色
