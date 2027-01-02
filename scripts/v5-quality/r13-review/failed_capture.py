@@ -1,4 +1,4 @@
-"""Offline only. Diagnose a specific failed G5 run without issuing a capture receipt."""
+"""Read the specific failed G5 run offline without issuing a capture receipt."""
 import argparse
 import json
 from pathlib import Path
