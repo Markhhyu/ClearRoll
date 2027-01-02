@@ -99,6 +99,32 @@ python -B scripts/v5-quality/r47/review_reference.py
 
 第一条应通过 7 个用例。第二条是独立复核人提供的合成对照，改为导入同目录实现，预期 28 项通过及 `R47P-RV1 OK`。已知平移的完整图应达 provisional，留出绿面另移则拒绝。搜索边界的合成反例说明匹配失败不能否定真实对应。两条都不读取照片。实拍的私有来源与监控仅限本地，不能由这些测试重建或签收。
 
+<a id="r47-base"></a>
+
+## R-47B · 基础亮度与纹理分离
+
+[采前条件](../../docs/imaging-next/R47-BASE.md#freeze) · [结果](../../docs/imaging-next/R47-BASE.md#result) · [新图](r47/base_chart.py) · [原型](r47/separate.py) · [测量与判决](r47/base_trial.py)。从研究树根目录用 Python 3.11+、NumPy，在 test 锁内离线执行。旧图的生成器和结果不变。
+
+~~~powershell
+$dir = 'scripts/v5-quality/r47'
+python -B "$dir/base_controls.py"
+python -B "$dir/base_bound_controls.py"
+python -B "$dir/base_trial.py" replay "$dir/separation.json"
+python -B "$dir/base_bounds.py" "$dir/separation_bounds.json"
+python -B "$dir/base_line.py" "$dir/separation_line.json"
+~~~
+
+预期 9+4 个新用例通过。主摘要沿用[上轮字段](#r47-shadow)，另有基底 base、完整 detail、同时过两种对照的 both、上下两侧最坏超出码数 halo、最坏位置及有符号值 witness、分块对照 tiles。N、P 的 both 各 6、5 格，两路均退回，P 另有 phase:6。追加回放检查表项、码值见证及细线交互项，不能代替从真实读回复算。
+
+**本次已停。** 只有新准入和预算才按[原探针](#r47)构建，用 [R-46P 双锁](#r46-path)的 measure 入口同步调用第一行。其余三行只在 test 锁、获准原件可读时执行，输出名均须未使用。保持 221 个原始及监控文件完整，不提供外部图像路径入口。
+
+~~~powershell
+python -B "$dir/base_trial.py" measure "$lab/build" "$lab/run" "$gateRecord"
+python -B "$dir/base_trial.py" collect "$lab/run" "$lab/summary.json"
+python -B "$dir/base_bounds.py" "$lab/run" "$lab/summary.json" "$lab/bounds.json"
+python -B "$dir/base_line.py" "$lab/run" "$lab/summary.json" "$lab/line.json"
+~~~
+
 <a id="r47-shadow"></a>
 
 ## R-47S · 整幅阴影保护
