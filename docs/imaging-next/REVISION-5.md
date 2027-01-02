@@ -2,7 +2,7 @@
 
 **2027-01-02 · [五条主线与首阶段](#route-order) · [独立选题与产品交接](#intake)**　[产品与架构总规划](https://github.com/Markhhyu/ClearRoll/blob/main/docs/product/ROADMAP-5.md#sequence) · [摄影任务与验收](https://github.com/Markhhyu/ClearRoll/blob/main/docs/product/PHOTO-WORKFLOW-5.md#trials) · [看板](BOARD.md) · [研究台账](WORK.md#independent) · [第四版原文](REVISION-4.md)
 
-**本次排期。** [R-13 弱色单排与第二次采样](R13-WEAK.md)保留部分单排收益。优先解决交叉误拒和微色逆转，双帧先验固定相位可采性和运动拒绝。与 [R-47 注入前方向保护](R47-GUARD.md#next)仅共用约定诊断输入，留出分开。长期保留 [50D 物理研究](WORK.md#film)的连续时间。产品可同时评议完整解包的限定采用。其余方向从[五线台账](WORK.md#independent)接手。未移植或改变默认值。
+**本次排期。** R-13 [贯穿复核、亮度与运动](R13-RESPONSE.md)恢复部分真色。先查核心误拒、扰动偏差和受原站支持的亮度估计。双帧仍须解决错位误用和退回损失。与 [R-47 注入前方向保护](R47-GUARD.md#next)仅共用约定诊断输入，留出分开。长期保留 [50D 物理研究](WORK.md#film)的连续时间。产品可同时评议完整解包的限定采用。其余方向从[五线台账](WORK.md#independent)接手。未移植或改变默认值。
 
 ### 首阶段四题的历史决定
 
@@ -38,7 +38,7 @@
 
 | 主线与责任人 | 第一个要改变的决定 | 先做什么，怎样判定值得深入 |
 | --- | --- | --- |
-| [RAW 成像](WORK.md#raw) · RAW 负责人 | 如何保住真实贯穿、避免色量逆转，并判断[额外采样](R13-WEAK.md#extra)何时可用？ | [统一权重](R13-GPU.md#confirm)、[局部法](R13-LOCAL.md#gap)、[逐排](R13-GAP.md#why)、[分色](R13-JOINT.md#wings)、[稳定拟合](R13-STABLE.md#focus)和[主线色量](R13-SIGNAL.md#focus)均有反例。按[新图误拒与偏差](R13-WEAK.md#results)复验方向、伪边、噪声、亮度、落界和原误差。独立新图通过后再评实拍，高光恢复另验短曝。 |
+| [RAW 成像](WORK.md#raw) · RAW 负责人 | 如何保住弱色贯穿、约束扰动偏差和亮度，并排除[双帧运动](R13-RESPONSE.md#motion)误用？ | [统一权重](R13-GPU.md#confirm)、[局部法](R13-LOCAL.md#gap)、[逐排](R13-GAP.md#why)、[分色](R13-JOINT.md#wings)、[稳定拟合](R13-STABLE.md#focus)和[主线色量](R13-SIGNAL.md#focus)均有反例。按[单排反例](R13-WEAK.md#results)及[新图保护与亮度冲突](R13-RESPONSE.md#results)复验方向、伪边、噪声、亮度、落界和原误差。独立新图通过后再评实拍，高光恢复另验短曝。 |
 | [胶片科学](WORK.md#film) · 胶片与光谱负责人 | 50D 的层间显影效应、散射与扫描能否分别测出？ | 先找总锐度相同、彩色交界响应不同的模型。用中性边、彩边和多曝光设计可推翻的对照，能分辨才安排实物验证。分不开时记录缺少的观测量，保留现有标定。 |
 | [实时暗房](WORK.md#live) · 引擎与交互负责人 | 等待来自旧任务、精确计算还是画布？完整解包值得在哪些文件上采用？ | 对照同一末值有无在途帧，先分解松手至精确帧和排空。开片另交限定格式、损坏拒绝与取消证据。只快在局部或牺牲正确性就撤回该方案。 |
 | [专业摄影工作流](WORK.md#workflow) · 色彩与摄影工具负责人 | 看图、修图和交付能否保持同一份判断？ | 先分离近黑跳变与显示变换，再用独立设备、实物和摄影师分别核对 HDR、负片与蒙版。设备不足可先交数字对照，不能签收跨屏或观感。 |
@@ -50,7 +50,7 @@
 
 | 新复评的主问题 | 首阶段工作量粗估 | 估计覆盖的首份成果 |
 | --- | ---: | --- |
-| S · R-13 真色与细节 | 40–100 小时 | [首损失](R13-RAW.md#result)和[独显复现](R13-GPU.md#review)已定位。[连续保护](R13-LOCAL.md#review)、[断口](R13-GAP.md#review)、[采样分色](R13-JOINT.md#review)、[稳定拟合](R13-STABLE.md#review)、[主线色量](R13-SIGNAL.md#review)和[弱色单排与补采](R13-WEAK.md#review)完成合成复核。RV6X 仍限诊断。RV9 两图亮度合规，逐项保护未过，未提名产品 |
+| S · R-13 真色与细节 | 40–100 小时 | [首损失](R13-RAW.md#result)和[独显复现](R13-GPU.md#review)已定位。[连续保护](R13-LOCAL.md#review)、[断口](R13-GAP.md#review)、[采样分色](R13-JOINT.md#review)、[稳定拟合](R13-STABLE.md#review)、[主线色量](R13-SIGNAL.md#review)、[弱色单排与补采](R13-WEAK.md#review)和[贯穿复核与双帧运动](R13-RESPONSE.md#review)完成合成复核。RV6X 仍限诊断。RV10 两图亮度合规，噪声、偏差和运动未过，未提名产品 |
 | S · R-32 胶片物理 | 60–160 小时 | 50D 分离实验、仿真反例与实物测量可行性 |
 | S · R-23、R-42 实时预览 | 40–120 小时 | 输入到精确呈现、保存和排空的独立归因 |
 | S · R-50 完整解包 | 20–60 小时 | 已验布局的适用范围、产品路径差距与退出条件 |

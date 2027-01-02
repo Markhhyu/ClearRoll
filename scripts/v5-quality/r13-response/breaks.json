@@ -1,0 +1,37 @@
+{
+ "far": {
+  "n": 96,
+  "before": 0,
+  "after": 0,
+  "added": 0,
+  "new": 0
+ },
+ "near": {
+  "n": 96,
+  "before": 0,
+  "after": 0,
+  "added": 0,
+  "new": 0
+ },
+ "core": {
+  "n": 96,
+  "before": 0,
+  "after": 0,
+  "added": 0,
+  "new": 0
+ },
+ "rival": {
+  "n": 96,
+  "before": 0,
+  "after": 0,
+  "added": 0,
+  "new": 0
+ },
+ "center": {
+  "n": 84,
+  "before": 19,
+  "after": 19,
+  "added": 19,
+  "new": 0
+ }
+}
