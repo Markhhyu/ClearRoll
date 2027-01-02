@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -28,7 +29,11 @@ using Mode = spk::view::BayerChromaMode;
 using Image = std::vector<float>;
 using Layout = std::array<uint8_t, 4>;
 
+#ifdef SPK_R13_ATLAS
+constexpr uint32_t w = 576, h = 648;
+#else
 constexpr uint32_t w = 96, h = 32;
+#endif
 constexpr size_t cells = w * h;
 constexpr size_t components = cells * 3;
 constexpr std::array<Mode, 4> order{Mode::Off, Mode::Denoise, Mode::DenoiseAndDefringe, Mode::Off};
@@ -43,6 +48,16 @@ void require(bool test, const char* message) {
 // Independent construction in native code. The reader compares the actual
 // uploaded bytes to its own fixed chart before evaluating any pixels.
 Image chart() {
+#ifdef SPK_R13_ATLAS
+    // Research-only fixture from the isolated capture directory. The reader
+    // regenerates and verifies this entire FP32 plane before decoding results.
+    Image result(components);
+    std::ifstream file("atlas.f32", std::ios::binary);
+    require(file.read(reinterpret_cast<char*>(result.data()), components * sizeof(float))
+            && file.peek() == std::char_traits<char>::eof(), "atlas size");
+    for (float x : result) require(std::isfinite(x) && x >= 0 && x <= 1, "atlas domain");
+    return result;
+#else
     Image result;
     result.reserve(components);
     constexpr double cycle[]{1., .5, -.5, -1., -.5, .5};
@@ -61,6 +76,7 @@ Image chart() {
         }
     }
     return result;
+#endif
 }
 
 void write_new(const fs::path& path, const void* ptr, size_t n) {
@@ -90,6 +106,8 @@ Json direct(const fs::path& dir, const std::string& resources, const Image& rgb,
     std::string error, math;
     std::unique_ptr<spk::gpu::Gpu> gpu(spk::gpu::Gpu::create_vulkan(resources + "/vulkan", error));
     require(gpu && gpu->vulkan_api_version() && std::string(gpu->vulkan_api_version()) == "1.2", "API");
+    if (const auto* cpu = std::getenv("R13_CPU_DEVICE"))
+        require(gpu->device_name() == cpu, "unexpected direct device");
     require(gpu->check_math_mode(math), "math probe");
     Json engine = Json::object();
     engine.set("gpu", Json(gpu->device_name()));
@@ -142,6 +160,8 @@ Json cfa(const fs::path& dir, const std::string& resources, const Image& rgb, La
     const char* reply = spk_capabilities(engine.get());
     require(reply && Json::parse(reply, caps, error), "capabilities");
     Json backend = caps.at("backend");
+    if (const auto* cpu = std::getenv("R13_CPU_DEVICE"))
+        require(backend.at("gpu").as_string() == cpu, "unexpected Bayer device");
     require(backend.at("gpu_available").as_bool() &&
             backend.at("vulkan_api_version").as_string() == "1.2" &&
             backend.at("working_precision").as_string() == "float32" &&
