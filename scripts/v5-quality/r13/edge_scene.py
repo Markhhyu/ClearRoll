@@ -7,8 +7,8 @@ from discriminator import AXES
 BASE = ((.16, .58, -.17, 1.85, .060, .90), (.19, .43, .38, 2.73, .035, 1.15))
 
 
-def panel(axis, params, kind):
-    dx, dy = AXES[axis]
+def panel(axis, params, kind, *, normals=AXES):
+    dx, dy = normals[axis]
     lo, hi, center, width, peak, sigma = params
     u = (dx*chart.X + dy*chart.Y) / np.hypot(dx, dy) - center
     def ramp(offset):
