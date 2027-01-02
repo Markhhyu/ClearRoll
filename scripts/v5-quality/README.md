@@ -2,6 +2,34 @@
 
 [研究规划](../../docs/imaging-next/REVISION-5.md#quality) · [原生全幅限制](../../docs/imaging-next/STAGE1-INPUT.md#31-预算严格余量与归属) · [配方基准](../../engine/tests/imaging_next/raw01d_probe/recipe.py)
 
+<a id="r13-g6"></a>
+
+## R-13 G6 · 稳定拟合、交叉色差与协同恢复
+
+[结论](../../docs/imaging-next/R13-STABLE.md) · [登记与两张配方摘要](r13-stable/G6.md) · [回归](r13-stable/regression.json) · [留出](r13-stable/evidence.json)
+
+按 [G2](#r13-g2) 准备独立构建、双锁和单线程环境。在仓库根目录执行。下列各命令分别按 test 运行，输出选批目录外的新路径。没有旧读回时，仍可跑两套 unittest 和 CTest。沿用 [G5](#r13-g5) 的旧批路径，`$previousG5` 内含 rv6-batch 和 wings-batch。回归不读失败的 RV6X 批。
+
+```powershell
+$s = 'scripts/v5-quality/r13-stable'
+python -B -m unittest discover -s scripts/v5-quality/r13-review -v
+python -B -m unittest discover -s $s -v
+python -B "$s/regression.py" $previousG2 $previousG3 $previousG5 $regression
+python -B "$s/study.py" report $rv7 --second $rv7w --output $proof
+python -B scripts/v5-quality/r13-review/rv7_focus.py $rv7 $rv7w
+```
+
+`$rv7`、`$rv7w` 为本次完整读回，均要有 complete.json、stable.json 和外层退出 0 的采集回执。核对两份 JSON 与提交内容。charts.exact 顺序为 B/S/C/T/J 对 X。旧 wings.cases.signed 依次为真值和 X/B/S/C/T/J。fit 记录求解次数和轨迹统计，arms 逐方法给出相位结果。四相位每类格数相同，可直接平均 groups 中相同指标的均值。按相位累加 original、extra 的 count，分别看相对 X 新增的 added 和消除的 removed。errors 记录判色不符的格号，wrong 按半峰像素计，spill 查单侧误接，三者不能互代。
+
+最后一条命令是事后定位。先复核两张原图，再对三组未通过的 D 输出逐格 RGB MAE 和均值。perfect_Y 为保留色差、用真值亮度代入，perfect_chroma 反过来。Y_floor 是固定亮度容差内的误差下界，P_error 和 RB_error 分别是共同紫量和红蓝差的 MAE。这些真值运算不参与重建。
+
+原物理采集命令如下。仅用于复现实验设计，按 measure 分批独占，每图一个新目录。重采属于新实验，不能填补缺失回执或重复签收本次留出。
+
+```powershell
+python -B "$s/study.py" rv7 $newPlain --capture $build
+python -B "$s/study.py" rv7w $newWings --capture $build
+```
+
 <a id="r13-g5"></a>
 
 ## R-13 G5 · 断色、交叉细线与亮度
