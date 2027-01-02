@@ -5,7 +5,7 @@ import numpy as np
 import chart
 from edge_scene import BASE, panel
 from local_color import restore
-from local_study import apply_patchwise
+from local_study import apply_patchwise, scenes
 from replay import old
 
 
@@ -32,6 +32,30 @@ class LocalColor(unittest.TestCase):
                                 (self.codes, self.phase, self.gray[..., 1:])):
             with self.assertRaises(ValueError):
                 restore(codes, phase, f)
+
+    def test_sealed_signs(self):
+        for name in ("rv4", "rv4s"):
+            image, rows = scenes(name)
+            self.assertEqual(len(rows), 72)
+            for i in range(0, 72, 3):
+                self.assertEqual([r[2] for r in rows[i:i+3]], [0, 1, -1])
+                true, plus, minus = (chart.tile(image, j).astype(float) for j in range(i, i+3))
+                self.assertLess(abs((plus+minus)*.5-true).max(), 1e-7)
+                self.assertGreater(abs(plus-true).max(), .002)
+            if name == "rv4s":
+                # Opposite directions share signal parameters but draw new noise.
+                for i in range(0, 36, 3):
+                    a, b = (chart.tile(image, j) for j in (i, i+36))
+                    np.testing.assert_array_equal(a[1:, 1:], b[:0:-1, :0:-1])
+
+    def test_interruption_does_not_disappear_in_an_average(self):
+        from interrupted import study
+        thin, wider = study(0, 0), study(1, 0)
+        self.assertEqual(thin["peak_regressions"], [32, 20])
+        self.assertEqual(wider["peak_regressions"], [32, 0])
+        self.assertEqual(wider["worse_outside"], 32)
+        self.assertEqual(wider["wins"], 0)
+        self.assertEqual(wider["both_idle"], 0)
 
     def test_local_limit_and_recovery(self):
         actual, row = restore(self.codes, self.phase, self.gray)
