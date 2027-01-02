@@ -10,7 +10,11 @@
 
 <a id="independent"></a>
 
-### 独立研发与产品采用 · 2027-01-01
+### 独立研发与产品采用
+
+**2027-01-02 复评。** 对照[研究线截至 #617 的四题结果](https://github.com/Markhhyu/ClearRoll/blob/9e35679b37500e0ef76b573f35896a117788ebec/docs/imaging-next/REVISION-5.md#route-order)，默认印相已有数字对照，两版暗部候选均有交界越线，极暗细线先后出现红、蓝通道反相。颗粒只保留配对诊断，校色仍缺独立实测参照。P-44 保留现有配方和验收要求，四题均未提名。按[产品排期](../product/ROADMAP-5.md#sequence)区分本批结论和方向价值，研究准备、储备和复评见[原题台账](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/WORK.md#next-two)。
+
+#### 2027-01-01 起的产品接收记录（状态限各次交接时）
 
 研究集成人在[研究台账](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/WORK.md#independent)维护问题、排期、预算、实验状态和复核。下表只标产品可能受影响的决定。第五版分工已随产品 [#595](https://github.com/Markhhyu/ClearRoll/pull/595) 和研究 [#594](https://github.com/Markhhyu/ClearRoll/pull/594) 合入。R-46 已交付首轮限定结论，R-47 至 R-49 仍为规划，尚无新候选交产品试接。
 
@@ -95,9 +99,9 @@ P-44 按[单张任务](../product/PHOTO-WORKFLOW-5.md#single)复验后，P-17、
 
 **第一轮补记。** [R-05 半幅实拍](https://github.com/Markhhyu/ClearRoll/blob/c754e91d3c2d096e85da3302103483c1941d54b4/docs/imaging-next/R05-HALF.md)两批均停在空载准入。首批 PV1 在三种配方下的软打样与同目标量化文件一致，普通预览与文件有差；PV2 尚未启动。当时待核输出变换，后续只解决了上面这一格。稳定时段、资源与预算不具备时不继续开批，保留全幅阻断。
 
-出现新差异时才核 [R-05 同帧首差](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/REVISION-5.md#quality)能否比较。准入受阻就记录缺项，不自动加测桌面架构或曝光插值。截尾解包与本机线程数微调停止。[完整并行解包](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/REVISION-5.md#j641)只保留限定候选，有新布局证据或实际取消阻塞才重评。旧方案的停批条件仍有效，重评须有能改变决定的新证据、预算和独立复核。这里不新增实测或移植授权。
+出现新差异时才核 [R-05 同帧首差](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/REVISION-5.md#quality)能否比较。准入受阻就记录缺项，不自动加测桌面架构或曝光插值。截尾解包与本机线程数微调停止。[完整并行解包](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/REVISION-5.md#j641)只保留限定候选，有新布局证据或实际取消阻塞才重评。旧方案的停批条件仍有效，重开旧批须核新依据、原授权和独立复核。这里不新增实测或移植授权。
 
-以下记录依据 [第四版](https://github.com/Markhhyu/ClearRoll/blob/80f4948a133890659f41d3896f5d0146ffb386e0/docs/imaging-next/REVISION-4.md)及当时的实验记录。第一、二轮已完成限定验证。第三轮的换版阻塞见 R-04，机身身份见 R-06。另见 [#459](https://github.com/Markhhyu/ClearRoll/pull/459)，`d8c41249` 为设计，[`6cd330c6` 的 F01 对照](https://github.com/Markhhyu/ClearRoll/blob/6cd330c6/scripts/camera-redecode/README.md#L3)已登记单个合成机型的宿主试验。整套 C1 仍未通过。每轮只占一个主要研究时段。两轮同一阻塞、预算耗尽即停止追加，连续两个双周评审周期无新判别证据即暂停。
+以下记录依据 [第四版](https://github.com/Markhhyu/ClearRoll/blob/80f4948a133890659f41d3896f5d0146ffb386e0/docs/imaging-next/REVISION-4.md)及当时的实验记录。第一、二轮已完成限定验证。第三轮的换版阻塞见 R-04，机身身份见 R-06。另见 [#459](https://github.com/Markhhyu/ClearRoll/pull/459)，`d8c41249` 为设计，[`6cd330c6` 的 F01 对照](https://github.com/Markhhyu/ClearRoll/blob/6cd330c6/scripts/camera-redecode/README.md#L3)已登记单个合成机型的宿主试验。整套 C1 仍未通过。当时每轮只占一个主要研究时段，按两轮同一阻塞、预算耗尽或两次双周无新判别证据暂停。现行排期看[第五版](../product/ROADMAP-5.md#sequence)，原批次限制与负结果保留。
 
 ## 正确性排查与 RAW 画质
 
