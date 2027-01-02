@@ -1,0 +1,81 @@
+{
+ "n": 192,
+ "results": {
+  "gray-M": {
+   "error": 0.002999994934846958,
+   "accepted": 0,
+   "spill": 0,
+   "reverse": 0,
+   "any_reverse": 0
+  },
+  "gray-T": {
+   "error": 0.002999994934846958,
+   "accepted": 0,
+   "spill": 0,
+   "reverse": 0,
+   "any_reverse": 0
+  },
+  "gray-changes": {
+   "added": 0,
+   "worse": 0,
+   "changed": 0
+  },
+  "gap-M": {
+   "error": 0.0005145124095078143,
+   "accepted": 0,
+   "spill": 0,
+   "reverse": 0,
+   "any_reverse": 0
+  },
+  "gap-T": {
+   "error": 0.0005145124095078143,
+   "accepted": 0,
+   "spill": 0,
+   "reverse": 0,
+   "any_reverse": 0
+  },
+  "gap-changes": {
+   "added": 0,
+   "worse": 0,
+   "changed": 12
+  },
+  "half-M": {
+   "error": 0.002344151872162957,
+   "accepted": 0,
+   "spill": 0,
+   "reverse": 0,
+   "any_reverse": 1
+  },
+  "half-T": {
+   "error": 0.0018656400924903869,
+   "accepted": 0,
+   "spill": 0,
+   "reverse": 0,
+   "any_reverse": 1
+  },
+  "half-changes": {
+   "added": 4,
+   "worse": 0,
+   "changed": 27
+  },
+  "full-M": {
+   "error": 0.0023380752486421965,
+   "accepted": 0,
+   "spill": 0,
+   "reverse": 1,
+   "any_reverse": 1
+  },
+  "full-T": {
+   "error": 0.0023380752486421965,
+   "accepted": 0,
+   "spill": 0,
+   "reverse": 5,
+   "any_reverse": 5
+  },
+  "full-changes": {
+   "added": 0,
+   "worse": 0,
+   "changed": 12
+  }
+ }
+}
