@@ -6,6 +6,18 @@
 
 ## 本轮对账与下一项验收
 
+**2027-01-02 · 五线排期对账。** 产品以 [#619](https://github.com/Markhhyu/ClearRoll/pull/619) 的 `fa35d5b3` 为基线，研究以 [#620](https://github.com/Markhhyu/ClearRoll/pull/620) 的 `d09afa74` 为基线。两端均只更新规划与接手信息。新结论和复评入口见[研究交接](RESEARCH.md#independent)，本次未重跑实验。
+
+| 主线 | 产品接手人和下一项 | 尚不能宣称 |
+| --- | --- | --- |
+| RAW 成像 | 成像负责人 P-44 核 R-13 与 R-47 在提亮前后的首次损失，P-43 核镜头路径 | 合成反例在实拍中的频率与恢复收益 |
+| 胶片科学 | 印相负责人 P-17、P-24、P-44 接 50D 多阶段对照 | 真实片卷标定或真人偏好 |
+| 实时暗房 | 引擎和桌面负责人 P-48～P-50 先评完整解包范围与精确帧等待 | 全格式可用、整体提速或已移植 |
+| 专业摄影工作流 | 桌面负责人 P-22 继续真实精修与试印，色彩负责人 P-51、P-52 补设备和实物 | 跨屏验收、翻拍准确或整组采用 |
+| 工程基础设施 | 工程负责人 P-38、P-42 核撤回与同步，P-26～P-28 核恢复，Q-12 核诊断 | 已解除组写限制或已切换工具 |
+
+### 上一轮四项投入快照
+
 **2027-01-01 · 从 [#538](https://github.com/Markhhyu/ClearRoll/pull/538) 和 [#539](https://github.com/Markhhyu/ClearRoll/pull/539) 调整排期后复盘。** 产品自 `39b76c79` 至 [c8ac409c](https://github.com/Markhhyu/ClearRoll/commit/c8ac409c341adca0d48830ca9da2eec94ebc4f16) 已合入 [#592](https://github.com/Markhhyu/ClearRoll/pull/592)，研究自 `c1bc1bc4` 至 [a864f755](https://github.com/Markhhyu/ClearRoll/commit/a864f755ab9038881510ada701652697e33df2da) 已合入 [#593](https://github.com/Markhhyu/ClearRoll/pull/593)。三张 RAW 已能只读比较、单张采用、保存重开并核对交付。能否少走步骤又选对印相，仍缺摄影师实测。两线独立，分项实测不代表这两个合并版本的整体验收或发布。
 
 | 工作方向 | 实际工作量 | 已有证据与下一项决定 |
@@ -17,7 +29,7 @@
 
 **偏差与处置。** 按产品主线第一父提交核对 [#554](https://github.com/Markhhyu/ClearRoll/pull/554) 之后的 19 次合并。按主题分，15 次聚焦保存、恢复、导出或发布草稿，3 次验证打样与颗粒，1 次兼有两类。缺两线完整工时记录，无法据此倒算比例。设备占用另计，例如 [#592 两项共用构建](../product/P44-BATCH-PROOF.md#ui-grain-seed)约 545 秒。下一项转回桌面首段，暂停无新反例的外围扩测。
 
-每轮排下一项前，产品集成人按[投入和纠偏规则](../product/ROADMAP-5.md#sequence)更新上表，注明两线起止提交、实际投入依据、设备占用、偏差原因及恢复责任人。记录不全时向对应负责人核对，未取得则保留未知。缺真人评审时桌面负责人先交可操作版本及技术复验，保留未验项。独立研究受阻由研究集成人在[研究台账](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/WORK.md#independent)处理。历轮依据保留在原任务与本表版本历史。
+每轮排下一项前，产品集成人按[投入和纠偏规则](../product/ROADMAP-5.md#sequence)更新[五线对账](#v5)，保留历史快照，注明两线起止提交、实际投入依据、设备占用、偏差原因及恢复责任人。记录不全时向对应负责人核对，未取得则保留未知。缺真人评审时桌面负责人先交可操作版本及技术复验，保留未验项。独立研究受阻由研究集成人在[研究台账](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/WORK.md#independent)处理。历轮依据保留在原任务与本表版本历史。
 
 ### 第五版分项证据
 
