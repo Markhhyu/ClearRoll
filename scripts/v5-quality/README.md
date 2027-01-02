@@ -2,6 +2,30 @@
 
 [研究规划](../../docs/imaging-next/REVISION-5.md#quality) · [原生全幅限制](../../docs/imaging-next/STAGE1-INPUT.md#31-预算严格余量与归属) · [配方基准](../../engine/tests/imaging_next/raw01d_probe/recipe.py)
 
+<a id="r13-g2"></a>
+
+## R-13 G2 · 物理卡画质与真色证据
+
+[研究结果](../../docs/imaging-next/R13-GPU.md) · [登记及硬保护](r13/G2.md) · [前两批](r13/g2-evidence.json) · [新确认批](r13/confirmation.json)
+
+沿用[第一阶段](#r13)的 CMake、CTest、依赖与隔离方法。物理路线需同机 nvidia-smi 可见单卡、vulkaninfo 可核对同名独显，运行环境为 Windows x64。每批单独申请 measure，由安装的实验门禁直接启动。每个输出目录须不存在，不能补帧。软件对照 `$soft` 使用先前保留的合成批或按下节另采，独显三批不依赖它。下列命令为门禁内的实际命令。
+
+```powershell
+$s = 'scripts/v5-quality/r13'
+python -B "$s/physical.py" $build $gpu
+python -B "$s/edges.py" $edgeBatch --capture $build
+python -B "$s/confirm.py" $confirmBatch --capture $build
+```
+
+以下在 test 锁内离线执行。仅核单一批次可分别用 replay.py、edges.py 或 confirm.py 加批次目录，不加 `--capture`。前两批汇总还对照软件读回。两个摘要文件参数指向仓库外的新路径。
+
+```powershell
+python -B "$s/g2_report.py" $gpu $soft $edgeBatch $newG2
+python -B "$s/confirmation_report.py" $confirmBatch $newConfirmation
+```
+
+原环境预期旧例 4/4、4/4，主图只 BGGR 的整格方案通过，新确认批四相位均有保护失败。两份摘要的 groups 列顺序分别是 [正确、未决、相反] 与 [V、C、未决]，原始判据不同。choices 按格号从 0 开始，问号为未决。独立复核用的 8 格和 72 格配方以原字节保存在 rv2.json、rv3.json，现仅可作回归。物理卡命令复验后续质量批，不重开原严格空载批。
+
 <a id="r13"></a>
 
 ## R-13 第一期 · 真色与细纹
