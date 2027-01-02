@@ -99,6 +99,25 @@ python -B scripts/v5-quality/r47/review_reference.py
 
 第一条应通过 7 个用例。第二条是独立复核人提供的合成对照，改为导入同目录实现，预期 28 项通过及 `R47P-RV1 OK`。已知平移的完整图应达 provisional，留出绿面另移则拒绝。搜索边界的合成反例说明匹配失败不能否定真实对应。两条都不读取照片。实拍的私有来源与监控仅限本地，不能由这些测试重建或签收。
 
+<a id="r47-guard"></a>
+
+## R-47G · 参照失效与极暗纹理
+
+[登记](../../docs/imaging-next/R47-GUARD.md#freeze) · [判决](../../docs/imaging-next/R47-GUARD.md#result) · [约束核算](../../docs/imaging-next/R47-GUARD.md#bounds) · [统计](r47/guard_screen.json) · [界限](r47/guard_bounds.json)
+
+只需 Python 3.11+ 和 NumPy。在研究树根目录、test 双锁内顺序运行。核对前置的空闲和授权条件。用隔离目录中不存在的文件作输出。无需采集、旧读回、图像路径或网络。
+
+~~~powershell
+$dir = 'scripts/v5-quality/r47'
+python -B "$dir/guard_controls.py"
+python -B "$dir/guard_trial.py" verify "$dir/guard_screen.json"
+$out = Join-Path $lab 'bounds-replay.json'
+python -B "$dir/guard_bounds.py" "$dir/guard_screen.json" $out
+if ((Get-FileHash $out).Hash -ne (Get-FileHash "$dir/guard_bounds.json").Hash) { throw 'bounds drift' }
+~~~
+
+新增 9 项对照。verify 按原构造器重算 5 组小数组和整幅 8 个输出，逐项核对原判决。预期五点坡和交叉方向失败，两种模式都报弱对和交界失败。弱对按有向邻接计，交界按像素计。初版诊断只看准入对，最终诊断另列 excluded，核未准入 56 对的纹理贡献。只复现本轮解析结论。任一异常或结果不符即停，保留记录。
+
 <a id="r47-edge"></a>
 
 ## R-47E · 边缘色度保护

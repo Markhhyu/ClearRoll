@@ -31,11 +31,11 @@ def triangular(src, q, m):
     return result
 
 
-def references(q0, q20, m):
+def winners(q0, m):
     """Pick strongest axial crossing, then look inward on the pixel's side.
 
-    Return flattened source and reference indices. An invalid winner falls back
-    to the triangular reconstruction. Never try a weaker edge after rejection.
+    Return candidate destinations, including those with no usable support.
+    Never try a weaker edge after rejection.
     """
     h, w = m.shape
     best = np.full_like(m, JUMP)
@@ -56,6 +56,12 @@ def references(q0, q20, m):
             steps[1-axis][tuple(dst)][take] = 0
     y, x = np.where((m == 1) & (best > JUMP))
     r, c = y+steps[0, y, x], x+steps[1, y, x]
+    return y, x, r, c
+
+
+def references(q0, q20, m):
+    h, w = m.shape
+    y, x, r, c = winners(q0, m)
     inside = (r >= 0) & (r < h) & (c >= 0) & (c < w)
     a, b = (y*w+x)[inside], (r*w+c)[inside]
     flat = q20.reshape(-1, 3)
@@ -100,12 +106,12 @@ def prepare(src, raised):
     return fields, references(q, v, m), q.reshape(-1, 3), v.reshape(-1, 3)
 
 
-def apply(src, prepared, mode):
+def apply_with_indices(src, prepared, mode):
     fields, (i, j, detected), q, v = prepared
     image, limit = render(src, fields, mode)
     out = image.copy(order="C")
     if mode == "off":
-        return image, out, {}
+        return image, out, {}, i[:0], j[:0]
     p = continuous(image).reshape(-1, 3)
     target = transport(p[i], p[j], q[i]-q[j], v[i]-v[j])
     valid = ((target >= 1) & (target <= 65535*encode(WHITE))).all(axis=1)
@@ -116,4 +122,8 @@ def apply(src, prepared, mode):
     report = dict(detected=detected, eligible=len(i), used=int(valid.sum()),
                   limited=limit, outside=int((~valid).sum()),
                   crossed=int(crossings(q.reshape(src.shape), i[valid], j[valid]).sum()))
-    return image, out, report
+    return image, out, report, i[valid], j[valid]
+
+
+def apply(src, prepared, mode):
+    return apply_with_indices(src, prepared, mode)[:3]
