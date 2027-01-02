@@ -36,10 +36,14 @@ def require(ok, reason):
 
 
 def sampling(role):
+    return sample_image(role, witness.image())
+
+
+def sample_image(role, image):
     require(role in LAYOUTS, "CFA")
-    y, x = np.indices(witness.SHAPE[:2])
+    y, x = np.indices(image.shape[:2])
     index = np.array(LAYOUTS[role])[(y & 1) * 2 + (x & 1)]
-    sample = witness.image()[y, x, index].astype(np.float64)
+    sample = image[y, x, index].astype(np.float64)
     return np.rint(sample * 65535.0).astype("<u2"), (y, x, index)
 
 
@@ -103,7 +107,7 @@ def files(role):
     )
 
 
-def read_batch(path, role):
+def read_batch(path, role, *, frame_bytes=0):
     path = Path(path).absolute()
     require(path == path.resolve(strict=True) and path.is_dir() and role in ORDER, "root")
     names = files(role)
@@ -117,7 +121,7 @@ def read_batch(path, role):
             and stat.S_ISREG(info.st_mode)
             and info.st_nlink == 1
             and not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
-            and 0 < info.st_size <= 65536,
+            and 0 < info.st_size <= (65536 if name == "manifest.json" else max(65536, frame_bytes + 64)),
             "file",
         )
         packet[name] = p.read_bytes()
@@ -126,23 +130,30 @@ def read_batch(path, role):
 
 
 def unpack(packet, role, nonce, gpu):
+    return unpack_image(packet, role, nonce, gpu, witness.image())
+
+
+def unpack_image(packet, role, nonce, gpu, image):
+    image = image.astype("<f4", copy=False)
+    limit = max(65536, image.nbytes + 64)
     require(
         role in ORDER
         and type(packet) is dict
         and set(packet) == files(role)
-        and all(type(v) is bytes and 0 < len(v) <= 65536 for v in packet.values()),
+        and all(type(v) is bytes and 0 < len(v) <= limit for v in packet.values())
+        and len(packet["manifest.json"]) <= 65536,
         "packet",
     )
     math_mode = manifest(packet["manifest.json"], role, nonce, gpu)
     identity = {k: hashlib.sha256(v).hexdigest() for k, v in packet.items()}
-    fixed = witness.image().astype("<f4", copy=False).tobytes()
+    fixed = image.tobytes()
     require(fixed == packet["input.f32"], "input")
     frames = []
     for name in LABELS:
         prefix = (nonce + "/" + role + "/" + name + "\n").encode("ascii")
         data = packet[name + ".bin"]
         require(data.startswith(prefix) and len(data) == len(prefix) + len(fixed), "stage")
-        a = np.frombuffer(data[len(prefix) :], dtype="<f4").reshape(witness.SHAPE)
+        a = np.frombuffer(data[len(prefix) :], dtype="<f4").reshape(image.shape)
         require(np.isfinite(a).all() and float(a.min()) >= -EPS and float(a.max()) <= 1 + EPS, "domain")
         frames.append(a)
     orig = frames[0]
@@ -151,14 +162,14 @@ def unpack(packet, role, nonce, gpu):
         require(orig.tobytes() == fixed, "upload")
         sampled = None
     else:
-        expected, idx = sampling(role)
+        expected, idx = sample_image(role, image)
         require(packet["mosaic.u16"] == expected.tobytes(), "mosaic")
         err = abs(orig[idx] - expected.astype(np.float32) * np.float32(1 / 65535))
         sampled = float(err.max())
         require(sampled <= 2e-7, "photosite")
         for other in LAYOUTS:
             if role != other:
-                alternative, _ = sampling(other)
+                alternative, _ = sample_image(other, image)
                 require(not np.array_equal(alternative, expected), "ambiguous layout")
     return math_mode, identity, sampled, frames[:3]
 
