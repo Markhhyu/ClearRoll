@@ -15,7 +15,7 @@ from edge_score import evaluate
 from sealed import HELD
 
 
-def assess(root, role, plan, image, entries):
+def assess(root, role, plan, image, entries, score):
     folder = root/f"atlas-{role}"
     data = old.read_batch(folder, role, frame_bytes=image.nbytes)
     mode, hashes, sample, frames = old.unpack_image(data, role, plan["arms"][role], plan["gpu"], image)
@@ -27,12 +27,16 @@ def assess(root, role, plan, image, entries):
     result = dict(mode=mode, hashes=hashes, sample=sample, drift=drift, max_y=max_y, bounds=bounds)
     if role != "RGB":
         codes = np.frombuffer(data["mosaic.u16"], dtype="<u2").reshape(image.shape[:2])
-        result.update(evaluate(codes, old.LAYOUTS[role], entries, frames))
+        result.update(score(codes, old.LAYOUTS[role], entries, frames))
     return result
 
 
 def run(root, build):
     image, entries = generate(HELD)
+    return series(root, build, image, entries, evaluate)
+
+
+def series(root, build, image, entries, score):
     if build:
         gpu, device, env = prepare()
         root.mkdir()
@@ -51,7 +55,7 @@ def run(root, build):
         if build:
             print("capture", role, flush=True)
             launch(build, root, f"atlas-{role}", nonce, env, quality_only=True)
-        result = assess(root, role, plan, image, entries)
+        result = assess(root, role, plan, image, entries, score)
         results[role] = result
         require(result["mode"] == results["RGB"]["mode"], "probe drift")
     if build:
@@ -64,6 +68,7 @@ def run(root, build):
     require(json.loads((root/"complete.json").read_bytes()) == receipt, "receipt")
     for role in old.LAYOUTS:
         print(role, results[role]["classifier"], results[role]["switch_pass"])
+    return results
 
 
 if __name__ == "__main__":

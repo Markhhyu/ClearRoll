@@ -32,11 +32,19 @@ def paired(frame, i, mask):
 
 def evaluate(codes, phase, entries, frames):
     choices, test = classify(codes, phase, entries)
+    return grade(codes, entries, frames, choices, test, midpoint=False)
+
+
+def grade(codes, entries, frames, choices, test, *, midpoint):
     o, d, f = frames
     keep = f.copy()
     for i, c in enumerate(choices):
         if c["label"] == "V":
-            chart.tile(keep, i)[:] = chart.tile(d, i)
+            patch = chart.tile(d, i)
+            chart.tile(keep, i)[:] = (patch.astype(float)+chart.tile(f, i))/2 if midpoint else patch
+    require(not np.any((keep <= 0) | (keep >= 1)) and
+            float(abs((keep.astype(float)-o) @ chart.LUMA).max()) <= 2e-6, "output protection")
+    end = 72 if midpoint else 48
     rows, fails = [], []
     for i, (axis, kind, sign, image, target, u) in enumerate(entries):
         mask = abs(u[chart.ROI]) <= 3.5
@@ -46,7 +54,7 @@ def evaluate(codes, phase, entries, frames):
                    **{s: compare(a, target) for s, a in zip("ODFK", (*frames, keep), strict=True)})
         if worse(row["K"], row["F"], ("mae", "peak", "chroma")):
             fails.append([i, "signal"])
-        if i < 48 and i%3 == 0:
+        if i < end and i%3 == 0:
             row.update(pairF=paired(f, i, mask), pairK=paired(keep, i, mask))
             if worse(row["pairK"], row["pairF"], ("noise", "bias")):
                 fails.append([i, "pair"])
@@ -59,8 +67,10 @@ def evaluate(codes, phase, entries, frames):
                 fails.append([i, "alternate"])
         rows.append(row)
     primary = {}
-    for group, ids in (("clean", range(0, 48, 3)), ("positive", range(1, 48, 3)),
-                       ("negative", range(2, 48, 3)), ("held", range(64, 72))):
+    groups = [("clean", range(0, end, 3)), ("positive", range(1, end, 3)), ("negative", range(2, end, 3))]
+    if not midpoint:
+        groups.append(("held", range(64, 72)))
+    for group, ids in groups:
         primary[group] = [float(np.mean([rows[i][s]["mae"] for i in ids if rows[i]["kind"] == "V"]))
                           for s in "DFK"]
     gain = all(before > EPS and after <= .9*before for _, before, after in primary.values())
