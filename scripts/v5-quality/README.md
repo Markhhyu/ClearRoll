@@ -2,6 +2,52 @@
 
 [研究规划](../../docs/imaging-next/REVISION-5.md#quality) · [原生全幅限制](../../docs/imaging-next/STAGE1-INPUT.md#31-预算严格余量与归属) · [配方基准](../../engine/tests/imaging_next/raw01d_probe/recipe.py)
 
+<a id="r13-g5"></a>
+
+## R-13 G5 · 断色、交叉细线与亮度
+
+[结论](../../docs/imaging-next/R13-JOINT.md) · [预登记](r13/G5.md) · [旧图回归](r13/joint-regression.json) · [新旧四图](r13/joint-evidence.json)
+
+沿用[第一阶段](#r13)的专用目录、构建与 CTest 以及 [G2 物理卡条件](#r13-g2)和双锁环境。仓库根目录执行，输出与新批目录均须不存在。每个命令各持相应实验锁。无物理读回时可从源码运行 test 模式下的 CTest，含零亮度色差、单翼假交叉、同码异目标与采样不确定性。同噪配对还须单独运行下方 r13-review 的 unittest。
+
+完整复验先按 [G4](#r13-g4) 验证旧批及回执。`$previousG2`、`$previousG3` 沿用原目录，`$previousG4` 包含 rv5-batch 和 rv5s-batch。在 test 锁下对照旧图，三列分别为 U、X、J 相对 G4。五批各相位 exact 应全为 72，达不到就必须重新判断相应旧保护。解析的四列依次为消色输入、G3 去空间权重、G4、X。
+
+```powershell
+$s = 'scripts/v5-quality/r13'
+python -B "$s/joint_regression.py" $previousG2 $previousG3 $regression
+```
+
+**本次交付的复验路径。** RV6 完成，RV6X 在结束时发生[输入清单漂移](../../docs/imaging-next/R13-JOINT.md#cross)，没有完成回执。保留只读的 `$plain`、`$crossing` 两个原批目录、该次失败的 `$gateLog` 和独立 `$wings` 对照目录。下列 test 命令的诊断入口限定两份原计划和失败日志，不向原批写入。独立[单翼对照](r13-review/WINGS.md)从头重放后再查拟合轨迹。每个输出都要新建在原始批之外。
+
+```powershell
+$r = 'scripts/v5-quality/r13-review'
+python -B -m unittest discover -s $r -v
+python -B "$r/failed_capture.py" $previousG4 $plain $crossing $gateLog $result
+python -B "$r/table.py" $result
+python -B "$r/wings.py" $wings $wingResult
+python -B "$r/fit_trace.py" $wings $fitResult
+```
+
+[单翼读回](r13-review/wings.json)每组顺序为干净、正扰动、负扰动，losses 内为 F 和受测版本。核对驱动摘要和外层实验门禁的最终退出码。[轨迹](r13-review/wing-fit.json)每步依次为中心、宽度、幅值和两翼合并残差 RMS。追踪只观察这版函数的返回，不能用来替代正式判读。缺少原帧仍可运行上述三项测试与提交的汇总表。
+
+**原采集方法，仅供复现设计。** 不重抽、补写回执或替换失败批。原版引擎运行于物理显卡，候选在 CPU 上离线计算。每图由门禁直接启动一个 measure 批，串行执行。开始至退出不得向 r13 目录增删任何 Python 文件，不修改实验代码。已有完整批回放时在 test 锁下省略 --capture 和构建目录。
+
+```powershell
+python -B "$s/joint_study.py" rv6 $plain --capture $build
+python -B "$s/joint_study.py" rv6x $crossing --capture $build
+python -B "$r/wings.py" $wings $wingResult --capture $build
+```
+
+只有两个 RV6 批都完整才使用下方标准 test 汇总。本次保留的 RV6X 必须被此入口拒绝。程序核对两份采集计划的构建输入摘要、设备、源提交、原始读回与监控，并重新计算四张图的判读。仅在同一数值环境和相同原始批上比较字节。
+
+```powershell
+python -B "$s/joint_report.py" $previousG4 $plain $crossing $result
+```
+
+- `rv5`、`rv5s` 用于回归，`rv6`、`rv6x` 为本轮留出。每种 CFA 的 hashes 和 groups 下 mae 列为 F、G3、G4、U、X、J。mae 行为 D、L、R、A、W。每类 24 格的均值供阅读，判定仍按符号分三组。原始批 report.json 中每个 arm 复用旧评分器，其 rows 内第三列 G4 代表该 arm。
+- checks 下 original 和 extra 各自与 F 比较。count 为越线项数，removed、shared、added 按格号、区域和指标对照 G4。misses 仅列未过的分组收益。dy 为相对 O 的亮度峰值漂移，outside 为 W 外，native 为重建后对马赛克原站输入的最大偏离。
+- groups 下 detections 统计被拟合成蓝线、无交叉、红线的格数。arms 内 old、added 分别是原指标和补充指标的全部越线数。vs_g4 是 D 的 MAE 改善和退化数。excess 是超额紫色超过容差的次数、比 F 更高的次数和最大值。green、other 分别记录纯绿排及其他排的总排数、共同紫量超额排数与逐排绝对误差均值之和。sign 为半峰处方向错误数、计入像素数。
+
 <a id="r13-g4"></a>
 
 ## R-13 G4 · 断口和邻近颜色
