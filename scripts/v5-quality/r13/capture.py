@@ -83,8 +83,12 @@ def capture(build, root):
     require(gpu and len(gpu.splitlines()) == 1, "single GPU")
     env = {k: v for k, v in os.environ.items() if not k.startswith(("SPK_", "SPEKTRAFILM_"))}
     env["SPEKTRAFILM_VULKAN_PIPELINE_CACHE"] = "off"
+    run_series(build, root, gpu, {"backend": "physical"}, lambda key, nonce: launch(build, root, key, nonce, env))
+
+
+def run_series(build, root, gpu, device, run_arm):
     chart.atlas(holdout.scenes().astype("<f4")).tofile(root/"atlas.f32")
-    plan = dict(gpu=gpu, arms={key: secrets.token_hex(16) for key in ORDER},
+    plan = dict(gpu=gpu, device=device, arms={key: secrets.token_hex(16) for key in ORDER},
                 inputs=materials(build), atlas=digest(root/"atlas.f32"),
                 python=sys.version, numpy=np.__version__,
                 source=sp.check_output(["git", "rev-parse", "HEAD"], cwd=HERE, text=True).strip())
@@ -92,7 +96,7 @@ def capture(build, root):
     report = dict(control=[], atlas={})
     for key, nonce in plan["arms"].items():
         print("starting", key, flush=True)
-        launch(build, root, key, nonce, env)
+        run_arm(key, nonce)
         assess(root, plan, key, report, True)
     finish(report)
     require(plan["inputs"] == materials(build) and owns_gate(ACTIVE) and clear_of_known_jobs(), "drift")

@@ -13,6 +13,21 @@ import test_chroma_readback as fixture
 
 
 class Contracts(unittest.TestCase):
+    def test_cpu_driver_identity(self):
+        from software import identify
+        cpu = """deviceType = PHYSICAL_DEVICE_TYPE_CPU
+deviceName = SwiftShader Device (Subzero)
+apiVersion = 1.3.0 (4206592)
+queueFlags = QUEUE_COMPUTE_BIT
+timelineSemaphore = true
+scalarBlockLayout = true
+"""
+        self.assertEqual(identify(cpu)[0], "SwiftShader Device (Subzero)")
+        for bad in (cpu+cpu, cpu.replace("1.3", "1.0"), cpu.replace("CPU", "GPU"),
+                    cpu.replace("true", "false"), cpu.replace("COMPUTE", "TRANSFER")):
+            with self.assertRaises(ValueError):
+                identify(bad)
+
     @classmethod
     def setUpClass(cls):
         cls.truth = holdout.scenes()

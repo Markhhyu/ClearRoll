@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -105,6 +106,8 @@ Json direct(const fs::path& dir, const std::string& resources, const Image& rgb,
     std::string error, math;
     std::unique_ptr<spk::gpu::Gpu> gpu(spk::gpu::Gpu::create_vulkan(resources + "/vulkan", error));
     require(gpu && gpu->vulkan_api_version() && std::string(gpu->vulkan_api_version()) == "1.2", "API");
+    if (const auto* cpu = std::getenv("R13_CPU_DEVICE"))
+        require(gpu->device_name() == cpu, "unexpected direct device");
     require(gpu->check_math_mode(math), "math probe");
     Json engine = Json::object();
     engine.set("gpu", Json(gpu->device_name()));
@@ -157,6 +160,8 @@ Json cfa(const fs::path& dir, const std::string& resources, const Image& rgb, La
     const char* reply = spk_capabilities(engine.get());
     require(reply && Json::parse(reply, caps, error), "capabilities");
     Json backend = caps.at("backend");
+    if (const auto* cpu = std::getenv("R13_CPU_DEVICE"))
+        require(backend.at("gpu").as_string() == cpu, "unexpected Bayer device");
     require(backend.at("gpu_available").as_bool() &&
             backend.at("vulkan_api_version").as_string() == "1.2" &&
             backend.at("working_precision").as_string() == "float32" &&
