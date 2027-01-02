@@ -47,18 +47,20 @@ def idle(monitor, seconds, count, span):
     while len(points) < count or time.monotonic()-start < seconds:
         time.sleep(.1)
         points.append(monitor.tick("idle", budget_mib=BUDGET)["vram_used_mib"])
-        if max(points) - min(points) > span:
+        if span is not None and max(points) - min(points) > span:
             monitor._record("idle", ["idle_variation"])
 
 
-def launch(build, root, key, nonce, env):
+def launch(build, root, key, nonce, env, *, quality_only=False):
     kind, role = key.split("-")
     cmd = [build/f"r13_{kind}.exe", build/"engine/resources", role, nonce, root/key]
     require(owns_gate(ACTIVE) and clear_of_known_jobs(), "occupied")
-    with sensor() as read, Monitor(root/f"{key}.jsonl", "host", read=read) as monitor:
+    # Legacy batches retain their frozen idle thresholds. G2 is never used for timings.
+    watch = with_memory(QualityWatch) if quality_only else Monitor
+    with sensor() as read, watch(root/f"{key}.jsonl", "host", read=read) as monitor:
         if role == "RGB":
-            idle(monitor, 30, 120, 96)
-        idle(monitor, 5, 20, 64)
+            idle(monitor, 30, 120, None if quality_only else 96)
+        idle(monitor, 5, 20, None if quality_only else 64)
         monitor.admit(BUDGET, exclusive=owns_gate(ACTIVE), clear=clear_of_known_jobs())
         with sp.Popen(cmd, env=env, cwd=root, stdin=sp.DEVNULL) as child:
             try:
