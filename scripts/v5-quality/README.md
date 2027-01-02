@@ -2,6 +2,28 @@
 
 [研究规划](../../docs/imaging-next/REVISION-5.md#quality) · [原生全幅限制](../../docs/imaging-next/STAGE1-INPUT.md#31-预算严格余量与归属) · [配方基准](../../engine/tests/imaging_next/raw01d_probe/recipe.py)
 
+<a id="r13-g8"></a>
+
+## R-13 G8 · 单排色量、平台误拒和互补相位
+
+[判断与反例](../../docs/imaging-next/R13-WEAK.md) · [登记](r13-weak/G8.md) · [开发图](r13-weak/controls.json) · [单侧四态](r13-weak/side.json) · [微色对照](r13-weak/tint.json) · [留出](r13-weak/evidence.json) · [中心开发对照](r13-weak/paired.json) · [中心新几何](r13-weak/reserved.json)
+
+从研究树根目录运行。使用 [G2](#r13-g2) 的隔离、单线程和双锁，每条命令分别持 test 锁，输出均为批目录外的新文件。前五个命令仅需仓库材料。回归与留出整图复算需要 [G7](#r13-g7) 全部旧读回和新图原始目录。`$previousG7` 含 rv8-batch 与 rv8w-batch。RV6X 的失败物理批不参与，中心反例只用几何重新合成。
+
+```powershell
+$s = 'scripts/v5-quality/r13-weak'
+python -B -m unittest discover -s $s -v
+python -B "$s/side_controls.py" $side
+python -B "$s/side_controls.py" $tint --tinted
+python -B "$s/extra_study.py" $paired
+python -B "$s/extra_study.py" $reserved --reserved
+python -B "$s/weak_regression.py" $previousG2 $previousG3 $previousG5 $previousG6 $previousG7 $controls
+python -B "$s/weak_run.py" report $rv9 --second $rv9w --output $proof
+python -B "$s/weak_table.py" "$s/controls.json" "$s/side.json" --evidence "$s/evidence.json"
+```
+
+最后一个命令可直接用提交的 JSON 复核旧图准入和汇总留出。其余依次比对 side、tint、paired、reserved、controls 和 evidence 的 JSON 字节。M/W/R/T 顺序为原版、单排保护、模板救援和合用。四相位汇总对同一分层按 n 加权，逐项越线计数和配对新增数分列。双帧以每对中较差的一端计 worst。人工错位即使没有改像素，只要作出判断也计 acted。逐批捕获只限已登记的干净冻结提交，须按 [G2](#r13-g2) 持 measure 锁运行 `weak_run.py rv9 $rv9 --capture $build` 及对应的 rv9w，保留失败回执。已开封图只可复算或作回归。
+
 <a id="r13-g7"></a>
 
 ## R-13 G7 · 主线色量、同码保守恢复与限亮细节
