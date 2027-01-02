@@ -76,7 +76,7 @@ def endpoints(zero, q):
     return [int(np.count_nonzero((q == v) & (zero != v))) for v in (0, 65535)]
 
 
-def volume(linear, q, zero):
+def volume(linear, q, zero, *, region=region, phase=phase):
     """Keep direction and sign, including individual RGB and orthogonal controls."""
     require(q.shape == linear.shape == zero.shape == (240, 400, 3), "shape")
     require(np.isfinite(linear).all() and np.isfinite(q).all() and

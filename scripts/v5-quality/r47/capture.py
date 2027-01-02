@@ -137,10 +137,14 @@ def folder(root, i):
     return root/f"{i:02d}-{ORDER[i]}"
 
 
-def measure(build, root, gate, *, shadow=False):
+def measure(build, root, gate, *, shadow=False, separate=False):
+    require(not (shadow and separate), "ambiguous chart")
     source, active = chart, owns_gate
-    if shadow:
-        from shadow_chart import chart as source
+    if shadow or separate:
+        if separate:
+            from base_chart import chart as source
+        else:
+            from shadow_chart import chart as source
         from paths import owned  # R-46P's independent launcher receipt and both mutexes
 
         def active(path):
