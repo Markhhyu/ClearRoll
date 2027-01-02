@@ -2,6 +2,29 @@
 
 [研究规划](../../docs/imaging-next/REVISION-5.md#quality) · [原生全幅限制](../../docs/imaging-next/STAGE1-INPUT.md#31-预算严格余量与归属) · [配方基准](../../engine/tests/imaging_next/raw01d_probe/recipe.py)
 
+<a id="r13-g9"></a>
+
+## R-13 G9 · 贯穿复核、色量响应、亮度与双帧运动
+
+[结论](../../docs/imaging-next/R13-RESPONSE.md) · [登记](r13-response/G9.md) · [旧读回](r13-response/controls.json) · [断线](r13-response/breaks.json) · [静态与运动开发图](r13-response/guard.json) · [新图读回](r13-response/evidence.json) · [新几何补采](r13-response/reserved.json)
+
+从研究树根目录运行。沿用 [G2](#r13-g2) 隔离、单线程和双锁。下列每个 Python 命令分别持 test 锁，输出用批目录外未占用的新路径。`$curve` 是新输出文件的路径前缀，四次分别指定 0、1、2、3。前六类检查只依赖仓库。表格核验开发准入和运动分层加权，所有实验结论仍需对原始批核验。
+
+```powershell
+$s = 'scripts/v5-quality/r13-response'
+python -B -m unittest discover -s $s -v
+python -B "$s/response_table.py"
+python -B "$s/response_controls.py" $breaks --part stops
+python -B "$s/response_controls.py" "$curve$index.json" --part $index
+python -B "$s/motion.py" $guard
+python -B "$s/motion.py" $reserved --reserved
+python -B "$s/response_table.py" --witnesses $previousG8
+python -B "$s/response_regression.py" $previousG2 $previousG3 $previousG5 $previousG6 $previousG7 $previousG8 $controls
+python -B "$s/response_run.py" report $rv10 --second $rv10w --output $proof
+```
+
+旧图路径沿用 [G8](#r13-g8)，`$previousG8` 含 rv9-batch 和 rv9w-batch。见证检查输出第 13 格的六点与第 60 格的配对噪声、偏差。对比 breaks、curve0 至 curve3、guard、reserved、controls、evidence 九份 JSON 字节。静态同码、一档码差和其余分别见 static 的 same、one、distinct，运动同分层见 by_band。若某类为空则无该键。acted 和 worse 数端点，added、missed、reversed、vs_still 数对，worst 是每对最坏端的均值。仅在已登记的干净冻结提交持 measure 锁逐批用 `response_run.py rv10 $rv10 --capture $build` 和对应的 rv10w 采集。已开封的图只作复算和开发复验，原回执不得替换。
+
 <a id="r13-g8"></a>
 
 ## R-13 G8 · 单排色量、平台误拒和互补相位
