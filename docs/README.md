@@ -23,7 +23,7 @@
 
 ## 二、架构与协议契约（Active Specs）
 
-**项目进度**　[第五版交付与缺口](ledger/DELIVERY.md#v5) · [统一项目台账](ledger/README.md) · [产品待办](ledger/PRODUCT.md) · [研究成果与产品采用](ledger/RESEARCH.md#independent) · [独立研发任务](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/WORK.md#independent) · [架构遗留](ledger/LEGACY.md) · [质量与验收](ledger/QUALITY.md)
+**项目进度**　[五条主线与阶段安排](product/ROADMAP-5.md#sequence) · [第五版交付与缺口](ledger/DELIVERY.md#v5) · [统一项目台账](ledger/README.md) · [产品待办](ledger/PRODUCT.md) · [五线交接与产品采用](ledger/RESEARCH.md#independent) · [独立研发任务](https://github.com/Markhhyu/ClearRoll/blob/research/imaging-next/docs/imaging-next/WORK.md#independent) · [架构遗留](ledger/LEGACY.md) · [质量与验收](ledger/QUALITY.md)
 
 **产品开发**　[第五版产品与架构总规划](product/ROADMAP-5.md) · [修图界面重构](product/ROADMAP-5.md#workspace) · [修图体验专项与评审依据](product/UX-5.md) · [连续精修工作台与旧版对照](photo-preview/README.md#p22) · [摄影任务与验收](product/PHOTO-WORKFLOW-5.md) · [实时巡片与并发编辑保护](product/LIVE-DRAFT-GUARD.md) · [CLI / MCP 命令](../desktop/AGENTS-CLI.md)
 

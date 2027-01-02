@@ -6,6 +6,8 @@
 
 ## 第五版主线进展
 
+**[五条主线](../product/ROADMAP-5.md#sequence)的产品责任。** RAW 和胶片科学由 P-43、P-44 接成片证据。实时暗房与专业输出见[新增评议](#intake)。P-22、P-41 接实际工作流。工程基础设施先核 P-38、P-42 和 [Q-12](QUALITY.md#toolchain)。研究结论按[交接表](RESEARCH.md#independent)逐项评议，不据规划改变默认。
+
 **2027-01-01 · 下一项交付。** 桌面负责人先把 P-22 [图库往返与单张精修](../product/PHOTO-WORKFLOW-5.md#workspace)接入真实桌面，保留原入口。用[三张人像](../product/PHOTO-WORKFLOW-5.md#trials)分别核 P-17 逐张与六格的误选和纠错、P-24 单张定调后另外两张的只读差异、P-44 原尺寸判断与同一修订的成片。按[本轮安排](../product/ROADMAP-5.md#sequence)处理危及作品或错误交付的缺陷，其余外围场景不扩测。研究选题见[独立研究索引](RESEARCH.md#independent)，交付和未验项见[本轮对账](DELIVERY.md#v5)。
 
 **[第一轮实拍](../product/PORTRAIT-TRIALS.md)。** 半尺寸 RAW 已核无胶片和两种印相的 9 份打样。无胶片 TIFF 另在桌面对照两入口，核单张重开、登记及只读范围。用户确认主动删除了 A、B 原片所在的两个目录，原件无法终检。C 原件复核通过，三份隔离副本均与初读一致。详见[原片核对](QUALITY.md#portrait-originals)。[全尺寸复查](../product/PORTRAIT-TRIALS.md#native-check)已从三张 RAW 直接交付七份 TIFF16。逆光 2393 加阴影后亮度回升，暗部块间起伏未增。缺摄影师的选择和纠错记录。
@@ -131,7 +133,7 @@
 | P-41 | 主体模型回退与局部笔画 | 分项待评议 | [9fb59147@product/ROADMAP.md:61](https://github.com/Markhhyu/ClearRoll/blob/9fb5914738629f3b8fcb694dab0809423faeda4b/docs/product/ROADMAP.md#L61) · [VERIFY-CHECKLIST.md:613–630](https://github.com/Markhhyu/ClearRoll/blob/af74e93d3f453565ee05bae02a3161218c322cb5/docs/VERIFY-CHECKLIST.md#L613) | 区分缺模型、无效设备、估算、真实推理和两级缓存。CPU 光学与 GPU 图层分别验证空笔、远处不变及近处差异，核小主体、多人、逆光、发丝、撤销和输出。 |
 | P-42 | 同名材料切换的参考光缓存 | 撤回未验，暂停 | [#457](https://github.com/Markhhyu/ClearRoll/pull/457) · [#404](https://github.com/Markhhyu/ClearRoll/pull/404) · [9fb59147@product/ROADMAP.md:62](https://github.com/Markhhyu/ClearRoll/blob/9fb5914738629f3b8fcb694dab0809423faeda4b/docs/product/ROADMAP.md#L62) | 先解决 R-04 洁净重建差异，核对真实内容包可达性后再决定是否恢复同名往返、参考光别名、建表输入、全幅与导出验证。不能推定内置 50D 已出错。 |
 | P-43 | 镜头畸变校正坐标 | 待产品复现 | [#402](https://github.com/Markhhyu/ClearRoll/pull/402) · [9fb59147@product/ROADMAP.md:63](https://github.com/Markhhyu/ClearRoll/blob/9fb5914738629f3b8fcb694dab0809423faeda4b/docs/product/ROADMAP.md#L63) | 用实际镜头路径重放偏差点，核原生 CPU、边界饱和、Vulkan 与导出。与 [#430](https://github.com/Markhhyu/ClearRoll/pull/430) 手选镜头重开分别验收。 |
-| P-44 | 本轮优先 · 画质与胶片质感 | [已核三张原尺寸成片与普通预览](#p44)，待真人判断观感和误选 | [打样与成片](../product/P44-PROOF.md) · [单张对照](../product/PHOTO-WORKFLOW-5.md#single) · [9fb59147@product/ROADMAP.md:71–75](https://github.com/Markhhyu/ClearRoll/blob/9fb5914738629f3b8fcb694dab0809423faeda4b/docs/product/ROADMAP.md#L71) · [product/ROADMAP.md:9](https://github.com/Markhhyu/ClearRoll/blob/af74e93d3f453565ee05bae02a3161218c322cb5/docs/product/ROADMAP.md#L9) | 短曝参考验亮边，无胶片与 50D 配 2383、2393 分列肤色、暗部纹理、颗粒与光晕。先排错帧、尺度、ICC 干扰，再按独立组盲评。预设收益和非劣界，客观误差与偏好分列，缺参考或保护项失败不提名。 |
+| P-44 | 本轮优先 · 画质与胶片质感 | [已核三张原尺寸成片与普通预览](#p44)，待真人判断观感和误选 | [打样与成片](../product/P44-PROOF.md) · [单张对照](../product/PHOTO-WORKFLOW-5.md#single) · [9fb59147@product/ROADMAP.md:71–75](https://github.com/Markhhyu/ClearRoll/blob/9fb5914738629f3b8fcb694dab0809423faeda4b/docs/product/ROADMAP.md#L71) · [product/ROADMAP.md:9](https://github.com/Markhhyu/ClearRoll/blob/af74e93d3f453565ee05bae02a3161218c322cb5/docs/product/ROADMAP.md#L9) | 短曝参考验亮边，无胶片与 50D 配 2383、2393 分列肤色、暗部纹理、颗粒与光晕。R-13 真伪色边与 R-47 等亮弱纹理分别复核。先排错帧、尺度、ICC 干扰，再按独立组盲评。预设收益和非劣界，客观误差与偏好分列，缺参考或保护项失败不提名。 |
 | P-45 | 模型目录重试与更新安装交接 | 目录有限定实测，安装待核 | [#437](https://github.com/Markhhyu/ClearRoll/pull/437) [#446](https://github.com/Markhhyu/ClearRoll/pull/446) · [RELEASE-RUNBOOK.md:119–161](https://github.com/Markhhyu/ClearRoll/blob/af74e93d3f453565ee05bae02a3161218c322cb5/docs/RELEASE-RUNBOOK.md#L119) | 分别核临时 503、签名和包错误。真实更新另核保存失败、安装器启动失败与成功交接，模拟 Windows 流程不可替代安装验收。 |
 
 ### 补充维护项
@@ -140,3 +142,17 @@
 | --- | --- | --- | --- | --- |
 | P-46 | 样片标签筛选和批量撤标 | 交互待核 | [#458](https://github.com/Markhhyu/ClearRoll/pull/458) | 同一标签的大小写别名应命中同一批次，撤标后重开确认。单独记录浏览器未启动的尝试。 |
 | P-47 | 配置迁移后的显示缓存与安装依赖 | 历史问题已关闭 | [Issue 188](https://github.com/Markhhyu/ClearRoll/issues/188) · [Issue 3](https://github.com/Markhhyu/ClearRoll/issues/3) | 仅在迁移或打包改动后核旧缓存回收、全新环境宿主启动与运行库完整性。若有新反例再开缺陷。 |
+
+<a id="intake"></a>
+
+### 研究候选的产品评议
+
+2027-01-02 · 对照[五线交接](RESEARCH.md#independent)和[摄影验收](../product/PHOTO-WORKFLOW-5.md#five-checks)。负责人先核需求、实际路径与独立对照，决定限定采用、补条件或保留基线。试接与发布另行确认。
+
+| 编号 | 目标与责任人 | 状态 | 证据 | 下一步与退出条件 |
+| --- | --- | --- | --- | --- |
+| P-48 | S · RAW 负责人，完整解包与快速开片 | 限定布局待评议 | R-50 · [留出验证](https://github.com/Markhhyu/ClearRoll/blob/d09afa74/docs/imaging-next/DECISION-STUDY.md) | 先列当前入口与已验布局交集。核完整性、黑白位、掩膜、低内存、取消排空和下一张，只读开片单独评议。P-33、P-34 后续另核整组收益，不把组写和操作步数目标用作开片前置。未覆盖或坏块回原生解码，损坏仍须拒绝。 |
+| P-49 | S · 桌面与引擎负责人，精确预览 | 先分解等待 | R-23、R-42 · [返回与续拖](https://github.com/Markhhyu/ClearRoll/blob/d09afa74/docs/imaging-next/R05-RAW-RETURN.md) | P-07、P-22 核有无在途帧、未到期高清、早续拖和切图失败。全程核末笔、撤销、保存、精确呈现与排空。无整段收益不换画布或调度。 |
+| P-50 | A · 局部工具负责人，实时光学加减光 | 待原型评议 | R-51 · [网格与松手提交](../superpowers/specs/2026-12-11-wp3e-optical-dodge-burn-design.md) | 同底色下查零图、细笔、远场、撤销和导出，再单验首笔换底色。误伤远场或精确帧不符即保留现有路径。 |
+| P-51 | A · 色彩负责人，跨屏与 HDR | 待设备 | R-30、R-52 · [增益图评估](../superpowers/specs/2026-12-12-wp-3j-hdr-evaluation.md) | 先排近黑异常。核 ICC、多屏切换、打样与峰值，读取不支持 HDR 的结果。SDR 底图必须保持，设备未验不开放默认。 |
+| P-52 | A · 扫描负责人，真负片翻拍 | 待同卷实物 | R-53 · [背光漂移](../superpowers/specs/2026-12-13-wp-3j-negative-spectral-drift.md) | 分离背光、密度、扫描和数字印相，另用独立片卷复核。仅片边匹配或合成可逆时不承诺跨光源共用标定。 |
