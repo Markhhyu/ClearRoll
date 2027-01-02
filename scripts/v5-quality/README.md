@@ -2,6 +2,37 @@
 
 [研究规划](../../docs/imaging-next/REVISION-5.md#quality) · [原生全幅限制](../../docs/imaging-next/STAGE1-INPUT.md#31-预算严格余量与归属) · [配方基准](../../engine/tests/imaging_next/raw01d_probe/recipe.py)
 
+<a id="r13-g7"></a>
+
+## R-13 G7 · 主线色量、同码保守恢复与限亮细节
+
+[结论](../../docs/imaging-next/R13-SIGNAL.md) · [预登记](r13-signal/G7.md) · [回归和同码对照](r13-signal/controls.json) · [两张留出图](r13-signal/evidence.json)
+
+沿用 [G2](#r13-g2) 独立构建、设备准入、单线程与双锁环境。仓库根目录运行，每条命令分别持 test 锁，所有输出为批目录之外的新文件。未持有原读回仍可运行 CTest、以下 unittest 与已提交 JSON 的 table.py。全量复算需要 [G6](#r13-g6) 的旧目录，`$previousG6` 含 rv7-batch、rv7w-batch。RV6X 失败读回不参与。
+
+```powershell
+$s = 'scripts/v5-quality/r13-signal'
+python -B -m unittest discover -s scripts/v5-quality/r13-review -v
+python -B -m unittest discover -s scripts/v5-quality/r13-stable -v
+python -B -m unittest discover -s $s -v
+python -B "$s/regress.py" $previousG2 $previousG3 $previousG5 $previousG6 $controls
+python -B "$s/signal_study.py" report $rv8 --second $rv8w --output $proof
+python -B "$s/table.py" "$s/controls.json"
+python -B "$s/table.py" "$s/evidence.json"
+python -B scripts/v5-quality/r13-review/rv8_focus.py $rv8 $rv8w
+```
+
+`$rv8` 和 `$rv8w` 各须有完整计划、原帧、监控、complete.json、signal.json 和外部门禁退出 0 的回执。核对复算两份 JSON 与提交的原字节。charts.exact 依次为 M、H、D 对 C。analytic 的四列依次为灰阶、统一保护、C、H。paired.main 以 0 表示缺色变半色，1 表示半色变完整。paired.center 分 same、one、distinct 三层。每层先在单对取峰值再跨对平均，added 和 missed 按观察计数。四相位下 strata 的颜色误差三列依次是均值、相对 C 改善和退化的格数。green 和 other 按切向行计。主候选 H 仍须逐项审查 original、extra、misses、errors、wrong、spill 与亮度约束。
+
+最后一条命令重放两批并定位剩余失败组。逐项比较 C→M、M→H 和 H→D，计算各自 D 区误差的改善和退化次数。仅事后代入真值亮度或真色差，并核对固定亮度下界。这些信息不进入估计器。
+
+本轮已封存且已用过两张配方。以下是原采集入口，复现实验设计时用独立新目录，每图一个 measure 批，不能用新采集替换旧证据。
+
+```powershell
+python -B "$s/signal_study.py" rv8 $newCross --capture $build
+python -B "$s/signal_study.py" rv8w $newWing --capture $build
+```
+
 <a id="r13-g6"></a>
 
 ## R-13 G6 · 稳定拟合、交叉色差与协同恢复
