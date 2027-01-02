@@ -51,7 +51,7 @@ def change(a, b):
     return [float(diff.max()), int(x), int(y), int((diff > EPS).sum())]
 
 
-def perturb(codes, phase, d, f):
+def perturb(codes, phase, d, f, *, candidate=restore):
     """Vary evidence alone, so ISP differences cannot mask a decision cliff."""
     def roi(a, i=45):
         return chart.tile(a, i)[chart.ROI]
@@ -62,7 +62,7 @@ def perturb(codes, phase, d, f):
     def outputs(raw):
         u = raw.astype("<u2")
         before = midpoint if confirm.decide(u, phase)["label"] == "V" else filtered
-        return before, restore(u, phase, filtered)[0]
+        return before, candidate(u, phase, filtered)[0]
 
     ref = outputs(base)
     single, steps = [], []

@@ -10,13 +10,16 @@ POS = np.stack([(dx*X+dy*Y)/np.hypot(dx, dy) for dx, dy in NORMALS])
 PHASES = ((0, 1, 1, 2), (1, 0, 2, 1), (1, 2, 0, 1), (2, 1, 1, 0))
 
 
-def observations(raw, phase, p):
+def observations(raw, phase, p, *, robust=False):
     color = np.array(phase)[2*(Y % 2) + X % 2]
     inside = abs(p) <= 4
     key, index = np.unique(np.stack((p[inside], color[inside]), axis=1),
                            axis=0, return_inverse=True)
     index = index.ravel()
-    return (*key.T, np.bincount(index, weights=raw[inside])/np.bincount(index))
+    samples = raw[inside]
+    if robust:
+        return (*key.T, np.array([np.median(samples[index == j]) for j in range(len(key))]))
+    return (*key.T, np.bincount(index, weights=samples)/np.bincount(index))
 
 
 def fit(pos, channel, values, lo, hi, *, color):
@@ -74,13 +77,7 @@ def spatial(raw, phase, p, lo, hi, params, weights, band):
     return taper*(1.-ramp(.003, .008, mismatch))
 
 
-def restore(mosaic, phase, filtered, *, uniform=False, linear_gap=False):
-    """Input is even-aligned. The diagnostic label never selects the output."""
-    if (mosaic.shape != X.shape or mosaic.dtype != np.dtype("<u2") or tuple(phase) not in PHASES
-            or filtered.shape != (*X.shape, 3) or filtered.dtype != np.dtype("<f4")
-            or not np.isfinite(filtered).all() or filtered.min() <= 0 or filtered.max() >= 1):
-        raise ValueError("local input")
-    raw = mosaic.astype(float)/65535.
+def direction(raw):
     tails = []
     for p in POS:
         left, right = raw[p <= -6], raw[p >= 6]
@@ -90,9 +87,29 @@ def restore(mosaic, phase, filtered, *, uniform=False, linear_gap=False):
     # Direction changes must cross a zero-weight region.
     valid = (ramp(.10, .18, abs(r-l)) * ramp(.001, .004, tails[other][0]-spread)
              * (1.-ramp(.004, .012, spread)))
+    p = POS[i] if r > l else -POS[i]
+    return i, p, l, r, valid, spread
+
+
+def reconstruct(f, target, amount):
+    delta = (f @ LUMA)[..., None]+target[..., None]*PURPLE-f
+    change = amount[..., None]*delta
+    room = np.minimum(f, 1.-f)
+    cap = np.minimum(.95*room, .060)
+    scale = np.minimum(1., (cap/np.maximum(abs(change), 1e-12)).min(axis=2))
+    return (f+scale[..., None]*change).astype("<f4")
+
+
+def restore(mosaic, phase, filtered, *, uniform=False, linear_gap=False):
+    """Input is even-aligned. The diagnostic label never selects the output."""
+    if (mosaic.shape != X.shape or mosaic.dtype != np.dtype("<u2") or tuple(phase) not in PHASES
+            or filtered.shape != (*X.shape, 3) or filtered.dtype != np.dtype("<f4")
+            or not np.isfinite(filtered).all() or filtered.min() <= 0 or filtered.max() >= 1):
+        raise ValueError("local input")
+    raw = mosaic.astype(float)/65535.
+    i, p, l, r, valid, _ = direction(raw)
     if not valid:
         return filtered.copy(), dict(label="?", confidence=0.)
-    p = POS[i] if r > l else -POS[i]
     data = (*observations(raw, phase, p), min(l, r), max(l, r))
     v, w, params = fit(*data, color=True)
     c, _, _ = fit(*data, color=False)
@@ -106,12 +123,7 @@ def restore(mosaic, phase, filtered, *, uniform=False, linear_gap=False):
     bands = a*np.exp(-.5*((p-center)/sigma)**2)
     band = np.sum(bands*w[:, None, None], axis=0)
     f = filtered.astype(float)
-    delta = (f @ LUMA)[..., None]+band[..., None]*PURPLE-f
     local = np.ones_like(p) if uniform else spatial(raw, phase, p, min(l, r), max(l, r), params, w, band)
-    change = (confidence*local)[..., None]*delta
-    room = np.minimum(f, 1.-f)
-    cap = np.minimum(.95*room, .060)
-    scale = np.minimum(1., (cap/np.maximum(abs(change), 1e-12)).min(axis=2))
-    result = (f+scale[..., None]*change).astype("<f4")
+    result = reconstruct(f, band, confidence*local)
     return result, dict(label=label, confidence=confidence, v=v, c=c, axis=int(i),
                         reverse=bool(l > r), peak=peak)
