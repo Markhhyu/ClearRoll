@@ -2,6 +2,26 @@
 
 [研究规划](../../docs/imaging-next/REVISION-5.md#quality) · [原生全幅限制](../../docs/imaging-next/STAGE1-INPUT.md#31-预算严格余量与归属) · [配方基准](../../engine/tests/imaging_next/raw01d_probe/recipe.py)
 
+<a id="r13"></a>
+
+## R-13 第一期 · 真色与细纹
+
+[预先判据](r13/PLAN.md) · [结果与独立复核](../../docs/imaging-next/R13-RAW.md) · [旧图](../../engine/tests/imaging_next/controls/chroma/PLAN.md)
+
+从研究线仓库根执行，需 Python 3.11+ 和 NumPy。以下为各门禁内的实际命令。分别在本机实验锁的 build、test、measure、test 下运行，隔离临时目录、应用存储和日志，限制 BLAS/OMP 单线程。采集必须由已安装的 experiment_gate.py 作为 measure 直接启动，读取本机标准活动记录。本批使用 Windows x64、交流供电、MinGW C++20、Ninja 及已固定的引擎依赖。软件路线需要 vulkaninfo 和支持 Vulkan 1.2 的受信任 CPU 驱动，$icd 指向该驱动已安装的 JSON 清单。路径参数由执行人指向只读依赖、新建构建目录和不存在的采集目录。不要把输出写入仓库。
+
+```powershell
+$s = 'scripts/v5-quality/r13'
+cmake -S $s -B $build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DSPEKTRALAB_DEPS_DIR=$deps" "-DSPEKTRALAB_VULKAN_HEADERS=$headers" "-DSPEKTRALAB_GLSLANG=$glslang" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+cmake --build $build --target r13_control r13_atlas --parallel 3
+ctest --test-dir $build -V --output-on-failure
+python -B "$s/software.py" $build $batch $icd
+python -B "$s/replay.py" $batch
+python -B "$s/diagnose.py" $batch $newSummary
+```
+
+两项 CTest 分别跑原图和新图的 CPU 契约，不能代替实际 Vulkan 采集。批内出现异常立即封存，不能接续。复算须使用原 Python/NumPy 数值环境，对新生成的图表、每臂的输入、模式、复位、复算结果、候选帧、报告和回执逐项验证。最后一步重复复算并将事后诊断写到新的 JSON 文件 `$newSummary`。本批预期旧图计数 [4, 4]、H/T 均 false，四路各有三个周期 4 色纹小图与灰纹采样完全相同。[摘要](r13/evidence.json)按原采集提交列出，重新采集的源码身份、令牌和文件摘要会不同。完整报告只在本地。物理卡入口 `capture.py` 另需单 NVIDIA 设备和 nvidia-smi，本次未获空载准入，原批次不得重开。
+
 <a id="r49-store"></a>
 
 ## R-49 第六轮 · 新配方与结果归属

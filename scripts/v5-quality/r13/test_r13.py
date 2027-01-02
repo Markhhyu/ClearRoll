@@ -83,6 +83,16 @@ scalarBlockLayout = true
             with self.assertRaisesRegex(ValueError, "shader reference"):
                 validate(swapped)
 
+    def test_achromatic_substitution(self):
+        from diagnose import indistinguishable
+        for role, expected in zip(old.LAYOUTS, ([24, 36, 48], [21, 36, 45], [24, 33, 45], [21, 33, 48]),
+                                  strict=True):
+            mosaic, _ = old.sample_image(role, self.image)
+            self.assertEqual(indistinguishable(self.image, role, mosaic), expected)
+            chart.tile(mosaic, expected[0])[0, 0] ^= 1
+            with self.assertRaises(ValueError):
+                indistinguishable(self.image, role, mosaic)
+
     def test_large_packet_and_stale_inputs(self):
         role = "RGGB"
         packet = fixture.sample_packet(role)
