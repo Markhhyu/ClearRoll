@@ -6,7 +6,7 @@
 - **升级后模型包**。旧模型的兼容范围和验证方式见[内容包指南](../desktop/docs/PACKS.md#0-status)。
 - **导出性能**。首次导出复用、进度和停止操作见[验证清单](VERIFY-CHECKLIST.md)。
 
-**下一代成像引擎研发**　[第五版研究计划](imaging-next/REVISION-5.md) · [研究进度](imaging-next/BOARD.md) · [独立研发任务](imaging-next/WORK.md#independent) · [逐路线签收](imaging-next/WORK.md#route-signoff) · [RAW 画质验收方案](imaging-next/RAW-QUALITY-V3.md)
+**下一代成像引擎研发**　[第五版研究计划](imaging-next/REVISION-5.md) · [研究进度](imaging-next/BOARD.md) · [独立研发任务](imaging-next/WORK.md#independent) · [方向复评与长期储备](imaging-next/WORK.md#next-two) · [逐路线签收](imaging-next/WORK.md#route-signoff) · [RAW 画质验收方案](imaging-next/RAW-QUALITY-V3.md)
 
 **历史对照**　[第四版原始判据](imaging-next/REVISION-4.md) · [第三版与修订对照](imaging-next/REVISION-3.md) · [第二版存档](imaging-next/README.md) · [灰阶定标](imaging-next/RAW02G.md) · [暗阶反转与运行时查表](imaging-next/RAW02H.md) · [暗端 LUT 局部候选验证](imaging-next/RAW02I.md) · [修改范围与约束冲突](imaging-next/RAW02J.md)
 
@@ -14,7 +14,7 @@
 
 **产品与研究分工**　[MCP 实验边界与单项回迁](imaging-next/MCP-BOUNDARY.md) · [12 月 27 日产品计划存档](product/ROADMAP.md) · [原整组修图验收](product/PHOTO-WORKFLOW.md)。现行产品方案随 `main` 的 `docs/product/` 维护。
 
-**成像研究**　[12 月 27 日评审增补与当时排期](imaging-next/REVIEW-20261227.md) · [同日早期增补存档](imaging-next/CYCLE-20261227.md)。沿用第三版的逐项验收和停止条件。
+**成像研究**　[12 月 27 日评审增补与当时排期](imaging-next/REVIEW-20261227.md) · [同日早期增补存档](imaging-next/CYCLE-20261227.md)。保留历版逐项验收和已冻结批次限制。现行排期与方向退出见[第五版](imaging-next/REVISION-5.md#review)。
 
 ## 一、入门与用户指南
 
