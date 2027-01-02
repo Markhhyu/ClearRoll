@@ -23,7 +23,20 @@ def profiles(n):
     return center.ravel(), sigma.ravel(), g
 
 
-def crossing(raw, channel, p, ix, n):
+def supported(a, obs, amp, split):
+    """Both plateaus must support one stripe, independently of the solver."""
+    noise = max(.0002, np.sqrt(np.mean((obs-amp*a[:, 0])**2)))
+    if amp < .010 or noise > .003 or np.linalg.norm(amp*a[:, 0]) < 8*noise:
+        return None
+    for side in (slice(None, split), slice(split, None)):
+        h = a[side, 0]
+        norm = np.linalg.norm(h)
+        if norm < .01 or h @ obs[side] < max(4*noise*norm, .5*amp*norm**2):
+            return None
+    return noise
+
+
+def crossing(raw, channel, p, ix, n, *, solver=None):
     """Fit on both plateaus only. Remove the two unknown pedestal levels."""
     wings = (p <= -6, p >= 6)
     obs = np.concatenate([raw[w]-raw[w].mean() for w in wings])
@@ -53,26 +66,25 @@ def crossing(raw, channel, p, ix, n):
         bell = np.exp(-.5*x*x)
         return np.stack((bell, amp*bell*x/width, amp*bell*x*x/width), axis=-1)
 
-    def project():
+    def project(trial=None):
+        nonlocal amp, center, width
+        if trial is not None:
+            amp, center, width = trial
         h = jacobian()[ix]*vector[channel][..., None]
         return np.concatenate([h[w]-h[w].mean(axis=0) for w in wings])
 
-    for _ in range(6):
-        a = project()
-        delta = np.linalg.solve(a.T @ a+1e-8*np.eye(3), a.T @ (obs-amp*a[:, 0]))
-        amp, center, width = np.clip([amp, center, width]+.85*delta,
-                                     [.0, -11., .48*n], [.080, 11., 1.7*n])
+    bounds = ([.0, -11., .48*n], [.080, 11., 1.7*n])
+    if solver is None:
+        for _ in range(6):
+            a = project()
+            delta = np.linalg.solve(a.T @ a+1e-8*np.eye(3), a.T @ (obs-amp*a[:, 0]))
+            amp, center, width = np.clip([amp, center, width]+.85*delta, *bounds)
+    else:
+        amp, center, width = solver(np.array([amp, center, width]), bounds, obs, wings[0].sum(), project)
     a = project()
-    residual = obs-amp*a[:, 0]
-    noise = max(.0002, np.sqrt(np.mean(residual**2)))
-    if amp < .010 or noise > .003 or np.linalg.norm(amp*a[:, 0]) < 8*noise:
+    noise = supported(a, obs, amp, wings[0].sum())
+    if noise is None:
         return None
-    # A stripe that stops before the edge cannot establish a through crossing.
-    for side in (slice(None, wings[0].sum()), slice(wings[0].sum(), None)):
-        h = a[side, 0]
-        norm = np.linalg.norm(h)
-        if norm < .01 or h @ obs[side] < max(4*noise*norm, .5*amp*norm**2):
-            return None
     # Propagate the covariance of wing parameters into the line estimate.
     cov = noise**2*np.linalg.inv(a.T @ a+1e-8*np.eye(3))
     j = jacobian()
