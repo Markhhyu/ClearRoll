@@ -21,6 +21,29 @@ node "$s/study.mjs" ../r49-build ../r49-bind $m binding
 
 [构建](r49-store/prepare.py)复用仓库工作区研究的 Rust 适配器，只从本次检出取源，检查锁文件依赖子集。[入口](r49-store/study.mjs)固定上一轮证据摘要，按顺序生成 evidence.json、order.json、binding.json，与本目录同名文件逐项比较。工作区 RPC、令牌、占位文件和逐目标字节只留在独立实验目录，禁止提交。没有照片输入参数。原生测试只对新目录的合成文件执行替换。
 
+<a id="r48-structure"></a>
+
+## R-48 · 同谱颗粒与成像传递
+
+[研究结果](../../docs/imaging-next/R48-STRUCTURE.md#result) · [冻结条件](../../docs/imaging-next/R48-STRUCTURE.md#freeze) · [追加资格失败](../../docs/imaging-next/R48-STRUCTURE.md#challenge)。仓库根目录，Python 3.11 以上与 NumPy。以下在 test 锁内离线运行，不连接 GPU 或选择照片。
+
+~~~powershell
+python -B scripts/v5-quality/r48/structure_controls.py
+python -B scripts/v5-quality/r48/structure_trial.py replay scripts/v5-quality/r48/structure.json
+python -B scripts/v5-quality/r48/structure_pair.py replay scripts/v5-quality/r48/structure_pair.json
+~~~
+
+预期首项 8 个保护用例通过，主试验打印 12 个留出窗口，每格依次为原生、四个同谱变体中最高分、联合置乱和错位。原二阶 0/192，S 退回、Q 仅限配对。条带对照两幅均达 Q 线但亮度相关未过，末项 `eligible` 和 `counterexample` 都为 false。回放只能根据已归档的数值复算判定，不能从摘要重建原始像素。
+
+**持有封存合成原件且复验获准时**，在同一双锁的 test 模式下执行下面两条。原批目录 `$original` 只读，必须含第 0–6 个原生平场目录及固定摘要。输出使用独立的 `$lab`，两个文件均须不存在。与 [R-46 研究双锁](#r46-path) 相同，存储、运行环境与临时缓存仅指向实验目录。原版本使用 NumPy 2.5.5。此次不重新调度旧硬件批。
+
+~~~powershell
+python -B scripts/v5-quality/r48/structure_trial.py collect "$original" "$lab/structure.json"
+python -B scripts/v5-quality/r48/structure_pair.py collect "$original" "$lab/structure_pair.json"
+~~~
+
+[摘要](r48/structure.json)按种子、曝光索引和中心列排列。0、1、2 对应三个灰阶。每个分数记录的 `affine_ratio`、`quadratic_ratio` 是误差平方和除以同一去均值输出平方和。`spectral_error_fraction` 取全部频率与通道对中 |差| / (10⁻¹⁰ + 10⁻¹⁰ × |原值|) 的最大值，上限 1。`legacy_delta` 按 R、G、B、线性亮度分行，列为低频、横邻、纵邻。原判据和本批保护分开复核。
+
 <a id="r48"></a>
 
 ## R-48 · 50D 纹理和亮边
