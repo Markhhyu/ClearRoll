@@ -7,10 +7,10 @@ RADIUS = 7
 AREA = (2*RADIUS+1)**2
 
 
-def neighbors(h, w):
+def neighbors(h, w, *, radius=RADIUS):
     """Visit each unordered pair once. No external padding at the image boundary."""
-    for dy in range(min(h, RADIUS+1)):
-        for dx in range(-min(w-1, RADIUS) if dy else 1, min(w, RADIUS+1)):
+    for dy in range(min(h, radius+1)):
+        for dx in range(-min(w-1, radius) if dy else 1, min(w, radius+1)):
             x, u = max(-dx, 0), min(w-dx, w)
             yield np.s_[0:h-dy, x:u], np.s_[dy:h, x+dx:u+dx]
 

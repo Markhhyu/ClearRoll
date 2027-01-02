@@ -99,6 +99,29 @@ python -B scripts/v5-quality/r47/review_reference.py
 
 第一条应通过 7 个用例。第二条是独立复核人提供的合成对照，改为导入同目录实现，预期 28 项通过及 `R47P-RV1 OK`。已知平移的完整图应达 provisional，留出绿面另移则拒绝。搜索边界的合成反例说明匹配失败不能否定真实对应。两条都不读取照片。实拍的私有来源与监控仅限本地，不能由这些测试重建或签收。
 
+<a id="r47-edge"></a>
+
+## R-47E · 边缘色度保护
+
+[采前登记](../../docs/imaging-next/R47-EDGE.md#freeze) · [旧例淘汰](../../docs/imaging-next/R47-EDGE.md#result) · [同侧参照](r47/edge_color.py) · [判读](r47/edge_trial.py) · [事后定位](r47/edge_diagnostic.py)。在研究树根目录、test 双锁内使用 Python 3.11+ 和 NumPy 离线执行。
+
+~~~powershell
+$dir = 'scripts/v5-quality/r47'
+python -B "$dir/edge_controls.py"
+python -B "$dir/edge_diagnostic_controls.py"
+python -B "$dir/edge_trial.py" "$dir/edge_screen.json"
+python -B "$dir/edge_diagnostic.py" "$dir/edge_diagnostic.json"
+~~~
+
+新增 8+3 项用例。旧例回放先复查 [#616 摘要](#r47-base)，再检查 N 的 halo:0、P 的 phase:6 和 line-sign。smooth_base、smooth_detail 是三角平滑中间结果，base、detail 是同侧传递后关、开 F。transport 记录强边、有效参照、实际传递、跨越其他强边和亮度误差。halo 是相对自身远区的新增偏离，fixed_halo 改用旧算法同列远区。诊断回放核三项分解、量化和参照距离。回放只校验已有数字和决策。
+
+**本批已停止。** 下列只供持有原始合成证据且获准复核时使用。test 锁内读取 #616 已有 14 个冷进程的原始目录，结果须写入新的独立目录，不接受外部图像。没有本轮采集命令。
+
+~~~powershell
+python -B "$dir/edge_trial.py" "$prior/run" "$lab/screen.json"
+python -B "$dir/edge_diagnostic.py" "$prior/run" "$lab/screen.json" "$lab/diagnostic.json"
+~~~
+
 <a id="r47-base"></a>
 
 ## R-47B · 基础亮度与纹理分离
