@@ -1,5 +1,7 @@
 # R-13 第一期 · RAW 细线颜色在哪里消失
 
+**后续进展。** [独显三批复核](R13-GPU.md)已完成，保留本页当时的空载停批和软件读回记录。接续以[最新原始采样结论](R13-GPU.md#next)为准。
+
 [五条主线](REVISION-5.md#route-order) · [RAW 台账](WORK.md#raw) · [预登记](../../scripts/v5-quality/r13/PLAN.md) · [复验入口](../../scripts/v5-quality/README.md#r13) · [逐路摘要](../../scripts/v5-quality/r13/evidence.json)
 
 <a id="result"></a>
