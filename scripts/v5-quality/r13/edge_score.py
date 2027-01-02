@@ -8,6 +8,10 @@ from model import opponents
 
 def classify(codes, phase, entries):
     choices = [estimate(chart.tile(codes, i)[chart.ROI], phase) for i in range(72)]
+    return choices, classification(choices, entries)
+
+
+def classification(choices, entries):
     groups = {}
     for label, ids in (("clean", range(0, 48, 3)), ("noisy", [i for i in range(48) if i%3]),
                        ("held", range(64, 72))):
@@ -18,7 +22,7 @@ def classify(codes, phase, entries):
                                   len(pred)-pred.count(kind)-pred.count("?")]
     spurious = [i for i in range(48, 64) if entries[i][1] != "ambiguous" and choices[i]["label"] == "V"]
     passed = not spurious and all(a >= .75*(a+b) and not c for a, b, c in groups.values())
-    return choices, dict(groups=groups, spurious=spurious, passed=passed)
+    return dict(groups=groups, spurious=spurious, passed=passed)
 
 
 def crop(frame, i):
@@ -42,9 +46,14 @@ def grade(codes, entries, frames, choices, test, *, midpoint):
         if c["label"] == "V":
             patch = chart.tile(d, i)
             chart.tile(keep, i)[:] = (patch.astype(float)+chart.tile(f, i))/2 if midpoint else patch
-    require(not np.any((keep <= 0) | (keep >= 1)) and
+    return score_output(codes, entries, frames, choices, test, keep, confirmation=midpoint)
+
+
+def score_output(codes, entries, frames, choices, test, keep, *, confirmation):
+    o, d, f = frames
+    require(np.isfinite(keep).all() and not np.any((keep <= 0) | (keep >= 1)) and
             float(abs((keep.astype(float)-o) @ chart.LUMA).max()) <= 2e-6, "output protection")
-    end = 72 if midpoint else 48
+    end = 72 if confirmation else 48
     rows, fails = [], []
     for i, (axis, kind, sign, image, target, u) in enumerate(entries):
         mask = abs(u[chart.ROI]) <= 3.5
@@ -68,7 +77,7 @@ def grade(codes, entries, frames, choices, test, *, midpoint):
         rows.append(row)
     primary = {}
     groups = [("clean", range(0, end, 3)), ("positive", range(1, end, 3)), ("negative", range(2, end, 3))]
-    if not midpoint:
+    if not confirmation:
         groups.append(("held", range(64, 72)))
     for group, ids in groups:
         primary[group] = [float(np.mean([rows[i][s]["mae"] for i in ids if rows[i]["kind"] == "V"]))

@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 
 import chart
-from discriminator import estimate
+from discriminator import AXES, estimate
 from edge_scene import panel
 from edge_score import grade
 from edges import series
@@ -48,13 +48,17 @@ def evaluate(codes, phase, entries, frames):
 
 
 def generate(configs):
+    require(len(configs) == 8 and sorted(row[0] for row in configs) == [0, 0, 1, 1, 2, 2, 3, 3], "normals")
+    return generate_panel(configs, AXES)
+
+
+def generate_panel(configs, normals):
     image = np.empty(chart.SHAPE, dtype="<f4")
     entries = []
-    require(len(configs) == 8 and sorted(row[0] for row in configs) == [0, 0, 1, 1, 2, 2, 3, 3], "normals")
     for axis, params, channel, factor, seed in configs:
         noise = np.random.Generator(np.random.PCG64(seed)).normal(0., .0015, (72, 72, 3))
         for kind in "VCU":
-            rgb, truth, u = panel(axis, params, "C" if kind == "U" else kind)
+            rgb, truth, u = panel(axis, params, "C" if kind == "U" else kind, normals=normals)
             if kind == "U":
                 lo, hi, _, width, peak, _ = params
                 delta = factor*peak*width/(hi-lo)

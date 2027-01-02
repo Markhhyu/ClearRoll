@@ -2,6 +2,37 @@
 
 [研究规划](../../docs/imaging-next/REVISION-5.md#quality) · [原生全幅限制](../../docs/imaging-next/STAGE1-INPUT.md#31-预算严格余量与归属) · [配方基准](../../engine/tests/imaging_next/raw01d_probe/recipe.py)
 
+<a id="r13-g3"></a>
+
+## R-13 G3 · 从局部证据估计真色
+
+[验证约定](r13/G3.md) · [研究结论](../../docs/imaging-next/R13-LOCAL.md) · [逐组结果](r13/local-evidence.json)
+
+沿用[第一阶段](#r13)的依赖、构建与 CTest，[G2](#r13-g2) 的独显画质条件和数据隔离。下列是各自门禁内的命令。先在 test 锁下跑 CTest，检查 control_contracts 和 r13_contracts 实际执行数。两个物理采集分别由 measure 直接启动，目标目录必须不存在。输出只写工作树外。请保持 NumPy 单线程。
+
+```powershell
+$s = 'scripts/v5-quality/r13'
+python -B "$s/local_study.py" rv4 $primary --capture $build
+python -B "$s/local_study.py" rv4s $stress --capture $build
+```
+
+也可只给批次目录，在 test 锁内重新生成样本、读回 O/D/F/O、复核报告。rv4 和 rv4s 分别对应[原方向](r13/rv4.json)和[附加方向](r13/rv4s.json)，互换须被拒绝。逐格看各批 report.json，每相位的 rows 为局部法，uniform.rows 是取消空间权重的对照。switch_pass 含辨识、主收益和保护。直送 RGB 只校验原路径。
+
+```powershell
+python -B "$s/local_study.py" rv4 $primary
+python -B "$s/local_study.py" rv4s $stress
+```
+
+下列完整汇总仅用于有原始证据的本地复验。$previous 下须有 G2 的 gpu1、edges1、confirm1 三个原批次并与已入库回执相符，$result 是不存在的文件。省略 --panels 只验旧反例。新采集随机数、时间、构建身份和资源监控回执会变化，不能用重采数据替换原收据。
+
+```powershell
+python -B "$s/local_report.py" $previous $result --panels $primary $stress
+```
+
+摘要的 mean_mae 依次为 F 和候选。classification 的 groups 沿用 G2 格式。directions 按期望法向列预测计数，问号表示放弃方向。sensitivity 中 single 和 walk 均按原开关、局部法排列，每项为最大绝差、列、行、超过 3e−6 的像素数、步骤索引（从 0 开始，正向在前）。failures 每行包含格号、类别、基线与候选误差、该格最大通道改变量。
+
+另有[色线中断诊断](r13/INTERRUPT.md)，单独在 test 锁中运行 `python -B "$s/interrupted.py" $freshGap`。输出 mean 按 F、去空间权重、局部法排列，每项为段内 MAE、段外 MAE、段内峰值的均值。peak_regressions 按去空间权重、局部法记录相对 F 的段内峰值退化数。原环境预期半径 0、剩余色量 0 时为 [32, 20]，半径 1 和 2 的对应位置为 [32, 0]。保留这些失败作为回归。
+
 <a id="r13-g2"></a>
 
 ## R-13 G2 · 物理卡画质与真色证据
