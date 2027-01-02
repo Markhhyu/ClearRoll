@@ -18,7 +18,7 @@ from metrics import EPS, require
 from replay import HERE, old
 
 
-def analytic(radius, fraction, *, wide=False):
+def analytic(radius, fraction, *, wide=False, candidate=separate):
     regions = {key: [] for key in ("D", "L", "R", "A")}
     strengths = []
     for axis, (dx, dy) in enumerate(AXES):
@@ -34,7 +34,7 @@ def analytic(radius, fraction, *, wide=False):
             areas = masks(u[chart.ROI], distance[chart.ROI], last)
             for role, phase in old.LAYOUTS.items():
                 codes = old.sample_image(role, truth.astype("<f4"))[0]
-                new, local, weight = separate(codes, phase, f, wide=wide)
+                new, local, weight = candidate(codes, phase, f, wide=wide)
                 whole = restore(codes, phase, f, uniform=True)[0]
                 strengths.append(weight)
                 require(0 < new.min() < new.max() < 1
