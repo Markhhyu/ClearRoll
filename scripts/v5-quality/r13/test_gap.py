@@ -4,7 +4,8 @@ import numpy as np
 
 import chart
 from gap_color import separate, tangent_scores
-from gap_scene import masks, scene
+from gap_report import origin
+from gap_scene import generate, masks, scene
 from gap_study import apply, enough, violations
 from replay import old
 
@@ -72,3 +73,27 @@ class GapTests(unittest.TestCase):
         rows = [{"regions": {"L": {"F": {"bias": 0.}, "G4": {"bias": v}}}}
                 for v in (3e-6, 3.1e-6)]
         self.assertEqual(violations(rows, "F"), [[1, "L", "bias"]])
+
+    def test_breach_attribution_uses_region_and_metric(self):
+        values = {"F": {"noise": .1, "bias": .1}, "G3": {"noise": .11, "bias": .1}}
+        rows = [{"regions": {"L": values, "D": values}}]
+        counts = origin(rows, [[0, "L", "noise"], [0, "D", "bias"]])
+        self.assertEqual(counts, dict(previous=2, removed=1, shared=1, added=1,
+                                      new_by_metric={"bias": 1}))
+
+    def test_panels_pair_noise_and_keep_real_cross_color(self):
+        for name in ("rv5", "rv5s"):
+            image, rows = generate(name)
+            self.assertEqual(len(rows), 72)
+            for i in range(0, 72, 3):
+                clean, plus, minus = (chart.tile(image, j).astype(float) for j in range(i, i+3))
+                self.assertLess(abs((plus+minus)/2-clean).max(), 1e-7)
+                self.assertGreater(abs(plus-clean).max(), .002)
+                kind, _, truth, zones = rows[i]
+                core = truth[zones["D"]]
+                if kind in ("gap", "curve"):
+                    np.testing.assert_array_equal(core[:, 0], core[:, 1])
+                if kind == "tint":
+                    np.testing.assert_allclose(core[:, 0]-core[:, 1], .012, atol=1e-12)
+                if kind == "cross":
+                    self.assertAlmostEqual(float((core[:, 2]-core[:, 1]).max()), .034)
